@@ -1,0 +1,158 @@
+# ============================================================
+# S15P31C107 GitLab CI/CD
+# 흐름: develop/main 푸시 또는 MR → 변경된 영역만 빌드/테스트
+#       main 머지 → Docker 이미지 빌드 → Registry 푸시 → EC2 배포
+# ============================================================
+
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  DOCKER_TLS_CERTDIR: ""
+  BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend
+  FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend
+  GIT_DEPTH: "10"
+
+# 공통 규칙: MR / develop / main 에서만 파이프라인 실행
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ---------- 캐시 ----------
+.gradle_cache: &gradle_cache
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    paths:
+      - backend/.gradle/
+      - backend/build/
+    policy: pull-push
+
+.node_cache: &node_cache
+  cache:
+    key:
+      files:
+        - frontend/package-lock.json
+    paths:
+      - frontend/node_modules/
+    policy: pull-push
+
+# ---------- TEST ----------
+backend-test:
+  stage: test
+  image: eclipse-temurin:17-jdk
+  <<: *gradle_cache
+  variables:
+    GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
+    SPRING_PROFILES_ACTIVE: test
+  script:
+    - cd backend
+    - chmod +x gradlew
+    - ./gradlew clean test --no-daemon
+  artifacts:
+    when: always
+    reports:
+      junit: backend/build/test-results/test/**/TEST-*.xml
+    expire_in: 1 week
+  rules:
+    - changes:
+        - backend/**/*
+        - .gitlab-ci.yml
+
+frontend-test:
+  stage: test
+  image: node:20-alpine
+  <<: *node_cache
+  script:
+    - cd frontend
+    - npm ci
+    - npm run lint
+    - npm run build
+  artifacts:
+    paths:
+      - frontend/dist/
+    expire_in: 1 hour
+  rules:
+    - changes:
+        - frontend/**/*
+        - .gitlab-ci.yml
+
+# ---------- BUILD (Docker 이미지) ----------
+.docker_build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+
+backend-build:
+  extends: .docker_build
+  script:
+    - docker build
+        --cache-from $BACKEND_IMAGE:latest
+        -t $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
+        -t $BACKEND_IMAGE:latest
+        ./backend
+    - docker push $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
+    - docker push $BACKEND_IMAGE:latest
+
+frontend-build:
+  extends: .docker_build
+  script:
+    - docker build
+        --build-arg VITE_API_BASE_URL=$VITE_API_BASE_URL
+        --cache-from $FRONTEND_IMAGE:latest
+        -t $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
+        -t $FRONTEND_IMAGE:latest
+        ./frontend
+    - docker push $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
+    - docker push $FRONTEND_IMAGE:latest
+
+# ---------- DEPLOY ----------
+# EC2에 SSH 접속 → 최신 이미지 pull → docker compose 재기동
+.deploy:
+  stage: deploy
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache openssh-client
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - echo "$EC2_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa && chmod 600 ~/.ssh/id_rsa
+    - ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+  script:
+    - scp docker-compose.yml $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker-compose.yml
+    - scp -r docker/nginx $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker/
+    - |
+      ssh $EC2_USER@$EC2_HOST bash -s <<EOS
+        set -e
+        cd /home/$EC2_USER/app
+        echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+        export IMAGE_TAG=$CI_COMMIT_SHORT_SHA
+        export CI_REGISTRY_IMAGE=$CI_REGISTRY_IMAGE
+        docker compose pull backend frontend
+        docker compose up -d --remove-orphans
+        docker image prune -f
+      EOS
+
+deploy-dev:
+  extends: .deploy
+  environment:
+    name: development
+    url: https://$EC2_HOST
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+
+deploy-prod:
+  extends: .deploy
+  environment:
+    name: production
+    url: https://$EC2_HOST
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual   # 운영 배포는 버튼 눌러서 수동 승인

@@ -1,0 +1,11 @@
+.env
+*.pem
+*.key
+node_modules/
+dist/
+build/
+.gradle/
+.idea/
+.vscode/
+*.log
+.DS_Store
