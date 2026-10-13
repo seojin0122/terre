@@ -1,7 +1,8 @@
 # ============================================================
-# S15P31C107 GitLab CI/CD
-# 흐름: develop/main 푸시 또는 MR → 변경된 영역만 빌드/테스트
-#       main 머지 → Docker 이미지 빌드 → Registry 푸시 → EC2 배포
+# S15P31C107 GitLab CI/CD (Terre)
+# 흐름: MR / develop / main → 바뀐 영역만 테스트
+#       develop·main 푸시 → Docker 이미지(backend, screening, web) → Registry → 서버 배포
+# 서비스 구성은 docker-compose.yml (db · backend · screening · web)
 # ============================================================
 
 stages:
@@ -11,16 +12,13 @@ stages:
 
 variables:
   DOCKER_TLS_CERTDIR: ""
-  BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend
-  FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend
   GIT_DEPTH: "10"
 
 # 공통 규칙: Runner 준비 전(CI_RUNNER_READY != "true")에는 파이프라인을 만들지 않음
 #   → Runner 없이 pending/failed 로 쌓이는 파이프라인 방지
 #   주의: "Pipelines must succeed" 가 켜져 있으면 파이프라인이 없어도 머지가 막힘 (ci_must_pass)
 #         Runner 등록 전까지는 Settings → Merge requests 에서 그 옵션을 꺼 둘 것
-#   EC2 Runner 등록 후: Variables 에 CI_RUNNER_READY = true 추가 + 옵션 다시 켜기
-# 그 외: MR / develop / main 에서만 파이프라인 실행
+#   서버 Runner 등록 후: Variables 에 CI_RUNNER_READY = true 추가 + 옵션 다시 켜기
 workflow:
   rules:
     - if: $CI_RUNNER_READY != "true"
@@ -29,48 +27,30 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "develop"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# ---------- 캐시 ----------
-.gradle_cache: &gradle_cache
-  cache:
-    key: gradle-$CI_COMMIT_REF_SLUG
-    paths:
-      - backend/.gradle/
-      - backend/build/
-    policy: pull-push
-
-.node_cache: &node_cache
-  cache:
-    key:
-      files:
-        - frontend/package-lock.json
-    paths:
-      - frontend/node_modules/
-    policy: pull-push
-
 # ---------- TEST ----------
 backend-test:
   stage: test
   image: eclipse-temurin:17-jdk
-  <<: *gradle_cache
   services:
-    - name: postgis/postgis:16-3.4
-      alias: postgres
-    - name: redis:7-alpine
-      alias: redis
+    - name: postgis/postgis:17-3.5
+      alias: db
   variables:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
-    SPRING_PROFILES_ACTIVE: test
-    POSTGRES_DB: terre_test
+    POSTGRES_DB: terre
     POSTGRES_USER: terre
     POSTGRES_PASSWORD: terre
-    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/terre_test
-    SPRING_DATASOURCE_USERNAME: terre
-    SPRING_DATASOURCE_PASSWORD: terre
-    SPRING_DATA_REDIS_HOST: redis
+    DB_HOST: db
+    DB_PORT: "5432"
+    JWT_SECRET: ci-only-secret-change-me-ci-only-secret-change-me
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    paths:
+      - backend/.gradle/
+    policy: pull-push
   script:
     - cd backend
     - chmod +x gradlew
-    - ./gradlew clean test --no-daemon
+    - ./gradlew --no-daemon test
   artifacts:
     when: always
     reports:
@@ -83,24 +63,50 @@ backend-test:
 
 frontend-test:
   stage: test
-  image: node:20-alpine
-  <<: *node_cache
+  image: node:22-alpine
+  cache:
+    key:
+      files:
+        - frontend/package-lock.json
+    paths:
+      - frontend/node_modules/
+    policy: pull-push
   script:
     - cd frontend
-    - npm ci
+    - npm ci --no-audit --no-fund
+    - npm run typecheck --if-present
     - npm run lint --if-present
-    - npm test --if-present -- --run
     - npm run build
-  artifacts:
-    paths:
-      - frontend/dist/
-    expire_in: 1 hour
   rules:
     - changes:
         - frontend/**/*
         - .gitlab-ci.yml
 
-# ---------- BUILD (Docker 이미지) ----------
+screening-test:
+  stage: test
+  image: python:3.12-slim
+  cache:
+    key: pip-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cache/pip
+  variables:
+    PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
+    LLM_PROVIDER: fixture
+  script:
+    - cd screening
+    - pip install -r requirements.txt
+    - python -m pytest -q --junitxml=../screening-junit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: screening-junit.xml
+    expire_in: 1 week
+  rules:
+    - changes:
+        - screening/**/*
+        - .gitlab-ci.yml
+
+# ---------- BUILD (Docker 이미지 → GitLab Registry) ----------
 .docker_build:
   stage: build
   image: docker:27
@@ -108,35 +114,31 @@ frontend-test:
     - docker:27-dind
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - IMAGE=$CI_REGISTRY_IMAGE/$SERVICE
+    - docker pull $IMAGE:latest || true
+    - docker build --cache-from $IMAGE:latest -t $IMAGE:$CI_COMMIT_SHORT_SHA -t $IMAGE:latest ./$CONTEXT
+    - docker push $IMAGE:$CI_COMMIT_SHORT_SHA
+    - docker push $IMAGE:latest
   rules:
-    - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_COMMIT_BRANCH == "main"
 
 backend-build:
   extends: .docker_build
-  script:
-    - docker build
-        --cache-from $BACKEND_IMAGE:latest
-        -t $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
-        -t $BACKEND_IMAGE:latest
-        ./backend
-    - docker push $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
-    - docker push $BACKEND_IMAGE:latest
+  variables: { SERVICE: backend, CONTEXT: backend }
 
-frontend-build:
+screening-build:
   extends: .docker_build
-  script:
-    - docker build
-        --build-arg VITE_API_BASE_URL=$VITE_API_BASE_URL
-        --cache-from $FRONTEND_IMAGE:latest
-        -t $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
-        -t $FRONTEND_IMAGE:latest
-        ./frontend
-    - docker push $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
-    - docker push $FRONTEND_IMAGE:latest
+  variables: { SERVICE: screening, CONTEXT: screening }
+
+web-build:
+  extends: .docker_build
+  variables: { SERVICE: web, CONTEXT: frontend }
 
 # ---------- DEPLOY ----------
-# EC2에 SSH 접속 → 최신 이미지 pull → docker compose 재기동
+# 서버에 SSH 접속 → compose 파일 갱신 → Registry 이미지 pull → --profile app 으로 재기동
+# 서버에는 ~/app/.env (.env.example 참고) 와 ~/app/data/tiles (선택) 가 미리 있어야 함
 .deploy:
   stage: deploy
   image: alpine:3.20
@@ -146,8 +148,9 @@ frontend-build:
     - echo "$EC2_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa && chmod 600 ~/.ssh/id_rsa
     - ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
   script:
+    - ssh $EC2_USER@$EC2_HOST "mkdir -p /home/$EC2_USER/app/scripts /home/$EC2_USER/app/data/tiles"
     - scp docker-compose.yml $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker-compose.yml
-    - scp -r docker $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/
+    - scp scripts/backup-db.sh $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/scripts/backup-db.sh
     - |
       ssh $EC2_USER@$EC2_HOST bash -s <<EOS
         set -e
@@ -155,8 +158,8 @@ frontend-build:
         echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
         export IMAGE_TAG=$CI_COMMIT_SHORT_SHA
         export CI_REGISTRY_IMAGE=$CI_REGISTRY_IMAGE
-        docker compose pull backend frontend
-        docker compose up -d --remove-orphans
+        docker compose --env-file .env --profile app pull backend screening web
+        docker compose --env-file .env --profile app up -d --remove-orphans
         docker image prune -f
       EOS
 
@@ -164,7 +167,7 @@ deploy-dev:
   extends: .deploy
   environment:
     name: development
-    url: https://$EC2_HOST
+    url: http://$EC2_HOST:8088
   rules:
     - if: $CI_COMMIT_BRANCH == "develop"
 
