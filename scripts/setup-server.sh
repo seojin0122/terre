@@ -14,7 +14,7 @@ if ! command -v docker >/dev/null; then
 fi
 
 echo "[3/5] 앱 디렉토리 생성"
-mkdir -p ~/app/docker/nginx
+mkdir -p ~/app/docker/nginx ~/app/docker/postgres/init
 [ -f ~/app/.env ] || echo "# .env.example 참고해서 채우세요" > ~/app/.env
 
 echo "[4/5] 방화벽"

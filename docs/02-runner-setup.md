@@ -21,6 +21,8 @@ ssh -i key.pem ubuntu@<EC2_IP> 'bash ~/install-runner.sh glrt-xxxxxxxx'
 ```
 GitLab Runners 화면에 초록불 뜨면 완료.
 
+그 다음 **Settings → CI/CD → Variables** 에 `CI_RUNNER_READY` = `true` 추가. 이 변수가 없으면 파이프라인이 생성되지 않도록 .gitlab-ci.yml 에 게이트가 걸려 있다. 그리고 **Settings → Merge requests → "Pipelines must succeed"** 를 다시 켠다 (Runner 없는 동안은 꺼 둬야 머지 가능).
+
 ## 4. docker:dind 동작 확인
 `/etc/gitlab-runner/config.toml` 에서 아래 값 확인:
 ```toml
