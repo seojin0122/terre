@@ -51,8 +51,17 @@ git checkout -b develop && git push -u origin develop
 |---------------------|-------------------------------------|------|
 | `EC2_HOST`          | EC2 퍼블릭 IP 또는 도메인           |      |
 | `EC2_USER`          | `ubuntu`                            |      |
-| `EC2_SSH_KEY`       | pem 파일 전체 내용                  | 여러 줄이라 Masked 불가 → Visibility: Hidden |
+| `EC2_SSH_KEY`       | **CI 전용 개인키** 전체 내용 (아래 생성 절차) | 여러 줄이라 Masked 불가 → Visibility: Hidden |
+| `CI_RUNNER_READY`   | `true`                              | Runner 등록 후에만 추가. 없으면 파이프라인 미생성 |
 | `VITE_API_BASE_URL` | `https://도메인/api`                | 프론트 빌드 인자 |
+
+### CI 전용 SSH 키 (개인 pem 대신)
+로컬에서 키를 만들고 공개키만 서버에 등록한다. 개인 pem 을 GitLab 에 올리지 않기 위함.
+```bash
+ssh-keygen -t ed25519 -C "gitlab-ci-deploy" -f ci_deploy_key -N ""
+ssh -i key.pem ubuntu@<EC2_IP> 'mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys' < ci_deploy_key.pub
+# ci_deploy_key (개인키) 내용을 EC2_SSH_KEY 변수에 붙여넣고 로컬 파일은 삭제
+```
 
 `CI_REGISTRY*` 변수는 GitLab이 자동 제공한다. Container Registry 가 켜져 있어야 한다:
 Settings → General → Visibility, project features → Container registry ON

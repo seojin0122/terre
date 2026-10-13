@@ -147,3 +147,4 @@ git config commit.template .gitmessage              # 커밋 형식 템플릿
 ```
 
 - `scripts/githooks/commit-msg` 훅이 커밋 형식과 Jira 키를 검사해요.
+- `scripts/githooks/pre-push` 훅이 push 할 때 브랜치 이름 형식(2절)을 검사해요.
