@@ -7,7 +7,7 @@ SSAFY GitLab(lab.ssafy.com)은 공용 Shared Runner가 없거나 제한적이므
 # 로컬에서
 ssh -i key.pem ubuntu@<EC2_IP> 'bash -s' < scripts/setup-server.sh
 ```
-Docker 설치, 방화벽(22/80/443), `~/app` 디렉토리 생성까지 수행.
+Docker 설치, 방화벽(22/80/443/8088), `~/app` 디렉토리 생성까지 수행.
 
 ## 2. Runner 등록 토큰 발급
 GitLab 프로젝트 → **Settings → CI/CD → Runners → New project runner**

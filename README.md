@@ -12,23 +12,30 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
    test → build(Docker 이미지 → GitLab Registry) → deploy(SSH)
       │
       ▼
-  EC2 (Ubuntu, GitLab Runner + Docker Compose)
-   nginx(443) ─► frontend(React + Maplibre, OSM 타일)
-              └► backend(REST API 8080, JWT/RBAC, 업로드, PDF·Excel) ─► postgres(PostGIS), redis
+  서버 (Ubuntu, GitLab Runner + Docker Compose, 참고 코드와 같은 4개 서비스)
+   [호스트 nginx HTTPS(선택)] ─► web(nginx + React 화면, 8088) ─► /api ─► backend(Spring Boot 8080)
+                                                                        ├─► db(PostgreSQL 17 + PostGIS 3.5)
+                                                                        └─► screening(Python FastAPI 8000, 파일 분석)
 ```
 
 ## 파일 구조
 ```
 .gitlab-ci.yml                 CI/CD 파이프라인
-docker-compose.yml             EC2 운영 compose
-.env.example                   EC2 .env 템플릿
-backend/Dockerfile             Spring Boot 멀티스테이지 빌드
-frontend/Dockerfile, nginx.conf  React(Vite) 빌드 + 정적 서빙
-docker/nginx/default.conf      리버스 프록시 (HTTPS)
-.gitlab/merge_request_templates/Default.md   MR 템플릿 (Jira 키 포함)
-scripts/setup-server.sh        EC2 최초 세팅
+docker-compose.yml             db · backend · screening · web (개발: `up -d db`, 전체: `--profile app`)
+.env.example                   .env 템플릿 (키 이름은 참고 코드와 동일 + 배포용 2개)
+backend/Dockerfile             Spring Boot 멀티스테이지 빌드 (참고 코드와 동일)
+frontend/Dockerfile, nginx.conf  React 빌드 + nginx 서빙, /api 프록시 (참고 코드와 동일)
+screening/Dockerfile           Python 3.12 FastAPI 파일 분석 (참고 코드와 동일)
+docker/nginx/default.conf      서버 호스트 nginx HTTPS 앞단 설정 예시 (선택)
+data/raw, data/company         원본·회사 자료 자리 (Git 제외, README 만)
+.gitlab/merge_request_templates/Default.md   MR 템플릿
+.gitmessage                    커밋 메시지 템플릿
+scripts/githooks/              commit-msg(커밋 형식), pre-push(브랜치 이름) 검사 훅
+scripts/setup-server.sh        서버 최초 세팅
 scripts/install-runner.sh      GitLab Runner 설치/등록
+scripts/backup-db.sh           PostgreSQL 일일 백업
 docs/01~05                     단계별 설정 가이드
+docs/팀원 가이드.md, docs/인프라 구성 현황.md
 ```
 
 ## 팀원은 여기부터
@@ -37,23 +44,23 @@ docs/01~05                     단계별 설정 가이드
 - AI 도구를 쓴다면 [AGENTS.md](AGENTS.md) (Claude Code 는 CLAUDE.md 로 자동 연결)
 
 ## 작업 순서 (체크리스트)
-- [ ] **GitLab 레포 생성** → [docs/01](docs/01-gitlab-setup.md)
-- [ ] 이 폴더 초기 푸시 (main, develop)
-- [ ] 보호 브랜치 / MR 승인 규칙 / 팀원 초대
-- [ ] **EC2 세팅 + Runner 등록** → [docs/02](docs/02-runner-setup.md)
-- [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, VITE_API_BASE_URL)
-- [ ] EC2 `~/app/.env` 작성, 도메인/인증서
-- [ ] **Jira 프로젝트 생성(키 S15P31C107) + GitLab 통합** → [docs/03](docs/03-jira-integration.md)
+- [x] GitLab 레포 설정 (보호 브랜치, 머지 규칙) → [docs/01](docs/01-gitlab-setup.md)
+- [x] Jira 통합 (커밋·MR 연결, 머지 시 자동 완료 검증) → [docs/03](docs/03-jira-integration.md)
 - [x] 팀 협업 규칙 정리 → [docs/04](docs/04-branch-convention.md)
-- [ ] develop 푸시로 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
+- [x] 커밋·브랜치 이름 검사 훅, 로컬 개발 compose
+- [ ] **서버 세팅 + Runner 등록** → [docs/02](docs/02-runner-setup.md)
+- [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, CI_RUNNER_READY)
+- [ ] 서버 `~/app/.env` 작성, 도메인/인증서, DB 백업 cron
+- [ ] "Pipelines must succeed" 재활성화 후 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
 
 ## 가정한 것 (다르면 수정 필요)
 | 항목 | 가정 | 바꿀 곳 |
 |------|------|---------|
-| 백엔드 | Spring Boot 3 / Java 17 / Gradle (명세상 언어 자율. Node/Python 선택 시 Dockerfile·CI test job만 교체) | backend/Dockerfile, .gitlab-ci.yml backend-* |
-| 프론트 | React + Vite (npm) + Maplibre, 빌드 산출물 `dist/` | frontend/Dockerfile, .gitlab-ci.yml frontend-* |
-| DB | PostgreSQL 16 + PostGIS 3.4 (확정, 명세 요구) + Redis 7 | docker-compose.yml, .env.example, docker/postgres/init |
-| 레포 구조 | 모노레포 (backend/, frontend/) | 분리 시 레포마다 .gitlab-ci.yml 복사 후 해당 job만 남김 |
+| 백엔드 | Spring Boot 4 / Java 17 / Gradle / Flyway (참고 코드 확정) | backend/Dockerfile, .gitlab-ci.yml backend-* |
+| 프론트 | React 19 + TypeScript + Vite + MapLibre, 빌드 산출물 `dist/` | frontend/Dockerfile, .gitlab-ci.yml frontend-* |
+| 파일 분석 | Python 3.12 + FastAPI (screening/) | screening/Dockerfile, .gitlab-ci.yml screening-* |
+| DB | PostgreSQL 17 + PostGIS 3.5 + pg_trgm (확장은 Flyway 마이그레이션에서) | docker-compose.yml, .env.example |
+| 레포 구조 | 모노레포 (backend/, frontend/, screening/, scripts/, data/) | 참고 코드와 동일 |
 | 서버 | EC2 Ubuntu 1대, ubuntu 유저 | CI Variables |
 | Jira | Cloud, 프로젝트 키 = 레포명 | docs/03, MR 템플릿 |
 
@@ -63,13 +70,13 @@ docs/01~05                     단계별 설정 가이드
 | Maplibre + OpenStreetMap 타일 | 프론트에서 직접 호출, 서버 구성 불필요. 출처 표기만 프론트에서 처리 |
 | GeoJSON 레이어, 폴리곤 면적·교차 | PostGIS (ST_Area, ST_Intersection), 초기화 SQL에서 확장 활성화 |
 | 행정구역 검색 | pg_trgm 확장 (부분 일치 검색) |
-| CSV·PDF·Word·GeoJSON 업로드 | nginx 100MB 허용, backend `uploads` 볼륨 |
-| PDF·Excel 비동기 생성, 스냅샷 고정 | Redis 작업 큐 + `exports` 볼륨, nginx 타임아웃 300s |
-| 이메일/비밀번호 + JWT, RBAC | 환경변수 JWT_SECRET 등, 역할 COMPANY / CONSULTANT / ADMIN |
+| CSV·PDF·Word·GeoJSON 업로드 | web nginx 32m, backend 30MB. `files` 볼륨(/data/uploads, /data/exports)을 backend·screening 이 공유 |
+| 근거 파일 분석 | screening 서비스(FastAPI). 운영은 규칙 파서 또는 승인된 AI API, 개인 구독 금지 |
+| PDF·Excel 내보내기, 스냅샷 고정 | backend 가 생성해 `/data/exports` 에 저장, nginx 타임아웃 300s. 비동기 생성은 팀 레포에서 추가 예정 |
+| 이메일/비밀번호 + JWT, RBAC | JWT 는 HttpOnly 쿠키, HTTPS 면 COOKIE_SECURE=true. 역할 기업 담당자 / 컨설턴트 / 관리자 |
 | Google Earth Engine (선택) | 서비스 계정 JSON 을 서버 secrets 로 마운트 (.env.example 주석) |
 
 ## 실제 코드 넣을 때
-- `backend/` 에 Spring 프로젝트 루트(gradlew, build.gradle, src) 그대로 복사
-- `frontend/` 에 Vite 프로젝트 루트(package.json, src) 그대로 복사
-- API 경로를 `/api/**` 로 통일 (nginx 프록시 기준)
-- 로컬 DB 는 `docker compose -f docker-compose.local.yml up -d` (PostGIS 5432, Redis 6379)
+- `backend/`, `frontend/`, `screening/`, `scripts/` 에 참고 코드의 해당 폴더 내용을 담당자가 자기 브랜치로 옮김 (Dockerfile·.dockerignore 는 이미 있음)
+- API 경로는 `/api/v1/**` (web nginx 가 backend 로 프록시)
+- 로컬 DB 는 `docker compose --env-file .env up -d db` (PostGIS 17, 127.0.0.1:5440)

@@ -1,16 +1,49 @@
+# 비밀값
 .env
-*.pem
-*.key
+.env.*
+!.env.example
+
+# 원본·대외비 데이터
+data/raw/*
+!data/raw/README.md
+data/company/*
+!data/company/README.md
+# 만들어 쓰는 타일(scripts/build_dem_tiles.py)
+data/tiles/
+
+# 빌드 · 의존성
 node_modules/
 dist/
 build/
+target/
 .gradle/
-.idea/
-.vscode/
-.env.*
-!.env.example
+out/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 업로드·생성 파일
 uploads/
 exports/
-backups/
+
+# 기타
 *.log
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 로컬 실행 기록
+.run/
+
+# 빌드 때 node_modules 에서 복사하는 파일
+frontend/public/maplibre-gl-worker.mjs
+
+# TypeScript 빌드 정보
+*.tsbuildinfo
+
+# 서버 백업 (scripts/backup-db.sh)
+backups/
+*.pem
+*.key

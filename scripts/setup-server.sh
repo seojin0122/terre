@@ -14,17 +14,18 @@ if ! command -v docker >/dev/null; then
 fi
 
 echo "[3/5] 앱 디렉토리 생성"
-mkdir -p ~/app/docker/nginx ~/app/docker/postgres/init
+mkdir -p ~/app/scripts ~/app/data/tiles ~/app/backups
 [ -f ~/app/.env ] || echo "# .env.example 참고해서 채우세요" > ~/app/.env
 
 echo "[4/5] 방화벽"
 sudo ufw allow OpenSSH
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
+sudo ufw allow 8088/tcp   # web 컨테이너 (HTTPS 앞단을 두면 닫아도 됨)
 sudo ufw --force enable
 
 echo "[5/5] certbot (도메인 있을 때)"
-sudo apt-get install -y certbot
+sudo apt-get install -y certbot nginx
 echo "도메인 연결 후: sudo certbot certonly --standalone -d YOUR_DOMAIN"
 
 echo "완료. 재로그인 후 docker 명령이 sudo 없이 동작합니다."
