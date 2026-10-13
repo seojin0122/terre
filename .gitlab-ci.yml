@@ -15,9 +15,16 @@ variables:
   FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend
   GIT_DEPTH: "10"
 
-# 공통 규칙: MR / develop / main 에서만 파이프라인 실행
+# 공통 규칙: Runner 준비 전(CI_RUNNER_READY != "true")에는 파이프라인을 만들지 않음
+#   → Runner 없이 pending/failed 로 쌓이는 파이프라인 방지
+#   주의: "Pipelines must succeed" 가 켜져 있으면 파이프라인이 없어도 머지가 막힘 (ci_must_pass)
+#         Runner 등록 전까지는 Settings → Merge requests 에서 그 옵션을 꺼 둘 것
+#   EC2 Runner 등록 후: Variables 에 CI_RUNNER_READY = true 추가 + 옵션 다시 켜기
+# 그 외: MR / develop / main 에서만 파이프라인 실행
 workflow:
   rules:
+    - if: $CI_RUNNER_READY != "true"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "develop"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -45,9 +52,21 @@ backend-test:
   stage: test
   image: eclipse-temurin:17-jdk
   <<: *gradle_cache
+  services:
+    - name: postgis/postgis:16-3.4
+      alias: postgres
+    - name: redis:7-alpine
+      alias: redis
   variables:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
     SPRING_PROFILES_ACTIVE: test
+    POSTGRES_DB: terre_test
+    POSTGRES_USER: terre
+    POSTGRES_PASSWORD: terre
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/terre_test
+    SPRING_DATASOURCE_USERNAME: terre
+    SPRING_DATASOURCE_PASSWORD: terre
+    SPRING_DATA_REDIS_HOST: redis
   script:
     - cd backend
     - chmod +x gradlew
@@ -127,7 +146,7 @@ frontend-build:
     - ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
   script:
     - scp docker-compose.yml $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker-compose.yml
-    - scp -r docker/nginx $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker/
+    - scp -r docker $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/
     - |
       ssh $EC2_USER@$EC2_HOST bash -s <<EOS
         set -e

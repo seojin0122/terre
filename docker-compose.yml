@@ -1,5 +1,8 @@
-# EC2 /home/ubuntu/app/docker-compose.yml
+# 서버 /home/ubuntu/app/docker-compose.yml  (Terre 2.0 MVP)
 # 환경변수는 같은 경로의 .env 파일에서 읽음 (.env.example 참고)
+#
+# nginx(443) ─► frontend (React + Maplibre, 정적)
+#            └► backend  (REST API, JWT, 파일 업로드, PDF/Excel 생성) ─► postgres(PostGIS), redis
 services:
   nginx:
     image: nginx:1.27-alpine
@@ -33,29 +36,32 @@ services:
     env_file: .env
     expose:
       - "8080"
+    volumes:
+      - uploads:/app/uploads          # GeoJSON·CSV·PDF·Word 업로드 파일
+      - exports:/app/exports          # 생성된 PDF·Excel 보고서 (스냅샷)
     depends_on:
-      mysql:
+      postgres:
         condition: service_healthy
       redis:
         condition: service_started
     networks:
       - app-net
 
-  mysql:
-    image: mysql:8.0
-    container_name: mysql
+  postgres:
+    image: postgis/postgis:16-3.4     # PostgreSQL 16 + PostGIS 3.4 (폴리곤 면적·교차 연산)
+    container_name: postgres
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
-      MYSQL_USER: ${MYSQL_USER}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       TZ: Asia/Seoul
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      PGTZ: Asia/Seoul
     volumes:
-      - mysql-data:/var/lib/mysql
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro   # 최초 1회: PostGIS 확장 활성화
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -63,14 +69,20 @@ services:
       - app-net
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine             # 비동기 문서 생성 작업 큐, 토큰 블랙리스트, 캐시
     container_name: redis
     restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
     networks:
       - app-net
 
 volumes:
-  mysql-data:
+  postgres-data:
+  redis-data:
+  uploads:
+  exports:
 
 networks:
   app-net:

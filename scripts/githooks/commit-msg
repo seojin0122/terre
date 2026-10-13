@@ -1,0 +1,28 @@
+#!/bin/sh
+# Conventional Commits + Jira 이슈 키 검사
+# 설치: git config core.hooksPath scripts/githooks
+MSG_FILE="$1"
+FIRST=$(head -n1 "$MSG_FILE")
+
+# 머지/리버트 커밋은 통과
+case "$FIRST" in
+  Merge*|Revert*) exit 0 ;;
+esac
+
+TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+if ! printf '%s' "$FIRST" | grep -Eq "^($TYPES)(\([a-z0-9._-]+\))?!?: .+"; then
+  echo "커밋 메시지 형식 오류: '<type>(<scope>): <subject> (S15P31C107-N)' 형식이어야 함" >&2
+  echo "허용 type: $TYPES" >&2
+  echo "입력값: $FIRST" >&2
+  exit 1
+fi
+if ! printf '%s' "$FIRST" | grep -Eq 'S15P31C107-[0-9]+'; then
+  echo "커밋 메시지에 Jira 이슈 키(S15P31C107-N)가 없음" >&2
+  exit 1
+fi
+LEN=$(printf '%s' "$FIRST" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
+if [ "$LEN" -gt 72 ]; then
+  echo "제목이 72자를 넘음 (현재 ${LEN}자)" >&2
+  exit 1
+fi
+exit 0

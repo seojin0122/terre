@@ -14,7 +14,8 @@ EC2: docker compose pull → up -d  (nginx / frontend / backend / mysql / redis)
 /home/ubuntu/app/
 ├── docker-compose.yml      ← CI 가 매 배포마다 scp 로 덮어씀
 ├── .env                    ← 수동 관리 (.env.example 참고)
-└── docker/nginx/default.conf
+├── docker/nginx/default.conf
+└── docker/postgres/init/01-extensions.sql   ← PostGIS 확장 (DB 최초 생성 시 1회)
 ```
 
 ## 최초 1회 수동 작업

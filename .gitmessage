@@ -1,0 +1,8 @@
+# <type>(<scope>): <subject> (S15P31C107-N)
+#
+# type: feat fix docs style refactor perf test build ci chore revert
+# subject: 50자 이내, 마침표 없음, 끝에 Jira 이슈 키 필수
+#
+# body: 무엇을, 왜 (선택)
+#
+# footer: Closes S15P31C107-N / BREAKING CHANGE: (선택)
