@@ -3,7 +3,7 @@
 ## 1. 프로젝트 (SSAFY가 미리 생성해 둠)
 - 경로: https://lab.ssafy.com/s15-final/S15P31C107  (Project ID 1456613)
 - Container Registry 경로: `lab.ssafy.com:5050/s15-final/s15p31c107`
-- 팀원은 Developer 로 자동 등록돼 있는지 Manage → Members 에서 확인
+- 팀원 6명은 SSAFY 연구팀이 Maintainer 로 등록해 둠 (Manage → Members). 권한은 바꾸지 않고, 머지는 [04. 협업 규칙](04-branch-convention.md)대로 리뷰어가 해요
 
 ## 2. 초기 푸시
 ```bash
@@ -28,14 +28,21 @@ git checkout -b develop && git push -u origin develop
 
 ## 4. Merge Request 설정
 **Settings → Merge requests**
-- Merge method: **Merge commit** (히스토리 추적 쉬움) 또는 Squash
-- Squash commits: Encourage
-- Merge checks: ✅ All threads must be resolved (적용됨)
+- Merge method: **Merge commit with semi-linear history** (develop 끝에 Rebase 된 MR 만 머지 → 그래프가 엇갈리지 않음)
+- Squash commits: **Allow** (기본 꺼짐, 필요할 때만 체크 → 각자 커밋 기록 유지)
+- Merge checks: ✅ All threads must be resolved
   - "Pipelines must succeed" 는 Runner 등록 후 켤 것. 켜져 있으면 파이프라인이 없어도 머지가 막힘(ci_must_pass)
-- Approvals 규칙은 GitLab 무료 버전이라 사용 불가 → MR 템플릿 체크리스트로 리뷰어 1명 승인 받기 (팀 규칙)
+- Approvals 규칙은 GitLab 무료 버전이라 강제 불가 → 리뷰어 1명 승인 후 리뷰어가 머지 (팀 규칙, [04](04-branch-convention.md))
+- Merge commit message template: 첫 줄을 MR 제목으로 (그래프에 기능 이름이 보이게)
+  ```
+  %{title}
+
+  Merge branch '%{source_branch}' into '%{target_branch}'
+  See merge request %{reference}
+  ```
 
 ## 5. 팀원 초대
-**Manage → Members**: 팀원 전원 Developer, 인프라 담당(본인)과 팀장 Maintainer
+**Manage → Members**: SSAFY 연구팀이 팀원 전원을 Maintainer 로 등록해 둠 (그대로 둠)
 
 ## 6. CI/CD Variables
 **Settings → CI/CD → Variables** (모두 Masked, Protected 체크 시 main/develop 에서만 사용 가능)
@@ -53,7 +60,8 @@ Settings → General → Visibility, project features → Container registry ON
 ## 7. 현재 적용 상태 (2026-10-12, API로 설정 완료)
 - 기본 브랜치 develop, main/develop 보호(직접 push 불가, MR 만 허용)
 - main 머지: Maintainers / develop 머지: Developers 이상
-- Squash 기본 ON, 머지 후 소스 브랜치 자동 삭제, Container Registry ON
+- 머지 후 소스 브랜치 자동 삭제, Container Registry ON
+- (2026-10-13 팀장 변경) Merge method semi-linear, Squash Allow(기본 꺼짐)
 - 미완료: Runner 등록, CI/CD Variables, Jira 통합
 
 ## 8. 파이프라인 확인

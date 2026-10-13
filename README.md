@@ -1,6 +1,6 @@
 # S15P31C107 인프라 구성 (GitLab CI/CD + Jira)
 
-프로젝트: 자연자본 기반 해법 **Terre 2.0 MVP** (땡스카본). 지도 → 진단 → 액션 → 보고서 흐름의 반응형 웹.
+프로젝트: 자연자본 기반 해법 **Terre MVP** (땡스카본). 지도 → 진단 → 액션 → 보고서 흐름의 반응형 웹.
 
 ## 구성 요약
 ```
@@ -32,7 +32,9 @@ docs/01~05                     단계별 설정 가이드
 ```
 
 ## 팀원은 여기부터
-[docs/팀원 가이드.md](docs/팀원%20가이드.md) — 클론, 훅 설정, 브랜치·커밋·MR 흐름, 로컬 실행
+- [docs/팀원 가이드.md](docs/팀원%20가이드.md) — 클론, 처음 설정, 작업 흐름, 로컬 실행
+- [docs/04-branch-convention.md](docs/04-branch-convention.md) — **협업 규칙 원본** (브랜치 · 커밋 · MR · 그래프)
+- AI 도구를 쓴다면 [AGENTS.md](AGENTS.md) (Claude Code 는 CLAUDE.md 로 자동 연결)
 
 ## 작업 순서 (체크리스트)
 - [ ] **GitLab 레포 생성** → [docs/01](docs/01-gitlab-setup.md)
@@ -42,7 +44,7 @@ docs/01~05                     단계별 설정 가이드
 - [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, VITE_API_BASE_URL)
 - [ ] EC2 `~/app/.env` 작성, 도메인/인증서
 - [ ] **Jira 프로젝트 생성(키 S15P31C107) + GitLab 통합** → [docs/03](docs/03-jira-integration.md)
-- [ ] 팀 컨벤션 공유 → [docs/04](docs/04-branch-convention.md)
+- [x] 팀 협업 규칙 정리 → [docs/04](docs/04-branch-convention.md)
 - [ ] develop 푸시로 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
 
 ## 가정한 것 (다르면 수정 필요)
