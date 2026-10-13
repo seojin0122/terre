@@ -20,15 +20,21 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
 ## 파일 구조
 ```
 .gitlab-ci.yml                 CI/CD 파이프라인
-docker-compose.yml             EC2 운영 compose
-.env.example                   EC2 .env 템플릿
+docker-compose.yml             서버 운영 compose (nginx, frontend, backend, PostGIS, Redis)
+docker-compose.local.yml       로컬 개발용 (PostGIS, Redis만)
+.env.example                   서버 .env 템플릿
 backend/Dockerfile             Spring Boot 멀티스테이지 빌드
 frontend/Dockerfile, nginx.conf  React(Vite) 빌드 + 정적 서빙
-docker/nginx/default.conf      리버스 프록시 (HTTPS)
-.gitlab/merge_request_templates/Default.md   MR 템플릿 (Jira 키 포함)
-scripts/setup-server.sh        EC2 최초 세팅
+docker/nginx/default.conf      리버스 프록시 (HTTPS, 업로드 100MB)
+docker/postgres/init/          PostGIS 확장 초기화 SQL
+.gitlab/merge_request_templates/Default.md   MR 템플릿
+.gitmessage                    커밋 메시지 템플릿
+scripts/githooks/              commit-msg(커밋 형식), pre-push(브랜치 이름) 검사 훅
+scripts/setup-server.sh        서버 최초 세팅
 scripts/install-runner.sh      GitLab Runner 설치/등록
+scripts/backup-db.sh           PostgreSQL 일일 백업
 docs/01~05                     단계별 설정 가이드
+docs/팀원 가이드.md, docs/인프라 구성 현황.md
 ```
 
 ## 팀원은 여기부터
@@ -37,15 +43,14 @@ docs/01~05                     단계별 설정 가이드
 - AI 도구를 쓴다면 [AGENTS.md](AGENTS.md) (Claude Code 는 CLAUDE.md 로 자동 연결)
 
 ## 작업 순서 (체크리스트)
-- [ ] **GitLab 레포 생성** → [docs/01](docs/01-gitlab-setup.md)
-- [ ] 이 폴더 초기 푸시 (main, develop)
-- [ ] 보호 브랜치 / MR 승인 규칙 / 팀원 초대
-- [ ] **EC2 세팅 + Runner 등록** → [docs/02](docs/02-runner-setup.md)
-- [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, VITE_API_BASE_URL)
-- [ ] EC2 `~/app/.env` 작성, 도메인/인증서
-- [ ] **Jira 프로젝트 생성(키 S15P31C107) + GitLab 통합** → [docs/03](docs/03-jira-integration.md)
+- [x] GitLab 레포 설정 (보호 브랜치, 머지 규칙) → [docs/01](docs/01-gitlab-setup.md)
+- [x] Jira 통합 (커밋·MR 연결, 머지 시 자동 완료 검증) → [docs/03](docs/03-jira-integration.md)
 - [x] 팀 협업 규칙 정리 → [docs/04](docs/04-branch-convention.md)
-- [ ] develop 푸시로 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
+- [x] 커밋·브랜치 이름 검사 훅, 로컬 개발 compose
+- [ ] **서버 세팅 + Runner 등록** → [docs/02](docs/02-runner-setup.md)
+- [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, VITE_API_BASE_URL, CI_RUNNER_READY)
+- [ ] 서버 `~/app/.env` 작성, 도메인/인증서, DB 백업 cron
+- [ ] "Pipelines must succeed" 재활성화 후 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
 
 ## 가정한 것 (다르면 수정 필요)
 | 항목 | 가정 | 바꿀 곳 |

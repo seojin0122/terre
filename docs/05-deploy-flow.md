@@ -6,7 +6,7 @@
    └→ GitLab CI: test → build(이미지) → deploy-dev (자동)
 develop → main MR 머지
    └→ GitLab CI: test → build → deploy-prod (수동 ▶)
-EC2: docker compose pull → up -d  (nginx / frontend / backend / mysql / redis)
+EC2: docker compose pull → up -d  (nginx / frontend / backend / postgres(PostGIS) / redis)
 ```
 
 ## EC2 디렉토리 구조

@@ -69,9 +69,11 @@ Settings → General → Visibility, project features → Container registry ON
 ## 7. 현재 적용 상태 (2026-10-12, API로 설정 완료)
 - 기본 브랜치 develop, main/develop 보호(직접 push 불가, MR 만 허용)
 - main 머지: Maintainers / develop 머지: Developers 이상
-- 머지 후 소스 브랜치 자동 삭제, Container Registry ON
-- (2026-10-13 팀장 변경) Merge method semi-linear, Squash Allow(기본 꺼짐)
-- 미완료: Runner 등록, CI/CD Variables, Jira 통합
+- 머지 후 소스 브랜치 자동 삭제, Container Registry ON (이미지 정리: 최신 10개 유지, 30일 지난 것 삭제)
+- (2026-10-13 팀장 변경) Merge method semi-linear(rebase_merge), Squash Allow(기본 꺼짐)
+- Squash 커밋 메시지 템플릿: 첫 커밋 메시지 사용 (`%{first_multiline_commit}`) → MR 제목이 커밋 이력에 들어가지 않음
+- Jira 통합 적용 완료 ([03](03-jira-integration.md))
+- 미완료: Runner 등록, CI/CD Variables, "Pipelines must succeed" 재활성화
 
 ## 8. 파이프라인 확인
 develop 에 푸시하면 **Build → Pipelines** 에서 test → build → deploy-dev 순으로 실행되는지 확인.
