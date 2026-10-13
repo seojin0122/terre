@@ -7,5 +7,10 @@ build/
 .gradle/
 .idea/
 .vscode/
+.env.*
+!.env.example
+uploads/
+exports/
+backups/
 *.log
 .DS_Store

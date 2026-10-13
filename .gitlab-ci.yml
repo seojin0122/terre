@@ -88,7 +88,8 @@ frontend-test:
   script:
     - cd frontend
     - npm ci
-    - npm run lint
+    - npm run lint --if-present
+    - npm test --if-present -- --run
     - npm run build
   artifacts:
     paths:

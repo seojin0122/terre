@@ -40,6 +40,14 @@ docker compose logs -f backend
 docker compose logs -f nginx
 ```
 
+## DB 백업
+`scripts/backup-db.sh` 가 PostgreSQL 을 `~/app/backups/` 에 덤프하고 7일 지난 파일을 지운다.
+```bash
+crontab -e
+0 4 * * * /home/ubuntu/app/scripts/backup-db.sh >> /home/ubuntu/app/backups/backup.log 2>&1
+```
+복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose exec -T postgres psql -U terre -d terre`
+
 ## 인증서 갱신 (3개월마다)
 ```bash
 sudo certbot renew && docker compose restart nginx

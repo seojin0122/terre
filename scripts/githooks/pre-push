@@ -1,0 +1,14 @@
+#!/bin/sh
+# 브랜치 이름 규칙 검사: <type>/S15P31C107-<번호>-<설명>
+# main, develop 은 보호 브랜치라 GitLab 이 push 를 거부하므로 여기서는 이름만 본다
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+case "$BRANCH" in
+  main|develop|HEAD) exit 0 ;;
+esac
+if ! printf '%s' "$BRANCH" | grep -Eq '^(feature|fix|refactor|docs|chore|ci|test)/S15P31C107-[0-9]+(-[a-z0-9.-]+)?$'; then
+  echo "브랜치 이름 규칙 위반: $BRANCH" >&2
+  echo "형식: <type>/S15P31C107-<번호>-<설명>   예: feature/S15P31C107-12-login-api" >&2
+  echo "type: feature fix refactor docs chore ci test" >&2
+  exit 1
+fi
+exit 0
