@@ -53,7 +53,6 @@ git checkout -b develop && git push -u origin develop
 | `EC2_USER`          | `ubuntu`                            |      |
 | `EC2_SSH_KEY`       | **CI 전용 개인키** 전체 내용 (아래 생성 절차) | 여러 줄이라 Masked 불가 → Visibility: Hidden |
 | `CI_RUNNER_READY`   | `true`                              | Runner 등록 후에만 추가. 없으면 파이프라인 미생성 |
-| `VITE_API_BASE_URL` | `https://도메인/api`                | 프론트 빌드 인자 |
 
 ### CI 전용 SSH 키 (개인 pem 대신)
 로컬에서 키를 만들고 공개키만 서버에 등록한다. 개인 pem 을 GitLab 에 올리지 않기 위함.
