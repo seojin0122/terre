@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew test*)",
+      "Bash(./gradlew compileJava*)"
+    ],
+    "deny": [
+      "Read(../.env)",
+      "Read(../data/company/**)",
+      "Edit(../data/company/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/backend_guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
