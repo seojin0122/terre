@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: terre-backend
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${POSTGRES_DB:terre}
+    username: ${POSTGRES_USER:terre}
+    password: ${POSTGRES_PASSWORD:terre}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: 30MB
+      max-request-size: 30MB
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+terre:
+  jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+  jwt-ttl-hours: 12
+  cookie-secure: ${COOKIE_SECURE:false}
+  # 첫 관리자 계정 (DB에 관리자가 없을 때만 만든다)
+  admin-email: ${ADMIN_EMAIL:admin@terre.local}
+  admin-password: ${ADMIN_PASSWORD:}
+  upload-dir: ${UPLOAD_DIR:./uploads}
+  # 고도 타일(scripts/build_dem_tiles.py 결과). 파일이 없는 칸은 평평한 타일을 준다
+  dem-dir: ${DEM_DIR:./data/tiles/dem}
+  screening-url: ${SCREENING_URL:http://localhost:8000}
