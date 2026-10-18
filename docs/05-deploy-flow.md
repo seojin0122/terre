@@ -49,7 +49,7 @@ docker compose --env-file .env logs -f web
 crontab -e
 0 4 * * * /home/ubuntu/app/scripts/backup-db.sh >> /home/ubuntu/app/backups/backup.log 2>&1
 ```
-복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose exec -T postgres psql -U terre -d terre`
+복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose --env-file .env exec -T db psql -U terre -d terre`
 
 ## 인증서 갱신 (3개월마다)
 ```bash
