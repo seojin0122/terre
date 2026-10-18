@@ -12,7 +12,7 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
    test → build(Docker 이미지 → GitLab Registry) → deploy(SSH)
       │
       ▼
-  서버 (Ubuntu, GitLab Runner + Docker Compose, 참고 코드와 같은 4개 서비스)
+  서버 (Ubuntu, GitLab Runner + Docker Compose, 서비스 4개)
    [호스트 nginx HTTPS(선택)] ─► web(nginx + React 화면, 8088) ─► /api ─► backend(Spring Boot 8080)
                                                                         ├─► db(PostgreSQL 17 + PostGIS 3.5)
                                                                         └─► screening(Python FastAPI 8000, 파일 분석)
@@ -22,10 +22,10 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
 ```
 .gitlab-ci.yml                 CI/CD 파이프라인
 docker-compose.yml             db · backend · screening · web (개발: `up -d db`, 전체: `--profile app`)
-.env.example                   .env 템플릿 (키 이름은 참고 코드와 동일 + 배포용 2개)
-backend/Dockerfile             Spring Boot 멀티스테이지 빌드 (참고 코드와 동일)
-frontend/Dockerfile, nginx.conf  React 빌드 + nginx 서빙, /api 프록시 (참고 코드와 동일)
-screening/Dockerfile           Python 3.12 FastAPI 파일 분석 (참고 코드와 동일)
+.env.example                   .env 템플릿 (배포용 키 2개 포함)
+backend/Dockerfile             Spring Boot 멀티스테이지 빌드
+frontend/Dockerfile, nginx.conf  React 빌드 + nginx 서빙, /api 프록시
+screening/Dockerfile           Python 3.12 FastAPI 파일 분석
 docker/nginx/default.conf      서버 호스트 nginx HTTPS 앞단 설정 예시 (선택)
 data/raw, data/company         원본·회사 자료 자리 (Git 제외, README 만)
 .gitlab/merge_request_templates/Default.md   MR 템플릿
@@ -56,11 +56,11 @@ docs/팀원 가이드.md, docs/인프라 구성 현황.md
 ## 가정한 것 (다르면 수정 필요)
 | 항목 | 가정 | 바꿀 곳 |
 |------|------|---------|
-| 백엔드 | Spring Boot 4 / Java 17 / Gradle / Flyway (참고 코드 확정) | backend/Dockerfile, .gitlab-ci.yml backend-* |
+| 백엔드 | Spring Boot 4 / Java 17 / Gradle / Flyway (확정) | backend/Dockerfile, .gitlab-ci.yml backend-* |
 | 프론트 | React 19 + TypeScript + Vite + MapLibre, 빌드 산출물 `dist/` | frontend/Dockerfile, .gitlab-ci.yml frontend-* |
 | 파일 분석 | Python 3.12 + FastAPI (screening/) | screening/Dockerfile, .gitlab-ci.yml screening-* |
 | DB | PostgreSQL 17 + PostGIS 3.5 + pg_trgm (확장은 Flyway 마이그레이션에서) | docker-compose.yml, .env.example |
-| 레포 구조 | 모노레포 (backend/, frontend/, screening/, scripts/, data/) | 참고 코드와 동일 |
+| 레포 구조 | 모노레포 (backend/, frontend/, screening/, scripts/, data/) | 위 파일 구조 |
 | 서버 | EC2 Ubuntu 1대, ubuntu 유저 | CI Variables |
 | Jira | Cloud, 프로젝트 키 = 레포명 | docs/03, MR 템플릿 |
 
@@ -77,6 +77,6 @@ docs/팀원 가이드.md, docs/인프라 구성 현황.md
 | Google Earth Engine (선택) | 서비스 계정 JSON 을 서버 secrets 로 마운트 (.env.example 주석) |
 
 ## 실제 코드 넣을 때
-- `backend/`, `frontend/`, `screening/`, `scripts/` 에 참고 코드의 해당 폴더 내용을 담당자가 자기 브랜치로 옮김 (Dockerfile·.dockerignore 는 이미 있음)
+- `backend/`, `frontend/`, `screening/`, `scripts/` 의 코드는 담당자가 자기 브랜치에서 만들어 MR 로 올림 (Dockerfile·.dockerignore 는 이미 있음)
 - API 경로는 `/api/v1/**` (web nginx 가 backend 로 프록시)
 - 로컬 DB 는 `docker compose --env-file .env up -d db` (PostGIS 17, 127.0.0.1:5440)
