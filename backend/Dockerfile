@@ -1,4 +1,4 @@
-# Terre 백엔드 (Spring Boot). 빌드 단계와 실행 단계를 나눠 이미지를 작게 만든다. (참고 코드와 동일)
+# Terre 백엔드 (Spring Boot). 빌드 단계와 실행 단계를 나눠 이미지를 작게 만든다.
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
 COPY gradlew settings.gradle build.gradle ./
