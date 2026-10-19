@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.util.HashMap;
 import java.util.Map;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
@@ -42,7 +43,8 @@ public class AssessmentEntity extends BaseTimeEntity {
 	/** 쓴 대조표 버전 */
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "table_versions", columnDefinition = "jsonb", nullable = false)
-	private Map<String, Object> tableVersions;
+	@Builder.Default
+	private Map<String, Object> tableVersions = new HashMap<>();
 
 	/** 분석 반경들(m) */
 	@JdbcTypeCode(SqlTypes.ARRAY)
@@ -52,17 +54,20 @@ public class AssessmentEntity extends BaseTimeEntity {
 	/** 요약 */
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "summary", columnDefinition = "jsonb", nullable = false)
-	private Map<String, Object> summary;
+	@Builder.Default
+	private Map<String, Object> summary = new HashMap<>();
 
 	/** 진단 입력 — 업종 · 활동 등 그때 입력 전체 */
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "input", columnDefinition = "jsonb", nullable = false)
-	private Map<String, Object> input;
+	@Builder.Default
+	private Map<String, Object> input = new HashMap<>();
 
 	/** 공간 분석 값 */
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "spatial", columnDefinition = "jsonb", nullable = false)
-	private Map<String, Object> spatial;
+	@Builder.Default
+	private Map<String, Object> spatial = new HashMap<>();
 
 	/** 그때 기준 숫자 */
 	@JdbcTypeCode(SqlTypes.JSON)

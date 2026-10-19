@@ -66,9 +66,11 @@ public class SpatialFindingEntity {
 
 	/** 신뢰도 */
 	@Column(name = "confidence", length = 10, nullable = false)
-	private String confidence;
+	@Builder.Default
+	private String confidence = "MEDIUM";
 
 	/** 예측 · 확인 */
 	@Column(name = "verification", length = 10, nullable = false)
-	private String verification;
+	@Builder.Default
+	private String verification = "PREDICTED";
 }

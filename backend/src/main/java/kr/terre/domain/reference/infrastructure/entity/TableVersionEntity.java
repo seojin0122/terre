@@ -51,7 +51,8 @@ public class TableVersionEntity {
 
 	/** 지금 쓰는 버전 */
 	@Column(name = "active", nullable = false)
-	private boolean active;
+	@Builder.Default
+	private boolean active = true;
 
 	/** 데이터 버전 */
 	@Column(name = "data_version", length = 40)

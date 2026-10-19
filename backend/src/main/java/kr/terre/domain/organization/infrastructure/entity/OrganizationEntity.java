@@ -39,10 +39,12 @@ public class OrganizationEntity extends BaseTimeEntity {
 	/** 플랜 — 무료(FREE) · 유료(PRO) */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "plan", length = 20, nullable = false)
-	private OrganizationPlan plan;
+	@Builder.Default
+	private OrganizationPlan plan = OrganizationPlan.FREE;
 
 	/** 실행 계약 상태 — 계약 중(ACTIVE)인 기업만 고객 프로젝트를 만들 수 있어요 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "contract_status", length = 10, nullable = false)
-	private ContractStatus contractStatus;
+	@Builder.Default
+	private ContractStatus contractStatus = ContractStatus.NONE;
 }

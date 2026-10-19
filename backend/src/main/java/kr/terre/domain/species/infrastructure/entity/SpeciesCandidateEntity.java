@@ -64,7 +64,8 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 
 	/** 출처 위치 */
 	@Column(name = "source_ref", length = 100, nullable = false)
-	private String sourceRef;
+	@Builder.Default
+	private String sourceRef = "";
 
 	/** 찾은 문장 */
 	@Column(name = "quote", length = 400)
@@ -93,7 +94,8 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 	/** 검토 상태 — UNREVIEWED 미검토 · KEEP 유지 · NEED_MORE 추가 근거 필요 · EXCLUDED 제외 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
-	private CandidateStatus status;
+	@Builder.Default
+	private CandidateStatus status = CandidateStatus.UNREVIEWED;
 
 	/** 검토 의견 */
 	@Column(name = "status_comment", length = 500)

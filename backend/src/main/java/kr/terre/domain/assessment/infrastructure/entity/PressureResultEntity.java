@@ -38,5 +38,6 @@ public class PressureResultEntity {
 
 	/** 예측 · 확인 */
 	@Column(name = "verification", length = 10, nullable = false)
-	private String verification;
+	@Builder.Default
+	private String verification = "PREDICTED";
 }

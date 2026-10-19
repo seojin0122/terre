@@ -46,7 +46,8 @@ public class IndicatorEntity {
 
 	/** 채우는 방법 — map 지도 · diag 진단 · cand 분석 초안 · corp 기업 입력 */
 	@Column(name = "evidence_rule", length = 20, nullable = false)
-	private String evidenceRule;
+	@Builder.Default
+	private String evidenceRule = "corp";
 
 	/** 필요한 자료 */
 	@Column(name = "required_data")
@@ -66,7 +67,8 @@ public class IndicatorEntity {
 
 	/** 사용 여부 */
 	@Column(name = "active", nullable = false)
-	private boolean active;
+	@Builder.Default
+	private boolean active = true;
 
 	/** 공시 항목 코드 */
 	@Column(name = "disclosure_code", length = 40)

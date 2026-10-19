@@ -42,7 +42,8 @@ public class IssueTypeEntity {
 	/** 필요한 입력 */
 	@JdbcTypeCode(SqlTypes.ARRAY)
 	@Column(name = "input_codes", columnDefinition = "varchar(40)[]", nullable = false)
-	private String[] inputCodes;
+	@Builder.Default
+	private String[] inputCodes = new String[0];
 
 	/** 짧은 이름 */
 	@Column(name = "short_name", length = 60)
@@ -50,7 +51,8 @@ public class IssueTypeEntity {
 
 	/** 분류 체계 */
 	@Column(name = "scheme", length = 20, nullable = false)
-	private String scheme;
+	@Builder.Default
+	private String scheme = "BASIC";
 
 	/** 위치 설명 */
 	@Column(name = "location_note", length = 200)

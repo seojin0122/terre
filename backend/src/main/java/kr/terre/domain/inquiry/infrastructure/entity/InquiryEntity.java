@@ -62,7 +62,8 @@ public class InquiryEntity extends BaseTimeEntity {
 
 	/** 상태 */
 	@Column(name = "status", length = 20, nullable = false)
-	private String status;
+	@Builder.Default
+	private String status = "NEW";
 
 	/** 접수 번호 */
 	@Column(name = "ticket_no", length = 40, nullable = false)

@@ -56,12 +56,14 @@ import lombok.NoArgsConstructor;
 	/** 역할 — CORP 기업 담당자 · CONSULTANT 컨설턴트 · ADMIN 관리자 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "role", length = 20, nullable = false)
-	private MemberRole role;
+	@Builder.Default
+	private MemberRole role = MemberRole.CORP;
 
 	/** 계정 상태 — PENDING 승인 대기 · ACTIVE 사용 중 · DISABLED 정지 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
-	private MemberStatus status;
+	@Builder.Default
+	private MemberStatus status = MemberStatus.PENDING;
 
 	/** 사용자 유형 — 첫 설정에서 고른 직무 */
 	@Column(name = "user_type", length = 50)

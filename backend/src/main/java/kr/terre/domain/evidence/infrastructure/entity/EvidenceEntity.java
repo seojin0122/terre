@@ -71,15 +71,18 @@ public class EvidenceEntity {
 
 	/** 신뢰도 */
 	@Column(name = "confidence", length = 10, nullable = false)
-	private String confidence;
+	@Builder.Default
+	private String confidence = "MEDIUM";
 
 	/** 예측 · 확인 */
 	@Column(name = "verification", length = 10, nullable = false)
-	private String verification;
+	@Builder.Default
+	private String verification = "PREDICTED";
 
 	/** 근거 분류 — 확보 완료 · 확보 가능 · 기업 입력 */
 	@Column(name = "class", length = 20, nullable = false)
-	private String evidenceClass;
+	@Builder.Default
+	private String evidenceClass = "OBTAINABLE";
 
 	/** 고친 시각 */
 	@Column(name = "updated_at", nullable = false)
@@ -91,5 +94,6 @@ public class EvidenceEntity {
 
 	/** 만든 곳 — assessment 진단 · manual 직접 입력 */
 	@Column(name = "origin_key", length = 80, nullable = false)
-	private String originKey;
+	@Builder.Default
+	private String originKey = "";
 }

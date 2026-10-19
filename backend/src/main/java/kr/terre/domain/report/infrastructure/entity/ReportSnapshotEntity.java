@@ -52,7 +52,8 @@ public class ReportSnapshotEntity extends BaseTimeEntity {
 	/** 만들기 상태 — QUEUED 대기 · RUNNING 만드는 중 · DONE 완료 · FAILED 실패 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
-	private ReportStatus status;
+	@Builder.Default
+	private ReportStatus status = ReportStatus.QUEUED;
 
 	/** 고정한 데이터 */
 	@JdbcTypeCode(SqlTypes.JSON)

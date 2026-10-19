@@ -68,7 +68,8 @@ public class MonitoringKpiEntity extends BaseTimeEntity {
 	/** 채우는 공시 지표 */
 	@JdbcTypeCode(SqlTypes.ARRAY)
 	@Column(name = "indicator_codes", columnDefinition = "varchar(40)[]", nullable = false)
-	private String[] indicatorCodes;
+	@Builder.Default
+	private String[] indicatorCodes = new String[0];
 
 	/** 메모 */
 	@Column(name = "note", length = 500)
