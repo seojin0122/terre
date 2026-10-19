@@ -8,7 +8,7 @@ import { api, setUnauthorizedHandler, type LoginRequest, type Me } from './api';
 interface Auth {
   /** 로그인한 사람. 로그인 전이면 null */
   me: Me | null;
-  /** 처음 로그인 상태 확인(GET /auth/me)이 끝났는지. 끝나기 전에는 화면을 그리지 않는다 */
+  /** 처음 로그인 상태 확인(GET /me)이 끝났는지. 끝나기 전에는 화면을 그리지 않는다 */
   checked: boolean;
   login: (email: string, password: string) => Promise<Me>;
   logout: () => Promise<void>;
@@ -25,7 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 어떤 API 든 401 이 오면 로그인 상태를 비운다 → RequireAuth 가 로그인 화면으로 보낸다
     setUnauthorizedHandler(() => setMe(null));
     api
-      .get<Me>('/auth/me')
+      .get<Me>('/me')
       .then(setMe)
       .catch(() => setMe(null))
       .finally(() => setChecked(true));

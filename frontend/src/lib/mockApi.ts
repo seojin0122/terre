@@ -57,7 +57,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   }
 
   if (!me) return fail(401, '로그인이 필요해요.');
-  if (route === 'GET /auth/me') return ok(me);
+  if (route === 'GET /me') return ok(me);
 
   if (route === 'GET /projects') {
     return me.role === 'CONSULTANT' ? ok(PROJECTS) : fail(403, '이 기능을 쓸 권한이 없어요.');

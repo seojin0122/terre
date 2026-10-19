@@ -96,7 +96,7 @@ export interface OrgRef {
   name: string;
 }
 
-/** GET /auth/me, POST /auth/login 의 응답 */
+/** GET /me, POST /auth/login 의 응답 */
 export interface Me {
   id: number;
   email: string;
