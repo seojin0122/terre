@@ -1,4 +1,4 @@
-# Terre 화면: React 빌드 결과를 nginx 로 내보내고 /api 는 백엔드로 넘긴다. (참고 코드와 동일)
+# Terre 화면: React 빌드 결과를 nginx 로 내보내고 /api 는 백엔드로 넘긴다.
 FROM node:22-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./

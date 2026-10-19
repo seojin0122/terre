@@ -1,4 +1,4 @@
-# Terre 실행 묶음 (참고 코드 infra/docker-compose.yml 과 같은 구조, 위치만 루트)
+# Terre 실행 묶음 (db · backend · screening · web)
 #   개발 PC(DB만):  docker compose --env-file .env up -d db
 #   전체(빌드):     docker compose --env-file .env --profile app up -d --build
 #   서버(CI 배포):  IMAGE_TAG=<sha> docker compose --env-file .env --profile app up -d   (Registry 이미지 pull)

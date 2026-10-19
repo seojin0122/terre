@@ -10,6 +10,9 @@ data/company/*
 !data/company/README.md
 # 만들어 쓰는 타일(scripts/build_dem_tiles.py)
 data/tiles/
+# 만들어 쓰는 데이터(샘플 관측 기록, 가공 결과)
+data/samples/
+data/processed/
 
 # 빌드 · 의존성
 node_modules/
@@ -22,6 +25,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+.vite-cache/
 
 # 업로드·생성 파일
 uploads/
