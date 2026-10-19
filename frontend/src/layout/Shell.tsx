@@ -1,36 +1,32 @@
-// 서비스 화면 틀: 왼쪽 메뉴(역할별) + 위쪽 바(열린 프로젝트 · 계정 메뉴) + 본문(<Outlet />)
+// 서비스 화면 틀: 왼쪽 메뉴(역할별) + 열린 프로젝트 + 위쪽 바(계정 메뉴) + 본문(<Outlet />)
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import type { Role } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { useOpenProject } from '../lib/project';
+import { OpenProjectProvider, openProjectLabel, useOpenProject } from '../lib/openProject';
 import { ROLE_NAME } from '../lib/roles';
 
 interface MenuItem {
   to: string;
   label: string;
-  /** 지도 · 진단 · 액션 · 보고서 단계 번호(TNFD LEAP 순서) */
+  /** 지도 · 진단 · 액션 · 보고서 단계 번호(TNFD LEAP 순서). 단계끼리 옮겨도 고른 사업장 · 고객사(?site=&org=)를 이어 간다 */
   step?: number;
-  end?: boolean;
 }
 
-/** 지도 · 진단 · 액션 · 보고서. 기업 담당자는 바로, 컨설턴트는 프로젝트를 열면 나온다 */
-function stepMenu(base: string): MenuItem[] {
-  return [
-    { to: `${base}/map`, label: '지도', step: 1 },
-    { to: `${base}/diagnosis`, label: '진단', step: 2 },
-    { to: `${base}/actions`, label: '액션', step: 3 },
-    { to: `${base}/report`, label: '보고서', step: 4 },
-  ];
-}
+/** 단계를 옮길 때 이어 가는 주소 값 */
+const KEEP_PARAMS = ['site', 'org'];
+
+const STEP_MENU: MenuItem[] = [
+  { to: '/map', label: '지도', step: 1 },
+  { to: '/diagnosis', label: '진단', step: 2 },
+  { to: '/action', label: '액션', step: 3 },
+  { to: '/report', label: '보고서', step: 4 },
+];
 
 const MENU: Record<Role, MenuItem[]> = {
-  CORP: stepMenu(''),
-  CONSULTANT: [
-    { to: '/projects', label: '고객 프로젝트', end: true },
-    { to: '/review', label: '근거 검토' },
-  ],
+  CORP: STEP_MENU,
+  CONSULTANT: [...STEP_MENU, { to: '/projects', label: '고객 프로젝트' }, { to: '/review', label: '근거 검토' }],
   ADMIN: [
     { to: '/admin/accounts', label: '계정' },
     { to: '/admin/layers', label: '지도 레이어' },
@@ -41,13 +37,19 @@ const MENU: Record<Role, MenuItem[]> = {
 };
 
 export function Shell() {
+  return (
+    <OpenProjectProvider>
+      <ShellFrame />
+    </OpenProjectProvider>
+  );
+}
+
+function ShellFrame() {
   const { me } = useAuth();
-  const project = useOpenProject();
   const [menuOpen, setMenuOpen] = useState(false);
   if (!me) return null;
 
   const closeMenu = () => setMenuOpen(false);
-  const projectMenu = me.role === 'CONSULTANT' && project.state === 'open' ? stepMenu(`/projects/${project.id}`) : null;
 
   return (
     <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
@@ -60,20 +62,7 @@ export function Shell() {
             <MenuLink key={item.to} item={item} onClick={closeMenu} />
           ))}
         </nav>
-        {projectMenu && project.state === 'open' && (
-          <nav className="side-nav side-project" aria-label="열린 프로젝트">
-            <div className="side-project-h">
-              <small>열린 프로젝트</small>
-              <b>{project.name}</b>
-            </div>
-            {projectMenu.map(item => (
-              <MenuLink key={item.to} item={item} onClick={closeMenu} />
-            ))}
-            <Link to="/projects" className="side-project-close" onClick={closeMenu}>
-              프로젝트 닫기
-            </Link>
-          </nav>
-        )}
+        {me.role !== 'ADMIN' && <OpenProjectBox />}
       </aside>
       <div className="side-dim" onClick={closeMenu} aria-hidden="true" />
 
@@ -82,7 +71,7 @@ export function Shell() {
           <button type="button" className="menu-btn" aria-label="메뉴 열기" aria-expanded={menuOpen} onClick={() => setMenuOpen(o => !o)}>
             ☰
           </button>
-          <ProjectName project={project} />
+          <div className="grow" />
           <AccountMenu />
         </header>
         <main className="content">
@@ -94,21 +83,35 @@ export function Shell() {
 }
 
 function MenuLink({ item, onClick }: { item: MenuItem; onClick: () => void }) {
+  const { search } = useLocation();
+  let to: string = item.to;
+  if (item.step) {
+    const current = new URLSearchParams(search);
+    const keep = new URLSearchParams();
+    KEEP_PARAMS.forEach(k => {
+      const v = current.get(k);
+      if (v) keep.set(k, v);
+    });
+    const query = keep.toString();
+    if (query) to += `?${query}`;
+  }
   return (
-    <NavLink to={item.to} end={item.end} onClick={onClick} className={({ isActive }) => (isActive ? 'on' : undefined)}>
+    <NavLink to={to} onClick={onClick} className={({ isActive }) => (isActive ? 'on' : undefined)}>
       {item.step && <span className="step-no">{item.step}</span>}
       {item.label}
     </NavLink>
   );
 }
 
-function ProjectName({ project }: { project: ReturnType<typeof useOpenProject> }) {
-  if (project.state === 'none') return <div className="top-project" />;
-  if (project.state === 'loading') return <div className="top-project muted">프로젝트를 여는 중…</div>;
-  if (project.state === 'error') return <div className="top-project error">{project.message}</div>;
+function OpenProjectBox() {
+  const { openProject } = useOpenProject();
+  const label = openProject ? openProjectLabel(openProject) : null;
   return (
-    <div className="top-project" title={project.name}>
-      {project.name}
+    <div className="side-project">
+      <small>열린 프로젝트</small>
+      <b className={label ? undefined : 'muted'} title={label ?? undefined}>
+        {label ?? '없음'}
+      </b>
     </div>
   );
 }

@@ -111,10 +111,3 @@ export interface LoginRequest {
   email: string;
   password: string;
 }
-
-/** 고객 프로젝트(컨설턴트가 열어서 지도 · 진단 · 액션 · 보고서를 보는 단위). GET /projects, GET /projects/{id} */
-export interface Project {
-  id: number;
-  name: string;
-  orgName: string;
-}

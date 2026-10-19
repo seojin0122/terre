@@ -10,6 +10,6 @@ export const ROLE_NAME: Record<Role, string> = {
 /** 로그인한 뒤 처음 보이는 화면 */
 export const HOME_PATH: Record<Role, string> = {
   CORP: '/map',
-  CONSULTANT: '/projects',
+  CONSULTANT: '/map',
   ADMIN: '/admin/accounts',
 };
