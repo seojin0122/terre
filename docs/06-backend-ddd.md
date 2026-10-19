@@ -4,60 +4,65 @@
 
 ## 1. 패키지 구조
 
-도메인(업무 영역)별로 먼저 나누고, 그 안을 계층으로 나눠요. 기준 패키지는 `kr.terre` 예요.
+도메인(업무 영역)별로 먼저 나누고, 그 안을 계층으로 나눠요. 기준 패키지는 `kr.terre` 예요. 업무 도메인은 `domain/` 아래, 여러 도메인이 같이 쓰는 것은 `global/` 에 둬요.
 
 ```
 kr.terre
-├─ <도메인>/                 예: site(부지), assessment(평가), evidence(근거자료), account(계정)
-│   ├─ domain/               엔티티 · 값 객체 · 도메인 서비스 · 포트(인터페이스) · 도메인 예외
-│   ├─ application/          유스케이스(서비스) · 명령/조회 DTO · 트랜잭션 경계
-│   ├─ infrastructure/       포트 구현(어댑터): JPA/JdbcTemplate · 외부 API · 파일
-│   └─ presentation/         Controller · 요청/응답 DTO(record)
-├─ shared/                   여러 도메인이 같이 쓰는 최소한의 것(Actor, 공통 오류, Settings 등)
+├─ domain/                        업무 도메인들
+│   └─ <도메인>/                  예: site(사업장), assessment(진단), evidence(근거), member(회원)
+│       ├─ model/                 도메인 객체 · 값 객체 · 도메인 서비스 · 포트(인터페이스) · 도메인 예외
+│       ├─ application/           유스케이스(서비스) · 명령/조회 모델 · 트랜잭션 경계
+│       ├─ infrastructure/        포트 구현(어댑터): 저장소 · 외부 API · 파일
+│       │   ├─ entity/            JPA 엔티티 · 복합키(`*Id`)
+│       │   └─ repository/        Spring Data 저장소(`*JpaRepository`)
+│       └─ presentation/          Controller · 요청/응답 DTO(record)
+├─ global/                        여러 도메인이 같이 쓰는 최소한의 것(Actor, 공통 오류, 보안·설정 등)
 └─ TerreBackendApplication
 ```
 
+- 안쪽 계층 이름은 `domain` 이 아니라 `model` 이에요. `domain.site.domain` 처럼 같은 이름이 겹치지 않게 했어요.
 - 새 도메인을 만들 때 한 번에 4계층을 다 만들지 않아요. 필요한 것만 만들어요.
-- `shared/` 는 작게 유지해요. 도메인 지식이 들어가면 그 도메인으로 옮겨요.
+- `global/` 은 작게 유지해요. 도메인 지식이 들어가면 그 도메인으로 옮겨요.
 
 ## 2. 의존 방향
 
 ```
-presentation → application → domain ← infrastructure
+presentation → application → model ← infrastructure
 ```
 
-- **`domain` 은 아무것도 몰라요.** Spring · JPA · JdbcTemplate · Jackson · HTTP 를 import 하지 않는 순수 Java 예요.
-- `application` 은 `domain` 만 알아요. 인프라는 `domain` 에 있는 포트(인터페이스)로만 불러요.
-- `infrastructure` 와 `presentation` 은 안쪽(`application`, `domain`)을 향해 의존해요. 서로는 몰라요.
-- 다른 도메인의 `domain`/`infrastructure` 를 직접 쓰지 않아요. 다른 도메인은 그 도메인의 `application` 공개 서비스(또는 `shared`)로만 불러요.
+- **`model` 은 아무것도 몰라요.** Spring · JPA · JdbcTemplate · Jackson · HTTP 를 import 하지 않는 순수 Java 예요.
+- `application` 은 `model` 만 알아요. 인프라는 `model` 에 있는 포트(인터페이스)로만 불러요.
+- `infrastructure` 와 `presentation` 은 안쪽(`application`, `model`)을 향해 의존해요. 서로는 몰라요.
+- 다른 도메인의 `model`/`infrastructure` 를 직접 쓰지 않아요. 다른 도메인은 그 도메인의 `application` 공개 서비스(또는 `global`)로만 불러요.
 
 ## 3. 계층별 규칙
 
 | 계층 | 두는 것 | 두지 않는 것 |
 | --- | --- | --- |
-| domain | 업무 규칙 · 불변식 · 값 객체 · 포트 | 프레임워크 · SQL · 응답 JSON 모양 |
+| model | 업무 규칙 · 불변식 · 값 객체 · 포트 | 프레임워크 · SQL · 응답 JSON 모양 |
 | application | 유스케이스 순서 · 트랜잭션 · 권한 판단(`Actor`) | 업무 계산식(도메인으로) · SQL |
 | infrastructure | 포트 구현 · 외부 용어 → 도메인 용어 변환 | 업무 판단 |
 | presentation | 요청 검증 · 응답 변환 · HTTP 상태 | 업무 규칙 · 권한 판단 · 저장소 직접 호출 |
 
 - 업무 규칙(계산 · 상태 전이 · 판정 기준)은 엔티티나 도메인 서비스에 둬요. 서비스 클래스에 `if` 로 흩어 두지 않아요.
+- JPA 엔티티는 Lombok 으로 반복 코드를 줄여요(`@Getter` · `@NoArgsConstructor(access = PROTECTED)` · `@AllArgsConstructor(access = PRIVATE)` · `@Builder`). `@Setter` 는 쓰지 않아요. 상태 변경은 이름 있는 메서드로 해서 규칙을 지켜요.
 - 값 객체는 만들 때 스스로 검증해요(잘못된 값은 만들어지지 않게).
 - 도메인 객체를 응답으로 그대로 내보내지 않아요. `presentation` 에서 응답 DTO(record)로 바꿔요.
-- 도메인 예외는 `domain` 에 두고, HTTP 상태로의 변환은 `presentation` 의 예외 처리기에서만 해요.
+- 도메인 예외는 `model` 에 두고, HTTP 상태로의 변환은 `presentation` 의 예외 처리기에서만 해요.
 
 ## 4. 인프라별 도메인 규칙
 
 각 인프라는 도메인이 정한 **포트**를 구현하는 어댑터로만 붙여요. 외부 시스템의 용어 · 형식 · 오류는 어댑터 안에서 끝내고, 도메인에는 도메인 용어로만 넘겨요.
 
-| 인프라 | 포트(domain) | 어댑터(infrastructure) | 규칙 |
+| 인프라 | 포트(model) | 어댑터(infrastructure) | 규칙 |
 | --- | --- | --- | --- |
 | PostgreSQL / PostGIS | `XxxRepository` | JPA 엔티티 · `JdbcTemplate` 구현 | 도메인 객체 ↔ 테이블 변환은 어댑터가 해요. JPA 엔티티를 도메인 모델로 쓰지 않아요. 공간 질의처럼 JPA 가 불편한 것만 `JdbcTemplate` 을 써요. SQL 값은 `?` 로만 넘겨요. |
 | 스키마(Flyway) | — | `db/migration/V{번호}__{설명}.sql` | 이미 있는 마이그레이션은 고치지 않고 새 번호로 만들어요(훅이 막아요). `ddl-auto` 는 `validate` 예요. |
 | 스크리닝 서버(FastAPI) | `XxxScreener` | HTTP 클라이언트 | 응답 JSON 을 도메인 값으로 바꿔서 줘요. 시간 초과 · 실패는 도메인 예외로 바꿔요. 주소는 `terre.screening-url` 로 읽어요. |
 | 파일 · 업로드 | `XxxStorage` | 로컬 파일 구현 | 경로 · 파일명 처리는 어댑터 안에서만 해요. 저장 위치는 `terre.upload-dir` 로 읽어요. |
 | 고도 타일(DEM) | `ElevationSource` | 타일 파일 읽기 구현 | 파일이 없는 칸은 어댑터가 평평한 타일로 채워서 줘요. 경로는 `terre.dem-dir`. |
-| 인증(JWT) · 보안 | `Actor` 를 만드는 쪽은 `shared` | Spring Security 설정 · 토큰 처리 | 토큰 · 쿠키 · 필터는 인프라 안에서만 다뤄요. 업무 코드는 `Actor`(요청한 사람)만 알아요. |
-| 보고서 내보내기 | `ReportExporter` | Excel(POI) · PDF(OpenPDF) 구현 | 내보낼 내용(도메인 값)과 파일 모양(형식)을 나눠요. 형식 라이브러리를 `domain`/`application` 에 들이지 않아요. |
+| 인증(JWT) · 보안 | `Actor` 를 만드는 쪽은 `global` | Spring Security 설정 · 토큰 처리 | 토큰 · 쿠키 · 필터는 인프라 안에서만 다뤄요. 업무 코드는 `Actor`(요청한 사람)만 알아요. |
+| 보고서 내보내기 | `ReportExporter` | Excel(POI) · PDF(OpenPDF) 구현 | 내보낼 내용(도메인 값)과 파일 모양(형식)을 나눠요. 형식 라이브러리를 `model`/`application` 에 들이지 않아요. |
 | 알림 · 설정값 | `Notifier`, `Settings` | 구현체 | 바뀔 수 있는 숫자는 코드에 두지 않고 `Settings` 로 읽어요. |
 
 ## 5. 권한과 오류
@@ -70,7 +75,7 @@ presentation → application → domain ← infrastructure
 
 ## 6. 테스트
 
-- `domain` 은 Spring 없이 도는 **단위 테스트**로 규칙을 검증해요. 계산 · 규칙을 바꾸면 테스트도 같이 추가해요.
+- `model` 은 Spring 없이 도는 **단위 테스트**로 규칙을 검증해요. 계산 · 규칙을 바꾸면 테스트도 같이 추가해요.
 - `application` 은 포트를 가짜(fake)로 바꿔서 유스케이스를 검증해요.
 - `infrastructure` 는 실제 DB·서버가 필요하면 `@Tag("integration")` 으로 나눠요(`./gradlew integrationTest`).
 - 패키지 의존 방향(2장)은 가능하면 테스트(ArchUnit 등)로 지켜요. 도입은 팀이 정해요.
@@ -78,5 +83,5 @@ presentation → application → domain ← infrastructure
 ## 7. 도메인 용어
 
 - 코드 이름은 업무 용어(유비쿼터스 언어)를 그대로 써요. 같은 개념에 이름을 둘 만들지 않아요.
-- 도메인 용어집은 이 문서가 아니라 도메인별 `domain` 패키지의 클래스 이름과 주석이 원본이에요.
+- 도메인 용어집은 이 문서가 아니라 도메인별 `model` 패키지의 클래스 이름과 주석이 원본이에요.
 - 도메인을 나누는 기준(어느 도메인에 속하는지)이 애매하면 구현 전에 팀에 물어요.

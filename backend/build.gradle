@@ -28,9 +28,14 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 	implementation 'org.flywaydb:flyway-database-postgresql'
+	// 공간 컬럼(Point·MultiPolygon 등)을 JPA 엔티티로 다룬다 (PostGIS, 버전은 Spring Boot 가 맞춰 줘요)
+	implementation 'org.hibernate.orm:hibernate-spatial'
 	// 보고서 내보내기: Excel(Apache POI), PDF(OpenPDF, 한글 글꼴은 나눔고딕 OFL)
 	implementation 'org.apache.poi:poi-ooxml:5.4.1'
 	implementation 'com.github.librepdf:openpdf:2.0.3'
+	// getter·생성자·빌더 같은 반복 코드를 어노테이션으로 줄인다 (버전은 Spring Boot 가 맞춰 줘요)
+	compileOnly 'org.projectlombok:lombok'
+	annotationProcessor 'org.projectlombok:lombok'
 	runtimeOnly 'org.postgresql:postgresql'
 	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'

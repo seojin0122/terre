@@ -1,0 +1,67 @@
+package kr.terre.domain.member.infrastructure.entity;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.OffsetDateTime;
+import kr.terre.global.entity.BaseTimeEntity;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/** 회원 표(member)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
+@Entity
+@Table(name = "member")
+@Getter
+@Builder
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
+	public class MemberEntity extends BaseTimeEntity {
+
+	/** 번호 */
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	@Column(name = "id")
+	private Long id;
+
+	/** 기업 번호 — → 기업(organization) */
+	@Column(name = "org_id")
+	private Long orgId;
+
+	/** 이메일 */
+	@Column(name = "email", length = 320, nullable = false)
+	private String email;
+
+	/** 비밀번호(암호화) — 원래 비밀번호는 저장하지 않아요 */
+	@Column(name = "password_hash", length = 200, nullable = false)
+	private String passwordHash;
+
+	/** 이름 */
+	@Column(name = "name", length = 100, nullable = false)
+	private String name;
+
+	/** 부서 */
+	@Column(name = "department", length = 100)
+	private String department;
+
+	/** 역할 — CORP 기업 담당자 · CONSULTANT 컨설턴트 · ADMIN 관리자 */
+	@Column(name = "role", length = 20, nullable = false)
+	private String role;
+
+	/** 계정 상태 — PENDING 승인 대기 · ACTIVE 사용 중 · DISABLED 정지 */
+	@Column(name = "status", length = 20, nullable = false)
+	private String status;
+
+	/** 사용자 유형 — 첫 설정에서 고른 직무 */
+	@Column(name = "user_type", length = 50)
+	private String userType;
+
+	/** 첫 설정 마친 시각 */
+	@Column(name = "onboarded_at")
+	private OffsetDateTime onboardedAt;
+}
