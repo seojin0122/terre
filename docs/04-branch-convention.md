@@ -24,7 +24,7 @@ develop    ●──●─────●─────●─────●─
 |---|---|
 | `main` | 마일스톤 결과(기능 동결 11/13, 최종 발표 11/18). 태그를 붙여요 |
 | `develop` | 통합 브랜치. 모든 작업 MR 의 대상 |
-| `feature/*` `fix/*` `refactor/*` `docs/*` `chore/*` `ci/*` `test/*` | 작업 브랜치. develop 에서 만들고 develop 으로 MR |
+| `feature/*` `fix/*` `refactor/*` `docs/*` `chore/*` `ci/*` `test/*` `infra/*` | 작업 브랜치. develop 에서 만들고 develop 으로 MR |
 
 - `main`·`develop` 에는 직접 push 하지 않아요(GitLab 이 막아요).
 - hotfix 브랜치는 쓰지 않아요. 고칠 게 있으면 `fix/*` 로 develop 에 넣고 다음 마일스톤에 main 으로 가요.
@@ -35,6 +35,7 @@ develop    ●──●─────●─────●─────●─
 <type>/S15P31C107-<이슈번호>-<짧은-설명>
 feature/S15P31C107-12-login-api
 fix/S15P31C107-30-cors-error
+infra/S15P31C107-37-compose-healthcheck
 ```
 
 - Jira 이슈 키가 있어야 Jira 개발 패널에 연결돼요.
@@ -67,6 +68,7 @@ fix/S15P31C107-30-cors-error
 feat(auth): 소셜 로그인 API 구현 (S15P31C107-12)
 fix(cors): 허용 도메인에 운영 주소 추가 (S15P31C107-30)
 docs: 배포 가이드 보강 (S15P31C107-5)
+infra(compose): backend healthcheck 추가 (S15P31C107-37)
 ```
 
 | type | 용도 |
@@ -80,10 +82,11 @@ docs: 배포 가이드 보강 (S15P31C107-5)
 | test | 테스트 추가·수정 |
 | build | 빌드·의존성 변경 (gradle, package.json) |
 | ci | CI/CD 설정 변경 (.gitlab-ci.yml, Dockerfile) |
+| infra | 서버·배포 구성 변경 (docker-compose, nginx, 서버 스크립트, 백업) |
 | chore | 그 외 잡무 (설정 파일, .gitignore 등) |
 | revert | 이전 커밋 되돌리기 |
 
-- type 은 위 11개, 소문자 영문. scope 는 선택(소문자)
+- type 은 위 12개, 소문자 영문. scope 는 선택(소문자)
 - subject 는 50자 이내, 마침표 없이, 끝에 Jira 이슈 키
 - body 는 선택. 무엇을·왜 바꿨는지
 - footer 는 선택. `Closes S15P31C107-N` 또는 `BREAKING CHANGE: 설명`

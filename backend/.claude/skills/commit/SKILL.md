@@ -27,7 +27,7 @@ description: 백엔드 변경을 팀 커밋 규칙(Conventional Commits + Jira �
 
    <footer: Closes S15P31C107-N / BREAKING CHANGE: (선택)>
    ```
-   - type: feat fix docs style refactor perf test build ci chore revert (소문자)
+   - type: feat fix docs style refactor perf test build ci chore revert infra (소문자)
    - scope 는 선택(소문자, 예: `auth`, `map`, `backend`), subject 는 한국어 50자 이내·마침표 없음·끝에 이슈 키
    - "수정", "wip" 같은 메시지 금지
    - 저장소에 `core.hooksPath=scripts/githooks` 가 설정돼 있으면 `commit-msg` 훅이 형식을 검사해요. 실패하면 `--no-verify` 로 넘기지 말고 메시지를 고쳐요.

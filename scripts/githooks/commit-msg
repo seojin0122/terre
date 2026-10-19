@@ -9,7 +9,7 @@ case "$FIRST" in
   Merge*|Revert*) exit 0 ;;
 esac
 
-TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|infra'
 if ! printf '%s' "$FIRST" | grep -Eq "^($TYPES)(\([a-z0-9._-]+\))?!?: .+"; then
   echo "커밋 메시지 형식 오류: '<type>(<scope>): <subject> (S15P31C107-N)' 형식이어야 함" >&2
   echo "허용 type: $TYPES" >&2
