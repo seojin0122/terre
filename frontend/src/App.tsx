@@ -53,7 +53,7 @@ export function App() {
           <Route element={<RequireRole roles={['ADMIN']} />}>
             <Route path="admin">
               <Route index element={<Navigate to="accounts" replace />} />
-              <Route path="accounts" element={<Blank title="계정" desc="가입 신청을 승인하고 계정을 관리해요." />} />
+              <Route path="accounts" element={<Blank title="계정" desc="계정과 권한을 관리해요." />} />
               <Route path="layers" element={<Blank title="지도 레이어" desc="지도에 보일 레이어를 관리해요." />} />
               <Route path="tables" element={<Blank title="대조표" desc="진단에 쓰는 대조표와 가중치를 관리해요." />} />
               <Route path="uploads" element={<Blank title="업로드 현황" desc="올라온 파일과 분석 상태를 확인해요." />} />
