@@ -15,6 +15,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SourceType;
 
 /** 후보 검토 이력 표(candidate_review_log)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -54,6 +56,7 @@ public class CandidateReviewLogEntity {
 	private Long reviewedBy;
 
 	/** 검토한 시각 */
-	@Column(name = "reviewed_at", nullable = false)
+	@CreationTimestamp(source = SourceType.DB)
+	@Column(name = "reviewed_at", nullable = false, updatable = false)
 	private OffsetDateTime reviewedAt;
 }

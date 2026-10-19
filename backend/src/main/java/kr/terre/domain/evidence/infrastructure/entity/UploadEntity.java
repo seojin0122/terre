@@ -12,6 +12,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SourceType;
 
 /** 근거 첨부 파일 표(upload)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -53,7 +55,8 @@ public class UploadEntity {
 	private Long uploadedBy;
 
 	/** 올린 시각 */
-	@Column(name = "uploaded_at", nullable = false)
+	@CreationTimestamp(source = SourceType.DB)
+	@Column(name = "uploaded_at", nullable = false, updatable = false)
 	private OffsetDateTime uploadedAt;
 
 	/** 파일 지문 */

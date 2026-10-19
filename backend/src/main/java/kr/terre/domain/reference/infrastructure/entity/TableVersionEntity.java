@@ -13,6 +13,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SourceType;
 
 /** 대조표 버전 표(table_version)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -46,7 +48,8 @@ public class TableVersionEntity {
 	private Long uploadedBy;
 
 	/** 올린 시각 */
-	@Column(name = "uploaded_at", nullable = false)
+	@CreationTimestamp(source = SourceType.DB)
+	@Column(name = "uploaded_at", nullable = false, updatable = false)
 	private OffsetDateTime uploadedAt;
 
 	/** 지금 쓰는 버전 */

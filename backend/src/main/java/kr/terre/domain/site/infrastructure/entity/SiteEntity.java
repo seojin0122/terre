@@ -13,7 +13,9 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.generator.EventType;
 import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
@@ -100,6 +102,7 @@ public class SiteEntity extends BaseTimeEntity {
 	private String materialText;
 
 	/** 입력 변경 번호 — 진단에 쓰는 정보가 바뀔 때마다 DB 트리거가 1씩 올려요 */
-	@Column(name = "input_revision", nullable = false)
+	@Generated(event = {EventType.INSERT, EventType.UPDATE})
+	@Column(name = "input_revision", nullable = false, insertable = false, updatable = false)
 	private long inputRevision;
 }

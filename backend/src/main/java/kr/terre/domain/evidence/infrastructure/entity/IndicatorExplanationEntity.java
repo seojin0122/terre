@@ -15,6 +15,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.SourceType;
+import org.hibernate.annotations.UpdateTimestamp;
 
 /** 못 채운 이유 표(indicator_explanation)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -57,6 +59,7 @@ public class IndicatorExplanationEntity {
 	private Long updatedBy;
 
 	/** 고친 시각 */
+	@UpdateTimestamp(source = SourceType.DB)
 	@Column(name = "updated_at", nullable = false)
 	private OffsetDateTime updatedAt;
 

@@ -47,6 +47,7 @@ presentation → application → model ← infrastructure
 - 업무 규칙(계산 · 상태 전이 · 판정 기준)은 엔티티나 도메인 서비스에 둬요. 서비스 클래스에 `if` 로 흩어 두지 않아요.
 - JPA 엔티티는 Lombok 으로 반복 코드를 줄여요(`@Getter` · `@NoArgsConstructor(access = PROTECTED)` · `@AllArgsConstructor(access = PRIVATE)` · `@Builder`). `@Setter` 는 쓰지 않아요. 상태 변경은 이름 있는 메서드로 해서 규칙을 지켜요.
 - 코드에 고정된 값(계정 상태 · 역할 · 보고서 형식 같은 종류)은 `model` 의 enum 으로 만들고, 엔티티에서는 `@Enumerated(EnumType.STRING)` 으로 이름 그대로 저장해요. 순서 번호(`ORDINAL`)는 쓰지 않아요. 업종 · 압력처럼 운영 중에 추가·수정되는 값은 enum 이 아니라 DB 기준표와 코드 문자열로 관리해요.
+- DB 기본값(`DEFAULT`)이 있는 컬럼은 엔티티에도 같은 기본값을 `@Builder.Default` 로 둬요. 빌더로 만든 엔티티는 값을 안 넣으면 `null` 을 INSERT 해서 DB 기본값이 적용되지 않고, `boolean` 은 `false` 가 들어가 기본값(`true`)과 반대로 저장될 수 있어요. 시각 컬럼은 `@CreationTimestamp` · `@UpdateTimestamp`(`source = SourceType.DB`)으로 DB 시계를 따르고, DB 트리거가 정하는 값(`site.input_revision`)은 `@Generated` + `insertable = false, updatable = false` 로 둬요.
 - 값 객체는 만들 때 스스로 검증해요(잘못된 값은 만들어지지 않게).
 - 도메인 객체를 응답으로 그대로 내보내지 않아요. `presentation` 에서 응답 DTO(record)로 바꿔요.
 - 도메인 예외는 `model` 에 두고, HTTP 상태로의 변환은 `presentation` 의 예외 처리기에서만 해요.
