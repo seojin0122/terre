@@ -1,0 +1,406 @@
+/* 색 · 간격은 docs/mockup/terre-mockup.html 의 값을 따른다. UI 라이브러리 없이 CSS 변수로 맞춘다 */
+:root {
+  --bg: #eef1f5;
+  --soft: #f4f5f7;
+  --soft-2: #e9ecf0;
+  --line: #e3e6eb;
+  --line-2: #cfd5dd;
+  --ink: #111111;
+  --ink-2: #4b5563;
+  --ink-3: #8b929c;
+  --blue: #1e80fd;
+  --blue-2: #5394f2;
+  --blue-soft: #e9f2ff;
+  --blue-line: #b9d5ff;
+  --nature: #1f9d61;
+  --nature-soft: #e6f6ee;
+  --warn: #f08c00;
+  --warn-soft: #fff3e0;
+  --crit: #e5484d;
+  --crit-soft: #fdecec;
+  --act: #7c5cff;
+  --act-soft: #f1edff;
+  --shadow: 0 8px 28px rgba(17, 24, 39, 0.1);
+  --r: 16px;
+  --f-ui: 'Pretendard', 'Noto Sans KR', system-ui, sans-serif;
+  --side-w: 232px;
+  --top-h: 60px;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--f-ui);
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* ── 화면 틀 ───────────────────────────── */
+.shell {
+  display: grid;
+  grid-template-columns: var(--side-w) minmax(0, 1fr);
+  min-height: 100vh;
+}
+.side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  background: #fff;
+  border-right: 1px solid var(--line);
+  padding: 0 12px 20px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  height: var(--top-h);
+  padding: 0 10px;
+}
+.brand b {
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--blue);
+  letter-spacing: -0.02em;
+}
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+.side-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.side-nav a:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.side-nav a.on {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.step-no {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--soft-2);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.side-nav a.on .step-no {
+  background: var(--blue);
+  color: #fff;
+}
+.side-project {
+  margin-top: 16px;
+  padding: 14px 12px 0;
+  border-top: 1px solid var(--line);
+}
+.side-project small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.side-project b {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-project b.muted {
+  color: var(--ink-3);
+  font-weight: 600;
+}
+.side-dim {
+  display: none;
+}
+
+.shell-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--top-h);
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.menu-btn {
+  display: none;
+  border: 0;
+  background: none;
+  font-size: 20px;
+  padding: 4px 8px;
+}
+.grow {
+  flex: 1;
+}
+
+.account {
+  position: relative;
+}
+.account-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  padding: 4px;
+  border-radius: 999px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-2);
+  font-weight: 700;
+}
+.account-btn:hover .avatar {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.account-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.account-name small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.account-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 9;
+  width: 240px;
+  padding: 6px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.account-me {
+  padding: 10px 12px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  word-break: break-all;
+}
+.account-me b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.account-pop a,
+.account-pop button {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+}
+.account-pop a:hover,
+.account-pop button:hover {
+  background: var(--soft);
+}
+
+.content {
+  flex: 1;
+  padding: 28px 32px;
+}
+
+/* 좁은 화면: 왼쪽 메뉴를 접고 ☰ 로 연다 */
+@media (max-width: 860px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: fixed;
+    left: 0;
+    z-index: 20;
+    width: var(--side-w);
+    transform: translateX(-100%);
+    transition: transform 0.2s;
+  }
+  .menu-open .side {
+    transform: none;
+    box-shadow: var(--shadow);
+  }
+  .menu-open .side-dim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    background: rgba(17, 24, 39, 0.3);
+  }
+  .menu-btn {
+    display: block;
+  }
+  .top {
+    padding: 0 16px;
+  }
+  .account-name {
+    display: none;
+  }
+  .content {
+    padding: 20px 16px;
+  }
+}
+
+/* ── 공통 요소 ─────────────────────────── */
+.page-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 800;
+}
+.page-desc {
+  margin: 0 0 20px;
+  color: var(--ink-2);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 700;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.btn.primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--blue-2);
+  color: #fff;
+}
+.form-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--crit-soft);
+  color: var(--crit);
+  font-size: 13px;
+}
+
+/* ── 로그인 ────────────────────────────── */
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px 16px;
+}
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 380px;
+  padding: 32px 28px;
+  border-radius: var(--r);
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+.login-brand {
+  margin: 0 0 8px;
+  color: var(--blue);
+  font-size: 26px;
+  font-weight: 800;
+  text-align: center;
+}
+.login-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.login-card input {
+  padding: 11px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: #fff;
+}
+.login-card input:focus {
+  border-color: var(--blue);
+  outline: none;
+}
+.mock-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line-2);
+}
+.mock-login small {
+  color: var(--ink-3);
+  text-align: center;
+}
