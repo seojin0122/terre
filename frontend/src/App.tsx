@@ -3,10 +3,11 @@
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import type { Role } from './lib/api';
 import { useAuth } from './lib/auth';
-import { HOME_PATH } from './lib/roles';
+import { HOME_PATH, needsOnboarding } from './lib/roles';
 import { Shell } from './layout/Shell';
 import { Login } from './pages/Login';
 import { Blank } from './pages/Blank';
+import { Welcome } from './pages/Welcome';
 import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
 
@@ -24,7 +25,9 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Login />} />
       <Route element={<RequireAuth />}>
+        <Route path="/welcome" element={<Welcome />} />
         <Route element={<Shell />}>
           <Route index element={<HomeRedirect />} />
 
@@ -50,7 +53,7 @@ export function App() {
           <Route element={<RequireRole roles={['ADMIN']} />}>
             <Route path="admin">
               <Route index element={<Navigate to="accounts" replace />} />
-              <Route path="accounts" element={<Blank title="계정" desc="가입 신청을 승인하고 계정을 관리해요." />} />
+              <Route path="accounts" element={<Blank title="계정" desc="계정과 권한을 관리해요." />} />
               <Route path="layers" element={<Blank title="지도 레이어" desc="지도에 보일 레이어를 관리해요." />} />
               <Route path="tables" element={<Blank title="대조표" desc="진단에 쓰는 대조표와 가중치를 관리해요." />} />
               <Route path="uploads" element={<Blank title="업로드 현황" desc="올라온 파일과 분석 상태를 확인해요." />} />
@@ -65,12 +68,16 @@ export function App() {
   );
 }
 
-/** 로그인해야 보이는 화면. 로그인 전이면 로그인 화면으로 보내고, 로그인 뒤 돌아올 주소를 넘긴다 */
+/**
+ * 로그인해야 보이는 화면. 로그인 전이면 로그인 화면으로 보내고, 로그인 뒤 돌아올 주소를 넘긴다.
+ * 첫 설정 전인 기업 담당자는 어느 화면으로 오든 /welcome 으로 보낸다.
+ */
 function RequireAuth() {
   const { me, checked } = useAuth();
   const location = useLocation();
   if (!checked) return null;
   if (!me) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (needsOnboarding(me) && location.pathname !== '/welcome') return <Navigate to="/welcome" replace />;
   return <Outlet />;
 }
 

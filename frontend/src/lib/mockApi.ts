@@ -1,15 +1,42 @@
 // 개발용 가짜 API. 백엔드가 없을 때 .env 의 VITE_MOCK_API=true 로 켠다(api.ts 의 USE_MOCK, 개발 서버에서만).
-// 실제 API 와 같은 경로 · 같은 응답 모양을 흉내 낸다. 쿠키 대신 탭을 닫으면 지워지는 sessionStorage 에
-// "누구로 로그인했는지"(이메일)와 등록한 사업장만 적어 둔다. 토큰이 아니다.
+// 실제 API 와 같은 경로 · 같은 응답 모양을 흉내 낸다. 탭을 닫으면 지워지는 sessionStorage 에
+// "누구로 로그인했는지"(이메일), 가입한 계정의 내 정보, 등록한 사업장만 적어 둔다. 토큰 · 비밀번호는 저장하지 않는다.
+// 그래서 가짜 API 로그인은 비밀번호를 검사하지 않는다(비어 있지만 않으면 통과).
+//
+// 가짜 API 목록 (검색: "[가짜 API]" 는 지워도 되는 가짜 응답, "TODO(API 협의)" 는 백엔드와 맞출 가정)
+// | 주소                    | 실제 담당     | 상태     |
+// | POST /auth/login        | #30 이성훈    | 미협의   |
+// | POST /auth/logout       | #30 이성훈    | 미협의   |
+// | GET  /me                | #30 이성훈    | 미협의   |
+// | POST /auth/signup       | #30 이성훈    | 미협의   |
+// | GET  /frameworks        | 미정          | 미협의   |
+// | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
+// | GET  /regions           | 미정          | 미협의   |
+// | GET  /layers            | 미정          | 미협의   |
 
-import type {
-  Area, DiagnosisReference, IndustryHit, LoginRequest, MapLayers, Me, RawResponse, RegionHit, RegionLevel, SiteBody, SiteDetail,
+import {
+  PASSWORD_MIN_LENGTH,
+  type Area,
+  type DiagnosisReference,
+  type Framework,
+  type IndustryHit,
+  type LoginRequest,
+  type MapLayers,
+  type Me,
+  type OnboardingRequest,
+  type RawResponse,
+  type RegionHit,
+  type RegionLevel,
+  type SignupRequest,
+  type SiteBody,
+  type SiteDetail,
 } from './api';
 
+/** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
 export const MOCK_ACCOUNTS: Me[] = [
-  { id: 1, email: 'corp@terre.dev', name: '김기업', role: 'CORP', org: { id: 10, name: '테르전자' } },
-  { id: 2, email: 'consultant@terre.dev', name: '이컨설', role: 'CONSULTANT', org: null },
-  { id: 3, email: 'admin@terre.dev', name: '박관리', role: 'ADMIN', org: null },
+  { id: 1, email: 'corp@terre.dev', name: '김기업', role: 'CORP', org: { id: 10, name: '테르전자' }, onboarded: true },
+  { id: 2, email: 'consultant@terre.dev', name: '이컨설', role: 'CONSULTANT', org: null, onboarded: true },
+  { id: 3, email: 'admin@terre.dev', name: '박관리', role: 'ADMIN', org: null, onboarded: true },
 ];
 
 // 행정구역 검색 · 차례 고르기용 예시. 이름은 실제 지명이지만 코드 · 범위(bbox)는 화면 확인용 어림값이다.
@@ -67,31 +94,49 @@ const REFERENCE: DiagnosisReference = {
   ].map(([code, name]) => ({ code, name })),
 };
 
-const KEY = 'terre.mock.email';
 const SITES_KEY = 'terre.mock.sites';
 
-function session(): Me | null {
-  let email: string | null = null;
+// 공시 기준 목록: 기능명세 16·20행. 코드는 기준 데이터(framework.code)와 같다. ISSB · KSSB 는 확인 후 추가
+const FRAMEWORKS: Framework[] = [
+  { code: 'TNFD', name: 'TNFD 자연 관련 재무 공시' },
+  { code: 'GRI101', name: 'GRI 101 생물다양성' },
+  { code: 'ESRS_E4', name: 'ESRS E4 생물다양성과 생태계' },
+  { code: 'CDSB', name: 'CDSB 생물다양성 적용 지침' },
+];
+
+const SESSION_KEY = 'terre.mock.email';
+const ACCOUNTS_KEY = 'terre.mock.accounts';
+
+function read(key: string): string | null {
   try {
-    email = sessionStorage.getItem(KEY);
+    return sessionStorage.getItem(key);
   } catch {
     return null;
   }
-  return MOCK_ACCOUNTS.find(a => a.email === email) ?? null;
 }
 
-function setSession(email: string | null) {
+function write(key: string, value: string | null) {
   try {
-    if (email) sessionStorage.setItem(KEY, email);
-    else sessionStorage.removeItem(KEY);
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
   } catch {
-    // 저장소를 못 쓰면 새로 고칠 때 로그인이 풀릴 뿐이다
+    // 저장소를 못 쓰면 새로 고칠 때 로그인 · 가입한 계정이 사라질 뿐이다
   }
 }
 
 function loadSites(): SiteDetail[] {
   try {
     return JSON.parse(sessionStorage.getItem(SITES_KEY) ?? '[]') as SiteDetail[];
+  } catch {
+    return [];
+  }
+}
+
+/** 가입한 계정(내 정보만, 비밀번호 없음) */
+function signedUp(): Me[] {
+  try {
+    const list = JSON.parse(read(ACCOUNTS_KEY) ?? '[]');
+    return Array.isArray(list) ? (list as Me[]) : [];
   } catch {
     return [];
   }
@@ -147,31 +192,89 @@ function toSite(b: Partial<SiteBody>, base: { id: number; orgId: number; orgName
   };
 }
 
+function allAccounts(): Me[] {
+  return [...MOCK_ACCOUNTS, ...signedUp()];
+}
+
+function findAccount(email: string | null | undefined): Me | undefined {
+  const key = email?.trim().toLowerCase();
+  return key ? allAccounts().find(a => a.email === key) : undefined;
+}
+
+function saveSignedUp(account: Me) {
+  const others = signedUp().filter(a => a.email !== account.email);
+  write(ACCOUNTS_KEY, JSON.stringify([...others, account]));
+}
+
 const ok = (data: unknown, status = 200): RawResponse => ({ status, data });
-const fail = (status: number, message: string): RawResponse => ({ status, data: { message } });
+const fail = (status: number, message: string, code?: string): RawResponse => ({ status, data: { message, code } });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function mockSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
   await new Promise(r => setTimeout(r, 200));
-  const me = session();
+  const me = findAccount(read(SESSION_KEY));
   const [pathname, query = ''] = path.split('?');
   const params = new URLSearchParams(query);
   const route = `${method} ${pathname}`;
 
+  // [가짜 API] POST /auth/login
+  // 실제 담당: #30 이성훈 · 상태: 미협의
+  // 가정: 성공하면 쿠키 + 200 Me, 이메일 · 비밀번호가 틀리면 401 { message }
   if (route === 'POST /auth/login') {
     const { email, password } = (body ?? {}) as Partial<LoginRequest>;
-    const user = MOCK_ACCOUNTS.find(a => a.email === email?.trim().toLowerCase());
+    const user = findAccount(email);
     if (!user || !password) return fail(401, '이메일 또는 비밀번호가 맞지 않아요.');
-    setSession(user.email);
+    write(SESSION_KEY, user.email);
     return ok(user);
   }
+
+  // [가짜 API] POST /auth/logout
+  // 실제 담당: #30 이성훈 · 상태: 미협의
+  // 가정: 쿠키를 지우고 204. 로그인하지 않았어도 204
   if (route === 'POST /auth/logout') {
-    setSession(null);
+    write(SESSION_KEY, null);
     return ok(undefined, 204);
   }
 
+  // [가짜 API] POST /auth/signup
+  // 실제 담당: #30 이성훈 · 상태: 미협의
+  // 가정: 가입하면 바로 로그인 쿠키를 받고 role=CORP, orgName 으로 새 기업 생성 → 201 Me(onboarded=false)
+  //       같은 이메일 409 + code EMAIL_TAKEN, 입력이 틀리면 400 { message }
+  if (route === 'POST /auth/signup') {
+    const req = (body ?? {}) as Partial<SignupRequest>;
+    const email = req.email?.trim().toLowerCase() ?? '';
+    const name = req.name?.trim() ?? '';
+    const orgName = req.orgName?.trim() ?? '';
+    if (!EMAIL_RE.test(email)) return fail(400, '이메일 형식이 맞지 않아요.');
+    if ((req.password ?? '').length < PASSWORD_MIN_LENGTH) return fail(400, `비밀번호는 ${PASSWORD_MIN_LENGTH}자 이상이어야 해요.`);
+    if (!name || !orgName) return fail(400, '이름과 회사 이름을 적어 주세요.');
+    if (req.agreedTerms !== true) return fail(400, '이용약관과 개인정보 처리방침에 동의해 주세요.');
+    // TODO(API 협의): 이미 가입한 이메일 → 409 + code 'EMAIL_TAKEN' (화면은 message 만 보여 준다)
+    if (findAccount(email)) return fail(409, '이미 가입한 이메일이에요.', 'EMAIL_TAKEN');
+    const accounts = allAccounts();
+    const account: Me = {
+      id: Math.max(...accounts.map(a => a.id)) + 1,
+      email,
+      name,
+      role: 'CORP',
+      org: { id: Math.max(...accounts.map(a => a.org?.id ?? 0)) + 1, name: orgName },
+      onboarded: false,
+    };
+    saveSignedUp(account);
+    write(SESSION_KEY, account.email);
+    return ok(account, 201);
+  }
+
   if (!me) return fail(401, '로그인이 필요해요.');
+
+  // [가짜 API] GET /me
+  // 실제 담당: #30 이성훈 · 상태: 미협의
+  // 가정: 로그인했으면 200 Me, 아니면 401
   if (route === 'GET /me') return ok(me);
 
+  // [가짜 API] GET /regions?q=
+  // 실제 담당: 미정 · 상태: 미협의 (화면 #41 하서진)
+  // 가정: 행정구역 이름이 q 를 포함하는 결과 RegionHit[], q 가 비면 []
   if (route === 'GET /regions') {
     // 낱말마다 이름에 들어 있어야 한다. level 을 주면 그 단계만
     const words = (params.get('q') ?? '').trim().split(/\s+/).filter(Boolean);
@@ -185,6 +288,10 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     return ok(REGIONS.filter(r => r.level === level && (!parent || r.code.startsWith(parent.code)))
       .sort((x, y) => x.name.localeCompare(y.name, 'ko')));
   }
+
+  // [가짜 API] GET /layers
+  // 실제 담당: 미정 · 상태: 미협의 (화면 #41 하서진)
+  // 가정: 공개 레이어 목록과 revision(MapLayers)
   if (route === 'GET /layers') return ok(LAYERS);
 
   if (route === 'GET /reference/industries') {
@@ -219,6 +326,27 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   if (found && method === 'DELETE') {
     saveSites(sites.filter(x => x.id !== found.id));
     return ok(undefined, 204);
+  }
+
+  // [가짜 API] GET /frameworks
+  // 실제 담당: 미정 · 상태: 미협의
+  // 가정: 로그인한 사람이면 누구나, 200 [{ code, name }] (정렬 순서대로)
+  if (route === 'GET /frameworks') return ok(FRAMEWORKS);
+
+  // [가짜 API] PUT /me/onboarding
+  // 실제 담당: #30 이성훈 · 상태: 미협의
+  // 가정: 저장 · 건너뛰기 모두 200 Me(onboarded=true). 저장할 때는 사용자 유형과 공시 기준 하나 이상이 필요(없으면 400)
+  if (route === 'PUT /me/onboarding') {
+    const req = (body ?? {}) as Partial<OnboardingRequest>;
+    if (!req.skipped) {
+      const codes = req.frameworkCodes ?? [];
+      if (!req.userType) return fail(400, '사용자 유형을 골라 주세요.');
+      if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
+      if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준이에요.');
+    }
+    const updated: Me = { ...me, onboarded: true };
+    if (!MOCK_ACCOUNTS.some(a => a.email === me.email)) saveSignedUp(updated);
+    return ok(updated);
   }
 
   return fail(404, `가짜 API 에 없는 주소예요: ${route}`);
