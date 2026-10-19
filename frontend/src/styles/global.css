@@ -700,3 +700,28 @@ textarea.inp {
   text-decoration: underline;
 }
 
+
+/* ── 이해상충 고지 ─────────────────────── */
+.conflict-notice {
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.conflict-notice b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.conflict-notice p {
+  margin: 0;
+}
+.conflict-notice p + p {
+  margin-top: 4px;
+}
