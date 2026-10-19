@@ -19,6 +19,8 @@ export interface PickedRegion {
   name: string;
   fullName: string;
   level: RegionLevel;
+  /** 여러 읍면동을 함께 고르면 그 코드 모두(code 는 첫 곳) */
+  codes?: string[];
   bbox?: BBox;
   /** 이름표 위치. 없으면 bbox 가운데 */
   at?: [number, number];
@@ -32,8 +34,8 @@ export interface Padding {
 }
 
 export interface MapHandlers {
-  /** 읍면동을 누름 */
-  onRegionClick?: (r: PickedRegion) => void;
+  /** 읍면동을 누름. shift 는 Shift 를 누른 채 눌렀는지(여러 곳 고르기) */
+  onRegionClick?: (r: PickedRegion, shift: boolean) => void;
 }
 
 export class MapCtl {
@@ -52,6 +54,8 @@ export class MapCtl {
   constructor(container: HTMLElement, private readonly withTiles: boolean) {
     this.map = new MlMap({
       container, style: baseStyle(withTiles), center: [127.9, 36.1], zoom: 6, maxBounds: MAX_BOUNDS, attributionControl: false,
+      // Shift 를 누른 채 누르기는 여러 읍면동 고르기로 쓴다. 켜 두면 MapLibre 가 상자 확대(Shift 드래그)로 보고 click 을 막는다
+      boxZoom: false,
     });
     // 요약 패널이 오른쪽(기능명세 8행)이라 지도 출처 표시는 왼쪽 아래에 둔다
     this.map.addControl(new AttributionControl({ compact: true }), 'bottom-left');
@@ -96,7 +100,8 @@ export class MapCtl {
         const f = m.queryRenderedFeatures(e.point, { layers: ['emd-fill'] })[0];
         if (!f) return;
         const p = f.properties as { code: string; name: string; full_name: string };
-        this.handlers.onRegionClick?.({ code: String(p.code), name: p.name, fullName: p.full_name, level: 'EMD', at: [e.lngLat.lng, e.lngLat.lat] });
+        this.handlers.onRegionClick?.(
+          { code: String(p.code), name: p.name, fullName: p.full_name, level: 'EMD', at: [e.lngLat.lng, e.lngLat.lat] }, e.originalEvent.shiftKey);
       });
       m.on('mousemove', 'emd-fill', e => {
         if (this.layers.admin) m.setFilter('emd-hover', ['==', ['get', 'code'], String(e.features?.[0]?.properties.code ?? '')]);
@@ -167,18 +172,17 @@ export class MapCtl {
     }, this.map.getLayer('pa-fill') ? 'pa-fill' : undefined);
   }
 
-  /** 고른 지역 강조 + 이름표. bbox 가 있으면 패널에 가리지 않게 그 범위로 옮긴다. null 이면 지운다 */
+  /** 고른 지역 강조 + 이름표(여러 읍면동이면 모두 강조). bbox 가 있으면 패널에 가리지 않게 그 범위로 옮긴다. null 이면 지운다 */
   showRegion(r: PickedRegion | null, padding?: Padding) {
     if (r?.bbox) this.moved = true;
     this.whenReady(() => {
-      const code = (lv: RegionLevel) => (r && r.level === lv ? r.code : '');
       if (this.map.getLayer('sel-sgg')) {
-        this.map.setFilter('sel-sgg', ['==', ['get', 'code'], code('SGG')]);
-        this.map.setFilter('sel-emd', ['==', ['get', 'code'], code('EMD')]);
+        this.map.setFilter('sel-sgg', ['==', ['get', 'code'], r?.level === 'SGG' ? r.code : '']);
+        this.map.setFilter('sel-emd', ['in', ['get', 'code'], ['literal', r?.level === 'EMD' ? (r.codes ?? [r.code]) : []]]);
       }
       const mk = this.regionMk;
       if (mk) {
-        mk.getElement().textContent = r ? r.fullName.split(' ').slice(-2).join(' ') : '';
+        mk.getElement().textContent = !r ? '' : (r.codes?.length ?? 0) > 1 ? r.name : r.fullName.split(' ').slice(-2).join(' ');
         const at = r?.at ?? (r?.bbox ? [(r.bbox[0] + r.bbox[2]) / 2, (r.bbox[1] + r.bbox[3]) / 2] as [number, number] : null);
         if (at) mk.setLngLat(at);
       }
