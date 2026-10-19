@@ -622,3 +622,81 @@ textarea.inp {
   color: var(--ink-3);
   text-align: center;
 }
+
+/* ── 첫 설정 ───────────────────────────── */
+.welcome-card {
+  max-width: 560px;
+  gap: 20px;
+}
+.welcome-card .page-desc {
+  margin: 0;
+}
+.choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.choice legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-weight: 700;
+}
+.choice legend small {
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.choice-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px 12px 40px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+.choice-item input {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.choice-item small {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.choice-item.on {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.choice-item:has(input:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.welcome-actions {
+  display: flex;
+  gap: 8px;
+}
+.welcome-actions .btn.primary {
+  flex: 1;
+}
+.text-btn {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
