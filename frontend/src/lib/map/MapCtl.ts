@@ -1,0 +1,200 @@
+// 지도 제어: MapLibre 지도 하나를 만들고, 화면 상태가 바뀌면 레이어 · 카메라를 바꾼다.
+// React 바깥(명령형)에서 다루는 편이 지도 라이브러리와 잘 맞아서 클래스로 감쌌다.
+// 레이어(기능명세 7행): 행정경계 · 고도(음영기복) · 보호지역(관리자 레이어 설정의 공개 레이어).
+
+import { AttributionControl, Map as MlMap, Marker, Popup, type VectorTileSource } from 'maplibre-gl';
+import type { MapLayers, RegionLevel } from '../api';
+import { addTileLayers, baseStyle, colorOf, demSource, KOREA_BOUNDS, MAX_BOUNDS } from './style';
+
+/** 켜고 끄는 레이어. kinds 는 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기' */
+export interface Layers {
+  admin: boolean;
+  relief: boolean;
+  kinds: Record<string, boolean>;
+}
+
+/** 지도에서 고른 지역. bbox 가 있으면 그 범위로 옮긴다([서, 남, 동, 북]) */
+export interface PickedRegion {
+  code: string;
+  name: string;
+  fullName: string;
+  level: RegionLevel;
+  bbox?: number[];
+  /** 이름표 위치. 없으면 bbox 가운데 */
+  at?: [number, number];
+}
+
+export interface Padding {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+export interface MapHandlers {
+  /** 읍면동을 누름 */
+  onRegionClick?: (r: PickedRegion) => void;
+}
+
+export class MapCtl {
+  map: MlMap;
+  private ready = false;
+  private queue: (() => void)[] = [];
+  private handlers: MapHandlers = {};
+  private layers: Layers = { admin: true, relief: false, kinds: {} };
+  private registry: MapLayers = { revision: '', layers: [] };
+  private regionMk: Marker | null = null;
+  private moved = false;
+  /** 지도에서 패널 · 검색줄에 가리지 않게 비워 둘 자리(화면이 알려 준다) */
+  private padding: () => Padding = () => ({ top: 90, bottom: 40, left: 40, right: 460 });
+
+  /** withTiles 가 false 면(가짜 API 로 개발할 때) 서버 타일 레이어를 만들지 않는다 */
+  constructor(container: HTMLElement, private readonly withTiles: boolean) {
+    this.map = new MlMap({
+      container, style: baseStyle(withTiles), center: [127.9, 36.1], zoom: 6, maxBounds: MAX_BOUNDS, attributionControl: false,
+    });
+    // 요약 패널이 오른쪽(기능명세 8행)이라 지도 출처 표시는 왼쪽 아래에 둔다
+    this.map.addControl(new AttributionControl({ compact: true }), 'bottom-left');
+    this.map.on('load', () => {
+      // 처음 화면: 아직 지역으로 옮기지 않았으면 한국 전체를 패널에 가리지 않게 맞춘다(크기가 정해진 뒤에)
+      this.map.resize();
+      if (!this.moved) this.map.fitBounds(KOREA_BOUNDS, { duration: 0, padding: this.padding() });
+      this.onLoad();
+    });
+  }
+
+  destroy() {
+    this.map.remove();
+  }
+
+  setHandlers(h: MapHandlers) {
+    this.handlers = h;
+  }
+
+  /** 처음 화면(한국 전체)을 맞출 때 비워 둘 자리를 알려 준다 */
+  setPadding(fn: () => Padding) {
+    this.padding = fn;
+  }
+
+  private whenReady(fn: () => void) {
+    if (this.ready) fn();
+    else this.queue.push(fn);
+  }
+
+  private onLoad() {
+    const m = this.map;
+    if (this.withTiles) {
+      addTileLayers(m);
+      m.on('click', 'pa-fill', e => {
+        const p = e.features?.[0]?.properties as { name: string; kind_name: string } | undefined;
+        if (p) new Popup({ offset: 6, closeButton: false, maxWidth: '260px' }).setLngLat(e.lngLat)
+          .setHTML(`<div class="map-pop"><b>${esc(p.name)}</b><span>${esc(p.kind_name)}</span></div>`).addTo(m);
+      });
+      // 보호지역 안을 눌러도 그 자리의 읍면동은 고른다(보호지역 이름 말풍선은 위에서 따로 뜬다)
+      m.on('click', e => {
+        if (!this.layers.admin) return;
+        const f = m.queryRenderedFeatures(e.point, { layers: ['emd-fill'] })[0];
+        if (!f) return;
+        const p = f.properties as { code: string; name: string; full_name: string };
+        this.handlers.onRegionClick?.({ code: String(p.code), name: p.name, fullName: p.full_name, level: 'EMD', at: [e.lngLat.lng, e.lngLat.lat] });
+      });
+      m.on('mousemove', 'emd-fill', e => {
+        if (this.layers.admin) m.setFilter('emd-hover', ['==', ['get', 'code'], String(e.features?.[0]?.properties.code ?? '')]);
+      });
+      m.on('mouseleave', 'emd-fill', () => m.setFilter('emd-hover', ['==', ['get', 'code'], '']));
+    }
+    const el = document.createElement('div');
+    el.className = 'rg-mk';
+    this.regionMk = new Marker({ element: el });
+    this.ready = true;
+    this.applyLayers();
+    this.queue.splice(0).forEach(f => f());
+  }
+
+  private setVis(id: string, on: boolean) {
+    if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  }
+
+  setLayers(l: Layers) {
+    this.layers = l;
+    this.whenReady(() => this.applyLayers());
+  }
+
+  /** 레이어 설정을 받아 색 · 타일 주소(설정이 바뀌면 새 타일)를 맞춘다 */
+  setRegistry(reg: MapLayers) {
+    this.registry = reg;
+    this.whenReady(() => {
+      if (!this.withTiles) return;
+      (this.map.getSource('protected') as VectorTileSource | undefined)
+        ?.setTiles([`${location.origin}/api/v1/tiles/protected/{z}/{x}/{y}.mvt?v=${encodeURIComponent(reg.revision)}`]);
+      const color = colorOf(reg.layers.map(l => [l.code, l.color] as [string, string]));
+      this.map.setPaintProperty('pa-fill', 'fill-color', color);
+      this.map.setPaintProperty('pa-line', 'line-color', color);
+      this.applyLayers();
+    });
+  }
+
+  private applyLayers() {
+    const L = this.layers;
+    ['emd-line', 'emd-hover', 'sgg-line', 'sel-sgg', 'sel-emd'].forEach(id => this.setVis(id, L.admin));
+    // 켠 레이어만. 경계선만 점선인 레이어(국립공원 주변 3km)는 pa-3km 로 따로 그린다
+    const reg = this.registry.layers;
+    if (reg.length && this.map.getLayer('pa-fill')) {
+      const on = reg.filter(l => L.kinds[l.code] ?? l.defaultOn);
+      const solid = on.filter(l => !l.dashed).map(l => l.code);
+      const dashed = on.filter(l => l.dashed).map(l => l.code);
+      this.map.setFilter('pa-fill', ['in', ['get', 'kind'], ['literal', solid]]);
+      this.map.setFilter('pa-line', ['in', ['get', 'kind'], ['literal', solid]]);
+      this.map.setFilter('pa-3km', ['in', ['get', 'kind'], ['literal', dashed]]);
+    }
+    if (L.relief) this.ensureRelief();
+    this.setVis('hill', L.relief);
+    if (this.regionMk) {
+      if (L.admin && this.regionMk.getElement().textContent) this.regionMk.addTo(this.map);
+      else this.regionMk.remove();
+    }
+  }
+
+  /** 고도(음영기복): 서버의 Copernicus DEM 타일로 그림자만 입힌다(3D 지형은 쓰지 않음) */
+  private ensureRelief() {
+    if (!this.withTiles || this.map.getSource('dem-hs')) return;
+    this.map.addSource('dem-hs', demSource());
+    this.map.addLayer({
+      id: 'hill', type: 'hillshade', source: 'dem-hs',
+      paint: { 'hillshade-shadow-color': '#6b7480', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#aab3be', 'hillshade-exaggeration': 0.8 },
+    }, this.map.getLayer('pa-fill') ? 'pa-fill' : undefined);
+  }
+
+  /** 고른 지역 강조 + 이름표. bbox 가 있으면 패널에 가리지 않게 그 범위로 옮긴다. null 이면 지운다 */
+  showRegion(r: PickedRegion | null, padding?: Padding) {
+    if (r?.bbox) this.moved = true;
+    this.whenReady(() => {
+      const code = (lv: RegionLevel) => (r && r.level === lv ? r.code : '');
+      if (this.map.getLayer('sel-sgg')) {
+        this.map.setFilter('sel-sgg', ['==', ['get', 'code'], code('SGG')]);
+        this.map.setFilter('sel-emd', ['==', ['get', 'code'], code('EMD')]);
+      }
+      const mk = this.regionMk;
+      if (mk) {
+        mk.getElement().textContent = r ? r.fullName.split(' ').slice(-2).join(' ') : '';
+        const at = r?.at ?? (r?.bbox ? [(r.bbox[0] + r.bbox[2]) / 2, (r.bbox[1] + r.bbox[3]) / 2] as [number, number] : null);
+        if (at) mk.setLngLat(at);
+      }
+      if (r?.bbox) {
+        const [x0, y0, x1, y1] = r.bbox;
+        const cam = this.map.cameraForBounds([[x0, y0], [x1, y1]], { padding });
+        if (cam) this.map.easeTo({ center: cam.center, zoom: Math.min(cam.zoom ?? 10, 13.5), pitch: 0, bearing: 0, duration: 700 });
+      }
+      this.applyLayers();
+    });
+  }
+
+  /** 지도를 가로로만 옮긴다(확대는 그대로). 패널을 접고 펼 때 쓴다 */
+  panX(dx: number) {
+    this.whenReady(() => this.map.panBy([dx, 0], { duration: 450 }));
+  }
+}
+
+export function esc(s: string | null | undefined) {
+  return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+}
