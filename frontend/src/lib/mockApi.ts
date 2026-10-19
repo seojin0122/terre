@@ -11,9 +11,10 @@
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
 // | GET  /frameworks        | 미정          | 미협의   |
 // | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
+// | GET  /regions           | 미정          | 미협의   |
+// | GET  /layers            | 미정          | 미협의   |
 
 import {
-  ERROR_CODE,
   PASSWORD_MIN_LENGTH,
   type Area,
   type DiagnosisReference,
@@ -95,11 +96,12 @@ const REFERENCE: DiagnosisReference = {
 
 const SITES_KEY = 'terre.mock.sites';
 
-// TODO(API 협의): 공시 기준 목록. 임시값(TNFD + 예시 2개)
+// 공시 기준 목록: 기능명세 16·20행. 코드는 기준 데이터(framework.code)와 같다. ISSB · KSSB 는 확인 후 추가
 const FRAMEWORKS: Framework[] = [
   { code: 'TNFD', name: 'TNFD 자연 관련 재무 공시' },
-  { code: 'KSSB', name: 'KSSB 지속가능성 공시기준' },
-  { code: 'GRI', name: 'GRI 101 생물다양성' },
+  { code: 'GRI101', name: 'GRI 101 생물다양성' },
+  { code: 'ESRS_E4', name: 'ESRS E4 생물다양성과 생태계' },
+  { code: 'CDSB', name: 'CDSB 생물다양성 적용 지침' },
 ];
 
 const SESSION_KEY = 'terre.mock.email';
@@ -247,7 +249,8 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     if ((req.password ?? '').length < PASSWORD_MIN_LENGTH) return fail(400, `비밀번호는 ${PASSWORD_MIN_LENGTH}자 이상이어야 해요.`);
     if (!name || !orgName) return fail(400, '이름과 회사 이름을 적어 주세요.');
     if (req.agreedTerms !== true) return fail(400, '이용약관과 개인정보 처리방침에 동의해 주세요.');
-    if (findAccount(email)) return fail(409, '이미 가입한 이메일이에요.', ERROR_CODE.EMAIL_TAKEN);
+    // TODO(API 협의): 이미 가입한 이메일 → 409 + code 'EMAIL_TAKEN' (화면은 message 만 보여 준다)
+    if (findAccount(email)) return fail(409, '이미 가입한 이메일이에요.', 'EMAIL_TAKEN');
     const accounts = allAccounts();
     const account: Me = {
       id: Math.max(...accounts.map(a => a.id)) + 1,
@@ -269,6 +272,9 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 가정: 로그인했으면 200 Me, 아니면 401
   if (route === 'GET /me') return ok(me);
 
+  // [가짜 API] GET /regions?q=
+  // 실제 담당: 미정 · 상태: 미협의 (화면 #41 하서진)
+  // 가정: 행정구역 이름이 q 를 포함하는 결과 RegionHit[], q 가 비면 []
   if (route === 'GET /regions') {
     // 낱말마다 이름에 들어 있어야 한다. level 을 주면 그 단계만
     const words = (params.get('q') ?? '').trim().split(/\s+/).filter(Boolean);
@@ -282,6 +288,10 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     return ok(REGIONS.filter(r => r.level === level && (!parent || r.code.startsWith(parent.code)))
       .sort((x, y) => x.name.localeCompare(y.name, 'ko')));
   }
+
+  // [가짜 API] GET /layers
+  // 실제 담당: 미정 · 상태: 미협의 (화면 #41 하서진)
+  // 가정: 공개 레이어 목록과 revision(MapLayers)
   if (route === 'GET /layers') return ok(LAYERS);
 
   if (route === 'GET /reference/industries') {

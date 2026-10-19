@@ -13,7 +13,7 @@ const BASE = '/api/v1';
  */
 export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK_API === 'true';
 
-/** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드(ERROR_CODE) */
+/** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드 */
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -115,12 +115,6 @@ export interface ApiErrorBody {
   message: string;
   code?: string;
 }
-
-/** 화면이 따로 처리하는 오류 코드 */
-export const ERROR_CODE = {
-  // TODO(API 협의): 이미 가입한 이메일 → 409 + code 값 'EMAIL_TAKEN'
-  EMAIL_TAKEN: 'EMAIL_TAKEN',
-} as const;
 
 /** CORP 기업 담당자 · CONSULTANT 컨설턴트 · ADMIN 시스템 관리자 */
 export type Role = 'CORP' | 'CONSULTANT' | 'ADMIN';

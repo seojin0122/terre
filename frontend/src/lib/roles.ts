@@ -14,8 +14,10 @@ export const HOME_PATH: Record<Role, string> = {
   ADMIN: '/admin/accounts',
 };
 
-// TODO(API 협의): 첫 설정은 기업 담당자만 본다고 가정(공시 기준이 기업 단위라서). 컨설턴트 · 관리자는 onboarded 와 상관없이 건너뜀
-/** 첫 설정(/welcome)을 해야 하는 사람인지 */
+/**
+ * 첫 설정(/welcome)을 해야 하는 사람인지. 첫 설정은 가입 직후 한 번이고 가입하면 기업 담당자라서
+ * 기업 담당자만 본다(기능명세 3행). 컨설턴트 · 관리자는 onboarded 와 상관없이 건너뛴다
+ */
 export function needsOnboarding(me: Me): boolean {
   return me.role === 'CORP' && !me.onboarded;
 }
