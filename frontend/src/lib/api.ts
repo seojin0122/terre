@@ -6,8 +6,11 @@ import { mockSend } from './mockApi';
 
 const BASE = '/api/v1';
 
-/** .env 의 VITE_MOCK_API=true 일 때만 개발용 가짜 API(mockApi.ts)를 쓴다. 배포 빌드에서는 빠진다 */
-export const USE_MOCK = import.meta.env.VITE_MOCK_API === 'true';
+/**
+ * 개발 서버(npm run dev)에서 .env 의 VITE_MOCK_API=true 일 때만 개발용 가짜 API(mockApi.ts)를 쓴다.
+ * 빌드(npm run build) 결과에는 .env 와 상관없이 들어가지 않는다(Docker 빌드에 .env 가 딸려 가도 안전).
+ */
+export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK_API === 'true';
 
 /** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우 */
 export class ApiError extends Error {
