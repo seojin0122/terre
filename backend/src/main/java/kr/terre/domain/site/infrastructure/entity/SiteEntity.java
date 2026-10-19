@@ -62,7 +62,30 @@ public class SiteEntity extends BaseTimeEntity {
 	@Column(name = "area_ha", precision = 10, scale = 2)
 	private BigDecimal areaHa;
 
-	/** 사업장 영역 — 폴리곤. 그리면 면적과 대표 위치를 계산해요 */
+	/**
+	 * 사업장 영역 — 폴리곤. 그리면 면적과 대표 위치를 계산해요.
+	 *
+	 * <p>좌표계는 WGS84(SRID 4326)이고 좌표는 (경도 위도) 순서예요. 도형은 닫혀 있어야 해서 첫 점과 마지막 점이 같아요.
+	 * 땅이 둘로 나뉘면 폴리곤을 여러 개 넣어요(MULTIPOLYGON).
+	 *
+	 * <p>예시 (WKT, 서울 시청 근처 사각형 하나)
+	 * <pre>
+	 * SRID=4326;MULTIPOLYGON(((126.9780 37.5660, 126.9800 37.5660, 126.9800 37.5675, 126.9780 37.5675, 126.9780 37.5660)))
+	 * </pre>
+	 *
+	 * <p>예시 (WKT, 떨어진 두 구역)
+	 * <pre>
+	 * SRID=4326;MULTIPOLYGON(
+	 *   ((126.9780 37.5660, 126.9800 37.5660, 126.9800 37.5675, 126.9780 37.5675, 126.9780 37.5660)),
+	 *   ((126.9850 37.5700, 126.9870 37.5700, 126.9870 37.5715, 126.9850 37.5715, 126.9850 37.5700)))
+	 * </pre>
+	 *
+	 * <p>자바에서는 JTS 로 이렇게 만들어요.
+	 * <pre>
+	 * MultiPolygon boundary = (MultiPolygon) new WKTReader(new GeometryFactory(new PrecisionModel(), 4326))
+	 *         .read("MULTIPOLYGON(((126.9780 37.5660, 126.9800 37.5660, 126.9800 37.5675, 126.9780 37.5675, 126.9780 37.5660)))");
+	 * </pre>
+	 */
 	@JdbcTypeCode(SqlTypes.GEOMETRY)
 	@Column(name = "boundary", columnDefinition = "geometry(MULTIPOLYGON,4326)")
 	private MultiPolygon boundary;
