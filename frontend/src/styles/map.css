@@ -34,11 +34,18 @@
   box-shadow: 0 2px 6px rgba(17, 24, 39, 0.04);
 }
 .rsearch {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+.rsearch-field {
+  position: relative;
+}
+/* 양식 안에서는 칸 너비를 꽉 채운다 */
+.rsearch-field.full .rsearch-box,
+.rsearch-field.full .drop-list {
+  width: 100%;
 }
 .rsearch-box {
   display: flex;
@@ -396,6 +403,7 @@
     padding: 0 12px;
   }
   .rsearch,
+  .rsearch-field,
   .rsearch-box {
     flex: 1;
     width: auto;
