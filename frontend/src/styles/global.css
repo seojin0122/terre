@@ -322,3 +322,127 @@ a {
     padding: 20px 16px;
   }
 }
+
+/* ── 공통 요소 ─────────────────────────── */
+.page-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 800;
+}
+.page-desc {
+  margin: 0 0 20px;
+  color: var(--ink-2);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 700;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.btn.primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--blue-2);
+  color: #fff;
+}
+.form-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--crit-soft);
+  color: var(--crit);
+  font-size: 13px;
+}
+.card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: #fff;
+}
+.card:hover {
+  border-color: var(--blue-line);
+  box-shadow: var(--shadow);
+}
+.card span {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* ── 로그인 ────────────────────────────── */
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px 16px;
+}
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 380px;
+  padding: 32px 28px;
+  border-radius: var(--r);
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+.login-brand {
+  margin: 0 0 8px;
+  color: var(--blue);
+  font-size: 26px;
+  font-weight: 800;
+  text-align: center;
+}
+.login-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.login-card input {
+  padding: 11px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: #fff;
+}
+.login-card input:focus {
+  border-color: var(--blue);
+  outline: none;
+}
+.mock-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line-2);
+}
+.mock-login small {
+  color: var(--ink-3);
+  text-align: center;
+}
