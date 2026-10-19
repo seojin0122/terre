@@ -1,0 +1,115 @@
+// 업종 고르기(기능명세 12행): 한국표준산업분류(KSIC) 5자리 업종을 이름 · 코드로 찾는다.
+// 기타 발전업처럼 발전원을 골라야 하는 업종이면 발전원도 고른다(진단이 그 발전원의 압력 수준을 쓴다).
+
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, type DiagnosisReference, type IndustryHit } from '../../lib/api';
+
+export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
+  id: string;
+  value: IndustryHit | null;
+  onChange: (v: IndustryHit | null) => void;
+  energy: string | null;
+  onEnergy: (code: string | null) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<IndustryHit[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sources, setSources] = useState<DiagnosisReference['energySources']>([]);
+  const timer = useRef(0);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    let live = true;
+    api.get<DiagnosisReference>('/reference/diagnosis')
+      .then(r => live && setSources(r.energySources))
+      .catch(() => undefined); // 못 받으면 발전원 목록이 비어 고를 수 없다(업종 저장은 된다)
+    return () => {
+      live = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
+
+  const search = (v: string) => {
+    setQ(v);
+    clearTimeout(timer.current);
+    const my = ++seq.current; // 늦게 온 예전 검색 결과는 버린다
+    if (!v.trim()) {
+      setHits(null);
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
+    timer.current = window.setTimeout(async () => {
+      try {
+        const found = await api.get<IndustryHit[]>(`/reference/industries?q=${encodeURIComponent(v.trim())}`);
+        if (my !== seq.current) return;
+        setHits(found);
+        setError(null);
+      } catch (e) {
+        if (my !== seq.current) return;
+        setHits([]);
+        setError(e instanceof ApiError ? `업종을 찾지 못했어요. ${e.message}` : '업종을 찾지 못했어요.');
+      }
+      setBusy(false);
+    }, 250);
+  };
+
+  const pick = (h: IndustryHit) => {
+    ++seq.current;
+    onChange(h);
+    onEnergy(null);
+    setQ('');
+    setHits(null);
+  };
+
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={id}>
+          업종 <small>한국표준산업분류(KSIC) 5자리</small>
+        </label>
+        {value ? (
+          <div className="ind-sel">
+            <div>
+              <b>{value.code} · {value.name}</b>
+              {value.isicCodes && <small title={value.isicNames ?? undefined}>국제 업종(ISIC) {value.isicCodes}</small>}
+            </div>
+            <button type="button" className="mini" onClick={() => { onChange(null); onEnergy(null); }}>다시 고르기</button>
+          </div>
+        ) : (
+          <>
+            <input id={id} className="inp" placeholder="업종 이름이나 5자리 코드로 찾기 (예: 제철, 20111)" value={q} autoComplete="off"
+              onChange={e => search(e.target.value)} onKeyDown={e => e.key === 'Enter' && e.preventDefault()} />
+            {busy && <small className="hint">찾고 있어요…</small>}
+            {!busy && hits && (hits.length ? (
+              <div className="ind-hits" role="listbox" aria-label="업종 검색 결과">
+                {hits.map(h => (
+                  <button type="button" key={h.code} role="option" aria-selected={false} onClick={() => pick(h)}>
+                    <b>{h.code} · {h.name}</b>
+                    {h.isicCodes && <small title={h.isicNames ?? undefined}>국제 업종(ISIC) {h.isicCodes}</small>}
+                    {h.energyMode === 'select' && <small>발전원을 함께 골라요</small>}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <small className="hint">{error ?? '찾는 업종이 없어요. 다른 말이나 더 짧은 말로 찾아 보세요.'}</small>
+            ))}
+          </>
+        )}
+      </div>
+      {value?.energyMode === 'select' && (
+        <div className="field">
+          <label htmlFor={`${id}-energy`}>발전원</label>
+          {/* 발전원 목록이 늦게 와도 저장된 발전원이 골라진 채 보이게, 목록이 오면 다시 그린다 */}
+          <select key={sources.length} id={`${id}-energy`} className="inp" value={energy ?? ''} onChange={e => onEnergy(e.target.value || null)}>
+            <option value="">고르세요</option>
+            {sources.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
+          </select>
+          <small className="hint">발전원을 고르면 그 발전원의 압력 수준으로 진단해요.</small>
+        </div>
+      )}
+      {value?.energyMode === 'auto' && <p className="hint">이 업종은 발전원이 정해져 있어 그 발전원의 압력 수준으로 진단해요.</p>}
+    </>
+  );
+}
