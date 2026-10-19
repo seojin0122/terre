@@ -34,11 +34,18 @@
   box-shadow: 0 2px 6px rgba(17, 24, 39, 0.04);
 }
 .rsearch {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+.rsearch-field {
+  position: relative;
+}
+/* 양식 안에서는 칸 너비를 꽉 채운다 */
+.rsearch-field.full .rsearch-box,
+.rsearch-field.full .drop-list {
+  width: 100%;
 }
 .rsearch-box {
   display: flex;
@@ -342,6 +349,157 @@
   opacity: 0.35;
 }
 
+/* 패널 안 사업장 목록 */
+.panel-b .lbl-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.panel-b .lbl-row .lbl {
+  margin-bottom: 0;
+}
+.panel-b .form-error {
+  margin-bottom: 8px;
+}
+.site-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.site-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.site-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.site-main b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-main small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.site-act {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* 사업장 등록 양식: 왼쪽 지도(지역 찾기 · 차례 고르기 · 위치 고르기), 오른쪽 입력칸 */
+.site-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.sf-map,
+.sf-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.region-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.pick-map {
+  position: relative;
+  height: min(480px, 54vh);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+.pick-map > div {
+  position: absolute;
+  inset: 0;
+}
+.pick-hint {
+  margin: 6px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pick-pt {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 2px 8px rgba(30, 128, 253, 0.5);
+}
+.ind-sel {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.ind-sel > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ind-sel small,
+.ind-hits small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.ind-hits {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
+.ind-hits button {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+.ind-hits button:hover {
+  border-color: var(--blue);
+}
+@media (max-width: 860px) {
+  .site-form {
+    grid-template-columns: 1fr;
+  }
+  .pick-map {
+    height: 300px;
+  }
+}
+
 /* 범례(지금 켠 레이어) · 지도 위 이름표 · 보호지역 말풍선 */
 .legend {
   position: absolute;
@@ -396,6 +554,7 @@
     padding: 0 12px;
   }
   .rsearch,
+  .rsearch-field,
   .rsearch-box {
     flex: 1;
     width: auto;
