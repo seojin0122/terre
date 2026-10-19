@@ -2,11 +2,14 @@ package kr.terre.domain.assessment.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import kr.terre.domain.assessment.model.SpatialFindingKind;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -33,8 +36,9 @@ public class SpatialFindingEntity {
 	private long assessmentId;
 
 	/** 찾은 것 — PROTECTED_AREA 보호지역 · SPECIES 보호종 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "kind", length = 30, nullable = false)
-	private String kind;
+	private SpatialFindingKind kind;
 
 	/** 찾은 것의 번호 */
 	@Column(name = "ref_id", length = 40, nullable = false)

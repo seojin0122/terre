@@ -2,12 +2,15 @@ package kr.terre.domain.evidence.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import kr.terre.domain.evidence.model.EvidenceSourceKind;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -54,8 +57,9 @@ public class EvidenceEntity {
 	private String unit;
 
 	/** 출처 종류 — MAP 지도 · DIAG 진단 · MANUAL 직접 입력 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "source_kind", length = 20, nullable = false)
-	private String sourceKind;
+	private EvidenceSourceKind sourceKind;
 
 	/** 출처 표시 */
 	@Column(name = "source_label", length = 300)

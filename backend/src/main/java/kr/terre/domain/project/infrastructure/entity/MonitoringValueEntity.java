@@ -2,12 +2,15 @@ package kr.terre.domain.project.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import kr.terre.domain.project.model.MonitoringValueSource;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -45,8 +48,9 @@ public class MonitoringValueEntity {
 	private BigDecimal value;
 
 	/** 넣은 방법 — DIRECT 직접 · CSV */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "source", length = 10, nullable = false)
-	private String source;
+	private MonitoringValueSource source;
 
 	/** 메모 */
 	@Column(name = "note", length = 300)

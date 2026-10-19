@@ -2,11 +2,14 @@ package kr.terre.domain.species.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDate;
+import kr.terre.domain.species.model.ObservedPrecision;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -61,8 +64,9 @@ public class SpeciesObservationEntity extends BaseTimeEntity {
 	private LocalDate observedOn;
 
 	/** 관측일 정밀도 — DAY · MONTH · YEAR */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "observed_precision", length = 5, nullable = false)
-	private String observedPrecision;
+	private ObservedPrecision observedPrecision;
 
 	/** 관측 위치(공간) — 좌표 없는 행은 비어 있어요 */
 	@JdbcTypeCode(SqlTypes.GEOMETRY)

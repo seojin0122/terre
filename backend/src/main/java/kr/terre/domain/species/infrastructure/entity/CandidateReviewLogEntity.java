@@ -2,11 +2,14 @@ package kr.terre.domain.species.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import kr.terre.domain.species.model.CandidateStatus;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -33,12 +36,14 @@ public class CandidateReviewLogEntity {
 	private long candidateId;
 
 	/** 바꾸기 전 상태 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "from_status", length = 20, nullable = false)
-	private String fromStatus;
+	private CandidateStatus fromStatus;
 
 	/** 바꾼 뒤 상태 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "to_status", length = 20, nullable = false)
-	private String toStatus;
+	private CandidateStatus toStatus;
 
 	/** 의견 */
 	@Column(name = "comment", length = 500)

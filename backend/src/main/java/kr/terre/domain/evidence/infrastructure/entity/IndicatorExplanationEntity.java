@@ -2,11 +2,14 @@ package kr.terre.domain.evidence.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import kr.terre.domain.evidence.model.ExplanationKind;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -37,8 +40,9 @@ public class IndicatorExplanationEntity {
 	private long indicatorId;
 
 	/** 못 채운 이유 종류 — NOT_MATERIAL 해당 없음 · NOT_MEASURABLE 측정 불가 · ESTIMATE 추정값 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "kind", length = 20, nullable = false)
-	private String kind;
+	private ExplanationKind kind;
 
 	/** 이유 */
 	@Column(name = "reason", nullable = false)
