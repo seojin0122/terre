@@ -2,6 +2,7 @@
 // 백엔드 응답 JSON 의 이름은 이 파일의 타입과 같아야 한다(백엔드 규칙). 이름을 바꿀 때는 백엔드와 같이 바꾼다.
 // 로그인 토큰은 HttpOnly 쿠키라 스크립트가 만지지 않고, 브라우저 저장소에도 넣지 않는다.
 
+import type { MultiPolygon, Polygon } from 'geojson';
 import { mockSend } from './mockApi';
 
 const BASE = '/api/v1';
@@ -144,4 +145,74 @@ export interface MapLayer {
 export interface MapLayers {
   revision: string;
   layers: MapLayer[];
+}
+
+/** 사업장 영역(GeoJSON 다각형). 원으로 그려도 다각형으로 보낸다 */
+export type Area = Polygon | MultiPolygon;
+
+/** 발전원 정하기: auto 업종이 정함 · select 사용자가 고름 · none 발전원 없음 */
+export type EnergyMode = 'auto' | 'select' | 'none';
+
+/** GET /sites 의 한 줄 */
+export interface Site {
+  id: number;
+  orgId: number;
+  orgName: string;
+  name: string;
+  /** 대표 위치. 영역을 그렸으면 서버가 영역 안의 한 점으로 정한다 */
+  lat: number;
+  lng: number;
+  /** 좌표로 서버가 붙인 읍면동. 행정구역 밖이면 null */
+  regionCode: string | null;
+  regionName: string | null;
+  /** KSIC 5자리 업종 */
+  industryCode: string | null;
+  industryName: string | null;
+  energyMode: EnergyMode | null;
+  energySource: string | null;
+  /** 면적(ha). 비우고 영역을 그렸으면 서버가 영역 면적으로 채운다 */
+  areaHa: number | null;
+  hasBoundary: boolean;
+  activityNote: string | null;
+  processText: string | null;
+  scaleText: string | null;
+  materialText: string | null;
+}
+
+/** GET /sites/{id} 의 응답: 목록 한 줄 + 영역 */
+export interface SiteDetail extends Site {
+  boundary: Area | null;
+}
+
+/** POST /sites, PUT /sites/{id} 의 요청. 컨설턴트 · 관리자는 orgId 를 꼭 넣는다 */
+export interface SiteBody {
+  name: string;
+  lat: number;
+  lng: number;
+  industryCode: string | null;
+  areaHa: number | null;
+  boundary: Area | null;
+  /** 발전원을 고르는 업종(energyMode 'select')일 때만 저장된다 */
+  energySource: string | null;
+  activityNote: string | null;
+  processText: string | null;
+  scaleText: string | null;
+  materialText: string | null;
+  orgId?: number;
+}
+
+/** GET /reference/industries?q= 의 결과 한 줄(KSIC 5자리 업종과 연결된 국제 업종 ISIC) */
+export interface IndustryHit {
+  code: string;
+  name: string;
+  isicCodes: string | null;
+  isicNames: string | null;
+  multiIsic: boolean;
+  encoreRows: number | null;
+  energyMode: EnergyMode | null;
+}
+
+/** GET /reference/diagnosis 중 사업장 등록에 쓰는 부분: 발전원 목록 */
+export interface DiagnosisReference {
+  energySources: { code: string; name: string }[];
 }
