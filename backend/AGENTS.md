@@ -4,12 +4,13 @@
 
 ## 꼭 지킬 것
 
-- 패키지는 `kr.terre.<도메인>/{domain, application, infrastructure, presentation}` 이에요. 의존은 `presentation → application → domain ← infrastructure` 한 방향이에요.
-- `domain` 은 Spring · JPA · JdbcTemplate · HTTP 를 import 하지 않는 순수 Java 예요. 업무 규칙은 여기에 둬요.
-- DB · 외부 서버 · 파일 · 내보내기 같은 인프라는 `domain` 의 포트(인터페이스)를 `infrastructure` 가 구현해요. 외부 용어·오류는 어댑터 안에서 도메인 용어로 바꿔요.
+- 패키지는 `kr.terre.domain.<도메인>/{model, application, infrastructure, presentation}` 이에요. 의존은 `presentation → application → model ← infrastructure` 한 방향이에요.
+- `model` 은 Spring · JPA · JdbcTemplate · HTTP 를 import 하지 않는 순수 Java 예요. 업무 규칙은 여기에 둬요.
+- DB · 외부 서버 · 파일 · 내보내기 같은 인프라는 `model` 의 포트(인터페이스)를 `infrastructure` 가 구현해요. 외부 용어·오류는 어댑터 안에서 도메인 용어로 바꿔요.
 - Controller(`presentation`)와 `infrastructure` 에 업무 규칙·권한 판단을 두지 않아요. 권한은 `application` 에서 `Actor` 로 판단해요.
 - 도메인 객체를 응답으로 그대로 내보내지 않아요. `presentation` 에서 응답 DTO(record)로 바꿔요.
-- 다른 도메인의 `domain`/`infrastructure` 를 직접 쓰지 않아요. 그 도메인의 `application` 공개 서비스나 `shared` 로 써요.
+- 다른 도메인의 `model`/`infrastructure` 를 직접 쓰지 않아요. 그 도메인의 `application` 공개 서비스나 `global` 로 써요.
+- JPA 엔티티(`infrastructure/entity`)는 Lombok 으로 `@Getter` · `@NoArgsConstructor(access = PROTECTED)` · `@AllArgsConstructor(access = PRIVATE)` · `@Builder` 를 써요. **`@Setter` 는 쓰지 않아요**(값 변경은 의미 있는 메서드로). 복합키 `*Id` 는 `@Getter` · `@EqualsAndHashCode` 를 더해요.
 - 다른 기업 데이터는 404 로 답해요. 무료 플랜 잠금은 서버에서 내용을 빼요.
 - SQL 값은 `?` 로만 넘겨요. 바뀔 수 있는 숫자는 코드에 두지 않고 `Settings` 로 읽어요.
 - 응답 JSON 이름은 `frontend/src/lib/api.ts` 와 같아야 해요. 없는 값은 `null` (0 ≠ 데이터 없음).
@@ -20,7 +21,7 @@
 
 ## 끝내기 전에 확인
 
-1. `cd backend && ./gradlew test` (계산·규칙을 바꿨으면 `domain` 단위 테스트도 같이 추가)
+1. `cd backend && ./gradlew test` (계산·규칙을 바꿨으면 `model` 단위 테스트도 같이 추가)
 2. DB 가 켜져 있으면 `./gradlew integrationTest`
 3. 흐름이 바뀌었으면 서버를 켜고 `.venv/Scripts/python scripts/smoke_test.py`
 4. 구조만 바꿨으면 `scripts/compare_api.py 기준주소 새주소` 로 조회 응답이 그대로인지 확인
