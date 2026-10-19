@@ -8,6 +8,7 @@ import { Shell } from './layout/Shell';
 import { Login } from './pages/Login';
 import { Blank } from './pages/Blank';
 import { Welcome } from './pages/Welcome';
+import { Legal } from './pages/Legal';
 import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
 
@@ -26,6 +27,9 @@ export function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Login />} />
+      {/* 약관 · 처리방침은 가입 전에도 읽어야 해서 로그인 없이 연다 */}
+      <Route path="/terms" element={<Legal doc="terms" />} />
+      <Route path="/privacy" element={<Legal doc="privacy" />} />
       <Route element={<RequireAuth />}>
         <Route path="/welcome" element={<Welcome />} />
         <Route element={<Shell />}>
