@@ -13,13 +13,15 @@ const BASE = '/api/v1';
  */
 export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK_API === 'true';
 
-/** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우 */
+/** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드(ERROR_CODE) */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -69,8 +71,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const { status, data } = USE_MOCK ? await mockSend(method, path, body) : await fetchSend(method, path, body);
   if (status >= 200 && status < 300) return data as T;
   if (status === 401) onUnauthorized?.();
-  const message = (data as Partial<ApiErrorBody> | undefined)?.message;
-  throw new ApiError(status, typeof message === 'string' && message ? message : defaultMessage(status));
+  const { message, code } = (data ?? {}) as Partial<ApiErrorBody>;
+  throw new ApiError(
+    status,
+    typeof message === 'string' && message ? message : defaultMessage(status),
+    typeof code === 'string' ? code : undefined,
+  );
 }
 
 export const api = {
@@ -81,6 +87,27 @@ export const api = {
   del: <T>(path: string) => request<T>('DELETE', path),
 };
 
+// ── 주소별 호출 ─────────────────────────────────────────────
+// 화면은 주소를 직접 적지 않고 이 함수들을 쓴다. 주소 · 필드 이름 가정은 이 파일과 mockApi.ts 에만 둔다.
+
+export const authApi = {
+  /** 로그인 → 쿠키. 틀리면 401 */
+  login: (body: LoginRequest) => api.post<Me>('/auth/login', body),
+  /** 쿠키 지움 (204) */
+  logout: () => api.post<void>('/auth/logout'),
+  /** 내 정보. 로그인 전이면 401 */
+  me: () => api.get<Me>('/me'),
+  // TODO(API 협의): POST /auth/signup → 201 Me. 가입하면 바로 로그인 쿠키를 받고 role=CORP, orgName 으로 새 기업
+  signup: (body: SignupRequest) => api.post<Me>('/auth/signup', body),
+  // TODO(API 협의): PUT /me/onboarding → 200 Me(onboarded=true). 저장과 건너뛰기를 같은 주소로
+  saveOnboarding: (body: OnboardingRequest) => api.put<Me>('/me/onboarding', body),
+};
+
+export const referenceApi = {
+  // TODO(API 협의): GET /frameworks → Framework[] (로그인 필요 여부, 정렬은 서버가 sort 순으로)
+  frameworks: () => api.get<Framework[]>('/frameworks'),
+};
+
 // ── 응답 모양 ───────────────────────────────────────────────
 
 /** 오류 응답 본문 (4xx · 5xx) */
@@ -88,6 +115,12 @@ export interface ApiErrorBody {
   message: string;
   code?: string;
 }
+
+/** 화면이 따로 처리하는 오류 코드 */
+export const ERROR_CODE = {
+  // TODO(API 협의): 이미 가입한 이메일 → 409 + code 값 'EMAIL_TAKEN'
+  EMAIL_TAKEN: 'EMAIL_TAKEN',
+} as const;
 
 /** CORP 기업 담당자 · CONSULTANT 컨설턴트 · ADMIN 시스템 관리자 */
 export type Role = 'CORP' | 'CONSULTANT' | 'ADMIN';
@@ -103,8 +136,12 @@ export interface Me {
   email: string;
   name: string;
   role: Role;
+  // TODO(API 협의): 소속이 없을 때 null 인지 빈 객체 {} 인지 (참고 위치 백엔드는 {})
   /** 소속 기업. CORP 는 항상 있고, CONSULTANT · ADMIN 은 null */
   org: OrgRef | null;
+  // TODO(API 협의): onboarded 필드 이름과 의미(첫 설정을 저장했거나 건너뛰었으면 true. DB 의 member.onboarded_at 이 있으면 true)
+  /** 첫 설정을 마쳤는지. false 인 기업 담당자는 /welcome 으로 간다 */
+  onboarded: boolean;
 }
 
 /** POST /auth/login 의 요청 */
@@ -215,4 +252,42 @@ export interface IndustryHit {
 /** GET /reference/diagnosis 중 사업장 등록에 쓰는 부분: 발전원 목록 */
 export interface DiagnosisReference {
   energySources: { code: string; name: string }[];
+}
+
+// TODO(API 협의): 가입 요청 필드(email · password · name · orgName · agreedTerms). 약관 동의를 저장할 DB 칸은 아직 없음
+/** POST /auth/signup 의 요청 */
+export interface SignupRequest {
+  email: string;
+  password: string;
+  name: string;
+  /** 회사 이름. 이 이름으로 새 기업을 만든다(같은 이름의 기업이 있어도 묶지 않음) */
+  orgName: string;
+  /** 이용약관 · 개인정보 처리방침 동의. false 면 400 */
+  agreedTerms: boolean;
+}
+
+// TODO(API 협의): 비밀번호 규칙. 임시로 8자 이상만 검사
+export const PASSWORD_MIN_LENGTH = 8;
+
+// TODO(API 협의): 공시 기준 응답 필드(code · name). DB framework 표에는 version · sort 도 있음
+/** GET /frameworks 의 항목 */
+export interface Framework {
+  code: string;
+  name: string;
+}
+
+// TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장
+export const USER_TYPE_OPTIONS: { value: string; label: string; desc: string }[] = [
+  { value: 'ESG', label: 'ESG · 지속가능경영 담당', desc: '공시 보고서를 준비해요.' },
+  { value: 'ENV', label: '환경 · 안전 담당', desc: '사업장의 환경 영향을 관리해요.' },
+  { value: 'PLANNING', label: '경영기획 · 재무 담당', desc: '위험과 기회를 경영 판단에 반영해요.' },
+  { value: 'OTHER', label: '기타', desc: '그 밖의 일을 해요.' },
+];
+
+// TODO(API 협의): 첫 설정 요청 필드. 건너뛰면 skipped=true 에 userType=null, frameworkCodes=[]. 저장하면 공시 기준 하나 이상(기업 단위로 저장)
+/** PUT /me/onboarding 의 요청 */
+export interface OnboardingRequest {
+  userType: string | null;
+  frameworkCodes: string[];
+  skipped: boolean;
 }

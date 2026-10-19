@@ -3,7 +3,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { api, setUnauthorizedHandler, type LoginRequest, type Me } from './api';
+import { authApi, setUnauthorizedHandler, type Me, type OnboardingRequest, type SignupRequest } from './api';
 
 interface Auth {
   /** 로그인한 사람. 로그인 전이면 null */
@@ -11,6 +11,10 @@ interface Auth {
   /** 처음 로그인 상태 확인(GET /me)이 끝났는지. 끝나기 전에는 화면을 그리지 않는다 */
   checked: boolean;
   login: (email: string, password: string) => Promise<Me>;
+  /** 가입하면 바로 로그인된다 */
+  signup: (req: SignupRequest) => Promise<Me>;
+  /** 첫 설정 저장 · 건너뛰기 */
+  saveOnboarding: (req: OnboardingRequest) => Promise<Me>;
   logout: () => Promise<void>;
 }
 
@@ -24,8 +28,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // 어떤 API 든 401 이 오면 로그인 상태를 비운다 → RequireAuth 가 로그인 화면으로 보낸다
     setUnauthorizedHandler(() => setMe(null));
-    api
-      .get<Me>('/me')
+    authApi
+      .me()
       .then(setMe)
       .catch(() => setMe(null))
       .finally(() => setChecked(true));
@@ -33,20 +37,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const body: LoginRequest = { email, password };
-    const m = await api.post<Me>('/auth/login', body);
+    const m = await authApi.login({ email, password });
+    setMe(m);
+    return m;
+  }, []);
+
+  const signup = useCallback(async (req: SignupRequest) => {
+    const m = await authApi.signup(req);
+    setMe(m);
+    return m;
+  }, []);
+
+  const saveOnboarding = useCallback(async (req: OnboardingRequest) => {
+    const m = await authApi.saveOnboarding(req);
     setMe(m);
     return m;
   }, []);
 
   const logout = useCallback(async () => {
     // 서버가 실패해도 화면에서는 로그아웃한다
-    await api.post('/auth/logout').catch(() => undefined);
+    await authApi.logout().catch(() => undefined);
     setMe(null);
     navigate('/login', { replace: true });
   }, [navigate]);
 
-  const value = useMemo(() => ({ me, checked, login, logout }), [me, checked, login, logout]);
+  const value = useMemo(
+    () => ({ me, checked, login, signup, saveOnboarding, logout }),
+    [me, checked, login, signup, saveOnboarding, logout],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
