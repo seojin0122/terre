@@ -2,11 +2,15 @@ package kr.terre.domain.species.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import kr.terre.domain.species.model.CandidateSourceKind;
+import kr.terre.domain.species.model.CandidateStatus;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -50,8 +54,9 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 	private String grade;
 
 	/** 출처 종류 — DOCUMENT 문서 · PUBLIC_RECORD 공공 기록 · MANUAL 직접 입력 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "source_kind", length = 20, nullable = false)
-	private String sourceKind;
+	private CandidateSourceKind sourceKind;
 
 	/** 출처 표시 */
 	@Column(name = "source_label", length = 300, nullable = false)
@@ -59,7 +64,8 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 
 	/** 출처 위치 */
 	@Column(name = "source_ref", length = 100, nullable = false)
-	private String sourceRef;
+	@Builder.Default
+	private String sourceRef = "";
 
 	/** 찾은 문장 */
 	@Column(name = "quote", length = 400)
@@ -86,8 +92,10 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 	private String filePath;
 
 	/** 검토 상태 — UNREVIEWED 미검토 · KEEP 유지 · NEED_MORE 추가 근거 필요 · EXCLUDED 제외 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
-	private String status;
+	@Builder.Default
+	private CandidateStatus status = CandidateStatus.UNREVIEWED;
 
 	/** 검토 의견 */
 	@Column(name = "status_comment", length = 500)

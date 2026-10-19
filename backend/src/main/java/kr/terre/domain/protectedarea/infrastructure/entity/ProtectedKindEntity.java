@@ -40,19 +40,23 @@ public class ProtectedKindEntity {
 
 	/** 민감지역 여부 — 참이면 위치 민감도 계산에 넣어요 */
 	@Column(name = "sensitive_area", nullable = false)
-	private boolean sensitiveArea;
+	@Builder.Default
+	private boolean sensitiveArea = true;
 
 	/** 지도 색 */
 	@Column(name = "color", length = 7, nullable = false)
-	private String color;
+	@Builder.Default
+	private String color = "#1f9d61";
 
 	/** 처음부터 켜기 */
 	@Column(name = "default_on", nullable = false)
-	private boolean defaultOn;
+	@Builder.Default
+	private boolean defaultOn = true;
 
 	/** 공개 여부 — 공개한 레이어만 지도 · 진단에 써요 */
 	@Column(name = "is_public", nullable = false)
-	private boolean isPublic;
+	@Builder.Default
+	private boolean isPublic = true;
 
 	/** 민감지역 유형 — GRI 101 분류 */
 	@Column(name = "sensitive_type", length = 100)

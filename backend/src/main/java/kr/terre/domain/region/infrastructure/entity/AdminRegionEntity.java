@@ -2,8 +2,11 @@ package kr.terre.domain.region.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import kr.terre.domain.region.model.RegionLevel;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -36,8 +39,9 @@ public class AdminRegionEntity {
 	private String fullName;
 
 	/** 단계 — SIDO 시도 · SGG 시군구 · EMD 읍면동 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "level", length = 10, nullable = false)
-	private String level;
+	private RegionLevel level;
 
 	/** 상위 행정구역 코드 */
 	@Column(name = "parent_code", length = 20)

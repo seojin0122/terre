@@ -38,7 +38,8 @@ public class IndustryEntity {
 
 	/** 분류 체계 */
 	@Column(name = "scheme", length = 20, nullable = false)
-	private String scheme;
+	@Builder.Default
+	private String scheme = "BASIC";
 
 	/** 국제 업종 코드(ISIC) */
 	@Column(name = "isic_codes", length = 400)

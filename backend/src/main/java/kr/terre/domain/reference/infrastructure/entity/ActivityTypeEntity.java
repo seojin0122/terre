@@ -58,7 +58,8 @@ public class ActivityTypeEntity {
 
 	/** 분류 체계 */
 	@Column(name = "scheme", length = 20, nullable = false)
-	private String scheme;
+	@Builder.Default
+	private String scheme = "BASIC";
 
 	/** 완화 위계 — 회피 · 저감 · 복원 · 재생 · 전환 · 기반 */
 	@Column(name = "mitigation_step", length = 20)

@@ -5,7 +5,8 @@ import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -38,7 +39,8 @@ public class IssueResultEntity {
 	/** 판정 근거 */
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "evidence", columnDefinition = "jsonb", nullable = false)
-	private Map<String, Object> evidence;
+	@Builder.Default
+	private List<Object> evidence = new ArrayList<>();
 
 	/** 잠금(안 씀) — 초기 설계에서 남은 열. 무료 잠금은 볼 때 정해요 */
 	@Column(name = "locked", nullable = false)

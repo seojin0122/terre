@@ -2,10 +2,14 @@ package kr.terre.domain.organization.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import kr.terre.domain.organization.model.ContractStatus;
+import kr.terre.domain.organization.model.OrganizationPlan;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -33,10 +37,14 @@ public class OrganizationEntity extends BaseTimeEntity {
 	private String name;
 
 	/** 플랜 — 무료(FREE) · 유료(PRO) */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "plan", length = 20, nullable = false)
-	private String plan;
+	@Builder.Default
+	private OrganizationPlan plan = OrganizationPlan.FREE;
 
 	/** 실행 계약 상태 — 계약 중(ACTIVE)인 기업만 고객 프로젝트를 만들 수 있어요 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "contract_status", length = 10, nullable = false)
-	private String contractStatus;
+	@Builder.Default
+	private ContractStatus contractStatus = ContractStatus.NONE;
 }

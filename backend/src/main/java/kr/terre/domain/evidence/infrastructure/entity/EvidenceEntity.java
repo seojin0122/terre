@@ -2,17 +2,22 @@ package kr.terre.domain.evidence.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import kr.terre.domain.evidence.model.EvidenceSourceKind;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.SourceType;
+import org.hibernate.annotations.UpdateTimestamp;
 
 /** 근거 표(evidence)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -54,8 +59,9 @@ public class EvidenceEntity {
 	private String unit;
 
 	/** 출처 종류 — MAP 지도 · DIAG 진단 · MANUAL 직접 입력 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "source_kind", length = 20, nullable = false)
-	private String sourceKind;
+	private EvidenceSourceKind sourceKind;
 
 	/** 출처 표시 */
 	@Column(name = "source_label", length = 300)
@@ -67,17 +73,21 @@ public class EvidenceEntity {
 
 	/** 신뢰도 */
 	@Column(name = "confidence", length = 10, nullable = false)
-	private String confidence;
+	@Builder.Default
+	private String confidence = "MEDIUM";
 
 	/** 예측 · 확인 */
 	@Column(name = "verification", length = 10, nullable = false)
-	private String verification;
+	@Builder.Default
+	private String verification = "PREDICTED";
 
 	/** 근거 분류 — 확보 완료 · 확보 가능 · 기업 입력 */
 	@Column(name = "class", length = 20, nullable = false)
-	private String evidenceClass;
+	@Builder.Default
+	private String evidenceClass = "OBTAINABLE";
 
 	/** 고친 시각 */
+	@UpdateTimestamp(source = SourceType.DB)
 	@Column(name = "updated_at", nullable = false)
 	private OffsetDateTime updatedAt;
 
@@ -87,5 +97,6 @@ public class EvidenceEntity {
 
 	/** 만든 곳 — assessment 진단 · manual 직접 입력 */
 	@Column(name = "origin_key", length = 80, nullable = false)
-	private String originKey;
+	@Builder.Default
+	private String originKey = "";
 }

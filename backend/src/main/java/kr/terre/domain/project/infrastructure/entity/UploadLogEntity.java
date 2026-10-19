@@ -2,10 +2,13 @@ package kr.terre.domain.project.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import kr.terre.domain.project.model.UploadKind;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -29,8 +32,9 @@ public class UploadLogEntity extends BaseTimeEntity {
 	private Long id;
 
 	/** 파일 종류 — 관측 CSV · 대조표 · 레이어 · 모니터링 CSV · 근거 문서 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "kind", length = 30, nullable = false)
-	private String kind;
+	private UploadKind kind;
 
 	/** 파일 이름 */
 	@Column(name = "file_name", length = 300, nullable = false)

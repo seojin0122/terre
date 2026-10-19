@@ -2,16 +2,21 @@ package kr.terre.domain.evidence.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import kr.terre.domain.evidence.model.ExplanationKind;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.SourceType;
+import org.hibernate.annotations.UpdateTimestamp;
 
 /** 못 채운 이유 표(indicator_explanation)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -37,8 +42,9 @@ public class IndicatorExplanationEntity {
 	private long indicatorId;
 
 	/** 못 채운 이유 종류 — NOT_MATERIAL 해당 없음 · NOT_MEASURABLE 측정 불가 · ESTIMATE 추정값 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "kind", length = 20, nullable = false)
-	private String kind;
+	private ExplanationKind kind;
 
 	/** 이유 */
 	@Column(name = "reason", nullable = false)
@@ -53,6 +59,7 @@ public class IndicatorExplanationEntity {
 	private Long updatedBy;
 
 	/** 고친 시각 */
+	@UpdateTimestamp(source = SourceType.DB)
 	@Column(name = "updated_at", nullable = false)
 	private OffsetDateTime updatedAt;
 

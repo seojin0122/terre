@@ -38,7 +38,8 @@ public class PressureTypeEntity {
 
 	/** 분류 체계 */
 	@Column(name = "scheme", length = 20, nullable = false)
-	private String scheme;
+	@Builder.Default
+	private String scheme = "BASIC";
 
 	/** ENCORE 이름 */
 	@Column(name = "encore_name", length = 200)

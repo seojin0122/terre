@@ -2,11 +2,15 @@ package kr.terre.domain.member.infrastructure.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -50,12 +54,16 @@ import lombok.NoArgsConstructor;
 	private String department;
 
 	/** 역할 — CORP 기업 담당자 · CONSULTANT 컨설턴트 · ADMIN 관리자 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "role", length = 20, nullable = false)
-	private String role;
+	@Builder.Default
+	private MemberRole role = MemberRole.CORP;
 
 	/** 계정 상태 — PENDING 승인 대기 · ACTIVE 사용 중 · DISABLED 정지 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
-	private String status;
+	@Builder.Default
+	private MemberStatus status = MemberStatus.PENDING;
 
 	/** 사용자 유형 — 첫 설정에서 고른 직무 */
 	@Column(name = "user_type", length = 50)
