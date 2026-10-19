@@ -24,6 +24,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Login />} />
       <Route element={<RequireAuth />}>
         <Route element={<Shell />}>
           <Route index element={<HomeRedirect />} />

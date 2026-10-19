@@ -533,23 +533,82 @@ textarea.inp {
   font-weight: 800;
   text-align: center;
 }
-.login-card label {
+.login-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.login-tabs a {
+  flex: 1;
+  padding: 9px 0;
+  border-radius: 9px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.login-tabs a[aria-current='page'] {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.14);
+}
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
 }
-.login-card input {
+.field-label small {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.field input[type='email'],
+.field input[type='password'],
+.field input[type='text'] {
   padding: 11px 12px;
   border: 1px solid var(--line-2);
   border-radius: 10px;
   background: #fff;
 }
-.login-card input:focus {
+.field input:focus {
   border-color: var(--blue);
   outline: none;
+}
+.field.invalid input {
+  border-color: var(--crit);
+}
+.field-error {
+  color: var(--crit);
+  font-size: 12.5px;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.check input {
+  margin: 3px 0 0;
+  accent-color: var(--blue);
+}
+.check a {
+  color: var(--blue);
+  text-decoration: underline;
 }
 .mock-login {
   display: flex;
