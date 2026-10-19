@@ -115,13 +115,16 @@ export interface LoginRequest {
 /** 행정구역 단계: 시도 · 시군구 · 읍면동 */
 export type RegionLevel = 'SIDO' | 'SGG' | 'EMD';
 
-/** GET /regions?q= 의 결과 한 줄. bbox 는 [서, 남, 동, 북] 경위도 */
+/** 경위도 범위 [서, 남, 동, 북] */
+export type BBox = [number, number, number, number];
+
+/** GET /regions?q= 의 결과 한 줄 */
 export interface RegionHit {
   code: string;
   name: string;
   fullName: string;
   level: RegionLevel;
-  bbox: number[];
+  bbox: BBox;
 }
 
 /** 지도에 켜고 끄는 보호지역 레이어 하나(관리자 레이어 설정의 공개 레이어). dashed 는 경계선만 점선으로 그린다 */

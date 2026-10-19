@@ -7,9 +7,10 @@ import type { Layers, MapCtl, PickedRegion } from '../lib/map';
 import { pad } from './layout';
 
 const NO_LAYERS: MapLayers = { revision: '', layers: [] };
+const INITIAL_LAYERS: Layers = { admin: true, relief: false, kinds: {} };
 
 function useMapState(map: MapCtl) {
-  const [layers, setLayersState] = useState<Layers>({ admin: true, relief: false, kinds: {} });
+  const [layers, setLayersState] = useState<Layers>(INITIAL_LAYERS);
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다. 못 받으면 보호지역 토글이 없다
   const [registry, setRegistry] = useState<MapLayers>(NO_LAYERS);
   const [region, setRegion] = useState<PickedRegion | null>(null);
@@ -18,6 +19,13 @@ function useMapState(map: MapCtl) {
   const selectRegion = useCallback((r: PickedRegion | null) => {
     setRegion(r);
     map.showRegion(r, pad());
+  }, [map]);
+
+  // 지도는 화면을 나갔다 와도(다른 메뉴 · 다른 계정) 그대로 남아 있다. 이 화면의 상태는 처음 값으로 시작하므로
+  // 들어올 때 지도도 처음 값으로 맞춘다(켜 둔 고도 음영 · 예전에 고른 지역 강조가 남지 않게)
+  useEffect(() => {
+    map.setLayers(INITIAL_LAYERS);
+    map.showRegion(null);
   }, [map]);
 
   useEffect(() => {

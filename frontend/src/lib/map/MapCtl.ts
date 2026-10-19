@@ -3,7 +3,7 @@
 // 레이어(기능명세 7행): 행정경계 · 고도(음영기복) · 보호지역(관리자 레이어 설정의 공개 레이어).
 
 import { AttributionControl, Map as MlMap, Marker, Popup, type VectorTileSource } from 'maplibre-gl';
-import type { MapLayers, RegionLevel } from '../api';
+import type { BBox, MapLayers, RegionLevel } from '../api';
 import { addTileLayers, baseStyle, colorOf, demSource, KOREA_BOUNDS, MAX_BOUNDS } from './style';
 
 /** 켜고 끄는 레이어. kinds 는 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기' */
@@ -19,7 +19,7 @@ export interface PickedRegion {
   name: string;
   fullName: string;
   level: RegionLevel;
-  bbox?: number[];
+  bbox?: BBox;
   /** 이름표 위치. 없으면 bbox 가운데 */
   at?: [number, number];
 }
@@ -139,6 +139,8 @@ export class MapCtl {
     ['emd-line', 'emd-hover', 'sgg-line', 'sel-sgg', 'sel-emd'].forEach(id => this.setVis(id, L.admin));
     // 켠 레이어만. 경계선만 점선인 레이어(국립공원 주변 3km)는 pa-3km 로 따로 그린다
     const reg = this.registry.layers;
+    // 레이어 설정을 받기 전(또는 못 받으면)에는 보호지역을 그리지 않는다. 토글 · 범례 없이 그림만 보이지 않게
+    ['pa-fill', 'pa-line', 'pa-3km'].forEach(id => this.setVis(id, reg.length > 0));
     if (reg.length && this.map.getLayer('pa-fill')) {
       const on = reg.filter(l => L.kinds[l.code] ?? l.defaultOn);
       const solid = on.filter(l => !l.dashed).map(l => l.code);

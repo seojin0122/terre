@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { attachMap, detachMap, type MapCtl } from '../lib/map';
+import { usePageTitle } from '../pages/usePageTitle';
 import { MapPanel } from './MapPanel';
 import { RegionSearch } from './RegionSearch';
 import { NARROW } from './layout';
@@ -24,6 +25,8 @@ const KEEP_PARAMS = ['site', 'org'];
 export function AnalysisPage() {
   const { pathname } = useLocation();
   const step = Math.max(0, STEPS.findIndex(x => x.to === pathname));
+  // 다른 메뉴에서 돌아왔을 때 브라우저 탭 제목이 그 메뉴 이름으로 남지 않게
+  usePageTitle(STEPS[step].label);
   const host = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapCtl | null>(null);
   // 패널을 접으면 지도를 넓게 본다(넓은 화면만. 좁은 화면은 패널이 지도 아래에 깔린다)

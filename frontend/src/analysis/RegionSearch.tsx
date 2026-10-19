@@ -1,6 +1,6 @@
 // 위쪽 검색줄: 시군구 · 읍면동 이름으로 찾아 그 지역으로 옮긴다(기능명세 6행. 주소 검색 · 지오코딩은 하지 않는다)
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, type RegionHit, type RegionLevel } from '../lib/api';
 import { useMapView } from './scene';
 
@@ -17,6 +17,7 @@ export function RegionSearch() {
   const timer = useRef(0);
   const seq = useRef(0);
   const box = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -31,7 +32,9 @@ export function RegionSearch() {
     setIdx(0);
     clearTimeout(timer.current);
     if (!v.trim()) {
+      ++seq.current; // 이미 보낸 검색이 늦게 와도 버린다
       setHits([]);
+      setError(null);
       setOpen(false);
       return;
     }
@@ -54,6 +57,8 @@ export function RegionSearch() {
   };
 
   const pick = (h: RegionHit) => {
+    clearTimeout(timer.current);
+    ++seq.current; // 고른 뒤에 늦게 온 검색 결과로 목록이 다시 열리지 않게
     setQ('');
     setHits([]);
     setOpen(false);
@@ -72,24 +77,31 @@ export function RegionSearch() {
           value={q}
           placeholder="시군구 · 읍면동 이름으로 찾기"
           aria-label="행정구역 검색"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-activedescendant={open && hits[idx] ? `${listId}-${idx}` : undefined}
           autoComplete="off"
           onChange={e => search(e.target.value)}
           onFocus={() => (hits.length || error) && setOpen(true)}
           onKeyDown={e => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
-              setIdx(i => Math.max(0, Math.min(hits.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
+              if (!open && (hits.length || error)) setOpen(true);
+              else setIdx(i => Math.max(0, Math.min(hits.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
             }
-            if (e.key === 'Enter' && hits[idx]) pick(hits[idx]);
+            // 목록이 닫혀 있으면(Esc) 보이지 않는 결과를 고르지 않는다
+            if (e.key === 'Enter' && open && hits[idx]) pick(hits[idx]);
             if (e.key === 'Escape') setOpen(false);
           }}
         />
       </label>
       {open && (
-        <div className="drop-list" role="listbox" aria-label="검색 결과">
+        <div className="drop-list" id={listId} role="listbox" aria-label="검색 결과">
           {hits.length > 0 ? (
             hits.map((h, i) => (
-              <button type="button" key={h.code} role="option" aria-selected={i === idx} className={i === idx ? 'hl' : undefined} onClick={() => pick(h)}>
+              <button type="button" key={h.code} id={`${listId}-${i}`} role="option" aria-selected={i === idx} className={i === idx ? 'hl' : undefined} onClick={() => pick(h)}>
                 <span>{h.fullName}</span>
                 <small>{LEVEL_NAME[h.level]}</small>
               </button>
