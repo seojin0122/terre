@@ -1,0 +1,433 @@
+/* 지도 위 단계 화면(지도 · 진단 · 액션 · 보고서): 화면 전체 지도 + 위쪽 검색줄 + 오른쪽 패널 + 범례 */
+
+/* 지도 화면은 본문 여백 없이 위쪽 바 아래를 꽉 채운다 */
+.content:has(> .scene) {
+  padding: 0;
+}
+.scene {
+  position: relative;
+  height: calc(100vh - var(--top-h));
+  overflow: hidden;
+}
+.scene-map,
+#map {
+  position: absolute;
+  inset: 56px 0 0;
+}
+.scene-map #map {
+  inset: 0;
+}
+
+/* 위쪽 검색줄 */
+.subbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.04);
+}
+.rsearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.rsearch-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(400px, 36vw);
+  height: 40px;
+  padding: 0 16px;
+  border: 2px solid var(--blue);
+  border-radius: 999px;
+  color: var(--blue);
+}
+.rsearch-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.rsearch-box input::placeholder {
+  color: var(--ink-3);
+}
+.rsearch-picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 13px;
+}
+.rsearch-picked b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rsearch-picked button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+}
+.drop-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 8;
+  width: min(400px, 36vw);
+  max-height: 340px;
+  margin-top: 4px;
+  padding: 6px;
+  overflow: auto;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.drop-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+}
+.drop-list button:hover,
+.drop-list button.hl {
+  background: var(--soft);
+}
+.drop-list button small {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.drop-list .empty {
+  padding: 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* 오른쪽 패널. 진단 · 액션 · 보고서는 넓게 */
+.panel {
+  position: absolute;
+  top: 72px;
+  right: 20px;
+  bottom: 20px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  overflow: hidden;
+  background: #fff;
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  transition: transform 0.25s ease, visibility 0.25s;
+}
+.panel.wide {
+  width: 570px;
+}
+.panel.folded {
+  transform: translateX(calc(100% + 24px));
+  visibility: hidden;
+}
+.panel-fold {
+  position: absolute;
+  top: 86px;
+  right: 420px;
+  z-index: 5;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px 0 0 10px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  transition: right 0.25s ease;
+}
+.panel-fold.wide {
+  right: 590px;
+}
+.panel-fold.folded {
+  right: 20px;
+  border-radius: 10px;
+  color: var(--blue);
+}
+.panel-fold:hover {
+  color: var(--ink);
+}
+.panel button:focus-visible,
+.panel a:focus-visible,
+.panel-fold:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+
+.steps-mini {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 12px 14px 2px;
+}
+.steps-mini a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.steps-mini a .no {
+  font-size: 11px;
+  opacity: 0.75;
+}
+.steps-mini a small {
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 800;
+}
+.steps-mini a.done {
+  color: var(--ink-2);
+}
+.steps-mini a.on {
+  background: var(--blue);
+  color: #fff;
+}
+.steps-mini a.on small {
+  color: #fff;
+}
+
+.panel-h {
+  padding: 22px 24px 14px;
+}
+.panel-h .k {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.panel-h .badge {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.panel-h .crumb {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-h h1 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.panel-h p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.panel-b {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+  padding: 4px 24px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.panel-b > * {
+  flex-shrink: 0;
+}
+.panel-b .lbl {
+  margin-bottom: 9px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.panel-b .picked {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.panel-b .picked small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.panel-b .empty-note {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+.panel-b .note {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tg {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.tg i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.tg.off {
+  border-color: transparent;
+  background: var(--soft);
+  color: var(--ink-3);
+}
+.tg.off i {
+  opacity: 0.35;
+}
+
+/* 범례(지금 켠 레이어) · 지도 위 이름표 · 보호지역 말풍선 */
+.legend {
+  position: absolute;
+  left: 20px;
+  bottom: 44px;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  min-width: 190px;
+  padding: 12px 14px;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.legend div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.legend i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.rg-mk {
+  padding: 4px 12px;
+  border: 1.5px solid var(--blue);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.map-pop {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.map-pop span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* 좁은 화면: 패널은 지도 아래쪽에 깔고, 접기 · 범례는 숨긴다 */
+@media (max-width: 980px) {
+  .subbar {
+    padding: 0 12px;
+  }
+  .rsearch,
+  .rsearch-box {
+    flex: 1;
+    width: auto;
+  }
+  .rsearch-picked {
+    display: none;
+  }
+  .drop-list {
+    width: 100%;
+  }
+  .panel,
+  .panel.wide {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: 54vh;
+    border-radius: 18px 18px 0 0;
+  }
+  .panel.folded {
+    transform: none;
+    visibility: visible;
+  }
+  .panel-fold,
+  .legend {
+    display: none;
+  }
+  .panel-h {
+    padding: 16px 18px 10px;
+  }
+  .panel-b {
+    padding: 4px 18px 16px;
+  }
+}

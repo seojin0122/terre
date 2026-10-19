@@ -111,3 +111,37 @@ export interface LoginRequest {
   email: string;
   password: string;
 }
+
+/** 행정구역 단계: 시도 · 시군구 · 읍면동 */
+export type RegionLevel = 'SIDO' | 'SGG' | 'EMD';
+
+/** 경위도 범위 [서, 남, 동, 북] */
+export type BBox = [number, number, number, number];
+
+/** GET /regions?q= 의 결과 한 줄 */
+export interface RegionHit {
+  code: string;
+  name: string;
+  fullName: string;
+  level: RegionLevel;
+  bbox: BBox;
+}
+
+/** 지도에 켜고 끄는 보호지역 레이어 하나(관리자 레이어 설정의 공개 레이어). dashed 는 경계선만 점선으로 그린다 */
+export interface MapLayer {
+  code: string;
+  name: string;
+  color: string;
+  defaultOn: boolean;
+  sensitiveArea: boolean;
+  sensitiveType: string | null;
+  source: string | null;
+  refDate: string | null;
+  dashed: boolean;
+}
+
+/** GET /layers 의 응답. revision 이 바뀌면 보호지역 타일을 새로 받는다 */
+export interface MapLayers {
+  revision: string;
+  layers: MapLayer[];
+}

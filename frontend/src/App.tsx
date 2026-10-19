@@ -8,13 +8,13 @@ import { Shell } from './layout/Shell';
 import { Login } from './pages/Login';
 import { Blank } from './pages/Blank';
 import { NotFound } from './pages/NotFound';
+import { AnalysisPage } from './analysis/AnalysisPage';
 
 /**
- * 지도 · 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 고른 사업장 · 고객사는 ?site=&org= 로 넘긴다.
- * 지도 화면 작업(#41)에서 네 주소를 지도 화면 하나로 감싸고, 오른쪽 패널만 바꾸는 구조로 바뀐다.
+ * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
+ * 오른쪽 패널로 열린다. 고른 사업장 · 고객사는 ?site=&org= 로 넘긴다.
  */
 const STEP_PAGES = [
-  { path: 'map', title: '지도', desc: '사업장 주변의 보호지역과 생물종을 지도에서 살펴봐요.' },
   { path: 'diagnosis', title: '진단', desc: '사업장이 자연에 주는 영향과 위험을 진단해요.' },
   { path: 'action', title: '액션', desc: '진단 결과에 맞는 대응 활동을 골라요.' },
   { path: 'report', title: '보고서', desc: '공시 기준에 맞춰 보고서를 만들어요.' },
@@ -29,9 +29,13 @@ export function App() {
           <Route index element={<HomeRedirect />} />
 
           <Route element={<RequireRole roles={['CORP', 'CONSULTANT']} />}>
-            {STEP_PAGES.map(p => (
-              <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc} />} />
-            ))}
+            <Route element={<AnalysisPage />}>
+              {/* 지도 단계의 패널은 AnalysisPage 가 직접 그린다 */}
+              <Route path="map" element={null} />
+              {STEP_PAGES.map(p => (
+                <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc} />} />
+              ))}
+            </Route>
           </Route>
 
           <Route element={<RequireRole roles={['CORP']} />}>
