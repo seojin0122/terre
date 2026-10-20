@@ -42,3 +42,5 @@ terre:
   # 고도 타일(scripts/build_dem_tiles.py 결과). 파일이 없는 칸은 평평한 타일을 준다
   dem-dir: ${DEM_DIR:./data/tiles/dem}
   screening-url: ${SCREENING_URL:http://localhost:8000}
+  screening-connect-timeout: ${SCREENING_CONNECT_TIMEOUT:2s}
+  screening-read-timeout: ${SCREENING_READ_TIMEOUT:2s}
