@@ -1,0 +1,100 @@
+// 보고서 위쪽(#54): 고른 공시 기준의 근거 준비 수준(대응률 요약)과 근거 3분류 비율.
+// 차트 라이브러리 없이 CSS 막대로 그린다. 색만으로 가리지 않게 이름 · 개수 · % 를 같이 보여 준다.
+
+import { reportApi, type ReportSummary } from '../lib/api';
+import { useLoad } from '../lib/useLoad';
+import { LoadError } from '../components/LoadError';
+import { EVIDENCE_CLASSES, REPORT_TEXT as T } from '../copy/report';
+
+const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
+const dateText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
+
+export function ReportReadiness({ framework, org }: { framework: string; org: number | null }) {
+  const s = useLoad(`summary:${framework}:${org}`, () => reportApi.summary(framework, { org }), T.loadError);
+  const d = s.data;
+  return (
+    <>
+      <section className="report-card" aria-labelledby="report-readiness-h">
+        <h2 id="report-readiness-h" className="report-h">{T.readinessTitle}</h2>
+        <p className="report-note">{T.readinessNote}</p>
+        {s.loading ? (
+          <div className="empty-note">{T.summaryLoading}</div>
+        ) : s.error || !d ? (
+          <LoadError message={s.error ?? T.loadError} retryLabel={T.retry} onRetry={s.retry} />
+        ) : (
+          <Readiness d={d} />
+        )}
+      </section>
+
+      <section className="report-card" aria-labelledby="report-class-h">
+        <h2 id="report-class-h" className="report-h">{T.classTitle}</h2>
+        <p className="report-meta">{T.classNote}</p>
+        {s.loading ? (
+          <div className="empty-note">{T.summaryLoading}</div>
+        ) : !d ? (
+          <div className="empty-note">{T.classUnavailable}</div>
+        ) : (
+          <EvidenceClassBar d={d} />
+        )}
+      </section>
+    </>
+  );
+}
+
+/** 큰 숫자 대응률 + 충족 · 설명 완료 · 미대응 / 전체 */
+function Readiness({ d }: { d: ReportSummary }) {
+  return (
+    <>
+      <div className="readiness">
+        <div className="readiness-rate">
+          <span>{T.rateLabel}</span>
+          {/* 근거항목이 0개면 null: 0% 와 다르게 "—" */}
+          {d.responseRate == null ? (
+            <b aria-label={T.rateNoneLabel}>{T.rateNone}</b>
+          ) : (
+            <b>{Math.round(d.responseRate * 100)}%</b>
+          )}
+        </div>
+        <p className="readiness-counts">
+          <span>{T.met} <b>{d.met}</b></span>
+          <span>{T.explained} <b>{d.explained}</b></span>
+          <span>{T.unmet} <b>{d.unmet}</b></span>
+          <span className="total">/ {T.total} <b>{d.totalItems}</b></span>
+        </p>
+      </div>
+      {d.totalItems === 0 && <p className="report-meta">{T.noItems}</p>}
+      <p className="report-meta">{T.explainedNote}</p>
+      <p className="report-meta">
+        {T.updatedAt}: {d.updatedAt ? <time dateTime={d.updatedAt}>{dateText(d.updatedAt)}</time> : T.noUpdate}
+      </p>
+    </>
+  );
+}
+
+/** 가로 막대 하나를 세 분류로 나눈 모양 + 범례(이름 · 개수 · %) */
+function EvidenceClassBar({ d }: { d: ReportSummary }) {
+  const total = EVIDENCE_CLASSES.reduce((sum, c) => sum + d.evidenceClass[c.key], 0);
+  if (!total) return <div className="empty-note">{T.noItems}</div>;
+  const rows = EVIDENCE_CLASSES.map(c => ({ ...c, n: d.evidenceClass[c.key], p: pct(d.evidenceClass[c.key], total) }));
+  return (
+    <>
+      <div className="evidence-bar" role="img" aria-label={rows.map(r => `${r.name} ${T.count(r.n)} ${r.p}`).join(', ')}>
+        {rows.map(r => r.n > 0 && <span key={r.key} className={`ev-${r.key}`} style={{ flexGrow: r.n }} />)}
+      </div>
+      <ul className="evidence-legend">
+        {rows.map(r => (
+          <li key={r.key}>
+            <i className={`ev-${r.key}`} aria-hidden="true" />
+            <div>
+              <div className="evidence-legend-top">
+                <b>{r.name}</b>
+                <span>{T.count(r.n)} · {r.p}</span>
+              </div>
+              <small>{r.desc}</small>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

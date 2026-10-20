@@ -108,6 +108,23 @@ export const referenceApi = {
   frameworks: () => api.get<Framework[]>('/frameworks'),
 };
 
+/** 쿼리 문자열. 값이 비어 있는 키는 뺀다 */
+function query(params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v != null && v !== '') q.set(k, String(v));
+  });
+  return q.size ? `?${q}` : '';
+}
+
+export const reportApi = {
+  // TODO(API 협의): GET /report/frameworks → Framework[]. 기업이 첫 설정에서 고른 공시 기준(org_framework), sort 순. 건너뛰었으면 []
+  frameworks: (scope: ReportScope = {}) => api.get<Framework[]>(`/report/frameworks${query({ org: scope.org })}`),
+  // TODO(API 협의): GET /report/summary?framework= → ReportSummary. 이번에는 기업 전체 한 가지(사업장별은 나중에 site 쿼리)
+  summary: (framework: string, scope: ReportScope = {}) =>
+    api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org })}`),
+};
+
 // ── 응답 모양 ───────────────────────────────────────────────
 
 /** 오류 응답 본문 (4xx · 5xx) */
@@ -268,6 +285,36 @@ export const PASSWORD_MIN_LENGTH = 8;
 export interface Framework {
   code: string;
   name: string;
+}
+
+// TODO(API 협의): 컨설턴트가 볼 때 어느 기업 기준인지. 임시로 주소의 ?org= 값을 넘긴다(기업 담당자는 서버가 자기 기업으로)
+/** 보고서를 볼 범위. 사업장별로 볼 때 site 를 더한다 */
+export interface ReportScope {
+  org?: number | null;
+}
+
+/** 근거 3분류(evidence_class). 근거항목 정의에서 정해져 기업이 아무것도 넣지 않아도 나온다 */
+export type EvidenceClass = 'SECURED' | 'OBTAINABLE' | 'CORP_INPUT';
+
+// TODO(API 협의): 응답 필드 이름. 세는 단위는 지표가 아니라 근거항목(대조표 01 시트 B65 · B66)
+// TODO(API 협의): 근거항목이 DB 어느 표 · 칸인지(지표 하나에 근거항목 여러 개). 3분류도 근거항목마다인지
+/** GET /report/summary 의 응답. 공시 기준 하나의 근거 준비 수준(기업 전체. 사업장별로 계산해 기업 단위로 취합) */
+export interface ReportSummary {
+  framework: Framework;
+  /** 그 기준의 전체 근거항목 수(사용 중인 지표의 근거항목) */
+  totalItems: number;
+  /** 근거로 충족된 근거항목 수 */
+  met: number;
+  /** 설명 완료(못 채운 이유를 적음) 근거항목 수. 충족과 따로 세고, 전체에는 들어간다 */
+  explained: number;
+  /** 아직 아무것도 없는 근거항목 수 */
+  unmet: number;
+  /** 대응률 = met / totalItems (0~1). 근거항목이 0개면 null (0 과 "데이터 없음"은 다르다) */
+  responseRate: number | null;
+  /** 근거 3분류별 근거항목 수 */
+  evidenceClass: Record<EvidenceClass, number>;
+  /** 마지막으로 근거가 바뀐 시각(ISO). 근거가 하나도 없으면 null */
+  updatedAt: string | null;
 }
 
 // TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장

@@ -1,0 +1,185 @@
+/* 보고서(04 단계). 지도 오른쪽 패널 안(.panel-b)에 그린다 */
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.report .page-title,
+.report .page-desc {
+  margin: 0;
+}
+.report .conflict-notice {
+  margin: 4px 0 0;
+}
+
+/* 공시 기준 탭: 많으면 줄을 바꿔 모두 보이게 한다 */
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.report-tabs button {
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.report-tabs button:hover {
+  color: var(--ink);
+}
+.report-tabs button[aria-selected='true'] {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.14);
+}
+.report-tabs button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+
+/* 근거 준비 수준 · 근거 분류 묶음 */
+.report-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+.report-h {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+.report-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.report-meta {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* 대응률 큰 숫자 + 충족 · 설명 완료 · 미대응 / 전체 */
+.readiness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 20px;
+}
+.readiness-rate {
+  display: flex;
+  flex-direction: column;
+}
+.readiness-rate span {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 700;
+}
+.readiness-rate b {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.readiness-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.readiness-counts b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.readiness-counts .total {
+  color: var(--ink-3);
+}
+
+/* 근거 3분류 막대 · 범례. 색은 이름 · 숫자와 함께만 쓴다 */
+.evidence-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--soft-2);
+}
+.evidence-bar span {
+  flex-basis: 0;
+  min-width: 4px;
+}
+.ev-SECURED {
+  background: var(--nature);
+}
+.ev-OBTAINABLE {
+  background: var(--blue);
+}
+.ev-CORP_INPUT {
+  background: var(--warn);
+}
+.evidence-legend {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.evidence-legend li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.evidence-legend i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 3px;
+}
+.evidence-legend li > div {
+  flex: 1;
+  min-width: 0;
+}
+.evidence-legend-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.evidence-legend-top span {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.evidence-legend small {
+  color: var(--ink-3);
+  font-size: 12px;
+}

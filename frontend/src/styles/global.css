@@ -701,6 +701,18 @@ textarea.inp {
 }
 
 
+/* 불러오기 오류: 문구 + 다시 시도 (components/LoadError) */
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.load-error .form-error {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
 /* ── 이해상충 고지 ─────────────────────── */
 .conflict-notice {
   margin: 16px 0;
