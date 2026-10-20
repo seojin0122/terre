@@ -1,5 +1,6 @@
 package kr.terre;
 
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** application.yml 의 terre.* 설정 */
@@ -11,5 +12,7 @@ public record TerreProperties(
         String adminEmail,
         String adminPassword,
         String uploadDir,
-        String screeningUrl) {
+        String screeningUrl,
+        Duration screeningConnectTimeout,
+        Duration screeningReadTimeout) {
 }
