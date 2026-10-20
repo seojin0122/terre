@@ -2,7 +2,7 @@
 // 고른 지역의 자연 현황 요약 · 보호종 카드 받기. 지도(MapCtl)는 하나를 계속 쓰고, 이 상태가 바뀔 때 지도에 알린다.
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type BBox, type MapLayers, type RegionDetail, type SpeciesCard } from '../lib/api';
+import { api, ApiError, type MapLayers, type RegionDetail, type SpeciesCard } from '../lib/api';
 import type { Layers, MapCtl, PickedRegion } from '../lib/map';
 import { pad } from './layout';
 
@@ -25,19 +25,15 @@ const errorText = (r: PromiseSettledResult<unknown>) =>
   r.status === 'rejected' ? (r.reason instanceof ApiError ? r.reason.message : '서버에 연결하지 못했어요.') : null;
 
 /**
- * 고른 지역 목록을 지도 · 패널에 보일 하나로. 여러 곳이면 이름을 "해룡면 · 별량면"(4곳부터 "해룡면 외 3곳"),
- * 범위는 검색으로 고른 곳(범위를 아는 곳)들을 합친 범위
+ * 고른 지역 목록을 지도 · 패널에 보일 하나로. 여러 곳이면 이름을 "해룡면 · 별량면"(4곳부터 "해룡면 외 3곳")으로.
+ * 여러 곳의 범위는 지도에서 눌러 고른 곳의 범위를 몰라 여기서 정하지 않고, 서버 요약(고른 곳을 모두 합친 범위)으로 맞춘다
  */
 function combined(list: PickedRegion[]): PickedRegion | null {
   if (list.length <= 1) return list[0] ?? null;
   const names = list.map(x => x.name);
   const name = names.length <= 3 ? names.join(' · ') : `${names[0]} 외 ${names.length - 1}곳`;
-  const boxes = list.flatMap(x => (x.bbox ? [x.bbox] : []));
-  const bbox: BBox | undefined = boxes.length
-    ? [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))]
-    : undefined;
   const last = list[list.length - 1];
-  return { code: list[0].code, codes: list.map(x => x.code), name, fullName: name, level: 'EMD', bbox, at: last.at };
+  return { code: list[0].code, codes: list.map(x => x.code), name, fullName: name, level: 'EMD', at: last.at };
 }
 
 function useMapState(map: MapCtl) {
@@ -69,12 +65,15 @@ function useMapState(map: MapCtl) {
     const first = encodeURIComponent(codes[0]);
     Promise.allSettled([
       api.get<RegionDetail>(codes.length > 1 ? `/regions/summary?codes=${q}` : `/regions/${first}`),
-      api.get<SpeciesCard[]>(`/regions/${first}/species${codes.length > 1 ? `?codes=${q}` : ''}`),
+      api.get<SpeciesCard[]>(`/regions/species?codes=${q}`),
     ]).then(([d, sp]) => {
       if (my !== seq.current) return;
+      const detail = d.status === 'fulfilled' ? d.value : null;
+      // 여러 곳: 이름표를 합친 구역 안의 한 점으로 옮기고, 검색으로 더했으면 합친 범위로 지도를 맞춘다
+      if (c && list.length > 1 && detail) map.showRegion({ ...c, at: detail.center, bbox: fit ? detail.bbox : undefined }, pad());
       setInfo({
         loading: false,
-        detail: d.status === 'fulfilled' ? d.value : null,
+        detail,
         detailError: errorText(d),
         species: sp.status === 'fulfilled' ? sp.value : [],
         speciesError: errorText(sp),

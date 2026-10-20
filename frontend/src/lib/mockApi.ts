@@ -15,7 +15,7 @@
 // | GET  /regions/list      | #44 이성훈    | 미협의   |
 // | GET  /regions/{code}    | #44 이성훈    | 미협의   |
 // | GET  /regions/summary   | #44 이성훈    | 미협의   |
-// | GET  /regions/{code}/species | 미정     | 미협의   |
+// | GET  /regions/species   | 미정          | 미협의   |
 // | GET  /layers            | 미정          | 미협의   |
 // | GET  /reference/industries | 미정       | 미협의   |
 // | GET  /reference/diagnosis  | 미정       | 미협의   |
@@ -387,7 +387,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 가정: 공개 레이어 목록과 revision(MapLayers)
   if (route === 'GET /layers') return ok(LAYERS);
 
-  // [가짜 API] GET /regions/{code}, GET /regions/summary?codes=a,b, GET /regions/{code}/species?codes=
+  // [가짜 API] GET /regions/{code}, GET /regions/summary?codes=a,b, GET /regions/species?codes=a,b
   // 실제 담당: 요약 #44 이성훈, 보호종 카드 미정 · 상태: 미협의 (화면 #42 하서진)
   // 가정: 요약 RegionDetail(여러 곳은 읍면동끼리 20곳까지, 아니면 400), 보호종 카드 SpeciesCard[] 멸종위기 등급 순 5종(좌표 없음)
   const codesParam = (params.get('codes') ?? '').split(',').map(c => c.trim()).filter(Boolean);
@@ -395,12 +395,15 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const d = regionDetail([...new Set(codesParam)]);
     return Array.isArray(d) ? fail(...d) : ok(d);
   }
-  const regionPath = pathname.match(/^\/regions\/(\d+)(\/species)?$/);
-  if (method === 'GET' && regionPath) {
-    const codes = regionPath[2] && codesParam.length ? [...new Set(codesParam)] : [regionPath[1]];
+  if (route === 'GET /regions/species') {
+    const codes = [...new Set(codesParam)];
+    if (!codes.length) return fail(400, '지역을 골라 주세요.');
     if (codes.some(c => !REGIONS.find(r => r.code === c))) return fail(404, '찾는 지역이 없어요.');
-    if (regionPath[2]) return ok(speciesCards(codes));
-    const d = regionDetail(codes);
+    return ok(speciesCards(codes));
+  }
+  const regionCode = method === 'GET' ? pathname.match(/^\/regions\/(\d+)$/)?.[1] : undefined;
+  if (regionCode) {
+    const d = regionDetail([regionCode]);
     return Array.isArray(d) ? fail(...d) : ok(d);
   }
 
