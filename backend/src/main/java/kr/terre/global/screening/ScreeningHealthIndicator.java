@@ -25,6 +25,7 @@ public class ScreeningHealthIndicator implements HealthIndicator {
             throw new IllegalArgumentException("스크리닝 연결·응답 제한 시간은 0보다 커야 해요");
         }
         var httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(properties.screeningConnectTimeout())
                 .build();
         var requestFactory = new JdkClientHttpRequestFactory(httpClient);
