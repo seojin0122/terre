@@ -5,6 +5,13 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${POSTGRES_DB:terre}
     username: ${POSTGRES_USER:terre}
     password: ${POSTGRES_PASSWORD:terre}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Redis 가 응답하지 않으면 오래 매달리지 않고 빨리 실패하게 한다(기본 60초)
+      timeout: 2s
+      connect-timeout: 1s
   jpa:
     open-in-view: false
     hibernate:
@@ -33,7 +40,8 @@ management:
 
 terre:
   jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
-  jwt-ttl-hours: 12
+  access-ttl-minutes: 30
+  refresh-ttl-days: 14
   cookie-secure: ${COOKIE_SECURE:false}
   # 첫 관리자 계정 (DB에 관리자가 없을 때만 만든다)
   admin-email: ${ADMIN_EMAIL:admin@terre.local}

@@ -12,9 +12,10 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
    test → build(Docker 이미지 → GitLab Registry) → deploy(SSH)
       │
       ▼
-  서버 (Ubuntu, GitLab Runner + Docker Compose, 서비스 4개)
+  서버 (Ubuntu, GitLab Runner + Docker Compose, 서비스 5개)
    [호스트 nginx HTTPS(선택)] ─► web(nginx + React 화면, 8088) ─► /api ─► backend(Spring Boot 8080)
                                                                         ├─► db(PostgreSQL 17 + PostGIS 3.5)
+                                                                        ├─► redis(Redis 7, 로그인 토큰 캐시)
                                                                         └─► screening(Python FastAPI 8000, 파일 분석)
 ```
 
