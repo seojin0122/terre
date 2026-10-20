@@ -1,10 +1,12 @@
 // 첫 설정(/welcome). 가입한 기업 담당자가 처음 한 번 사용자 유형과 공시 기준을 고른다.
 // 저장해도, 건너뛰어도 다시 나오지 않는다. 선택지는 받은 목록을 그리기만 한다.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
-import { referenceApi, USER_TYPE_OPTIONS, type Framework } from '../lib/api';
+import { referenceApi, USER_TYPE_OPTIONS } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useLoad } from '../lib/useLoad';
+import { LoadError } from '../components/LoadError';
 import { HOME_PATH, needsOnboarding } from '../lib/roles';
 import { usePageTitle } from './usePageTitle';
 
@@ -12,20 +14,13 @@ export function Welcome() {
   usePageTitle('첫 설정');
   const { me, saveOnboarding, logout } = useAuth();
   const navigate = useNavigate();
-  const [frameworks, setFrameworks] = useState<Framework[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const list = useLoad('frameworks', referenceApi.frameworks, '공시 기준 목록을 받지 못했습니다.');
+  const frameworks = list.data;
   const [userType, setUserType] = useState<string | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    referenceApi
-      .frameworks()
-      .then(setFrameworks)
-      .catch((e: Error) => setLoadError(e.message));
-  }, []);
 
   if (!me) return null;
   if (!needsOnboarding(me)) return <Navigate to={HOME_PATH[me.role]} replace />;
@@ -85,8 +80,8 @@ export function Welcome() {
           <legend>
             따를 공시 기준 <small>여러 개 고를 수 있습니다</small>
           </legend>
-          {loadError && <p className="form-error">{loadError}</p>}
-          {!loadError && !frameworks && <p className="page-desc">불러오는 중…</p>}
+          {list.error && <LoadError message={list.error} retryLabel="다시 시도" onRetry={list.retry} />}
+          {list.loading && <p className="page-desc">불러오는 중…</p>}
           {frameworks && (
             <div className="choice-list">
               {frameworks.map(f => (
