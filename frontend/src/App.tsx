@@ -1,6 +1,5 @@
 // 화면 주소(라우트). 로그인한 화면은 모두 Shell(왼쪽 메뉴 + 위쪽 바) 안에 그린다.
 
-import type { ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import type { Role } from './lib/api';
 import { useAuth } from './lib/auth';
@@ -12,17 +11,15 @@ import { Welcome } from './pages/Welcome';
 import { Legal } from './pages/Legal';
 import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
-import { ConflictNotice } from './components/ConflictNotice';
+import { Report } from './pages/Report';
 
 /**
  * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
  * 오른쪽 패널로 열린다. 고른 사업장 · 고객사는 ?site=&org= 로 넘긴다.
  */
-const STEP_PAGES: { path: string; title: string; desc: string; children?: ReactNode }[] = [
+const STEP_PAGES: { path: string; title: string; desc: string }[] = [
   { path: 'diagnosis', title: '진단', desc: '사업장이 자연에 주는 영향과 위험을 진단합니다.' },
   { path: 'action', title: '액션', desc: '진단 결과에 맞는 대응 활동을 고릅니다.' },
-  // 보고서 화면(#54)이 생기기 전에도 이해상충 고지는 늘 보이게 한다
-  { path: 'report', title: '보고서', desc: '공시 기준에 맞춰 보고서를 만듭니다.', children: <ConflictNotice /> },
 ];
 
 export function App() {
@@ -43,8 +40,9 @@ export function App() {
               {/* 지도 단계의 패널은 AnalysisPage 가 직접 그린다 */}
               <Route path="map" element={null} />
               {STEP_PAGES.map(p => (
-                <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc}>{p.children}</Blank>} />
+                <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc} />} />
               ))}
+              <Route path="report" element={<Report />} />
             </Route>
           </Route>
 

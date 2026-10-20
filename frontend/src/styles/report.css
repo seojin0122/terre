@@ -1,0 +1,83 @@
+/* 보고서(04 단계). 지도 오른쪽 패널 안(.panel-b)에 그린다 */
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.report .page-title,
+.report .page-desc {
+  margin: 0;
+}
+.report .conflict-notice {
+  margin: 4px 0 0;
+}
+
+/* 공시 기준 탭: 많으면 옆으로 밀어 본다(줄바꿈 없이) */
+.report-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.report-tabs button {
+  flex: 1 0 auto;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.report-tabs button:hover {
+  color: var(--ink);
+}
+.report-tabs button[aria-selected='true'] {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.14);
+}
+.report-tabs button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 공시 기준이 없을 때 */
+.report-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.report-empty p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* 불러오기 오류: 문구 + 다시 시도 */
+.report-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.report-error .form-error {
+  flex: 1 1 220px;
+  margin: 0;
+}
