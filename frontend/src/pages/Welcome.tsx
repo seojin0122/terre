@@ -58,8 +58,8 @@ export function Welcome() {
     <div className="login">
       <div className="login-card welcome-card">
         <div>
-          <h1 className="page-title">반가워요, {me.name}님</h1>
-          <p className="page-desc">하시는 일과 따를 공시 기준을 알려 주시면 그에 맞춰 보여 드려요. 나중에 설정에서 바꿀 수 있어요.</p>
+          <h1 className="page-title">반갑습니다, {me.name}님</h1>
+          <p className="page-desc">하시는 일과 따를 공시 기준을 알려 주시면 그에 맞춰 보여 드립니다. 나중에 설정에서 바꿀 수 있습니다.</p>
         </div>
         {error && (
           <p className="form-error" role="alert">
@@ -68,7 +68,7 @@ export function Welcome() {
         )}
 
         <fieldset className="choice">
-          <legend>어떤 일을 하세요?</legend>
+          <legend>어떤 일을 하십니까?</legend>
           <div className="choice-list">
             {USER_TYPE_OPTIONS.map(o => (
               <label key={o.value} className={`choice-item${userType === o.value ? ' on' : ''}`}>
@@ -83,7 +83,7 @@ export function Welcome() {
 
         <fieldset className="choice">
           <legend>
-            따를 공시 기준 <small>여러 개 고를 수 있어요</small>
+            따를 공시 기준 <small>여러 개 고를 수 있습니다</small>
           </legend>
           {loadError && <p className="form-error">{loadError}</p>}
           {!loadError && !frameworks && <p className="page-desc">불러오는 중…</p>}

@@ -29,7 +29,7 @@ export function SiteSection() {
         setSites(rows);
         setError(null);
       })
-      .catch(e => live && setError(message(e, '사업장 목록을 받지 못했어요.')));
+      .catch(e => live && setError(message(e, '사업장 목록을 받지 못했습니다.')));
     return () => {
       live = false;
     };
@@ -41,7 +41,7 @@ export function SiteSection() {
       setModal({ site: await api.get<SiteDetail>(`/sites/${id}`) });
       setError(null);
     } catch (e) {
-      setError(message(e, '사업장을 열지 못했어요.'));
+      setError(message(e, '사업장을 열지 못했습니다.'));
     }
     setBusyId(null);
   };
@@ -50,18 +50,18 @@ export function SiteSection() {
     setBusyId(s.id);
     try {
       await api.del(`/sites/${s.id}`);
-      setStatus(`'${s.name}' 사업장을 삭제했어요.`);
+      setStatus(`'${s.name}' 사업장을 삭제했습니다.`);
       setError(null);
       reload();
     } catch (e) {
-      setError(message(e, '삭제하지 못했어요.'));
+      setError(message(e, '삭제하지 못했습니다.'));
     }
     setConfirmId(null);
     setBusyId(null);
   };
 
   const saved = (s: Site) => {
-    setStatus(modal?.site ? `'${s.name}' 사업장을 저장했어요.` : `'${s.name}' 사업장을 등록했어요.`);
+    setStatus(modal?.site ? `'${s.name}' 사업장을 저장했습니다.` : `'${s.name}' 사업장을 등록했습니다.`);
     setModal(null);
     reload();
   };
@@ -75,9 +75,9 @@ export function SiteSection() {
       {error && <p className="form-error" role="alert">{error}</p>}
       {status && <p className="note" role="status">{status}</p>}
       {sites === null ? (
-        !error && <div className="empty-note">사업장 목록을 받고 있어요…</div>
+        !error && <div className="empty-note">사업장 목록을 받는 중…</div>
       ) : sites.length === 0 ? (
-        <div className="empty-note">아직 등록한 사업장이 없어요.</div>
+        <div className="empty-note">아직 등록한 사업장이 없습니다.</div>
       ) : (
         <ul className="site-list">
           {sites.map(s => (

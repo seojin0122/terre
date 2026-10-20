@@ -58,7 +58,7 @@ function SiteForm({ initial, onCancel, onSaved }: { initial?: SiteDetail; onCanc
     try {
       onSaved(initial ? await api.put<Site>(`/sites/${initial.id}`, body) : await api.post<Site>('/sites', body));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '저장하지 못했어요.');
+      setError(err instanceof ApiError ? err.message : '저장하지 못했습니다.');
       setBusy(false);
     }
   };
@@ -79,7 +79,7 @@ function SiteForm({ initial, onCancel, onSaved }: { initial?: SiteDetail; onCanc
           }} />
         {point && (
           <small className="hint">
-            {area ? '그린 영역 · 저장하면 영역 안의 한 점을 사업장 위치로 써요' : `찍은 위치 ${point[1].toFixed(4)} N, ${point[0].toFixed(4)} E`}
+            {area ? '그린 영역 · 저장하면 영역 안의 한 점을 사업장 위치로 씁니다' : `찍은 위치 ${point[1].toFixed(4)} N, ${point[0].toFixed(4)} E`}
           </small>
         )}
       </div>
@@ -99,7 +99,7 @@ function SiteForm({ initial, onCancel, onSaved }: { initial?: SiteDetail; onCanc
             <input id="sfArea" className="inp" inputMode="decimal" value={ha} placeholder={area ? '비워 두면 그린 영역 면적' : ''} onChange={e => setHa(e.target.value)} />
             <span>ha</span>
           </div>
-          <small className="hint">영역을 그리면 면적을 자동으로 계산해요.</small>
+          <small className="hint">영역을 그리면 면적을 자동으로 계산합니다.</small>
         </div>
         <div className="field">
           <label htmlFor="sfNote">활동 내용 <small>선택</small></label>
@@ -108,7 +108,7 @@ function SiteForm({ initial, onCancel, onSaved }: { initial?: SiteDetail; onCanc
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-btns">
           <button type="button" className="btn" onClick={onCancel}>취소</button>
-          <button type="submit" className="btn primary" disabled={busy}>{busy ? '저장하고 있어요…' : initial ? '저장' : '등록'}</button>
+          <button type="submit" className="btn primary" disabled={busy}>{busy ? '저장 중…' : initial ? '저장' : '등록'}</button>
         </div>
       </div>
     </form>

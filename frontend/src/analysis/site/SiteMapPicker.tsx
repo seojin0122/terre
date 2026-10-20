@@ -108,8 +108,8 @@ export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
 
   const hint = area
     ? mode === 'point'
-      ? '지도를 누르면 그 자리가 위치가 되고, 그린 영역은 지워져요.'
-      : '영역을 그렸어요. 다시 그리려면 "지우기"를 눌러 주세요.'
+      ? '지도를 누르면 그 자리가 위치가 되고, 그린 영역은 지워집니다.'
+      : '영역을 그렸습니다. 다시 그리려면 "지우기"를 눌러 주세요.'
     : mode === 'area'
       ? `지도를 눌러 꼭짓점을 찍고, 3개 이상 찍으면 "완료"를 눌러 주세요. 선이 서로 겹치지 않게 그려 주세요. (찍은 점 ${verts.length}개)`
       : mode === 'circle'

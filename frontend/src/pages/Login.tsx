@@ -108,13 +108,13 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function validateSignup(f: SignupFields): SignupErrors {
   const errors: SignupErrors = {};
   if (!f.email.trim()) errors.email = '이메일을 적어 주세요.';
-  else if (!EMAIL_RE.test(f.email.trim())) errors.email = '이메일 형식이 맞지 않아요.';
+  else if (!EMAIL_RE.test(f.email.trim())) errors.email = '이메일 형식이 맞지 않습니다.';
   if (f.password.length < PASSWORD_MIN_LENGTH) errors.password = `${PASSWORD_MIN_LENGTH}자 이상으로 정해 주세요.`;
   if (!f.passwordConfirm) errors.passwordConfirm = '비밀번호를 한 번 더 적어 주세요.';
-  else if (f.passwordConfirm !== f.password) errors.passwordConfirm = '비밀번호가 서로 달라요.';
+  else if (f.passwordConfirm !== f.password) errors.passwordConfirm = '비밀번호가 서로 다릅니다.';
   if (!f.name.trim()) errors.name = '이름을 적어 주세요.';
   if (!f.orgName.trim()) errors.orgName = '회사 이름을 적어 주세요.';
-  if (!f.agreedTerms) errors.agreedTerms = '약관에 동의해야 가입할 수 있어요.';
+  if (!f.agreedTerms) errors.agreedTerms = '약관에 동의해야 가입할 수 있습니다.';
   return errors;
 }
 
@@ -186,7 +186,7 @@ function SignupForm({ from }: { from?: string }) {
             <Link to="/privacy" target="_blank" rel="noopener">
               개인정보 처리방침
             </Link>
-            에 동의해요.
+            에 동의합니다.
           </span>
         </label>
         {errors.agreedTerms && <small className="field-error">{errors.agreedTerms}</small>}

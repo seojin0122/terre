@@ -49,7 +49,7 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
       } catch (e) {
         if (my !== seq.current) return;
         setHits([]);
-        setError(e instanceof ApiError ? `업종을 찾지 못했어요. ${e.message}` : '업종을 찾지 못했어요.');
+        setError(e instanceof ApiError ? `업종을 찾지 못했습니다. ${e.message}` : '업종을 찾지 못했습니다.');
       }
       setBusy(false);
     }, 250);
@@ -81,19 +81,19 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
           <>
             <input id={id} className="inp" placeholder="업종 이름이나 5자리 코드로 찾기 (예: 제철, 20111)" value={q} autoComplete="off"
               onChange={e => search(e.target.value)} onKeyDown={e => e.key === 'Enter' && e.preventDefault()} />
-            {busy && <small className="hint">찾고 있어요…</small>}
+            {busy && <small className="hint">찾는 중…</small>}
             {!busy && hits && (hits.length ? (
               <div className="ind-hits" role="listbox" aria-label="업종 검색 결과">
                 {hits.map(h => (
                   <button type="button" key={h.code} role="option" aria-selected={false} onClick={() => pick(h)}>
                     <b>{h.code} · {h.name}</b>
                     {h.isicCodes && <small title={h.isicNames ?? undefined}>국제 업종(ISIC) {h.isicCodes}</small>}
-                    {h.energyMode === 'select' && <small>발전원을 함께 골라요</small>}
+                    {h.energyMode === 'select' && <small>발전원을 함께 고릅니다</small>}
                   </button>
                 ))}
               </div>
             ) : (
-              <small className="hint">{error ?? '찾는 업종이 없어요. 다른 말이나 더 짧은 말로 찾아 보세요.'}</small>
+              <small className="hint">{error ?? '찾는 업종이 없습니다. 다른 말이나 더 짧은 말로 찾아 주세요.'}</small>
             ))}
           </>
         )}
@@ -103,13 +103,13 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
           <label htmlFor={`${id}-energy`}>발전원</label>
           {/* 발전원 목록이 늦게 와도 저장된 발전원이 골라진 채 보이게, 목록이 오면 다시 그린다 */}
           <select key={sources.length} id={`${id}-energy`} className="inp" value={energy ?? ''} onChange={e => onEnergy(e.target.value || null)}>
-            <option value="">고르세요</option>
+            <option value="">골라 주세요</option>
             {sources.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
           </select>
-          <small className="hint">발전원을 고르면 그 발전원의 압력 수준으로 진단해요.</small>
+          <small className="hint">발전원을 고르면 그 발전원의 압력 수준으로 진단합니다.</small>
         </div>
       )}
-      {value?.energyMode === 'auto' && <p className="hint">이 업종은 발전원이 정해져 있어 그 발전원의 압력 수준으로 진단해요.</p>}
+      {value?.energyMode === 'auto' && <p className="hint">이 업종은 발전원이 정해져 있어 그 발전원의 압력 수준으로 진단합니다.</p>}
     </>
   );
 }

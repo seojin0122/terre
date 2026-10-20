@@ -22,7 +22,7 @@ export function RegionSummary() {
     return (
       <section>
         <div className="lbl">지역 요약</div>
-        <div className="empty-note">지역 요약을 받고 있어요…</div>
+        <div className="empty-note">지역 요약을 받는 중…</div>
       </section>
     );
   }
@@ -33,7 +33,7 @@ export function RegionSummary() {
         <div className="lbl">
           지역 요약 <small>{d && d.codes.length > 1 ? `읍면동 ${d.codes.length}곳을 합친 구역` : '행정경계 기준'}</small>
         </div>
-        {d ? <Tiles d={d} /> : <p className="form-error" role="alert">지역 요약을 받지 못했어요. {info.detailError}</p>}
+        {d ? <Tiles d={d} /> : <p className="form-error" role="alert">지역 요약을 받지 못했습니다. {info.detailError}</p>}
       </section>
       {d && <Protected d={d} />}
       <Species d={d} cards={info.species} error={info.speciesError} />
@@ -104,7 +104,7 @@ function Protected({ d }: { d: RegionDetail }) {
       {rows.length > 8 && <p className="note">외 {rows.length - 8}건</p>}
       {summed - d.protectedTotal.overlapKm2 >= 0.01 && (
         <p className="note">
-          같은 곳이 여러 제도로 지정된 경우가 있어, 합친 면적({km2(d.protectedTotal.overlapKm2)} km²)은 목록 면적을 더한 값({km2(summed)} km²)보다 작아요.
+          같은 곳이 여러 제도로 지정된 경우가 있어, 합친 면적({km2(d.protectedTotal.overlapKm2)} km²)은 목록 면적을 더한 값({km2(summed)} km²)보다 작습니다.
         </p>
       )}
       <p className="src-line">출처: {sourceName(rows[0].source)}{rows[0].asOf ? ` · ${rows[0].asOf} 기준` : ''}</p>
@@ -119,7 +119,7 @@ function Species({ d, cards, error }: { d: RegionDetail | null; cards: SpeciesCa
     <section>
       <div className="lbl">보호종 <small>{cards.length ? '멸종위기 등급 순 · 상위 5종' : ''}</small></div>
       {error ? (
-        <p className="form-error" role="alert">보호종 카드를 받지 못했어요. {error}</p>
+        <p className="form-error" role="alert">보호종 카드를 받지 못했습니다. {error}</p>
       ) : cards.length ? (
         <>
           <div className="spc">
@@ -151,7 +151,7 @@ function Species({ d, cards, error }: { d: RegionDetail | null; cards: SpeciesCa
           )}
         </>
       ) : (
-        <div className="empty-note">{d?.species.note ?? '확인된 관측 기록이 없어요.'}</div>
+        <div className="empty-note">{d?.species.note ?? '확인된 관측 기록이 없습니다.'}</div>
       )}
     </section>
   );

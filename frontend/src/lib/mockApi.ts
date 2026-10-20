@@ -127,10 +127,10 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 /** 지역(여러 곳이면 합친 구역) 자연 현황 요약. 잘못된 요청이면 [상태, 오류 문구] */
 function regionDetail(codes: string[]): RegionDetail | [number, string] {
   const rows = codes.map(c => REGIONS.find(r => r.code === c));
-  if (!rows.length || rows.some(r => !r)) return [404, '찾는 지역이 없어요.'];
+  if (!rows.length || rows.some(r => !r)) return [404, '찾는 지역이 없습니다.'];
   const rs = rows as RegionHit[];
-  if (rs.length > 20) return [400, '한 번에 20곳까지 함께 고를 수 있어요.'];
-  if (rs.length > 1 && rs.some(r => r.level !== 'EMD')) return [400, '여러 곳은 읍면동끼리 함께 고를 수 있어요.'];
+  if (rs.length > 20) return [400, '한 번에 20곳까지 함께 고를 수 있습니다.'];
+  if (rs.length > 1 && rs.some(r => r.level !== 'EMD')) return [400, '여러 곳은 읍면동끼리 함께 고를 수 있습니다.'];
   const area = round2(rs.reduce((a, r) => a + bboxKm2(r.bbox), 0));
   const nature = rs.map(r => NATURE[r.code]).filter(Boolean);
   // 같은 보호지역이 여러 읍면동에 걸치면 한 건으로 묶고 겹친 면적은 더한다
@@ -163,8 +163,8 @@ function regionDetail(codes: string[]): RegionDetail | [number, string] {
       endangeredCount: sp.length, grade1: sp.filter(s => s.grade === 'I').length, grade2: sp.filter(s => s.grade === 'II').length,
       lastObservedYear: sp.length ? 2025 : null, source: '가짜 데이터',
       note: sp.length
-        ? '종 관측 기록 기준이에요. 정확한 위치는 보여 주지 않아요.'
-        : '이 지역에 올라온 멸종위기종 관측 기록이 없어요. 조사 범위가 확인된 자료가 아니라서 서식하지 않는다는 뜻은 아니에요.',
+        ? '종 관측 기록 기준입니다. 정확한 위치는 보여 주지 않습니다.'
+        : '이 지역에 올라온 멸종위기종 관측 기록이 없습니다. 조사 범위가 확인된 자료가 아니라서 서식하지 않는다는 뜻은 아닙니다.',
     },
   };
 }
@@ -266,7 +266,7 @@ function toSite(b: Partial<SiteBody>, base: { id: number; orgId: number; orgName
   if (typeof lat !== 'number' || typeof lng !== 'number') return '사업장 위치를 지도에서 찍어 주세요.';
   if (b.areaHa != null && !(b.areaHa >= 0)) return '면적은 0 이상의 숫자로 적어 주세요.';
   const ind = b.industryCode ? INDUSTRIES.find(i => i.code === b.industryCode) : undefined;
-  if (b.industryCode && !ind) return '없는 업종이에요.';
+  if (b.industryCode && !ind) return '없는 업종입니다.';
   // 실제 서버는 좌표가 든 읍면동을 붙인다. 가짜 지역 목록에는 읍면동이 몇 개뿐이라 없으면 시군구 · 시도로 붙인다
   const region = [...REGIONS].sort((x, y) => LEVELS.indexOf(y.level) - LEVELS.indexOf(x.level))
     .find(r => inBox(r.bbox, lng, lat));
@@ -313,7 +313,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   if (route === 'POST /auth/login') {
     const { email, password } = (body ?? {}) as Partial<LoginRequest>;
     const user = findAccount(email);
-    if (!user || !password) return fail(401, '이메일 또는 비밀번호가 맞지 않아요.');
+    if (!user || !password) return fail(401, '이메일 또는 비밀번호가 맞지 않습니다.');
     write(SESSION_KEY, user.email);
     return ok(user);
   }
@@ -335,12 +335,12 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const email = req.email?.trim().toLowerCase() ?? '';
     const name = req.name?.trim() ?? '';
     const orgName = req.orgName?.trim() ?? '';
-    if (!EMAIL_RE.test(email)) return fail(400, '이메일 형식이 맞지 않아요.');
-    if ((req.password ?? '').length < PASSWORD_MIN_LENGTH) return fail(400, `비밀번호는 ${PASSWORD_MIN_LENGTH}자 이상이어야 해요.`);
+    if (!EMAIL_RE.test(email)) return fail(400, '이메일 형식이 맞지 않습니다.');
+    if ((req.password ?? '').length < PASSWORD_MIN_LENGTH) return fail(400, `비밀번호는 ${PASSWORD_MIN_LENGTH}자 이상이어야 합니다.`);
     if (!name || !orgName) return fail(400, '이름과 회사 이름을 적어 주세요.');
     if (req.agreedTerms !== true) return fail(400, '이용약관과 개인정보 처리방침에 동의해 주세요.');
     // TODO(API 협의): 이미 가입한 이메일 → 409 + code 'EMAIL_TAKEN' (화면은 message 만 보여 준다)
-    if (findAccount(email)) return fail(409, '이미 가입한 이메일이에요.', 'EMAIL_TAKEN');
+    if (findAccount(email)) return fail(409, '이미 가입한 이메일입니다.', 'EMAIL_TAKEN');
     const accounts = allAccounts();
     const account: Me = {
       id: Math.max(...accounts.map(a => a.id)) + 1,
@@ -355,7 +355,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     return ok(account, 201);
   }
 
-  if (!me) return fail(401, '로그인이 필요해요.');
+  if (!me) return fail(401, '로그인이 필요합니다.');
 
   // [가짜 API] GET /me
   // 실제 담당: #30 이성훈 · 상태: 미협의
@@ -398,7 +398,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   if (route === 'GET /regions/species') {
     const codes = [...new Set(codesParam)];
     if (!codes.length) return fail(400, '지역을 골라 주세요.');
-    if (codes.some(c => !REGIONS.find(r => r.code === c))) return fail(404, '찾는 지역이 없어요.');
+    if (codes.some(c => !REGIONS.find(r => r.code === c))) return fail(404, '찾는 지역이 없습니다.');
     return ok(speciesCards(codes));
   }
   const regionCode = method === 'GET' ? pathname.match(/^\/regions\/(\d+)$/)?.[1] : undefined;
@@ -434,7 +434,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   }
   const siteId = pathname.match(/^\/sites\/(\d+)$/)?.[1];
   const found = siteId ? visible.find(x => x.id === Number(siteId)) : undefined;
-  if (siteId && !found) return fail(404, '찾는 사업장이 없어요.');
+  if (siteId && !found) return fail(404, '찾는 사업장이 없습니다.');
   if (found && method === 'GET') return ok(structuredClone(found));
   if (found && method === 'PUT') {
     const site = toSite((body ?? {}) as Partial<SiteBody>, found);
@@ -461,12 +461,12 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
       const codes = req.frameworkCodes ?? [];
       if (!req.userType) return fail(400, '사용자 유형을 골라 주세요.');
       if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
-      if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준이에요.');
+      if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
     }
     const updated: Me = { ...me, onboarded: true };
     if (!MOCK_ACCOUNTS.some(a => a.email === me.email)) saveSignedUp(updated);
     return ok(updated);
   }
 
-  return fail(404, `가짜 API 에 없는 주소예요: ${route}`);
+  return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);
 }
