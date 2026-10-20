@@ -293,24 +293,25 @@ export interface ReportScope {
   org?: number | null;
 }
 
-/** 근거 3분류(indicator.evidence_class). 지표 정의에서 정해져 기업이 아무것도 넣지 않아도 나온다 */
+/** 근거 3분류(evidence_class). 근거항목 정의에서 정해져 기업이 아무것도 넣지 않아도 나온다 */
 export type EvidenceClass = 'SECURED' | 'OBTAINABLE' | 'CORP_INPUT';
 
-// TODO(API 협의): 응답 필드 이름과 대응률 계산식. 임시로 met / totalIndicators (설명 완료도 분모에 넣는다)
-/** GET /report/summary 의 응답. 공시 기준 하나의 근거 준비 수준 */
+// TODO(API 협의): 응답 필드 이름. 세는 단위는 지표가 아니라 근거항목(대조표 01 시트 B65 · B66)
+// TODO(API 협의): 근거항목이 DB 어느 표 · 칸인지(지표 하나에 근거항목 여러 개). 3분류도 근거항목마다인지
+/** GET /report/summary 의 응답. 공시 기준 하나의 근거 준비 수준(기업 전체. 사업장별로 계산해 기업 단위로 취합) */
 export interface ReportSummary {
   framework: Framework;
-  /** 그 기준의 사용 중(active) 지표 수 */
-  totalIndicators: number;
-  /** 근거로 충족된 지표 수 */
+  /** 그 기준의 전체 근거항목 수(사용 중인 지표의 근거항목) */
+  totalItems: number;
+  /** 근거로 충족된 근거항목 수 */
   met: number;
-  /** 설명 완료(못 채운 이유를 적음) 지표 수. 충족과 따로 센다 */
+  /** 설명 완료(못 채운 이유를 적음) 근거항목 수. 충족과 따로 세고, 전체에는 들어간다 */
   explained: number;
-  /** 아직 아무것도 없는 지표 수 */
+  /** 아직 아무것도 없는 근거항목 수 */
   unmet: number;
-  /** met / totalIndicators (0~1). 지표가 0개면 null (0 과 "데이터 없음"은 다르다) */
+  /** 대응률 = met / totalItems (0~1). 근거항목이 0개면 null (0 과 "데이터 없음"은 다르다) */
   responseRate: number | null;
-  /** 근거 3분류별 지표 수 */
+  /** 근거 3분류별 근거항목 수 */
   evidenceClass: Record<EvidenceClass, number>;
   /** 마지막으로 근거가 바뀐 시각(ISO). 근거가 하나도 없으면 null */
   updatedAt: string | null;

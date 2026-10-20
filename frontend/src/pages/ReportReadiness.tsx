@@ -48,7 +48,7 @@ function Readiness({ d }: { d: ReportSummary }) {
       <div className="readiness">
         <div className="readiness-rate">
           <span>{T.rateLabel}</span>
-          {/* 지표가 0개면 null: 0% 와 다르게 "—" */}
+          {/* 근거항목이 0개면 null: 0% 와 다르게 "—" */}
           {d.responseRate == null ? (
             <b aria-label={T.rateNoneLabel}>{T.rateNone}</b>
           ) : (
@@ -59,10 +59,10 @@ function Readiness({ d }: { d: ReportSummary }) {
           <span>{T.met} <b>{d.met}</b></span>
           <span>{T.explained} <b>{d.explained}</b></span>
           <span>{T.unmet} <b>{d.unmet}</b></span>
-          <span className="total">/ {T.total} <b>{d.totalIndicators}</b></span>
+          <span className="total">/ {T.total} <b>{d.totalItems}</b></span>
         </p>
       </div>
-      {d.totalIndicators === 0 && <p className="report-meta">{T.noIndicators}</p>}
+      {d.totalItems === 0 && <p className="report-meta">{T.noItems}</p>}
       <p className="report-meta">{T.explainedNote}</p>
       <p className="report-meta">
         {T.updatedAt}: {d.updatedAt ? <time dateTime={d.updatedAt}>{dateText(d.updatedAt)}</time> : T.noUpdate}
@@ -74,7 +74,7 @@ function Readiness({ d }: { d: ReportSummary }) {
 /** 가로 막대 하나를 세 분류로 나눈 모양 + 범례(이름 · 개수 · %) */
 function EvidenceClassBar({ d }: { d: ReportSummary }) {
   const total = EVIDENCE_CLASSES.reduce((sum, c) => sum + d.evidenceClass[c.key], 0);
-  if (!total) return <div className="empty-note">{T.noIndicators}</div>;
+  if (!total) return <div className="empty-note">{T.noItems}</div>;
   const rows = EVIDENCE_CLASSES.map(c => ({ ...c, n: d.evidenceClass[c.key], p: pct(d.evidenceClass[c.key], total) }));
   return (
     <>

@@ -1,10 +1,11 @@
 // 보고서(04 단계). 지도 오른쪽 패널 안에 열린다. 위에서부터
 //   공시 기준 탭 · 근거 준비 수준(#54) → 공시 항목별 근거 목록 · 상태 필터(#55) → TNFD LEAP 요약 · 내보내기(#66) → 이해상충 고지(#40)
 // 고른 공시 기준은 주소 ?framework= 에 둔다. 새로 고쳐도 남고, 아래 구역(#55)도 같은 값을 쓴다.
+// 탭은 첫 설정에서 고른 공시 기준. 고른 게 없으면 전체 공시 기준을 보여 준다(기능명세 20행: 보고서에서 대상 프레임워크를 고른다).
 
 import { useRef, type KeyboardEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import { reportApi, type Framework } from '../lib/api';
+import { useSearchParams } from 'react-router';
+import { referenceApi, reportApi, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useLoad } from '../lib/useLoad';
 import { ConflictNotice } from '../components/ConflictNotice';
@@ -20,9 +21,9 @@ export function Report() {
   const [sp, setSp] = useSearchParams();
   // TODO(API 협의): 컨설턴트는 지도 화면에서 고른 고객사(?org=) 기준. 기업 담당자는 서버가 자기 기업으로 본다
   const org = me?.role === 'CONSULTANT' ? Number(sp.get('org')) || null : null;
-  const list = useLoad(`frameworks:${org}`, () => reportApi.frameworks({ org }), T.loadError);
+  const list = useLoad(`frameworks:${org}`, () => loadTabs(org), T.loadError);
 
-  const frameworks = list.data ?? [];
+  const frameworks = list.data?.frameworks ?? [];
   // 주소에 없거나 목록에 없는 값이면 첫 번째 탭
   const current = frameworks.find(f => f.code === sp.get('framework')) ?? frameworks[0];
 
@@ -43,13 +44,10 @@ export function Report() {
       ) : list.error ? (
         <LoadError message={list.error} retryLabel={T.retry} onRetry={list.retry} />
       ) : !current ? (
-        <div className="report-empty">
-          <b>{T.noFrameworks}</b>
-          <p>{me?.role === 'CORP' ? T.noFrameworksCorp : T.noFrameworksConsultant}</p>
-          {me?.role === 'CORP' && <Link className="btn" to="/settings">{T.toSettings}</Link>}
-        </div>
+        <div className="empty-note">{T.noFrameworks}</div>
       ) : (
         <>
+          {list.data?.all && <p className="report-meta">{T.allFrameworks}</p>}
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
             <ReportReadiness framework={current.code} org={org} />
@@ -63,6 +61,13 @@ export function Report() {
       <ConflictNotice />
     </section>
   );
+}
+
+/** 탭 목록: 기업이 고른 공시 기준. 하나도 없으면 전체 공시 기준(all=true) */
+// TODO(API 협의): 고른 게 없을 때 전체 목록을 서버가 /report/frameworks 에서 줄지, 지금처럼 화면이 /frameworks 로 채울지
+async function loadTabs(org: number | null): Promise<{ frameworks: Framework[]; all: boolean }> {
+  const mine = await reportApi.frameworks({ org });
+  return mine.length ? { frameworks: mine, all: false } : { frameworks: await referenceApi.frameworks(), all: true };
 }
 
 /** 공시 기준 탭. 왼쪽 · 오른쪽 화살표로도 옮긴다 */

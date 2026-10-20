@@ -202,15 +202,15 @@ const ACCOUNTS_KEY = 'terre.mock.accounts';
 /** 기업이 첫 설정에서 고른 공시 기준(org_framework). { 기업 id: 코드[] } */
 const ORG_FRAMEWORKS_KEY = 'terre.mock.orgFrameworks';
 
-// [가짜 API] 예시 값: 처음부터 있는 기업(테르전자)이 고른 공시 기준. CDSB 는 지표가 0개인 경우를 보려고 넣었다
+// [가짜 API] 예시 값: 처음부터 있는 기업(테르전자)이 고른 공시 기준. CDSB 는 근거항목이 0개인 경우를 보려고 넣었다
 const DEFAULT_ORG_FRAMEWORKS: Record<number, string[]> = { 10: ['TNFD', 'GRI101', 'CDSB'] };
 
-// [가짜 API] 예시 값: 공시 기준별 근거 준비 수준(기업 전체). 숫자는 화면 확인용으로 지어낸 것
+// [가짜 API] 예시 값: 공시 기준별 근거 준비 수준(기업 전체, 근거항목 수). 숫자는 화면 확인용으로 지어낸 것
 const REPORT_SUMMARY: Record<string, Omit<ReportSummary, 'framework' | 'responseRate'>> = {
-  TNFD: { totalIndicators: 14, met: 5, explained: 2, unmet: 7, evidenceClass: { SECURED: 6, OBTAINABLE: 5, CORP_INPUT: 3 }, updatedAt: '2026-10-17T09:30:00+09:00' },
-  GRI101: { totalIndicators: 12, met: 3, explained: 1, unmet: 8, evidenceClass: { SECURED: 4, OBTAINABLE: 3, CORP_INPUT: 5 }, updatedAt: '2026-10-15T14:10:00+09:00' },
-  ESRS_E4: { totalIndicators: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: null },
-  CDSB: { totalIndicators: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null },
+  TNFD: { totalItems: 14, met: 5, explained: 2, unmet: 7, evidenceClass: { SECURED: 6, OBTAINABLE: 5, CORP_INPUT: 3 }, updatedAt: '2026-10-17T09:30:00+09:00' },
+  GRI101: { totalItems: 12, met: 3, explained: 1, unmet: 8, evidenceClass: { SECURED: 4, OBTAINABLE: 3, CORP_INPUT: 5 }, updatedAt: '2026-10-15T14:10:00+09:00' },
+  ESRS_E4: { totalItems: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: null },
+  CDSB: { totalItems: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null },
 };
 
 function read(key: string): string | null {
@@ -512,13 +512,13 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // [가짜 API] GET /report/summary?framework=&org=
   // 실제 담당: #59 이성훈 · 상태: 미협의
   // 가정: 공시 기준 하나의 근거 준비 수준(기업 전체) 200 ReportSummary. 없는 기준이면 404
-  //       대응률 = 충족 ÷ 전체 지표(설명 완료는 따로 세고 분모에는 넣는다). 지표가 0개면 null
+  //       대응률 = 충족된 근거항목 ÷ 전체 근거항목(대조표 01 시트 B65. 설명 완료는 따로 세고 분모에는 넣는다). 0개면 null
   // TODO(API 협의): 기업마다 숫자가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
   if (route === 'GET /report/summary') {
     const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
     const row = framework && REPORT_SUMMARY[framework.code];
     if (!framework || !row) return fail(404, '찾는 공시 기준이 없습니다.');
-    const responseRate = row.totalIndicators ? row.met / row.totalIndicators : null;
+    const responseRate = row.totalItems ? row.met / row.totalItems : null;
     return ok({ ...structuredClone(row), framework, responseRate } satisfies ReportSummary);
   }
 
