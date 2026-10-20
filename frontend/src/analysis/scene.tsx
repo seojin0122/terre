@@ -22,7 +22,7 @@ export interface RegionInfo {
 const NO_INFO: RegionInfo = { loading: false, detail: null, detailError: null, species: [], speciesError: null };
 
 const errorText = (r: PromiseSettledResult<unknown>) =>
-  r.status === 'rejected' ? (r.reason instanceof ApiError ? r.reason.message : '서버에 연결하지 못했어요.') : null;
+  r.status === 'rejected' ? (r.reason instanceof ApiError ? r.reason.message : '서버에 연결하지 못했습니다.') : null;
 
 /**
  * 고른 지역 목록을 지도 · 패널에 보일 하나로. 여러 곳이면 이름을 "해룡면 · 별량면"(4곳부터 "해룡면 외 3곳")으로.
@@ -91,7 +91,7 @@ function useMapState(map: MapCtl) {
     const emdOnly = picked.length > 0 && picked.every(x => x.level === 'EMD');
     if (!add || r.level !== 'EMD' || !emdOnly) return apply([r]);
     if (picked.some(x => x.code === r.code)) return apply(picked.filter(x => x.code !== r.code), false);
-    if (picked.length >= MAX_REGIONS) return setNotice(`한 번에 ${MAX_REGIONS}곳까지 함께 고를 수 있어요.`);
+    if (picked.length >= MAX_REGIONS) return setNotice(`한 번에 ${MAX_REGIONS}곳까지 함께 고를 수 있습니다.`);
     // 검색으로 더하면(범위를 알면) 고른 곳이 모두 보이게 옮기고, 지도에서 눌러 더하면 그대로 둔다
     apply([...picked, r], !!r.bbox);
   }, [picked, apply]);

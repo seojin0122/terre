@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, type RegionHit, type RegionLevel } from '../lib/api';
 
 const LEVEL_NAME: Record<RegionLevel, string> = { SIDO: '시도', SGG: '시군구', EMD: '읍면동' };
-const NO_HIT = '찾는 시군구 · 읍면동이 없어요. 이름을 줄여서(예: 해룡) 다시 찾아 보세요.';
+const NO_HIT = '찾는 시군구 · 읍면동이 없습니다. 이름을 줄여서(예: 해룡) 다시 찾아 주세요.';
 
 export function RegionSearchBox({ onPick, label, placeholder, className }: {
   onPick: (h: RegionHit) => void;
@@ -58,7 +58,7 @@ export function RegionSearchBox({ onPick, label, placeholder, className }: {
         if (my !== seq.current) return;
         // 서버 오류를 '찾는 지역 없음'으로 보이지 않게 따로 알린다
         setHits([]);
-        setError(e instanceof ApiError ? `검색하지 못했어요. ${e.message}` : '검색하지 못했어요.');
+        setError(e instanceof ApiError ? `검색하지 못했습니다. ${e.message}` : '검색하지 못했습니다.');
       }
       setOpen(true);
     }, 180);

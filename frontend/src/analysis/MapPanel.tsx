@@ -28,7 +28,7 @@ export function MapPanel() {
           <span className="crumb">{many ? `읍면동 ${s.picked.length}곳` : r ? r.fullName.split(' ').join(' › ') : '행정구역을 골라 주세요'}</span>
         </div>
         <h1>{r ? `${r.name} 자연 현황` : '지역 자연 현황'}</h1>
-        <p>위 검색창에서 시군구 · 읍면동을 찾거나, 지도를 가까이 해서 읍면동을 눌러 보세요. 여러 읍면동을 함께 고를 수도 있어요.</p>
+        <p>위 검색창에서 시군구 · 읍면동을 찾거나, 지도를 가까이 해서 읍면동을 눌러 주세요. 여러 읍면동을 함께 고를 수도 있습니다.</p>
       </div>
       <div className="panel-b">
         <section>
@@ -54,10 +54,10 @@ export function MapPanel() {
               <small>{LEVEL_NAME[r.level]}</small>
             </div>
           ) : (
-            <div className="empty-note">아직 고른 지역이 없어요.</div>
+            <div className="empty-note">아직 고른 지역이 없습니다.</div>
           )}
-          {s.multi && <p className="note">누르거나 검색한 읍면동을 더하고, 고른 곳을 다시 누르면 빼요. 읍면동끼리 20곳까지 함께 고를 수 있어요.</p>}
-          {!s.multi && r?.level === 'EMD' && <p className="note">Shift 를 누른 채 다른 읍면동을 누르면 함께 고를 수 있어요.</p>}
+          {s.multi && <p className="note">누르거나 검색한 읍면동을 더하고, 고른 곳을 다시 누르면 뺍니다. 읍면동끼리 20곳까지 함께 고를 수 있습니다.</p>}
+          {!s.multi && r?.level === 'EMD' && <p className="note">Shift 를 누른 채 다른 읍면동을 누르면 함께 고를 수 있습니다.</p>}
           {s.notice && <p className="form-error" role="alert">{s.notice}</p>}
         </section>
         <RegionSummary />
@@ -74,7 +74,7 @@ export function MapPanel() {
               </button>
             ))}
           </div>
-          {s.layers.relief && <p className="note">고도: 산과 골짜기를 그림자로 보여 줘요. (Copernicus DEM, 약 30 m)</p>}
+          {s.layers.relief && <p className="note">고도: 산과 골짜기를 그림자로 보여 줍니다. (Copernicus DEM, 약 30 m)</p>}
         </section>
         {/* 컨설턴트는 고객사를 고른 뒤 그 기업의 사업장을 다룬다(고객사 고르기가 생기면 붙인다) */}
         {me?.role === 'CORP' && <SiteSection />}
