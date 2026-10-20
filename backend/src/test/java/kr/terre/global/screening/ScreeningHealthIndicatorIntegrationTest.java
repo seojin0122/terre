@@ -54,7 +54,7 @@ class ScreeningHealthIndicatorIntegrationTest {
         });
         server.start();
         try {
-            var properties = new TerreProperties(null, 0, false, null, null, null,
+            var properties = new TerreProperties(null, 0, 0, false, null, null, null,
                     "http://127.0.0.1:" + server.getAddress().getPort(),
                     Duration.ofSeconds(2), Duration.ofMillis(300));
             var indicator = new ScreeningHealthIndicator(properties);

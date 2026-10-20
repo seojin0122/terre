@@ -84,7 +84,7 @@ class ScreeningHealthIndicatorTest {
     @ParameterizedTest
     @CsvSource({"0, 100", "-1, 100", "100, 0", "100, -1"})
     void 무제한이나_음수_제한시간은_허용하지_않는다(long connectMillis, long readMillis) {
-        var properties = new TerreProperties(null, 0, false, null, null, null,
+        var properties = new TerreProperties(null, 0, 0, false, null, null, null,
                 "http://screening.test", Duration.ofMillis(connectMillis), Duration.ofMillis(readMillis));
 
         assertThatIllegalArgumentException().isThrownBy(() -> new ScreeningHealthIndicator(properties));
