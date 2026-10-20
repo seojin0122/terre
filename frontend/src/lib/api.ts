@@ -46,7 +46,7 @@ async function fetchSend(method: string, path: string, body?: unknown): Promise<
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError(0, '서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.');
+    throw new ApiError(0, '서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.');
   }
   const text = await res.text();
   let data: unknown;
@@ -59,12 +59,12 @@ async function fetchSend(method: string, path: string, body?: unknown): Promise<
 }
 
 function defaultMessage(status: number): string {
-  if (status === 401) return '로그인이 필요해요.';
-  if (status === 403) return '이 기능을 쓸 권한이 없어요.';
-  if (status === 404) return '찾는 내용이 없어요.';
-  if (status === 429) return '요청이 너무 많아요. 잠시 뒤에 다시 시도해 주세요.';
-  if (status >= 500) return '서버에 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.';
-  return '요청을 처리하지 못했어요.';
+  if (status === 401) return '로그인이 필요합니다.';
+  if (status === 403) return '이 기능을 쓸 권한이 없습니다.';
+  if (status === 404) return '찾는 내용이 없습니다.';
+  if (status === 429) return '요청이 너무 많습니다. 잠시 뒤에 다시 시도해 주세요.';
+  if (status >= 500) return '서버에 문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.';
+  return '요청을 처리하지 못했습니다.';
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -272,10 +272,10 @@ export interface Framework {
 
 // TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장
 export const USER_TYPE_OPTIONS: { value: string; label: string; desc: string }[] = [
-  { value: 'ESG', label: 'ESG · 지속가능경영 담당', desc: '공시 보고서를 준비해요.' },
-  { value: 'ENV', label: '환경 · 안전 담당', desc: '사업장의 환경 영향을 관리해요.' },
-  { value: 'PLANNING', label: '경영기획 · 재무 담당', desc: '위험과 기회를 경영 판단에 반영해요.' },
-  { value: 'OTHER', label: '기타', desc: '그 밖의 일을 해요.' },
+  { value: 'ESG', label: 'ESG · 지속가능경영 담당', desc: '공시 보고서를 준비합니다.' },
+  { value: 'ENV', label: '환경 · 안전 담당', desc: '사업장의 환경 영향을 관리합니다.' },
+  { value: 'PLANNING', label: '경영기획 · 재무 담당', desc: '위험과 기회를 경영 판단에 반영합니다.' },
+  { value: 'OTHER', label: '기타', desc: '그 밖의 일을 합니다.' },
 ];
 
 // TODO(API 협의): 첫 설정 요청 필드. 건너뛰면 skipped=true 에 userType=null, frameworkCodes=[]. 저장하면 공시 기준 하나 이상(기업 단위로 저장)
