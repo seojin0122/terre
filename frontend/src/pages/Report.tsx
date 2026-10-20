@@ -8,7 +8,9 @@ import { reportApi, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useLoad } from '../lib/useLoad';
 import { ConflictNotice } from '../components/ConflictNotice';
+import { LoadError } from '../components/LoadError';
 import { REPORT_TEXT as T } from '../copy/report';
+import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
 
@@ -39,7 +41,7 @@ export function Report() {
       {list.loading ? (
         <div className="empty-note">{T.frameworksLoading}</div>
       ) : list.error ? (
-        <LoadError message={list.error} onRetry={list.retry} />
+        <LoadError message={list.error} retryLabel={T.retry} onRetry={list.retry} />
       ) : !current ? (
         <div className="report-empty">
           <b>{T.noFrameworks}</b>
@@ -50,6 +52,7 @@ export function Report() {
         <>
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
+            <ReportReadiness framework={current.code} org={org} />
             {/* #55 공시 항목별 근거 목록 · 상태 필터 자리 */}
             {/* #66 TNFD LEAP 요약 · 내보내기 자리 */}
           </div>
@@ -85,15 +88,6 @@ function FrameworkTabs({ frameworks, current, onPick }: { frameworks: Framework[
           </button>
         );
       })}
-    </div>
-  );
-}
-
-export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="report-error" role="alert">
-      <p className="form-error">{message}</p>
-      <button type="button" className="btn" onClick={onRetry}>{T.retry}</button>
     </div>
   );
 }
