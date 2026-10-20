@@ -20,6 +20,8 @@
 // | GET  /reference/industries | 미정       | 미협의   |
 // | GET  /reference/diagnosis  | 미정       | 미협의   |
 // | GET  /sites, POST /sites, GET · PUT · DELETE /sites/{id} | #31 이성훈 | 미협의 |
+// | GET  /report/frameworks | #59 이성훈    | 미협의   |
+// | GET  /report/summary    | #59 이성훈    | 미협의   |
 
 import {
   PASSWORD_MIN_LENGTH,
@@ -36,6 +38,7 @@ import {
   type RegionDetail,
   type RegionHit,
   type RegionLevel,
+  type ReportSummary,
   type SignupRequest,
   type SiteBody,
   type SiteDetail,
@@ -196,6 +199,19 @@ const FRAMEWORKS: Framework[] = [
 
 const SESSION_KEY = 'terre.mock.email';
 const ACCOUNTS_KEY = 'terre.mock.accounts';
+/** 기업이 첫 설정에서 고른 공시 기준(org_framework). { 기업 id: 코드[] } */
+const ORG_FRAMEWORKS_KEY = 'terre.mock.orgFrameworks';
+
+// [가짜 API] 예시 값: 처음부터 있는 기업(테르전자)이 고른 공시 기준. CDSB 는 지표가 0개인 경우를 보려고 넣었다
+const DEFAULT_ORG_FRAMEWORKS: Record<number, string[]> = { 10: ['TNFD', 'GRI101', 'CDSB'] };
+
+// [가짜 API] 예시 값: 공시 기준별 근거 준비 수준(기업 전체). 숫자는 화면 확인용으로 지어낸 것
+const REPORT_SUMMARY: Record<string, Omit<ReportSummary, 'framework' | 'responseRate'>> = {
+  TNFD: { totalIndicators: 14, met: 5, explained: 2, unmet: 7, evidenceClass: { SECURED: 6, OBTAINABLE: 5, CORP_INPUT: 3 }, updatedAt: '2026-10-17T09:30:00+09:00' },
+  GRI101: { totalIndicators: 12, met: 3, explained: 1, unmet: 8, evidenceClass: { SECURED: 4, OBTAINABLE: 3, CORP_INPUT: 5 }, updatedAt: '2026-10-15T14:10:00+09:00' },
+  ESRS_E4: { totalIndicators: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: null },
+  CDSB: { totalIndicators: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null },
+};
 
 function read(key: string): string | null {
   try {
@@ -230,6 +246,18 @@ function signedUp(): Me[] {
   } catch {
     return [];
   }
+}
+
+function orgFrameworks(): Record<number, string[]> {
+  try {
+    return { ...DEFAULT_ORG_FRAMEWORKS, ...(JSON.parse(read(ORG_FRAMEWORKS_KEY) ?? '{}') as Record<number, string[]>) };
+  } catch {
+    return { ...DEFAULT_ORG_FRAMEWORKS };
+  }
+}
+
+function saveOrgFrameworks(orgId: number, codes: string[]) {
+  write(ORG_FRAMEWORKS_KEY, JSON.stringify({ ...orgFrameworks(), [orgId]: codes }));
 }
 
 function saveSites(rows: SiteDetail[]) {
@@ -463,9 +491,35 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
       if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
       if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
     }
+    // 고른 공시 기준은 기업 단위로 저장한다(보고서 탭). 건너뛰면 그대로 둔다
+    if (!req.skipped && me.org) saveOrgFrameworks(me.org.id, req.frameworkCodes ?? []);
     const updated: Me = { ...me, onboarded: true };
     if (!MOCK_ACCOUNTS.some(a => a.email === me.email)) saveSignedUp(updated);
     return ok(updated);
+  }
+
+  // [가짜 API] GET /report/frameworks?org=
+  // 실제 담당: #59 이성훈 · 상태: 미협의
+  // 가정: 기업이 첫 설정에서 고른 공시 기준(org_framework)을 framework.sort 순으로 200 [{ code, name }]. 건너뛰었으면 []
+  //       기업 담당자는 자기 기업, 컨설턴트는 ?org= 의 기업
+  // TODO(API 협의): 컨설턴트가 org 없이 부르면 어떻게 할지. 지금은 예시 기업(테르전자)으로 본다
+  const reportOrg = me.org?.id ?? (Number(params.get('org')) || 10);
+  if (route === 'GET /report/frameworks') {
+    const codes = orgFrameworks()[reportOrg] ?? [];
+    return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
+  }
+
+  // [가짜 API] GET /report/summary?framework=&org=
+  // 실제 담당: #59 이성훈 · 상태: 미협의
+  // 가정: 공시 기준 하나의 근거 준비 수준(기업 전체) 200 ReportSummary. 없는 기준이면 404
+  //       대응률 = 충족 ÷ 전체 지표(설명 완료는 따로 세고 분모에는 넣는다). 지표가 0개면 null
+  // TODO(API 협의): 기업마다 숫자가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
+  if (route === 'GET /report/summary') {
+    const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
+    const row = framework && REPORT_SUMMARY[framework.code];
+    if (!framework || !row) return fail(404, '찾는 공시 기준이 없습니다.');
+    const responseRate = row.totalIndicators ? row.met / row.totalIndicators : null;
+    return ok({ ...structuredClone(row), framework, responseRate } satisfies ReportSummary);
   }
 
   return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);
