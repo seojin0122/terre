@@ -11,8 +11,15 @@
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
 // | GET  /frameworks        | 미정          | 미협의   |
 // | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
-// | GET  /regions           | 미정          | 미협의   |
+// | GET  /regions           | #44 이성훈    | 미협의   |
+// | GET  /regions/list      | #44 이성훈    | 미협의   |
+// | GET  /regions/{code}    | #44 이성훈    | 미협의   |
+// | GET  /regions/summary   | #44 이성훈    | 미협의   |
+// | GET  /regions/species   | 미정          | 미협의   |
 // | GET  /layers            | 미정          | 미협의   |
+// | GET  /reference/industries | 미정       | 미협의   |
+// | GET  /reference/diagnosis  | 미정       | 미협의   |
+// | GET  /sites, POST /sites, GET · PUT · DELETE /sites/{id} | #31 이성훈 | 미협의 |
 
 import {
   PASSWORD_MIN_LENGTH,
@@ -24,12 +31,15 @@ import {
   type MapLayers,
   type Me,
   type OnboardingRequest,
+  type ProtectedOverlap,
   type RawResponse,
+  type RegionDetail,
   type RegionHit,
   type RegionLevel,
   type SignupRequest,
   type SiteBody,
   type SiteDetail,
+  type SpeciesCard,
 } from './api';
 
 /** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
@@ -51,6 +61,8 @@ const REGIONS: RegionHit[] = [
   { code: '2920067000', name: '하남동', fullName: '광주광역시 광산구 하남동', level: 'EMD', bbox: [126.76, 35.18, 126.81, 35.21] },
   { code: '46150', name: '순천시', fullName: '전라남도 순천시', level: 'SGG', bbox: [127.2, 34.83, 127.6, 35.18] },
   { code: '4615025000', name: '해룡면', fullName: '전라남도 순천시 해룡면', level: 'EMD', bbox: [127.47, 34.88, 127.6, 34.98] },
+  { code: '4615031000', name: '별량면', fullName: '전라남도 순천시 별량면', level: 'EMD', bbox: [127.38, 34.83, 127.5, 34.93] },
+  { code: '4615051000', name: '도사동', fullName: '전라남도 순천시 도사동', level: 'EMD', bbox: [127.47, 34.92, 127.53, 34.97] },
   { code: '51810', name: '인제군', fullName: '강원특별자치도 인제군', level: 'SGG', bbox: [127.95, 37.85, 128.55, 38.3] },
   { code: '5181035000', name: '북면', fullName: '강원특별자치도 인제군 북면', level: 'EMD', bbox: [128.15, 38.05, 128.45, 38.25] },
 ];
@@ -86,6 +98,84 @@ const INDUSTRIES: IndustryHit[] = ([
 ] as const).map(([code, name, isicCodes, isicNames, multiIsic, encoreRows, energyMode]) => ({
   code, name, isicCodes, isicNames, multiIsic, encoreRows, energyMode,
 }));
+
+// 지역 자연 현황 예시(화면 확인용 어림값). 종 이름 · 등급은 실제 멸종위기 야생생물 목록 그대로이고, 사진은 넣지 않는다
+const SPECIES: Record<string, Omit<SpeciesCard, 'ktsn' | 'photoUrl' | 'photoCredit' | 'photoPage'>> = {
+  s1: { koreanName: '수달', grade: 'I' },
+  s2: { koreanName: '저어새', grade: 'I' },
+  s3: { koreanName: '산양', grade: 'I' },
+  s4: { koreanName: '흑두루미', grade: 'II' },
+  s5: { koreanName: '검은머리갈매기', grade: 'II' },
+  s6: { koreanName: '삵', grade: 'II' },
+  s7: { koreanName: '담비', grade: 'II' },
+  s8: { koreanName: '하늘다람쥐', grade: 'II' },
+};
+/** 지역 코드 → [고도 최저 · 최고 · 평균(m)], 겹치는 보호지역 [번호, 종류, 종류 이름, 이름, 겹친 면적 km²], 관측 기록이 있는 종 */
+const NATURE: Record<string, { elev: [number, number, number]; areas: [number, string, string, string, number][]; species: string[] }> = {
+  '46150': { elev: [0, 884, 112], areas: [[1, 'WETLAND', '습지보호지역', '순천만 습지보호지역', 28.0], [2, 'PROVINCIAL_PARK', '도립공원', '조계산 도립공원', 27.4]], species: ['s1', 's2', 's4', 's5', 's6', 's7'] },
+  '4615025000': { elev: [0, 386, 48], areas: [[1, 'WETLAND', '습지보호지역', '순천만 습지보호지역', 9.6]], species: ['s1', 's2', 's4', 's5'] },
+  '4615031000': { elev: [0, 410, 61], areas: [[1, 'WETLAND', '습지보호지역', '순천만 습지보호지역', 14.2]], species: ['s2', 's4', 's6'] },
+  '4615051000': { elev: [2, 95, 14], areas: [[1, 'WETLAND', '습지보호지역', '순천만 습지보호지역', 2.1]], species: [] },
+  '51810': { elev: [190, 1708, 640], areas: [[3, 'NATIONAL_PARK', '국립공원', '설악산 국립공원', 162.5], [4, 'BAEKDUDAEGAN', '백두대간보호지역', '백두대간보호지역', 95.3]], species: ['s1', 's3', 's7', 's8'] },
+  '5181035000': { elev: [230, 1708, 720], areas: [[3, 'NATIONAL_PARK', '국립공원', '설악산 국립공원', 120.4]], species: ['s3', 's8'] },
+};
+
+/** 범위(bbox)로 어림한 면적(km²). 실제 경계는 범위보다 작아서 0.55 를 곱한다 */
+const bboxKm2 = (b: RegionHit['bbox']) => (b[2] - b[0]) * 111.32 * Math.cos((((b[1] + b[3]) / 2) * Math.PI) / 180) * (b[3] - b[1]) * 110.574 * 0.55;
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** 지역(여러 곳이면 합친 구역) 자연 현황 요약. 잘못된 요청이면 [상태, 오류 문구] */
+function regionDetail(codes: string[]): RegionDetail | [number, string] {
+  const rows = codes.map(c => REGIONS.find(r => r.code === c));
+  if (!rows.length || rows.some(r => !r)) return [404, '찾는 지역이 없어요.'];
+  const rs = rows as RegionHit[];
+  if (rs.length > 20) return [400, '한 번에 20곳까지 함께 고를 수 있어요.'];
+  if (rs.length > 1 && rs.some(r => r.level !== 'EMD')) return [400, '여러 곳은 읍면동끼리 함께 고를 수 있어요.'];
+  const area = round2(rs.reduce((a, r) => a + bboxKm2(r.bbox), 0));
+  const nature = rs.map(r => NATURE[r.code]).filter(Boolean);
+  // 같은 보호지역이 여러 읍면동에 걸치면 한 건으로 묶고 겹친 면적은 더한다
+  const byId = new Map<number, ProtectedOverlap>();
+  nature.flatMap(n => n.areas).forEach(([id, kind, kindName, name, km2]) => {
+    const p = byId.get(id) ?? { id, kind, kindName, name, overlapKm2: 0, shareOfRegion: 0, source: '가짜 데이터', asOf: null };
+    p.overlapKm2 = round2(p.overlapKm2 + km2);
+    p.shareOfRegion = round2(p.overlapKm2 / area);
+    byId.set(id, p);
+  });
+  const areas = [...byId.values()].sort((x, y) => y.overlapKm2 - x.overlapKm2);
+  const unionKm2 = round2(areas.reduce((a, p) => a + p.overlapKm2, 0));
+  const sp = [...new Set(nature.flatMap(n => n.species))].map(k => SPECIES[k]);
+  const names = rs.map(r => r.name);
+  const name = rs.length === 1 ? rs[0].name : names.length <= 3 ? names.join(' · ') : `${names[0]} 외 ${names.length - 1}곳`;
+  const parent = rs.length > 1 ? REGIONS.find(r => rs[0].code.startsWith(r.code) && r.level === 'SGG') : undefined;
+  const box: RegionHit['bbox'] = [Math.min(...rs.map(r => r.bbox[0])), Math.min(...rs.map(r => r.bbox[1])),
+    Math.max(...rs.map(r => r.bbox[2])), Math.max(...rs.map(r => r.bbox[3]))];
+  return {
+    code: rs[0].code, name, fullName: rs.length === 1 ? rs[0].fullName : `${parent?.fullName ?? ''} ${name}`.trim(),
+    level: rs[0].level, parentCode: parent?.code ?? null, codes: rs.map(r => r.code), bbox: box,
+    center: [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], areaKm2: area, boundarySource: '가짜 데이터',
+    elevation: nature.length ? {
+      minM: Math.min(...nature.map(n => n.elev[0])), maxM: Math.max(...nature.map(n => n.elev[1])),
+      meanM: Math.round(nature.reduce((a, n) => a + n.elev[2], 0) / nature.length), source: '가짜 데이터',
+    } : null,
+    protectedLayer: true, protectedAreas: areas,
+    protectedTotal: { designations: areas.length, overlapKm2: unionKm2, shareOfRegion: round2(unionKm2 / area) },
+    species: {
+      endangeredCount: sp.length, grade1: sp.filter(s => s.grade === 'I').length, grade2: sp.filter(s => s.grade === 'II').length,
+      lastObservedYear: sp.length ? 2025 : null, source: '가짜 데이터',
+      note: sp.length
+        ? '종 관측 기록 기준이에요. 정확한 위치는 보여 주지 않아요.'
+        : '이 지역에 올라온 멸종위기종 관측 기록이 없어요. 조사 범위가 확인된 자료가 아니라서 서식하지 않는다는 뜻은 아니에요.',
+    },
+  };
+}
+
+/** 보호종 사진 카드: 고른 지역(여러 곳이면 합친 구역)의 관측 기록에서 멸종위기 등급 순 5종 */
+function speciesCards(codes: string[]): SpeciesCard[] {
+  return [...new Set(codes.flatMap(c => NATURE[c]?.species ?? []))]
+    .map(k => ({ ktsn: k, ...SPECIES[k], photoUrl: null, photoCredit: null, photoPage: null }))
+    .sort((x, y) => (x.grade ?? 'Z').localeCompare(y.grade ?? 'Z') || x.koreanName.localeCompare(y.koreanName, 'ko'))
+    .slice(0, 5);
+}
 
 const REFERENCE: DiagnosisReference = {
   energySources: [
@@ -273,7 +363,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   if (route === 'GET /me') return ok(me);
 
   // [가짜 API] GET /regions?q=
-  // 실제 담당: 미정 · 상태: 미협의 (화면 #41 하서진)
+  // 실제 담당: #44 이성훈 · 상태: 미협의 (화면 #41 하서진)
   // 가정: 행정구역 이름이 q 를 포함하는 결과 RegionHit[], q 가 비면 []
   if (route === 'GET /regions') {
     // 낱말마다 이름에 들어 있어야 한다. level 을 주면 그 단계만
@@ -281,6 +371,9 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const level = params.get('level');
     return ok(words.length ? REGIONS.filter(r => words.every(w => r.fullName.includes(w)) && (!level || r.level === level)) : []);
   }
+  // [가짜 API] GET /regions/list?parent=
+  // 실제 담당: #44 이성훈 · 상태: 미협의 (화면 #43 하서진)
+  // 가정: 한 단계 아래 지역 RegionHit[](이름 순, bbox 포함), parent 가 없으면 시도
   if (route === 'GET /regions/list') {
     // 한 단계 아래 지역(이름 순). parent 가 없으면 시도
     const parent = REGIONS.find(r => r.code === params.get('parent'));
@@ -294,13 +387,39 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 가정: 공개 레이어 목록과 revision(MapLayers)
   if (route === 'GET /layers') return ok(LAYERS);
 
+  // [가짜 API] GET /regions/{code}, GET /regions/summary?codes=a,b, GET /regions/species?codes=a,b
+  // 실제 담당: 요약 #44 이성훈, 보호종 카드 미정 · 상태: 미협의 (화면 #42 하서진)
+  // 가정: 요약 RegionDetail(여러 곳은 읍면동끼리 20곳까지, 아니면 400), 보호종 카드 SpeciesCard[] 멸종위기 등급 순 5종(좌표 없음)
+  const codesParam = (params.get('codes') ?? '').split(',').map(c => c.trim()).filter(Boolean);
+  if (route === 'GET /regions/summary') {
+    const d = regionDetail([...new Set(codesParam)]);
+    return Array.isArray(d) ? fail(...d) : ok(d);
+  }
+  if (route === 'GET /regions/species') {
+    const codes = [...new Set(codesParam)];
+    if (!codes.length) return fail(400, '지역을 골라 주세요.');
+    if (codes.some(c => !REGIONS.find(r => r.code === c))) return fail(404, '찾는 지역이 없어요.');
+    return ok(speciesCards(codes));
+  }
+  const regionCode = method === 'GET' ? pathname.match(/^\/regions\/(\d+)$/)?.[1] : undefined;
+  if (regionCode) {
+    const d = regionDetail([regionCode]);
+    return Array.isArray(d) ? fail(...d) : ok(d);
+  }
+
+  // [가짜 API] GET /reference/industries?q=, GET /reference/diagnosis
+  // 실제 담당: 미정 · 상태: 미협의 (화면 #43 하서진)
+  // 가정: 업종 IndustryHit[](최대 30개), 진단 선택지 중 발전원 목록 DiagnosisReference
   if (route === 'GET /reference/industries') {
     const q = (params.get('q') ?? '').trim();
     return ok(q ? INDUSTRIES.filter(i => i.code.startsWith(q) || i.name.includes(q) || i.isicNames?.includes(q)).slice(0, 30) : []);
   }
   if (route === 'GET /reference/diagnosis') return ok(REFERENCE);
 
-  // 사업장: 기업 담당자는 자기 기업 것만. 저장한 값을 화면이 바꾸지 못하게 복사본을 준다
+  // [가짜 API] GET /sites, POST /sites, GET · PUT · DELETE /sites/{id}
+  // 실제 담당: #31 이성훈 · 상태: 미협의 (화면 #43 하서진)
+  // 가정: 기업 담당자는 자기 기업 것만(남의 것은 404), 등록 201, 삭제 204. 컨설턴트 · 관리자는 등록할 때 orgId 필수
+  // 저장한 값을 화면이 바꾸지 못하게 복사본을 준다
   const sites = loadSites();
   const visible = sites.filter(x => me.role !== 'CORP' || x.orgId === me.org?.id);
   if (route === 'GET /sites') return ok(visible.map(x => ({ ...x, boundary: undefined })));

@@ -8,7 +8,7 @@ export function RegionSearch() {
   const r = s.region;
   return (
     <div className="rsearch">
-      <RegionSearchBox label="행정구역 검색" placeholder="시군구 · 읍면동 이름으로 찾기" onPick={s.selectRegion} />
+      <RegionSearchBox label="행정구역 검색" placeholder="시군구 · 읍면동 이름으로 찾기" onPick={h => s.selectRegion(h, s.multi)} />
       {r && (
         <span className="rsearch-picked">
           <b>{r.fullName}</b>

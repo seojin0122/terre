@@ -285,3 +285,58 @@ export interface OnboardingRequest {
   frameworkCodes: string[];
   skipped: boolean;
 }
+
+/** 지역과 겹치는 보호지역 한 건(지정 한 건씩. 이름이 같아도 제도가 다르면 따로) */
+export interface ProtectedOverlap {
+  id: number;
+  kind: string;
+  kindName: string;
+  name: string;
+  /** 겹친 면적(km², 소수 둘째 자리 표시값이라 아주 작게 겹치면 0) */
+  overlapKm2: number;
+  /** 겹친 면적 ÷ 지역 면적 (0~1) */
+  shareOfRegion: number;
+  source: string;
+  asOf: string | null;
+}
+
+/**
+ * GET /regions/{code} · GET /regions/summary?codes=a,b 의 응답: 지역 자연 현황 요약.
+ * 여러 읍면동을 함께 고르면 codes 에 모두 들어가고, 면적 · 고도 · 겹침 · 보호종 수는 합친 구역으로 계산한다
+ */
+export interface RegionDetail {
+  code: string;
+  /** 여러 곳이면 "해룡면 · 별량면"(4곳부터 "해룡면 외 3곳") */
+  name: string;
+  fullName: string;
+  level: RegionLevel;
+  parentCode: string | null;
+  codes: string[];
+  bbox: BBox;
+  /** 경계 안의 한 점 [경도, 위도] */
+  center: [number, number];
+  areaKm2: number;
+  boundarySource: string;
+  /** 고도(m). 자료가 없으면 null */
+  elevation: { minM: number | null; maxM: number | null; meanM: number | null; source: string } | null;
+  /** 보호지역 자료가 있는지. 없으면 겹치는 보호지역은 0건이 아니라 '데이터 없음' */
+  protectedLayer: boolean;
+  protectedAreas: ProtectedOverlap[];
+  /** 국립공원 주변 3km 를 뺀 합계. overlapKm2 는 겹친 곳을 한 번만 센 면적이라 목록 면적의 합보다 작을 수 있다 */
+  protectedTotal: { designations: number; overlapKm2: number; shareOfRegion: number };
+  /** 종 관측 기록에 있는 멸종위기종 수. 0종이어도 '없음'이 아니라 '기록 없음' */
+  species: { endangeredCount: number; grade1: number; grade2: number; lastObservedYear: number | null; source: string | null; note: string };
+}
+
+/** GET /regions/{code}/species?codes= 의 결과 한 줄: 보호종 사진 카드(멸종위기 등급 순 5종). 좌표는 오지 않는다 */
+export interface SpeciesCard {
+  ktsn: string;
+  koreanName: string;
+  /** 멸종위기 야생생물 등급: I · II */
+  grade: string | null;
+  photoUrl: string | null;
+  /** 사진 저작자 · 라이선스 */
+  photoCredit: string | null;
+  /** 사진 원본 페이지 */
+  photoPage: string | null;
+}

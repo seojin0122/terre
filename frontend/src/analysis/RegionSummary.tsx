@@ -1,0 +1,158 @@
+// 고른 지역의 자연 현황 요약(기능명세 8행: 면적 · 고도 · 겹치는 보호지역 · 보호종 기록)과
+// 보호종 사진 카드(11행: 종명 · 등급 · 사진만. 위치는 보여 주지 않는다). 자료가 없으면 0 이 아니라 '데이터 없음'으로 보인다.
+
+import type { RegionDetail, SpeciesCard } from '../lib/api';
+import { useMapView } from './scene';
+
+const LEVEL_NAME = { SIDO: '시도', SGG: '시군구', EMD: '읍면동' } as const;
+
+const km2 = (v: number) => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('ko-KR'));
+/** 아주 작게 겹쳐 반올림하면 0 인 곳도 목록에 있으니 "0.01 미만"으로 적는다 */
+const km2Row = (v: number) => (v < 0.01 ? '0.01 km² 미만' : `${km2(v)} km²`);
+const pct = (share: number) => (share < 0.001 ? '0.1% 미만' : `${(share * 100).toFixed(1)}%`);
+const m = (v: number | null) => (v == null ? '데이터 없음' : `${Math.round(v).toLocaleString('ko-KR')} m`);
+const gradeLabel = (g: string | null) => (g === 'I' ? 'Ⅰ급' : g === 'II' ? 'Ⅱ급' : '');
+/** 출처 이름에 붙은 자료 코드(예: "(LT_C_WKMSTRM)")는 빼고 보여 준다 */
+const sourceName = (s: string | null | undefined) => (s ?? '').replace(/\s*\(LT_[A-Z0-9_]+\)/g, '');
+
+export function RegionSummary() {
+  const { picked, info } = useMapView();
+  if (!picked.length) return null;
+  if (info.loading) {
+    return (
+      <section>
+        <div className="lbl">지역 요약</div>
+        <div className="empty-note">지역 요약을 받고 있어요…</div>
+      </section>
+    );
+  }
+  const d = info.detail;
+  return (
+    <>
+      <section>
+        <div className="lbl">
+          지역 요약 <small>{d && d.codes.length > 1 ? `읍면동 ${d.codes.length}곳을 합친 구역` : '행정경계 기준'}</small>
+        </div>
+        {d ? <Tiles d={d} /> : <p className="form-error" role="alert">지역 요약을 받지 못했어요. {info.detailError}</p>}
+      </section>
+      {d && <Protected d={d} />}
+      <Species d={d} cards={info.species} error={info.speciesError} />
+    </>
+  );
+}
+
+function Tiles({ d }: { d: RegionDetail }) {
+  const e = d.elevation;
+  const t = d.protectedTotal;
+  return (
+    <>
+      <div className="rg-tiles">
+        <div className="rg-tile s">
+          <span>면적</span>
+          <b>{km2(d.areaKm2)}<small>km²</small></b>
+          <em>{d.codes.length > 1 ? `읍면동 ${d.codes.length}곳` : LEVEL_NAME[d.level]}</em>
+        </div>
+        <div className="rg-tile">
+          <span>고도</span>
+          {e?.meanM != null ? <b>{Math.round(e.meanM).toLocaleString('ko-KR')}<small>m 평균</small></b> : <b>-</b>}
+          <em>{e && e.minM != null ? `최저 ${m(e.minM)} · 최고 ${m(e.maxM)}` : '데이터 없음'}</em>
+        </div>
+        <div className="rg-tile n">
+          <span>겹치는 보호지역</span>
+          {d.protectedLayer ? (
+            <>
+              <b>{t.designations}<small>건</small></b>
+              <em>{t.designations ? `합친 면적 ${km2Row(t.overlapKm2)}` : '겹치는 곳 없음'}</em>
+            </>
+          ) : (
+            <><b>-</b><em>데이터 없음</em></>
+          )}
+        </div>
+        <div className="rg-tile w">
+          <span>보호종 관측 기록</span>
+          {d.species.endangeredCount ? (
+            <>
+              <b>{d.species.endangeredCount}<small>종</small></b>
+              <em>Ⅰ급 {d.species.grade1}종 · Ⅱ급 {d.species.grade2}종</em>
+            </>
+          ) : (
+            <><b>-</b><em>확인된 기록 없음</em></>
+          )}
+        </div>
+      </div>
+      <p className="src-line">출처: 행정경계 {sourceName(d.boundarySource)}{e ? ` · 고도 ${e.source}` : ''}</p>
+    </>
+  );
+}
+
+/** 겹치는 보호지역(지정 한 건씩, 국립공원 주변 3km 는 참고 범위라 뺀다). 합친 면적은 같은 곳을 한 번만 센 값 */
+function Protected({ d }: { d: RegionDetail }) {
+  const rows = d.protectedAreas.filter(p => p.kind !== 'NATIONAL_PARK_3KM');
+  if (!rows.length) return null;
+  const summed = rows.reduce((a, p) => a + p.overlapKm2, 0);
+  return (
+    <section>
+      <div className="lbl">보호지역 <small>겹치는 면적 · 지역에서 차지하는 비율</small></div>
+      <div className="plist">
+        {rows.slice(0, 8).map(p => (
+          <div key={p.id} className="prow">
+            <span><b>{p.name}</b><small>{p.kindName}</small></span>
+            <em>{km2Row(p.overlapKm2)} · {pct(p.shareOfRegion)}</em>
+          </div>
+        ))}
+      </div>
+      {rows.length > 8 && <p className="note">외 {rows.length - 8}건</p>}
+      {summed - d.protectedTotal.overlapKm2 >= 0.01 && (
+        <p className="note">
+          같은 곳이 여러 제도로 지정된 경우가 있어, 합친 면적({km2(d.protectedTotal.overlapKm2)} km²)은 목록 면적을 더한 값({km2(summed)} km²)보다 작아요.
+        </p>
+      )}
+      <p className="src-line">출처: {sourceName(rows[0].source)}{rows[0].asOf ? ` · ${rows[0].asOf} 기준` : ''}</p>
+    </section>
+  );
+}
+
+/** 보호종 사진 카드: 멸종위기 등급 순 5종. 종명 · 등급 · 사진만 보여 주고 관측 위치는 보여 주지 않는다 */
+function Species({ d, cards, error }: { d: RegionDetail | null; cards: SpeciesCard[]; error: string | null }) {
+  const withPhoto = cards.filter(c => c.photoUrl);
+  return (
+    <section>
+      <div className="lbl">보호종 <small>{cards.length ? '멸종위기 등급 순 · 상위 5종' : ''}</small></div>
+      {error ? (
+        <p className="form-error" role="alert">보호종 카드를 받지 못했어요. {error}</p>
+      ) : cards.length ? (
+        <>
+          <div className="spc">
+            {cards.map(c => (
+              <div key={c.ktsn} className="sp">
+                <span className={`ph${c.photoUrl ? '' : ' noimg'}`}>
+                  {c.photoUrl ? <img src={c.photoUrl} alt={`${c.koreanName} 사진`} loading="lazy" /> : <span className="none">사진 없음</span>}
+                  {c.grade && <span className={`gr${c.grade === 'I' ? ' g1' : ''}`}>{gradeLabel(c.grade)}</span>}
+                </span>
+                <span className="tx">
+                  <b title={c.koreanName}>{c.koreanName}</b>
+                  <span>멸종위기 {gradeLabel(c.grade)}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+          {d && <p className="note">{d.species.note}</p>}
+          {withPhoto.length > 0 && (
+            <details className="credit">
+              <summary>사진 출처</summary>
+              <ul>
+                {withPhoto.map(c => (
+                  <li key={c.ktsn}>
+                    {c.koreanName}: {c.photoPage ? <a href={c.photoPage} target="_blank" rel="noreferrer">{c.photoCredit ?? '원본'}</a> : c.photoCredit}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      ) : (
+        <div className="empty-note">{d?.species.note ?? '확인된 관측 기록이 없어요.'}</div>
+      )}
+    </section>
+  );
+}
