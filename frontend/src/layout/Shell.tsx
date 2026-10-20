@@ -163,6 +163,15 @@ function AccountMenu() {
           <button type="button" role="menuitem" onClick={() => logout()}>
             로그아웃
           </button>
+          <div className="account-legal">
+            <Link to="/terms" target="_blank" rel="noopener">
+              이용약관
+            </Link>
+            ·
+            <Link to="/privacy" target="_blank" rel="noopener">
+              개인정보 처리방침
+            </Link>
+          </div>
         </div>
       )}
     </div>
