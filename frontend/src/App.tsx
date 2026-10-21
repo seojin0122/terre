@@ -11,6 +11,7 @@ import { Welcome } from './pages/Welcome';
 import { Legal } from './pages/Legal';
 import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
+import { Diagnosis } from './pages/Diagnosis';
 import { Report } from './pages/Report';
 
 /**
@@ -18,7 +19,6 @@ import { Report } from './pages/Report';
  * 오른쪽 패널로 열린다. 고른 사업장 · 고객사는 ?site=&org= 로 넘긴다.
  */
 const STEP_PAGES: { path: string; title: string; desc: string }[] = [
-  { path: 'diagnosis', title: '진단', desc: '사업장이 자연에 주는 영향과 위험을 진단합니다.' },
   { path: 'action', title: '액션', desc: '진단 결과에 맞는 대응 활동을 고릅니다.' },
 ];
 
@@ -42,6 +42,7 @@ export function App() {
               {STEP_PAGES.map(p => (
                 <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc} />} />
               ))}
+              <Route path="diagnosis" element={<Diagnosis />} />
               <Route path="report" element={<Report />} />
             </Route>
           </Route>

@@ -1,0 +1,65 @@
+// TODO(문구 검토): 초안. 팀 확인 전에는 확정 아님
+// 진단 화면 문구. 화면은 이 데이터를 그리기만 한다(report.ts 와 같은 방식).
+// 말투: 문장은 ~합니다, 요청은 ~해 주세요. 버튼 · 이름표는 짧은 명사형
+
+import type { PressureLevel } from '../lib/api';
+
+export const DIAGNOSIS_TEXT = {
+  title: '진단',
+  desc: '업종으로 사업장이 자연에 줄 수 있는 잠재 압력을 봅니다.',
+  loadError: '불러오지 못했습니다.',
+  retry: '다시 시도',
+
+  consultantLater: '컨설턴트는 고객사를 고르면 그 기업의 사업장을 진단할 수 있습니다. 고객사 고르기는 아직 준비 중입니다.',
+  pickSite: '진단할 사업장을 골라 주세요.',
+  noSites: '아직 등록한 사업장이 없습니다. 지도에서 사업장을 먼저 등록해 주세요.',
+  toMap: '지도에서 사업장 등록',
+  sitesLoading: '사업장 목록을 받는 중…',
+
+  staleTitle: '예전 진단입니다.',
+  staleDefault: '진단한 뒤 사업장 정보가 바뀌었습니다.',
+  staleAction: '아래에서 "저장하고 다시 진단"을 누르면 지금 정보로 다시 진단합니다.',
+
+  activityTitle: '사업 활동 정보',
+  activityHint: '업종을 확인하고 진단해 주세요.',
+  activityHintDone: '업종 · 공정 · 규모 · 원료',
+  location: '위치',
+  outside: '행정구역 밖(바다 등)',
+  process: '주요 공정',
+  processPh: '예: 나프타 분해',
+  scale: '사업장 규모',
+  scalePh: '예: 연산 120만 톤',
+  material: '주요 원료',
+  materialPh: '예: 나프타 · LPG',
+  // 회사 기능명세 12행은 이 값을 압력 추정의 입력으로 적지만, 반영 기준은 2차 멘토링(10/15)에서 회사가 '내부 검토 후 공유'로 남겼다
+  recordOnly: '공정 · 규모 · 원료는 지금은 기록만 하고 진단 계산에는 쓰지 않습니다. 회사가 반영 방식을 정하면 계산에 씁니다.',
+  needIndustry: '업종을 골라 주세요.',
+  needEnergy: '발전원을 골라 주세요.',
+  saveFailed: '사업장 정보를 저장하지 못했습니다.',
+  runFailed: '정보는 저장했지만 진단하지 못했습니다.',
+  run: '저장하고 진단',
+  rerun: '저장하고 다시 진단',
+  running: '진단하는 중…',
+
+  notYet: '아직 진단 전입니다. 사업 활동 정보를 확인하고 "저장하고 진단"을 눌러 주세요.',
+  assessLoading: '진단 결과를 받는 중…',
+  siteLoading: '사업장 정보를 받는 중…',
+  /** 받은 압력 수로(대조표는 13개) */
+  pressuresTitle: (n: number) => `잠재 압력 ${n}개`,
+  assessedAt: '진단',
+  industry: '업종',
+  multiIsic: '복수 업종 대응',
+  multiIsicHelp: '한국 업종 하나가 국제 업종(ISIC) 여러 개에 걸려 있어, 실제로 하는 일에 따라 압력이 달라질 수 있습니다.',
+  multiActivity: '복수 활동 최댓값',
+  multiActivityHelp: '업종에 연결된 활동이 여럿이라, 압력마다 가장 높은 값을 썼습니다.',
+  energy: '발전원',
+  noRank: '압력 수준은 업종으로 정한 잠재 값입니다. 서로 다른 압력끼리 순위를 매기지 않습니다.',
+  legendNa: '연관 없음: 이 업종과 관계가 없는 압력입니다. 낮음과 다릅니다.',
+  legendNd: '데이터 없음: 대조표에 이 업종의 값이 아직 없는 압력입니다. 낮음이나 0 으로 보지 않습니다.',
+  source: '출처',
+};
+
+/** 압력 수준 이름(서버가 이름을 주면 그 이름) */
+export const PRESSURE_LEVEL_NAME: Record<PressureLevel, string> = {
+  VH: '매우 높음', H: '높음', M: '보통', L: '낮음', VL: '매우 낮음', NA: '연관 없음', ND: '데이터 없음',
+};

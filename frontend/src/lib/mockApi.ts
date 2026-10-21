@@ -23,12 +23,14 @@
 // | GET  /reference/diagnosis  | 미정       | 미협의   |
 // | GET  /sites, POST /sites, GET · PUT · DELETE /sites/{id} | #31 이성훈 | 미협의 |
 // | GET  /sites/{id}/nearby  | #45 이성훈    | 미협의   |
+// | POST /sites/{id}/assessments, GET /sites/{id}/assessments/latest | #46 이성훈 | 미협의 |
 // | GET  /report/frameworks | #59 이성훈    | 미협의   |
 // | GET  /report/summary    | #59 이성훈    | 미협의   |
 
 import {
   PASSWORD_MIN_LENGTH,
   type Area,
+  type Assessment,
   type DiagnosisReference,
   type Framework,
   type IndustryHit,
@@ -37,6 +39,8 @@ import {
   type Me,
   type NearbyArea,
   type OnboardingRequest,
+  type Pressure,
+  type PressureLevel,
   type ProtectedOverlap,
   type RawResponse,
   type RegionDetail,
@@ -224,6 +228,87 @@ function siteNearby(site: SiteDetail): SiteNearby {
   };
 }
 
+// 압력 13개: ENCORE 의 공개 압력 분류를 우리말로 옮긴 예시 이름 · 코드(실제 이름 · 코드는 서버의 대조표에서 온다)
+const PRESSURES: [string, string, string][] = [
+  ['P01', '육지 이용 면적', '토지 · 해양 이용 변화'],
+  ['P02', '담수 이용 면적', '토지 · 해양 이용 변화'],
+  ['P03', '해저 이용 면적', '토지 · 해양 이용 변화'],
+  ['P04', '용수 사용량', '자원 이용'],
+  ['P05', '생물 자원 채취', '자원 이용'],
+  ['P06', '비생물 자원 채취', '자원 이용'],
+  ['P07', '온실가스 배출', '기후 변화'],
+  ['P08', '대기오염물질 배출', '오염'],
+  ['P09', '물 · 흙의 독성물질 배출', '오염'],
+  ['P10', '물 · 흙의 영양물질 배출', '오염'],
+  ['P11', '고형 폐기물 발생', '오염'],
+  ['P12', '소음 · 빛 등 교란', '오염'],
+  ['P13', '침입 외래종 유입', '침입 외래종'],
+];
+const LEVEL_POOL: PressureLevel[] = ['VH', 'H', 'M', 'L', 'VL', 'NA', 'ND', 'M', 'L'];
+
+/** 업종(· 발전원)마다 늘 같은 압력 수준(화면 확인용으로 지어낸 값. 대조표 값이 아니다) */
+function mockPressures(industryCode: string, energySource: string | null): Pressure[] {
+  const seed = [...`${industryCode}:${energySource ?? ''}`].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 100003, 7);
+  return PRESSURES.map(([code, name, driver], i) => ({
+    code, name, driver, level: LEVEL_POOL[(seed + i * 7919) % LEVEL_POOL.length], levelLabel: null, source: '가짜 데이터',
+  }));
+}
+
+const ASSESS_KEY = 'terre.mock.assessments';
+/** 진단 한 번: 결과와, 그때의 사업장 정보(바뀌었는지 비교용) */
+type MockAssessment = Assessment & { siteId: number; snapshot: string };
+
+function loadAssessments(): MockAssessment[] {
+  try {
+    return JSON.parse(sessionStorage.getItem(ASSESS_KEY) ?? '[]') as MockAssessment[];
+  } catch {
+    return [];
+  }
+}
+
+function saveAssessments(rows: MockAssessment[]) {
+  try {
+    sessionStorage.setItem(ASSESS_KEY, JSON.stringify(rows));
+  } catch {
+    // 저장소를 못 쓰면 새로 고칠 때 진단 기록이 사라질 뿐이다
+  }
+}
+
+/** 진단에 쓰는 사업장 정보. 이 값이 바뀌면 예전 진단이 된다(공정 · 규모 · 원료는 아직 계산에 쓰지 않아 뺀다) */
+const snapshotOf = (s: SiteDetail) => JSON.stringify([s.industryCode, s.energySource, s.lat, s.lng, s.boundary]);
+
+/** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale) */
+function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
+  const stale = a.snapshot !== snapshotOf(site);
+  return structuredClone({
+    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, tableVersions: a.tableVersions,
+    stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
+  });
+}
+
+function runAssessment(site: SiteDetail): MockAssessment | string {
+  const ind = INDUSTRIES.find(i => i.code === site.industryCode);
+  if (!ind) return '업종을 먼저 골라 주세요.';
+  if (ind.energyMode === 'select' && !site.energySource) return '발전원을 골라 주세요.';
+  const all = loadAssessments();
+  const a: MockAssessment = {
+    id: Math.max(0, ...all.map(x => x.id)) + 1, siteId: site.id, snapshot: snapshotOf(site),
+    createdAt: new Date().toISOString(), stale: false, staleReason: null,
+    input: { industryCode: ind.code, industryName: ind.name, processText: site.processText, scaleText: site.scaleText, materialText: site.materialText },
+    summary: {
+      industry: {
+        code: ind.code, name: ind.name, isicCodes: ind.isicCodes, multiIsic: ind.multiIsic,
+        multiActivity: (ind.encoreRows ?? 0) >= 2 && ind.energyMode !== 'auto',
+        energySource: ind.energyMode === 'select' ? site.energySource : null,
+      },
+    },
+    pressures: mockPressures(ind.code, ind.energyMode === 'select' ? site.energySource : null),
+    tableVersions: [{ label: '가짜 대조표' }],
+  };
+  saveAssessments([...all, a]);
+  return a;
+}
+
 const REFERENCE: DiagnosisReference = {
   energySources: [
     ['E01', '바이오매스 발전'], ['E02', '지열 발전'], ['E03', '수력 발전'], ['E04', '화석연료 발전'], ['E05', '해양에너지 발전'],
@@ -232,6 +317,7 @@ const REFERENCE: DiagnosisReference = {
 };
 
 const SITES_KEY = 'terre.mock.sites';
+const SITE_SEQ_KEY = 'terre.mock.siteSeq';
 
 // 공시 기준 목록: 기능명세 16·20행. 코드는 기준 데이터(framework.code)와 같다. ISSB · KSSB 는 확인 후 추가
 const FRAMEWORKS: Framework[] = [
@@ -306,6 +392,32 @@ function orgFrameworks(): Record<number, string[]> {
 
 function saveOrgFrameworks(orgId: number, codes: string[]) {
   write(ORG_FRAMEWORKS_KEY, JSON.stringify({ ...orgFrameworks(), [orgId]: codes }));
+}
+
+/**
+ * 새 사업장 번호. 실제 DB 처럼 늘기만 하고, 지운 사업장 번호를 다시 쓰지 않는다
+ * (다시 쓰면 새 사업장에 지운 사업장의 진단 기록이 붙는다)
+ */
+function nextSiteId(sites: SiteDetail[]): number {
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem(SITE_SEQ_KEY)) || 0;
+  } catch {
+    // 저장소를 못 쓰면 지금 목록 · 진단 기록의 가장 큰 번호로 정한다
+  }
+  const id = Math.max(last, 0, ...sites.map(x => x.id), ...loadAssessments().map(a => a.siteId)) + 1;
+  rememberSiteId(id);
+  return id;
+}
+
+/** 쓴 적 있는 가장 큰 사업장 번호를 기억한다 */
+function rememberSiteId(id: number) {
+  try {
+    const last = Number(sessionStorage.getItem(SITE_SEQ_KEY)) || 0;
+    sessionStorage.setItem(SITE_SEQ_KEY, String(Math.max(last, id)));
+  } catch {
+    // 저장소를 못 쓰면 번호를 기억하지 못할 뿐이다
+  }
 }
 
 function saveSites(rows: SiteDetail[]) {
@@ -530,11 +642,28 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const b = (body ?? {}) as Partial<SiteBody>;
     if (me.role !== 'CORP' && b.orgId == null) return fail(400, '사업장을 등록할 기업을 골라 주세요.');
     const org = me.org ?? { id: b.orgId!, name: `기업 ${b.orgId}` };
-    const site = toSite(b, { id: Math.max(0, ...sites.map(x => x.id)) + 1, orgId: org.id, orgName: org.name });
+    const site = toSite(b, { id: nextSiteId(sites), orgId: org.id, orgName: org.name });
     if (typeof site === 'string') return fail(400, site);
     saveSites([...sites, site]);
     return ok(structuredClone(site), 201);
   }
+  // [가짜 API] POST /sites/{id}/assessments, GET /sites/{id}/assessments/latest
+  // 실제 담당: #46 이성훈 · 상태: 미협의 (화면 #57 하서진)
+  // 가정: 진단은 지금 사업장 정보로 한 번 계산해 저장(201), 최근 진단이 없으면 204. 진단 뒤 업종 · 발전원 · 위치 · 영역이 바뀌면 stale
+  const assessPath = pathname.match(/^\/sites\/(\d+)\/assessments(\/latest)?$/);
+  if (assessPath) {
+    const site = visible.find(x => x.id === Number(assessPath[1]));
+    if (!site) return fail(404, '찾는 사업장이 없습니다.');
+    if (method === 'POST' && !assessPath[2]) {
+      const a = runAssessment(site);
+      return typeof a === 'string' ? fail(400, a) : ok(toAssessment(a, site), 201);
+    }
+    if (method === 'GET' && assessPath[2]) {
+      const last = loadAssessments().filter(x => x.siteId === site.id).at(-1);
+      return last ? ok(toAssessment(last, site)) : ok(undefined, 204);
+    }
+  }
+
   // [가짜 API] GET /sites/{id}/nearby
   // 실제 담당: #45 이성훈 · 상태: 미협의 (화면 #56 하서진)
   // 가정: 반경(1 · 5 · 10 km)별 보호지역 건수 · 겹친 면적(합집합) · 보호종 수(5 km 부터), 민감지역 판정 반경 5 km, 남의 사업장은 404
@@ -555,6 +684,9 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   }
   if (found && method === 'DELETE') {
     saveSites(sites.filter(x => x.id !== found.id));
+    // 그 사업장의 진단 기록도 지우고, 지운 번호는 다시 쓰지 않게 기억해 둔다
+    saveAssessments(loadAssessments().filter(a => a.siteId !== found.id));
+    rememberSiteId(found.id);
     return ok(undefined, 204);
   }
 
