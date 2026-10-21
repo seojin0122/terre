@@ -1,6 +1,27 @@
 # 공개 기준 데이터 적재
 
-S15P31C107-34의 적재기는 행정경계·해안선 근사·국립공원 주변 3km·브이월드 보호지역·생물종 목록을 현재 DB 구조에 맞춰 넣어요. 팀원 초안의 입력 파일과 처리 순서를 참고했어요. 타일 API·고도·사진·관측 기록 적재는 별도 작업이에요.
+S15P31C107-34는 행정경계·해안선 근사·국립공원 주변 3km·브이월드 보호지역·생물종 목록과 GBIF 후보·종 사진·Copernicus 고도를 현재 DB 구조에 맞춰 준비해요. 팀원 초안의 수집·가공 순서를 참고했어요. 벡터·고도 타일을 HTTP로 제공하는 API는 별도 작업이에요.
+
+## 신청과 원본 다운로드
+
+| 자료 | 제공처와 준비 |
+| --- | --- |
+| 행정경계 | [vuski/admdongkor](https://github.com/vuski/admdongkor)의 20260701 GeoJSON. API 키 없이 다운로드 |
+| 국립공원 | [공공데이터포털 15017313](https://www.data.go.kr/data/15017313/fileData.do)의 20231231 ZIP. 실제 압축파일의 공원경계버퍼와 PRJ를 사용 |
+| 멸종위기종 | [공공데이터포털 3071040](https://www.data.go.kr/data/3071040/fileData.do)의 20241231 CSV. 현재 파일 적재에는 API 활용신청·인증키 불필요 |
+| 국가생물종목록 | [국가생물다양성 정보공유체계](https://www.kbr.go.kr/content/view.do?menuKey=799&contentKey=174)의 2025 v1.0 XLSX. 이용자 구분과 목적을 선택 |
+| 브이월드 | 국토교통부가 공개한 이용 조건에 따라 보호지역을 DB에 저장. 브이월드 저장 승낙은 별도로 신청하지 않으며, 운영은 회사 명의 키 사용(S15P31C107-105) |
+| GBIF | 계정으로 국내 관측 SIMPLE_CSV 다운로드를 요청하고 ZIP·DOI·수집일 확보. 계정 비밀번호를 적재기에 전달하지 않음 |
+| 사진 | Wikidata→Wikimedia Commons API. 사진별 저작자·라이선스·원본 페이지를 함께 보관 |
+| 고도 | [Copernicus GLO-30 공개 AWS](https://registry.opendata.aws/copernicus-dem/). AWS 계정·키 없이 원본 GeoTIFF 다운로드 |
+
+네 가지 고정 원본은 다음처럼 받아요. `--user-kind`는 `general`, `researcher`, `official`, `company`, `--purpose`는 `research`, `education`, `exhibition`, `publication`, `other` 중 실제 이용 목적에 맞춰 선택해요.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\download_public_data.py all --user-kind company --purpose other
+```
+
+완성 파일이 있으면 재사용하고 `--refresh`를 지정하면 다시 받아요. 원본 URL·크기·SHA256은 `data/raw/download-manifest.json`에 남겨요. 원본·메타 파일은 Git에 넣지 않아요. 다운로드 오류 때 기존 완성 파일을 덮어쓰지 않아요. 포털 등록 제목의 국가생물종목록은 2024년으로 남아 있지만, 적재기는 연결 기관의 2025 v1.0 파일을 사용해요.
 
 ## 준비
 
@@ -15,18 +36,36 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r scripts\requirements.txt
 ```
 
-DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`를 사용해요. 같은 이름의 프로세스 환경변수가 있으면 파일보다 우선해요. 브이월드에는 `VWORLD_API_KEY`도 필요해요. 키와 비밀번호를 명령행 인자로 넘기지 않아요.
+DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`를 사용해요. 같은 이름의 프로세스 환경변수가 있으면 파일보다 우선해요. 브이월드에는 `VWORLD_API_KEY`와 발급 시 등록한 서비스 도메인 `VWORLD_DOMAIN`(기본 `localhost`)을 설정해요. 키와 비밀번호를 명령행 인자로 넘기지 않아요.
 
 ## 입력 파일
 
 | 파일 | 형식과 사용 열 | 저장 대상 |
 | --- | --- | --- |
 | `HangJeongDong_ver20260701.geojson` | EPSG:4326의 Polygon/MultiPolygon FeatureCollection. `adm_cd2`, `adm_nm`, `sgg`, `sggnm`, `sido`, `sidonm` | 행정동을 넣고 시군구·시도 경계를 합쳐 `admin_region`에 저장 |
-| `national_parks_20231231/공원경계버퍼/BSI_NPK_BBNDR.*` | SHP·SHX·DBF, CP949, EPSG:5179. `NPK_NM`, `NPK_CD`, `CRT_YMD` | 공원 경계 자체가 아닌 **공원 주변 3km 버퍼**로 저장 |
+| `national_parks_20231231/공원경계버퍼/BSI_NPK_BBNDR.*` | SHP·SHX·DBF·PRJ, CP949, EPSG:5179. PRJ를 확인하고 `NPK_NM`, `NPK_CD`, `CRT_YMD` 사용 | 공원 경계 자체가 아닌 **공원 주변 3km 버퍼**로 저장 |
 | `national_species_list_2025_v1.0.xlsx` | `62,604종` 시트, 3행부터. A=KTSN, C=분류군, AA=학명, AD=국명 | `species` |
 | `endangered_species_20241231.csv` | CP949. `학명`, `국명`, `등급`, `국가적색목록`, `세계자연보전연맹`, `고유종`, `분류군` | 생물종 목록과 연결해 멸종위기·적색목록·고유종 속성 갱신 |
 
+### 국가생물종목록 전체 항목 보존: S15P31C107-97 첫 단계
+
+현재 적재기는 국가생물종목록의 A·C·AA·AD 4개 열만 `species`에 저장해요. 원본 XLSX는 Git 제외 경로에 보관하지만, **원본 전 항목의 DB 저장은 아직 구현하지 않았어요.**
+
+전체 항목 보존은 S15P31C107-97의 첫 단계로 이관해요. 이성훈님과 `species`의 원본 한 줄 저장 컬럼(예: `jsonb`)·저장 형식·Flyway 마이그레이션을 정한 뒤 다음을 구현하고 검증해요.
+
+- KTSN·분류 체계 전 항목·학명·명명자·명명년도·대표국명·종 세부정보 주소를 포함한 원본의 모든 열과 빈 값을 보존해요. 원본 헤더와 열 위치를 대조할 수 있어야 하며, 검색용 국명을 학명으로 대신해도 원본의 빈 국명은 그대로 남겨요.
+- 기존 KTSN을 유지해 62,604종을 보완 적재하고, 사진·멸종위기 속성·기존 참조를 보존해요. 재실행 때도 같은 종의 원본 한 줄이 갱신돼야 해요.
+- 전체 열의 값·빈 값·재실행 보존을 테스트해요. 화면에 4개 항목을 표시하는 제한은 원본 저장 범위와 구분하고, 표시 항목 선택은 S15P31C107-97·98에서 관리자가 설정하도록 연결해요.
+
 생물종의 학명은 대소문자와 연속 공백을 정리해서 비교해요. 학명 또는 국명이 유일하게 일치할 때만 연결해요. 모호하거나 목록에서 찾지 못한 멸종위기종은 임의 KTSN으로 만들지 않고 오류로 알려요. 국명이 없는 생물종은 학명을 표시 이름으로 사용해요.
+
+서로 다른 배포 연도의 이름이 맞지 않아 일부 종만 따로 검토해야 한다면 `--unmatched-species-report data/processed/endangered-unmatched.csv`를 지정할 수 있어요. 이때 연결된 종만 적재하고 미연결 원본 행은 지정한 CSV에 보류해요. 기본 실행은 계속 전체 실패예요. 보고서는 원본 폴더 밖에 두며 Git에 넣지 않아요. 정식 KTSN 확인 없이 유사한 이름이나 임의 번호로 대체하지 않아요.
+
+2026-10-21에 확보한 위 배포본 조합은 국가목록 62,604종과 멸종위기 CSV 267종 중 265종이 연결됐어요. 나머지 2종은 공식 조회로도 정식 연결을 확정하지 못해 보고서로 보류했어요. 같은 파일로 최초 적재할 때는 아래 명령을 사용하고, 보고서의 종은 정식 식별자가 확인된 뒤 별도로 반영해요.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\load_data.py regions coast parks3km species --unmatched-species-report data/processed/endangered-unmatched.csv
+```
 
 고유종 값은 `Y`면 참, `N`이면 거짓, 빈 칸이면 미제공(`NULL`)으로 구분해요.
 
@@ -42,6 +81,9 @@ DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), 
 .\.venv\Scripts\python.exe scripts\load_data.py regions coast
 .\.venv\Scripts\python.exe scripts\load_data.py parks3km species
 
+# 회사 브이월드 키를 기다리는 동안 파일 네 종류만 한 트랜잭션으로 적재
+.\.venv\Scripts\python.exe scripts\load_data.py regions coast parks3km species
+
 # 보호지역 종류 일부만 갱신
 .\.venv\Scripts\python.exe scripts\load_data.py vworld:WETLAND,MARINE_PROTECTED
 
@@ -51,7 +93,9 @@ DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), 
 
 `all`은 `regions → coast → parks3km → vworld → species` 순서로 실행해요. `coast`만 실행할 때는 행정경계가 먼저 있어야 해요. 필요한 파일이나 키가 없으면 성공으로 건너뛰지 않고 실패해요. 단계별 행 수와 최종 성공 여부만 출력하며 원본 레코드·접속 정보·API 키는 출력하지 않아요.
 
-브이월드는 페이지를 끝까지 받아요. 국립·도립·군립공원, 습지보호지역, 해양보호구역, 야생생물보호구역, 산림보호구역, 백두대간보호지역, 상수원보호구역을 처리해요. 이름이 없는 시군구 단위 자료를 공식 습지 이름으로 바꾸거나 서로 다른 출처의 겹치는 구역을 임의로 삭제하지 않아요.
+브이월드 2D데이터 API 2.0에서 페이지를 끝까지 받아요. 페이지 수·페이지당 크기·전체 건수·현재 응답 건수를 대조하고, 수집 도중 전체 건수가 바뀌거나 원본 식별자가 중복되면 저장하지 않아요. 국립·도립·군립공원, 습지보호지역, 해양보호구역, 야생생물보호구역, 산림보호구역, 백두대간보호지역, 상수원보호구역을 처리해요. 이름이 없는 시군구 단위 자료를 공식 습지 이름으로 바꾸거나 서로 다른 출처의 겹치는 구역을 임의로 삭제하지 않아요.
+
+원본의 공원 이름이 비어 있으면 경계를 누락하지 않고 `이름 미제공 국립공원`처럼 표시해요. 원본 응답을 보관할 때는 Git 제외 경로를 사용하고 임의의 실제 공원 이름을 붙이지 않아요. 한 보호지역이 여러 객체로 나뉠 수 있으므로 적재 행 수는 실제 보호지역 수와 달라요.
 
 ## 재실행과 실패 처리
 
@@ -64,9 +108,55 @@ DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), 
 - 행정·보호지역은 MultiPolygon/EPSG:4326, 해안선은 MultiLineString/EPSG:5179로 저장해요. 비어 있거나 복구 후에도 유효하지 않은 도형은 거절해요.
 - 재적재는 기존 데이터 삭제나 최신 스냅샷 전체 교체 기능이 아니에요. 폐지된 구역·종의 삭제는 참조와 운영 정책을 정한 뒤 별도로 처리해야 해요.
 
-브이월드 외부 식별자는 `dnum`, feature의 `id` 순서로 사용해요. 둘 다 없으면 경계 변경 때 같은 구역을 식별할 수 없으므로 적재를 거절해요. 60자가 넘는 식별자는 원본 식별자 자체의 해시로 줄여서 같은 키를 유지해요.
+브이월드 외부 식별자는 feature의 `id`, 속성의 `mnum` 순서로 사용해요. 여러 객체가 공유하는 고시번호 `dnum`은 식별자로 쓰지 않아요. 객체 식별자가 없으면 경계 변경 때 같은 구역을 식별할 수 없으므로 적재를 거절해요. 60자가 넘는 식별자는 원본 식별자 자체의 해시로 줄여서 같은 키를 유지해요.
 
 `data_source`에는 출처·기준일을 기록해요. 브이월드 수집일은 한국 날짜로 남기며 자료 자체의 조사일·지정일과 구분해요. `protected_kind` 초기값은 누락된 종류만 추가하고 기존 관리자 설정을 유지해요.
+
+브이월드 보호지역의 제공처는 `국토교통부(브이월드 제공)`으로 기록해요. 이용 조건은 `이용 제한 없음(습지보호지역 · 야생동식물보호 · 상수원보호 · 해양보호구역) · 공공누리 1유형(국립 · 도립 · 군립자연공원 · 습지보호구역 · 산림보호 · 백두대간보호지역), 출처 표시`로 기록해요.
+
+## GBIF 관측 후보
+
+[GBIF 공식 다운로드](https://techdocs.gbif.org/en/data-use/api-downloads)는 계정이 필요해요. 대한민국(`KR`), 좌표 있음, 공간 품질 문제 없음, CC0·CC BY 조건으로 SIMPLE_CSV를 요청하고 완료 ZIP과 다운로드 DOI를 보관해요. 자동 생성된 ZIP을 그대로 입력하며 압축을 풀 필요가 없어요.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\load_gbif.py --raw data/raw/gbif/download.zip --source-ref https://doi.org/10.15468/dl.DOWNLOAD_ID --collected-on 2026-10-21 --dry-run
+# DOI를 실제 주소로 바꾸고 수집일을 맞춘 뒤, 결과가 맞으면 --dry-run을 빼고 실행
+```
+
+`--source-ref`에는 실제 DOI 또는 GBIF 공개 다운로드 페이지 URL을 써요. `--collected-on`은 실제 수집일이에요. 초안의 `ktsn.json` 폴더와 탭 구분 CSV/TSV도 지원해요.
+
+발견 상태(`PRESENT`/`DETECTED`)·관측 연도·유효한 국내 좌표·알려진 위치 오차 5km 이하·CC0/CC BY를 모두 만족하는 기록만 넣어요. 부재·상태 누락·라이선스 불명·위치 오차 미제공은 제외해요. 학명은 보호종 목록에 유일하게 일치해야 해요. 원본 관측 ID가 중복되면 한 번만 쓰고 경계선 기록도 한 행정동에만 배정해요.
+
+`species_candidate`에는 행정동·종별 기록 수·마지막 연도·라이선스·출처만 남기며 정확한 좌표를 영구 저장하지 않아요. 기존 검토 상태·메모는 유지해요. 다운로드 DOI·수집일·입력 SHA256으로 적재 이력을 구분해요. 공개 관측 후보는 발견 확정이나 현장 조사 결과와 구분해 사람이 검토해요.
+
+## 종 사진
+
+```powershell
+.\.venv\Scripts\python.exe scripts\load_photos.py --limit 5 --dry-run
+.\.venv\Scripts\python.exe scripts\load_photos.py --limit 5
+```
+
+기본 대상은 학명이 있는 멸종위기종이에요. 학명으로 Wikidata 대표 이미지를 찾고 Commons에서 저작자·라이선스·원본 페이지를 조회해요. 사진 파일 대신 360px 썸네일 URL과 저작자·이용조건·원본 페이지를 `species.photo_*`에 저장해요. 응답은 `data/raw/wikimedia`에 캐시하며 `--refresh`로 갱신해요. API 오류나 사진 없음으로 기존 사진을 지우지 않아요.
+
+CC0·CC BY·CC BY-SA·공공영역·공공누리 1유형만 선별해요. 사진별 조건을 화면에 함께 표시해야 하며 CC BY-SA 등은 변경·재배포 시 추가 조건도 확인해야 해요. 수집 성공 여부와 무관하게 모든 종에 사진이 있는 것은 아니에요.
+
+## 고도 원본·타일·지역 통계
+
+```powershell
+# 먼저 일부 범위로 실제 다운로드와 타일 생성 확인
+.\.venv\Scripts\python.exe scripts\build_dem_tiles.py --bounds 126 35 127 36 --zoom 9 9
+# 전국 원본만 준비(기본 범위 최대 48개 1도 조각)
+.\.venv\Scripts\python.exe scripts\build_dem_tiles.py --download-only
+# 받아 둔 전국 원본으로 전체 행정구역 통계
+.\.venv\Scripts\python.exe scripts\build_region_elevation.py
+# 일부 행정동만 확인하려면 --region-code 실제코드 사용(반복 가능)
+```
+
+공개 GLO-30은 건물·식생을 포함하는 약 30m 지표면 모델(DSM), 2021 배포본이에요. 원본은 `data/raw/copernicus_dem30`, Terrarium PNG는 `data/tiles/dem`에 둬요. 다운로드 시각·원본 URL·필수 출처 문구도 함께 보관해요. 전체 기본 타일 범위는 확대 5~12단계여서 원본만 받는 것보다 처리 시간이 길어요.
+
+기존 원본·타일을 폴더째 지우지 않아요. 부분 재생성은 이번 원본 범위 밖 기존 픽셀을 보존해요. 지역 통계는 `region_elevation`의 기존 키를 갱신하고 원본 누락 시 전체 트랜잭션을 롤백해요. 일부 행정동만 계산할 때는 자식 전체를 계산하지 않은 부모 통계를 덮어쓰지 않아요. 상위 구역 평균은 유효 칸 수로 가중해요.
+
+초안처럼 0m와 결측 칸을 제외하므로 실제 해발 0m인 육지도 제외될 수 있어요. 고도 원본에 없는 해양 조각은 별도 표시로 구분해요. 지도 HTTP 제공과 프런트 연결은 타일 API 작업에서 확인해야 해요.
 
 ## 테스트
 

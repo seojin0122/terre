@@ -208,7 +208,10 @@ def load_coastline(conn):
 
 
 def _park_name(properties, suffix):
-    name = _required(properties.get("park_name"), "공원 이름", 170)
+    name = _text(properties.get("park_name"))
+    if not name:
+        return "이름 미제공 " + suffix
+    name = _required(name, "공원 이름", 170)
     return name if name.endswith(suffix) else name + suffix
 
 
@@ -246,7 +249,8 @@ def _kind(cur, kind):
 
 def _stable_ext_id(feature):
     properties = feature["properties"]
-    value = _text(properties.get("dnum")) or _text(feature.get("id"))
+    # 고시번호(dnum)는 여러 객체가 공유하므로 원본 객체 식별자로 쓰지 않는다.
+    value = _text(feature.get("id")) or _text(properties.get("mnum"))
     if not value:
         raise LoadError("보호지역에 재적재에 필요한 원본 식별자가 없습니다")
     if len(value) <= 60:
@@ -333,15 +337,16 @@ def load_park_buffers(conn, raw_dir=RAW):
     log(f"국립공원 주변 3km {len(rows)}개 조각 적재 준비 완료")
 
 
-def _vworld_features(layer, key):
+def _vworld_features(layer, key, domain="localhost"):
     if not _text(key):
         raise LoadError("브이월드 적재에는 VWORLD_API_KEY 설정이 필요합니다")
-    features, page, expected_total = [], 1, None
+    domain = _required(domain, "브이월드 등록 도메인")
+    features, page, expected_meta, seen_ids = [], 1, None, set()
     while True:
         query = urllib.parse.urlencode({
-            "service": "data", "request": "GetFeature", "data": layer, "key": key,
+            "service": "data", "version": "2.0", "request": "GetFeature", "data": layer, "key": key,
             "geomFilter": "BOX(124,33,132,39)", "size": 1000, "page": page, "format": "json",
-            "crs": "EPSG:4326", "geometry": "true", "attribute": "true", "domain": "localhost",
+            "crs": "EPSG:4326", "geometry": "true", "attribute": "true", "domain": domain,
         })
         try:
             with urllib.request.urlopen("https://api.vworld.kr/req/data?" + query, timeout=120) as response:
@@ -352,16 +357,31 @@ def _vworld_features(layer, key):
             if result.get("status") != "OK":
                 raise LoadError("브이월드가 성공 응답을 반환하지 않았습니다. 키 권한과 API 상태를 확인하세요")
             batch = result["result"]["featureCollection"]["features"]
-            page_info = result.get("page", {})
-            if not isinstance(page_info, dict):
-                raise LoadError("브이월드 페이지 정보가 잘못되었습니다")
-            total = int(page_info.get("total", 1))
-            current = int(page_info.get("current", page))
-            if not isinstance(batch, list) or not batch or not 1 <= total <= 10000 or page > total:
+            page_info, record_info = result["page"], result["record"]
+            if not isinstance(page_info, dict) or not isinstance(record_info, dict):
+                raise LoadError("브이월드 페이지 또는 레코드 정보가 잘못되었습니다")
+            metadata = [page_info["total"], page_info["current"], page_info["size"],
+                        record_info["total"], record_info["current"]]
+            if any(isinstance(value, bool) or not isinstance(value, (str, int)) for value in metadata):
+                raise LoadError("브이월드 페이지 또는 레코드 정보가 잘못되었습니다")
+            total, current, size, record_total, record_current = map(int, metadata)
+            if (not isinstance(batch, list) or not batch or not 1 <= total <= 10000
+                    or not 1 <= size <= 1000 or record_total < 1 or page > total
+                    or total != (record_total + size - 1) // size
+                    or record_current != len(batch)
+                    or len(batch) != min(size, record_total - (page - 1) * size)):
                 raise LoadError("브이월드 데이터가 비어 있거나 페이지 정보가 잘못되었습니다")
-            if current != page or (expected_total is not None and total != expected_total):
-                raise LoadError("브이월드 페이지 순서 또는 전체 페이지 수가 일치하지 않습니다")
-            expected_total = total
+            meta = (total, size, record_total)
+            if current != page or (expected_meta is not None and meta != expected_meta):
+                raise LoadError("브이월드 페이지 순서 또는 전체 건수가 일치하지 않습니다")
+            expected_meta = meta
+            for feature in batch:
+                if not isinstance(feature, dict) or not isinstance(feature.get("properties"), dict):
+                    raise LoadError("브이월드 보호지역 속성 형식이 잘못되었습니다")
+                ext_id = _stable_ext_id(feature)
+                if ext_id in seen_ids:
+                    raise LoadError("브이월드 응답에 중복된 원본 식별자가 있습니다")
+                seen_ids.add(ext_id)
         except LoadError:
             raise
         except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
@@ -369,11 +389,13 @@ def _vworld_features(layer, key):
             raise LoadError("브이월드 통신 또는 응답 형식 오류가 발생했습니다") from None
         features.extend(batch)
         if page == total:
+            if len(features) != record_total:
+                raise LoadError("브이월드 전체 건수와 수집 건수가 일치하지 않습니다")
             return features
         page += 1
 
 
-def load_vworld(conn, key, kinds=None):
+def load_vworld(conn, key, kinds=None, domain="localhost"):
     if not _text(key):
         raise LoadError("브이월드 적재에는 VWORLD_API_KEY 설정이 필요합니다")
     available = {row[1] for row in VWORLD_LAYERS}
@@ -383,7 +405,7 @@ def load_vworld(conn, key, kinds=None):
     for layer, kind, designation, namer in VWORLD_LAYERS:
         if kind not in kinds:
             continue
-        features = _vworld_features(layer, key)
+        features = _vworld_features(layer, key, domain=domain)
         rows = []
         for feature in features:
             if not isinstance(feature, dict) or not isinstance(feature.get("properties"), dict):
@@ -401,8 +423,10 @@ def load_vworld(conn, key, kinds=None):
     with conn.cursor() as cur:
         cur.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date::text")
         date = cur.fetchone()[0]
-        _source(cur, "PROTECTED_VWORLD", "브이월드 보호지역", "브이월드 · 각 공간정보 제공 기관",
-                "레이어별 원 제공기관 이용조건 확인", date, "보호지역 지도·공간 분석",
+        _source(cur, "PROTECTED_VWORLD", "브이월드 보호지역", "국토교통부(브이월드 제공)",
+                "이용 제한 없음(습지보호지역 · 야생동식물보호 · 상수원보호 · 해양보호구역) · "
+                "공공누리 1유형(국립 · 도립 · 군립자연공원 · 습지보호구역 · 산림보호 · 백두대간보호지역), 출처 표시",
+                date, "보호지역 지도·공간 분석",
                 "https://www.vworld.kr/")
 
 
@@ -584,7 +608,8 @@ def main(argv=None):
                     load_species(conn, args.raw_dir, unmatched_report=args.unmatched_species_report)
                 else:
                     kinds = target.partition(":")[2].split(",") if ":" in target else None
-                    load_vworld(conn, settings["VWORLD_API_KEY"], kinds)
+                    load_vworld(conn, settings["VWORLD_API_KEY"], kinds,
+                                domain=settings.get("VWORLD_DOMAIN", "localhost"))
         log("선택한 기준 데이터 적재를 커밋했습니다")
         return 0
     except LoadError as exc:

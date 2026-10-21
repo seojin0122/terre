@@ -11,6 +11,7 @@ import psycopg
 from psycopg import sql
 import pytest
 import shapefile
+from rasterio.crs import CRS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,6 +86,7 @@ def raw_dir(tmp_path):
         writer.poly([[[950000, 1950000], [950000, 1951000], [951000, 1951000],
                       [951000, 1950000], [950000, 1950000]]])
         writer.record("시험산", "NP001", "20231231")
+    park_path.with_suffix(".prj").write_text(CRS.from_epsg(5179).to_wkt(), encoding="utf-8")
     return tmp_path
 
 
