@@ -1,17 +1,23 @@
 // 지도 제어: MapLibre 지도 하나를 만들고, 화면 상태가 바뀌면 레이어 · 카메라를 바꾼다.
 // React 바깥(명령형)에서 다루는 편이 지도 라이브러리와 잘 맞아서 클래스로 감쌌다.
-// 레이어(기능명세 7행): 행정경계 · 고도(음영기복) · 보호지역(관리자 레이어 설정의 공개 레이어).
+// 레이어(기능명세 7행): 행정경계 · 고도(음영기복) · 보호지역(관리자 레이어 설정의 공개 레이어) · 사업장 반경.
+// 사업장(9 · 8 · 10행): 등록한 사업장 점, 고른 사업장의 영역과 분석 반경 원.
 
-import { AttributionControl, Map as MlMap, Marker, Popup, type VectorTileSource } from 'maplibre-gl';
-import type { BBox, MapLayers, RegionLevel } from '../api';
-import { addTileLayers, baseStyle, colorOf, demSource, KOREA_BOUNDS, MAX_BOUNDS } from './style';
+import { AttributionControl, Map as MlMap, Marker, Popup, type GeoJSONSource, type VectorTileSource } from 'maplibre-gl';
+import type { Area, BBox, MapLayers, RegionLevel, Site } from '../api';
+import { circle, off, type LngLat } from './geo';
+import { addSiteLayers, addTileLayers, baseStyle, colorOf, demSource, KOREA_BOUNDS, MAX_BOUNDS } from './style';
 
-/** 켜고 끄는 레이어. kinds 는 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기' */
+/** 켜고 끄는 레이어. kinds 는 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기'. rings 는 사업장 반경 원 */
 export interface Layers {
   admin: boolean;
   relief: boolean;
+  rings: boolean;
   kinds: Record<string, boolean>;
 }
+
+/** 지도에 찍는 사업장 */
+export type SitePin = Pick<Site, 'id' | 'name' | 'lat' | 'lng' | 'industryName'>;
 
 /** 지도에서 고른 지역. bbox 가 있으면 그 범위로 옮긴다([서, 남, 동, 북]) */
 export interface PickedRegion {
@@ -36,6 +42,8 @@ export interface Padding {
 export interface MapHandlers {
   /** 읍면동을 누름. shift 는 Shift 를 누른 채 눌렀는지(여러 곳 고르기) */
   onRegionClick?: (r: PickedRegion, shift: boolean) => void;
+  /** 고르지 않은 사업장 점을 누름 */
+  onSiteClick?: (id: number) => void;
 }
 
 export class MapCtl {
@@ -43,9 +51,11 @@ export class MapCtl {
   private ready = false;
   private queue: (() => void)[] = [];
   private handlers: MapHandlers = {};
-  private layers: Layers = { admin: true, relief: false, kinds: {} };
+  private layers: Layers = { admin: true, relief: false, rings: true, kinds: {} };
   private registry: MapLayers = { revision: '', layers: [] };
   private regionMk: Marker | null = null;
+  private siteMks: Marker[] = [];
+  private ringMks: Marker[] = [];
   private moved = false;
   /** 지도에서 패널 · 검색줄에 가리지 않게 비워 둘 자리(화면이 알려 준다) */
   private padding: () => Padding = () => ({ top: 90, bottom: 40, left: 40, right: 460 });
@@ -108,6 +118,7 @@ export class MapCtl {
       });
       m.on('mouseleave', 'emd-fill', () => m.setFilter('emd-hover', ['==', ['get', 'code'], '']));
     }
+    addSiteLayers(m);
     const el = document.createElement('div');
     el.className = 'rg-mk';
     this.regionMk = new Marker({ element: el });
@@ -156,6 +167,8 @@ export class MapCtl {
     }
     if (L.relief) this.ensureRelief();
     this.setVis('hill', L.relief);
+    this.setVis('rings', L.rings);
+    this.ringMks.forEach(mk => (mk.getElement().style.display = L.rings ? '' : 'none'));
     if (this.regionMk) {
       if (L.admin && this.regionMk.getElement().textContent) this.regionMk.addTo(this.map);
       else this.regionMk.remove();
@@ -192,6 +205,66 @@ export class MapCtl {
         if (cam) this.map.easeTo({ center: cam.center, zoom: Math.min(cam.zoom ?? 10, 13.5), pitch: 0, bearing: 0, duration: 700 });
       }
       this.applyLayers();
+    });
+  }
+
+  /** 사업장 점. 고른 사업장은 크게 이름표와 함께, 나머지는 작은 점(누르면 onSiteClick) */
+  setSites(sites: SitePin[], currentId: number | null) {
+    this.whenReady(() => {
+      this.siteMks.forEach(mk => mk.remove());
+      this.siteMks = sites.map(s => {
+        const el = document.createElement('div');
+        if (s.id === currentId) {
+          el.className = 'site-mk';
+          const tag = document.createElement('div');
+          const name = document.createElement('b');
+          const kind = document.createElement('span');
+          name.textContent = s.name;
+          kind.textContent = s.industryName ?? '사업장';
+          tag.append(name, kind);
+          el.append(document.createElement('i'), tag);
+        } else {
+          el.className = 'site-dot';
+          el.title = s.name;
+          el.addEventListener('click', ev => {
+            ev.stopPropagation(); // 아래의 읍면동까지 고르지 않게
+            this.handlers.onSiteClick?.(s.id);
+          });
+        }
+        return new Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(this.map);
+      });
+    });
+  }
+
+  /** 고른 사업장의 영역과 분석 반경 원(radiiM, 작은 것부터). center 가 null 이면 지운다 */
+  showSiteArea(center: LngLat | null, boundary: Area | null, radiiM: number[]) {
+    this.whenReady(() => {
+      (this.map.getSource('site-area') as GeoJSONSource).setData({
+        type: 'FeatureCollection', features: center && boundary ? [{ type: 'Feature', properties: {}, geometry: boundary }] : [],
+      });
+      (this.map.getSource('rings') as GeoJSONSource).setData({
+        type: 'FeatureCollection',
+        features: center ? radiiM.map(r => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: circle(center, r / 1000) } })) : [],
+      });
+      // 원마다 아래쪽 끝에 반경 이름표
+      this.ringMks.forEach(mk => mk.remove());
+      this.ringMks = center ? radiiM.map(r => {
+        const el = document.createElement('div');
+        el.className = 'ring-mk';
+        el.textContent = `${r / 1000} km`;
+        el.style.display = this.layers.rings ? '' : 'none';
+        return new Marker({ element: el, anchor: 'top' }).setLngLat(off(center, 0, -r / 1000)).addTo(this.map);
+      }) : [];
+    });
+  }
+
+  /** 사업장으로 옮긴다: radiusM 원이 다 보이게(패널에 가리지 않게) */
+  flyToSite(center: LngLat, radiusM: number, padding: Padding) {
+    this.moved = true;
+    this.whenReady(() => {
+      const r = radiusM / 1000 + 0.3;
+      const cam = this.map.cameraForBounds([off(center, -r, -r), off(center, r, r)], { padding });
+      this.map.easeTo({ center: cam?.center ?? center, zoom: Math.min(cam?.zoom ?? 12, 14), pitch: 0, bearing: 0, duration: 700 });
     });
   }
 

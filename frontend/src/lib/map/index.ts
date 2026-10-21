@@ -12,7 +12,7 @@ import { PickerCtl } from './PickerCtl';
 // 버전을 붙여 MapLibre 를 올렸을 때 브라우저에 남은 옛 워커를 쓰지 않게 하고, 하위 경로에 배포해도 맞게 BASE_URL 기준으로
 setWorkerUrl(new URL(`${import.meta.env.BASE_URL}maplibre-gl-worker.mjs?v=${getVersion()}`, location.href).href);
 
-export { MapCtl, esc, type Layers, type MapHandlers, type Padding, type PickedRegion } from './MapCtl';
+export { MapCtl, esc, type Layers, type MapHandlers, type Padding, type PickedRegion, type SitePin } from './MapCtl';
 export { PickerCtl, type PickerDraw, type PickerHandlers } from './PickerCtl';
 export type { LngLat } from './geo';
 
