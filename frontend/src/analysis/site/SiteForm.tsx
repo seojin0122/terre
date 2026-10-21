@@ -3,7 +3,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Modal } from '../../components/Modal';
-import { api, ApiError, type Area, type IndustryHit, type RegionHit, type Site, type SiteBody, type SiteDetail } from '../../lib/api';
+import { api, ApiError, industryOf, type Area, type IndustryHit, type RegionHit, type Site, type SiteBody, type SiteDetail } from '../../lib/api';
 import type { LngLat } from '../../lib/map';
 import { RegionSearchBox } from '../RegionSearchBox';
 import { IndustryPicker } from './IndustryPicker';
@@ -18,12 +18,6 @@ export function SiteModal({ site, onClose, onSaved }: { site?: SiteDetail; onClo
     </Modal>
   );
 }
-
-/** 저장된 업종을 고르기 값으로(국제 업종 연결은 다시 찾을 때 채워진다) */
-const industryOf = (s?: SiteDetail): IndustryHit | null =>
-  s?.industryCode
-    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: null, isicNames: null, multiIsic: false, encoreRows: null, energyMode: s.energyMode }
-    : null;
 
 function SiteForm({ initial, onCancel, onSaved }: { initial?: SiteDetail; onCancel: () => void; onSaved: (s: Site) => void }) {
   const [name, setName] = useState(initial?.name ?? '');

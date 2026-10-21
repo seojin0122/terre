@@ -145,6 +145,13 @@ export const authApi = {
   saveOnboarding: (body: OnboardingRequest) => api.put<Me>('/me/onboarding', body),
 };
 
+export const diagnosisApi = {
+  // TODO(API 협의): GET /sites/{id}/assessments/latest → 200 Assessment, 진단 전이면 204(본문 없음 → undefined)
+  latest: (siteId: number) => api.get<Assessment | undefined>(`/sites/${siteId}/assessments/latest`),
+  // TODO(API 협의): POST /sites/{id}/assessments → 201 Assessment. 지금 사업장 정보로 진단. 업종이 없으면 400
+  run: (siteId: number) => api.post<Assessment>(`/sites/${siteId}/assessments`),
+};
+
 export const referenceApi = {
   // TODO(API 협의): GET /frameworks → Framework[] (로그인 필요 여부, 정렬은 서버가 sort 순으로)
   frameworks: () => api.get<Framework[]>('/frameworks'),
@@ -468,4 +475,66 @@ export interface SiteNearby {
   protectedLayer: boolean;
   sensitiveLayer: boolean;
   speciesLayer: boolean;
+}
+
+/** 저장된 사업장 값으로 수정 요청을 만든다(patch 에 적은 것만 바꾼다). 영역은 그대로 다시 보낸다(null 이면 지워진다) */
+export function siteBody(s: SiteDetail, patch: Partial<SiteBody> = {}): SiteBody {
+  return {
+    name: s.name, lat: s.lat, lng: s.lng, industryCode: s.industryCode, areaHa: s.areaHa, boundary: s.boundary,
+    energySource: s.energySource, activityNote: s.activityNote, processText: s.processText, scaleText: s.scaleText,
+    materialText: s.materialText, ...patch,
+  };
+}
+
+/** 사업장에 저장된 업종을 업종 고르기 값으로(국제 업종 연결은 다시 찾을 때 채워진다) */
+export function industryOf(s: Pick<Site, 'industryCode' | 'industryName' | 'energyMode'> | null | undefined): IndustryHit | null {
+  return s?.industryCode
+    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: null, isicNames: null, multiIsic: false, encoreRows: null, energyMode: s.energyMode }
+    : null;
+}
+
+/**
+ * 압력 수준 코드: 대조표의 5단계(VH 매우 높음 · H 높음 · M 보통 · L 낮음 · VL 매우 낮음)와
+ * NA 연관 없음(이 업종과 관계없음, 낮음과 다름) · ND 데이터 없음(대조표에 값이 없음, 낮음이나 0 으로 보지 않음)
+ */
+export type PressureLevel = 'VH' | 'H' | 'M' | 'L' | 'VL' | 'NA' | 'ND';
+
+/** 잠재 압력 하나(업종 기준, 대조표 값 그대로). driver 는 IPBES 동인 이름 */
+export interface Pressure {
+  code: string;
+  name: string;
+  driver: string | null;
+  level: PressureLevel;
+  /** 서버가 정한 수준 이름. 없으면 화면의 기본 이름 */
+  levelLabel: string | null;
+  source: string;
+}
+
+/**
+ * 진단 결과(GET /sites/{id}/assessments/latest · POST /sites/{id}/assessments) 중 압력까지의 부분.
+ * 확인 우선 그룹 · 이슈 · 위치 민감도는 같은 응답에 더 붙는다
+ */
+export interface Assessment {
+  id: number;
+  createdAt: string;
+  /** 진단한 뒤 사업장 정보(업종 · 발전원 · 위치 · 영역 등)가 바뀌었으면 true. 결과는 볼 수 있지만 지금 사업장 결과는 아니다 */
+  stale: boolean;
+  staleReason: string | null;
+  /** 진단할 때 쓴 사업 활동 정보 */
+  input: { industryCode: string; industryName: string; processText: string | null; scaleText: string | null; materialText: string | null };
+  summary: {
+    industry: {
+      code: string;
+      name: string;
+      isicCodes: string | null;
+      /** 한국 업종 하나가 국제 업종(ISIC) 여러 개에 걸림 */
+      multiIsic: boolean;
+      /** 압력이 ENCORE 활동 여러 개의 최댓값 */
+      multiActivity: boolean;
+      energySource: string | null;
+    };
+  };
+  /** 압력 13개(대조표 순서). 서로 다른 압력끼리 순위를 매기지 않는다 */
+  pressures: Pressure[];
+  tableVersions: { label: string }[];
 }
