@@ -67,9 +67,50 @@ function defaultMessage(status: number): string {
   return '요청을 처리하지 못했습니다.';
 }
 
+function send(method: string, path: string, body?: unknown): Promise<RawResponse> {
+  return USE_MOCK ? mockSend(method, path, body) : fetchSend(method, path, body);
+}
+
+/** 401 이어도 재발급하지 않는 주소. 로그인 · 로그아웃 · 재발급 자체를 다시 보내면 무한 루프가 된다 */
+const NO_REFRESH = new Set(['/auth/login', '/auth/logout', '/auth/refresh', '/auth/signup']);
+
+/**
+ * 진행 중인 재발급. 여러 요청이 동시에 401 을 받아도 POST /auth/refresh 는 하나만 보내고 모두 그 결과를 기다린다.
+ * 같은 재발급 토큰을 두 번 보내면 서버가 재사용으로 보고 그 회원의 토큰을 전부 폐기하기 때문이다.
+ */
+let refreshing: Promise<boolean> | null = null;
+
+/**
+ * 재발급에 성공한 횟수. 요청을 보낸 뒤 이 값이 바뀌었으면, 401 은 재발급 전 쿠키로 보낸 요청의 늦은 응답이다.
+ * 이미 새 접속 토큰이 있으니 재발급하지 않고 바로 다시 보낸다.
+ */
+let refreshedCount = 0;
+
+/** 접속 토큰을 다시 받는다. 성공(204)이면 true. 서버에 닿지 못하면 ApiError(0) 를 던진다(로그아웃하지 않는다) */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= send('POST', '/auth/refresh')
+    .then(res => {
+      const ok = res.status >= 200 && res.status < 300;
+      if (ok) refreshedCount += 1;
+      return ok;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const { status, data } = USE_MOCK ? await mockSend(method, path, body) : await fetchSend(method, path, body);
+  const seen = refreshedCount;
+  let res = await send(method, path, body);
+  // 접속 토큰(30분)이 끝났으면 재발급 토큰으로 다시 받고, 원래 요청을 한 번만 다시 보낸다.
+  // 보낸 뒤 이미 재발급됐으면 재발급 없이 다시 보낸다
+  if (res.status === 401 && !NO_REFRESH.has(path) && (refreshedCount !== seen || (await refreshSession()))) {
+    res = await send(method, path, body);
+  }
+  const { status, data } = res;
   if (status >= 200 && status < 300) return data as T;
+  // 재발급까지 실패했거나 다시 보낸 요청도 401 이면 로그인 상태를 비운다
   if (status === 401) onUnauthorized?.();
   const { message, code } = (data ?? {}) as Partial<ApiErrorBody>;
   throw new ApiError(
@@ -93,6 +134,7 @@ export const api = {
 export const authApi = {
   /** 로그인 → 쿠키. 틀리면 401 */
   login: (body: LoginRequest) => api.post<Me>('/auth/login', body),
+  // 재발급(POST /auth/refresh → 204)은 화면이 부르지 않는다. request() 가 401 을 받으면 알아서 부른다
   /** 쿠키 지움 (204) */
   logout: () => api.post<void>('/auth/logout'),
   /** 내 정보. 로그인 전이면 401 */

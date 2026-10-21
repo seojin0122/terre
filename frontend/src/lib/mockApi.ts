@@ -1,12 +1,14 @@
 // 개발용 가짜 API. 백엔드가 없을 때 .env 의 VITE_MOCK_API=true 로 켠다(api.ts 의 USE_MOCK, 개발 서버에서만).
 // 실제 API 와 같은 경로 · 같은 응답 모양을 흉내 낸다. 탭을 닫으면 지워지는 sessionStorage 에
-// "누구로 로그인했는지"(이메일), 가입한 계정의 내 정보, 등록한 사업장만 적어 둔다. 토큰 · 비밀번호는 저장하지 않는다.
+// "누구로 로그인했는지"(이메일), 접속 토큰이 끝나는 시각, 가입한 계정의 내 정보, 등록한 사업장만 적어 둔다.
+// 토큰 · 비밀번호는 저장하지 않는다.
 // 그래서 가짜 API 로그인은 비밀번호를 검사하지 않는다(비어 있지만 않으면 통과).
 //
 // 가짜 API 목록 (검색: "[가짜 API]" 는 지워도 되는 가짜 응답, "TODO(API 협의)" 는 백엔드와 맞출 가정)
 // | 주소                    | 실제 담당     | 상태     |
 // | POST /auth/login        | #30 이성훈    | 미협의   |
 // | POST /auth/logout       | #30 이성훈    | 미협의   |
+// | POST /auth/refresh      | #30 이성훈    | 반영(!32) |
 // | GET  /me                | #30 이성훈    | 미협의   |
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
 // | GET  /frameworks        | 미정          | 미협의   |
@@ -240,6 +242,10 @@ const FRAMEWORKS: Framework[] = [
 ];
 
 const SESSION_KEY = 'terre.mock.email';
+/** 접속 토큰이 끝나는 시각(ms). 지나면 일반 API 가 401 → api.ts 가 /auth/refresh 로 다시 받는다 */
+const ACCESS_UNTIL_KEY = 'terre.mock.accessUntil';
+// [가짜 API] 실제 접속 토큰은 30분. 재발급을 개발 서버에서 바로 보려고 1분으로 줄였다
+const ACCESS_TTL_MS = 60_000;
 const ACCOUNTS_KEY = 'terre.mock.accounts';
 /** 기업이 첫 설정에서 고른 공시 기준(org_framework). { 기업 id: 코드[] } */
 const ORG_FRAMEWORKS_KEY = 'terre.mock.orgFrameworks';
@@ -352,6 +358,18 @@ function toSite(b: Partial<SiteBody>, base: { id: number; orgId: number; orgName
   };
 }
 
+/** 로그인 · 가입 · 재발급하면 접속 토큰을 새로 받은 것처럼 끝나는 시각을 늦춘다 */
+function issueAccess() {
+  write(ACCESS_UNTIL_KEY, String(Date.now() + ACCESS_TTL_MS));
+}
+
+function accessExpired(): boolean {
+  return !(Number(read(ACCESS_UNTIL_KEY)) > Date.now());
+}
+
+/** 재발급 요청 횟수. 여러 요청이 동시에 401 을 받아도 한 번만 오는지 콘솔에서 본다 */
+let refreshCount = 0;
+
 function allAccounts(): Me[] {
   return [...MOCK_ACCOUNTS, ...signedUp()];
 }
@@ -385,6 +403,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const user = findAccount(email);
     if (!user || !password) return fail(401, '이메일 또는 비밀번호가 맞지 않습니다.');
     write(SESSION_KEY, user.email);
+    issueAccess();
     return ok(user);
   }
 
@@ -393,6 +412,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 가정: 쿠키를 지우고 204. 로그인하지 않았어도 204
   if (route === 'POST /auth/logout') {
     write(SESSION_KEY, null);
+    write(ACCESS_UNTIL_KEY, null);
     return ok(undefined, 204);
   }
 
@@ -422,10 +442,23 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     };
     saveSignedUp(account);
     write(SESSION_KEY, account.email);
+    issueAccess();
     return ok(account, 201);
   }
 
-  if (!me) return fail(401, '로그인이 필요합니다.');
+  // [가짜 API] POST /auth/refresh
+  // 실제 담당: #30 이성훈 · 상태: 반영(!32)
+  // 실제: 재발급 쿠키(terre_refresh, 14일)로 두 쿠키를 다시 주고 204, 없거나 무효하면 401.
+  //       가짜는 로그인(이메일)이 남아 있으면 재발급 토큰이 살아 있는 것으로 본다
+  if (route === 'POST /auth/refresh') {
+    refreshCount += 1;
+    console.info(`[가짜 API] POST /auth/refresh ${refreshCount}번째`);
+    if (!me) return fail(401, '로그인이 필요합니다.');
+    issueAccess();
+    return ok(undefined, 204);
+  }
+
+  if (!me || accessExpired()) return fail(401, '로그인이 필요합니다.');
 
   // [가짜 API] GET /me
   // 실제 담당: #30 이성훈 · 상태: 미협의
