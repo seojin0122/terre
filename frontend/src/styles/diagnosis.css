@@ -1,0 +1,153 @@
+/* 진단(02 단계). 지도 오른쪽 패널 안(.panel-b)에 그린다 */
+
+.diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.diagnosis .page-title,
+.diagnosis .page-desc {
+  margin: 0;
+}
+.diagnosis .page-title small {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 예전 진단 안내 */
+.notebox {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.notebox.warn {
+  background: var(--warn-soft);
+  color: #8a4d00;
+}
+
+/* 사업장 고르기 */
+.dg-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dg-pick p {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* 카드: 사업 활동 정보(접고 펴기) · 잠재 압력 */
+.dg-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.dg-card > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 14px 16px;
+  cursor: pointer;
+}
+.dg-card > summary span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.dg-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+.dg-row2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dg-result {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+.dg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.dg-head small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.dg-ind {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.dg-ind small {
+  color: var(--ink-3);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: help;
+}
+
+/* 압력 13개: 동인별 묶음 */
+.prs {
+  display: grid;
+  gap: 10px;
+}
+.prs-g > b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.prs-g ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prs-g li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 13px;
+}
+.prs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+
+@media (max-width: 600px) {
+  .dg-row2 {
+    grid-template-columns: 1fr;
+  }
+}
