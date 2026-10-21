@@ -2,7 +2,7 @@
 # S15P31C107 GitLab CI/CD (Terre)
 # 흐름: MR / develop / main → 바뀐 영역만 테스트
 #       develop·main 푸시 → Docker 이미지(backend, screening, web) → Registry → 서버 배포
-# 서비스 구성은 docker-compose.yml (db · backend · screening · web)
+# 서비스 구성은 docker-compose.yml (db · redis · backend · screening · web)
 # ============================================================
 
 stages:
@@ -28,19 +28,13 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "main"
 
 # ---------- TEST ----------
+# backend `test` 태스크는 integration 태그를 제외하므로 DB·Redis 없이 돈다 (build.gradle).
+# 통합 테스트(integrationTest)를 CI 에 넣을 때 postgis·redis 서비스를 그 job 에 붙인다.
 backend-test:
   stage: test
   image: eclipse-temurin:17-jdk
-  services:
-    - name: postgis/postgis:17-3.5
-      alias: db
   variables:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
-    POSTGRES_DB: terre
-    POSTGRES_USER: terre
-    POSTGRES_PASSWORD: terre
-    DB_HOST: db
-    DB_PORT: "5432"
     JWT_SECRET: ci-only-secret-change-me-ci-only-secret-change-me
   cache:
     key: gradle-$CI_COMMIT_REF_SLUG
