@@ -1,5 +1,6 @@
 // 지도 모양: 바탕 지도(OpenStreetMap 한 종류, 기능명세 6행) · 타일 출처, 보호지역 종류별 색, 화면에 올리는 레이어 순서
 
+import type { FeatureCollection } from 'geojson';
 import type { FilterSpecification, Map as MlMap, RasterDEMSourceSpecification, StyleSpecification } from 'maplibre-gl';
 
 /** 한국 전체가 보이는 범위(처음 화면) [[서, 남], [동, 북]] */
@@ -78,4 +79,15 @@ export function demSource(): RasterDEMSourceSpecification {
     type: 'raster-dem', tiles: [`${location.origin}/api/v1/tiles/dem/{z}/{x}/{y}.png`], tileSize: 256, encoding: 'terrarium', minzoom: 5, maxzoom: 12,
     attribution: '고도: Copernicus DEM GLO-30 © DLR e.V. 2010-2014, © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the EU and ESA',
   };
+}
+
+/** 고른 사업장의 영역(그린 다각형)과 분석 반경 원. 서버 타일이 없어도(가짜 API) 그린다 */
+export function addSiteLayers(m: MlMap) {
+  const empty = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
+  m.addSource('site-area', { type: 'geojson', data: empty() });
+  m.addLayer({ id: 'site-area-fill', type: 'fill', source: 'site-area', paint: { 'fill-color': '#1e80fd', 'fill-opacity': 0.14 } });
+  m.addLayer({ id: 'site-area-line', type: 'line', source: 'site-area', paint: { 'line-color': '#1e80fd', 'line-width': 2.2 } });
+  m.addSource('rings', { type: 'geojson', data: empty() });
+  m.addLayer({ id: 'rings', type: 'line', source: 'rings',
+    paint: { 'line-color': '#1e80fd', 'line-width': 1.6, 'line-dasharray': [3, 2], 'line-opacity': 0.75 } });
 }

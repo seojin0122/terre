@@ -1,13 +1,16 @@
 // 지도 화면의 상태와 동작: 레이어 켜고 끄기, 지역 고르기(검색 · 지도에서 읍면동 누르기 · 여러 읍면동 함께 고르기),
-// 고른 지역의 자연 현황 요약 · 보호종 카드 받기. 지도(MapCtl)는 하나를 계속 쓰고, 이 상태가 바뀔 때 지도에 알린다.
+// 고른 지역의 자연 현황 요약 · 보호종 카드 받기, 내 사업장(목록 · 고른 사업장 · 주변 집계).
+// 지도(MapCtl)는 하나를 계속 쓰고, 이 상태가 바뀔 때 지도에 알린다.
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type MapLayers, type RegionDetail, type SpeciesCard } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import type { Layers, MapCtl, PickedRegion } from '../lib/map';
 import { pad } from './layout';
+import { useSiteState } from './site/sites';
 
 const NO_LAYERS: MapLayers = { revision: '', layers: [] };
-const INITIAL_LAYERS: Layers = { admin: true, relief: false, kinds: {} };
+const INITIAL_LAYERS: Layers = { admin: true, relief: false, rings: true, kinds: {} };
 /** 함께 고를 수 있는 읍면동 수(서버와 같은 값) */
 const MAX_REGIONS = 20;
 
@@ -101,12 +104,19 @@ function useMapState(map: MapCtl) {
   useEffect(() => {
     map.setLayers(INITIAL_LAYERS);
     map.showRegion(null);
+    map.setSites([], null);
+    map.showSiteArea(null, null, []);
   }, [map]);
 
+  // 사업장은 기업 담당자만(컨설턴트는 고객사를 고른 뒤 그 기업의 사업장을 다룬다)
+  const { me } = useAuth();
+  const sites = useSiteState(map, me?.role === 'CORP');
+  const { chooseSite } = sites;
+
   useEffect(() => {
-    map.setHandlers({ onRegionClick: (r, shift) => selectRegion(r, multi || shift) });
+    map.setHandlers({ onRegionClick: (r, shift) => selectRegion(r, multi || shift), onSiteClick: chooseSite });
     map.setPadding(pad);
-  }, [map, selectRegion, multi]);
+  }, [map, selectRegion, multi, chooseSite]);
 
   useEffect(() => {
     api.get<MapLayers>('/layers').then(setRegistry).catch(() => setRegistry(NO_LAYERS));
@@ -119,7 +129,7 @@ function useMapState(map: MapCtl) {
     setLayersState(next);
     map.setLayers(next);
   };
-  const setLayer = (k: 'admin' | 'relief') => applyLayers({ ...layers, [k]: !layers[k] });
+  const setLayer = (k: 'admin' | 'relief' | 'rings') => applyLayers({ ...layers, [k]: !layers[k] });
   /** 보호지역 레이어 하나가 켜져 있는지(처음 값은 그 레이어의 '처음에 켜기') */
   const kindOn = (code: string) => layers.kinds[code] ?? registry.layers.find(l => l.code === code)?.defaultOn ?? false;
   const setKind = (code: string) => applyLayers({ ...layers, kinds: { ...layers.kinds, [code]: !kindOn(code) } });
@@ -129,6 +139,8 @@ function useMapState(map: MapCtl) {
     /** 고른 지역(여러 곳이면 합친 하나) */
     region: combined(picked),
     picked, selectRegion, multi, setMulti, info, notice,
+    /** 내 사업장: 목록 · 고른 사업장 · 주변 집계 */
+    sites,
   };
 }
 

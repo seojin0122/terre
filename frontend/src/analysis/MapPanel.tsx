@@ -1,5 +1,5 @@
 // 지도(현황) 오른쪽 패널: 고른 지역(여러 읍면동 함께 고르기), 지역 자연 현황 요약 · 보호종 카드(기능명세 8 · 11행),
-// 레이어 켜고 끄기(7행), 기업 담당자의 사업장 목록 · 등록(9행).
+// 기업 담당자의 사업장 목록 · 등록(9행)과 고른 사업장의 반경 안 집계 · 민감지역 내 · 근접(8 · 10행), 레이어 켜고 끄기(7행).
 
 import type { CSSProperties } from 'react';
 import { useAuth } from '../lib/auth';
@@ -12,9 +12,10 @@ const LEVEL_NAME = { SIDO: '시도', SGG: '시군구', EMD: '읍면동' } as con
 export function MapPanel() {
   const s = useMapView();
   const { me } = useAuth();
+  const corp = me?.role === 'CORP';
   const r = s.region;
   const many = s.picked.length > 1;
-  const toggle = (k: 'admin' | 'relief', label: string, swatch: CSSProperties) => (
+  const toggle = (k: 'admin' | 'relief' | 'rings', label: string, swatch: CSSProperties) => (
     <button type="button" className={`tg${s.layers[k] ? '' : ' off'}`} aria-pressed={s.layers[k]} onClick={() => s.setLayer(k)}>
       <i style={swatch} />
       {label}
@@ -61,6 +62,8 @@ export function MapPanel() {
           {s.notice && <p className="form-error" role="alert">{s.notice}</p>}
         </section>
         <RegionSummary />
+        {/* 컨설턴트는 고객사를 고른 뒤 그 기업의 사업장을 다룬다(고객사 고르기가 생기면 붙인다) */}
+        {corp && <SiteSection />}
         <section>
           <div className="lbl">레이어</div>
           <div className="toggles">
@@ -73,11 +76,10 @@ export function MapPanel() {
                 {l.name}
               </button>
             ))}
+            {corp && toggle('rings', '사업장 반경', { border: '1.5px dashed #1e80fd', borderRadius: '50%' })}
           </div>
           {s.layers.relief && <p className="note">고도: 산과 골짜기를 그림자로 보여 줍니다. (Copernicus DEM, 약 30 m)</p>}
         </section>
-        {/* 컨설턴트는 고객사를 고른 뒤 그 기업의 사업장을 다룬다(고객사 고르기가 생기면 붙인다) */}
-        {me?.role === 'CORP' && <SiteSection />}
       </div>
     </>
   );
