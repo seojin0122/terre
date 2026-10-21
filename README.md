@@ -35,7 +35,7 @@ scripts/githooks/              commit-msg(커밋 형식), pre-push(브랜치 이
 scripts/setup-server.sh        서버 최초 세팅
 scripts/install-runner.sh      GitLab Runner 설치/등록
 scripts/backup-db.sh           PostgreSQL 일일 백업
-docs/01~05                     단계별 설정 가이드
+docs/01~05, 07                 단계별 설정 가이드 (07: 개인 PC·서버에서 compose 전체 띄우기)
 docs/팀원 가이드.md, docs/인프라 구성 현황.md
 ```
 
