@@ -694,7 +694,8 @@
 .judge .note {
   margin: 0;
 }
-/* 판정 꼬리표: hi 안 · mid 근처 · lo 없음 · nd 데이터 없음 */
+/* 꼬리표. 민감지역 판정: hi 안 · mid 근처 · lo 없음 · nd 데이터 없음 /
+   압력 수준: vh 매우 높음 · hi 높음 · mid 보통 · lo 낮음 · vl 매우 낮음 · na 연관 없음 · nd 데이터 없음 */
 .lvb {
   display: inline-flex;
   align-items: center;
@@ -723,6 +724,19 @@
   border: 1px dashed var(--line-2);
   background: #fff;
   color: var(--ink-3);
+}
+.lvb.vh {
+  background: var(--crit);
+  color: #fff;
+}
+.lvb.vl {
+  background: #f3f6fa;
+  color: #5f7697;
+}
+.lvb.na {
+  background: var(--soft-2);
+  color: var(--ink-3);
+  font-weight: 600;
 }
 .radius-tbl {
   width: 100%;
