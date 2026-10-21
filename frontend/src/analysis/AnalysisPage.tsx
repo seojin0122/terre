@@ -88,7 +88,9 @@ function StepBar({ step }: { step: number }) {
 function Legend() {
   const s = useMapView();
   const kinds = s.mapLayers.filter(l => s.kindOn(l.code));
-  if (!s.layers.admin && !s.layers.relief && !kinds.length) return null;
+  // 사업장 반경은 고른 사업장의 집계가 왔을 때만(원이 그려졌을 때)
+  const rings = s.layers.rings && !!s.sites.nearby.data?.radiiM.length;
+  if (!s.layers.admin && !s.layers.relief && !kinds.length && !rings) return null;
   return (
     <div className="legend" aria-label="범례">
       {s.layers.admin && <div><i style={{ border: '1.5px dashed #6b7280' }} />행정경계</div>}
@@ -99,6 +101,7 @@ function Legend() {
         </div>
       ))}
       {s.layers.relief && <div><i style={{ background: 'linear-gradient(135deg,#8b929c,#e3e6eb)' }} />고도(음영기복)</div>}
+      {rings && <div><i style={{ border: '1.5px dashed #1e80fd', borderRadius: '50%' }} />사업장 반경 {s.sites.nearby.data?.radiiM.map(r => r / 1000).join(' · ')} km</div>}
     </div>
   );
 }

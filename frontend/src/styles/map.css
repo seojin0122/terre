@@ -601,8 +601,20 @@
 }
 .site-main {
   display: grid;
+  flex: 1;
   gap: 3px;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.site-main:hover b {
+  color: var(--blue);
+}
+.site-row.on {
+  border-color: var(--blue);
+  background: var(--blue-soft);
 }
 .site-main b {
   overflow: hidden;
@@ -620,6 +632,177 @@
   gap: 6px;
   color: var(--ink-2);
   font-size: 12px;
+}
+
+/* 고른 사업장 카드: 등록 값 · 민감지역 내 · 근접 판정 · 반경 안 집계 */
+.site-card {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--blue-line);
+  border-radius: 12px;
+  scroll-margin: 12px;
+}
+.site-card-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.site-card-h b {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kvs {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+.kvs > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12.5px;
+}
+.kvs dt {
+  color: var(--ink-3);
+}
+.kvs dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.judge {
+  display: grid;
+  gap: 6px;
+}
+.judge-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.judge-h small {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.judge .note {
+  margin: 0;
+}
+/* 판정 꼬리표: hi 안 · mid 근처 · lo 없음 · nd 데이터 없음 */
+.lvb {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.lvb.hi {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+.lvb.mid {
+  background: var(--warn-soft);
+  color: #b86a00;
+}
+.lvb.lo {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.lvb.nd {
+  border: 1px dashed var(--line-2);
+  background: #fff;
+  color: var(--ink-3);
+}
+.radius-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.radius-tbl th,
+.radius-tbl td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+.radius-tbl thead th {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.radius-tbl th:first-child {
+  text-align: left;
+}
+.radius-tbl tbody th {
+  font-weight: 700;
+}
+
+/* 지도 위 사업장: 고른 사업장은 파란 점 + 이름표, 나머지는 누를 수 있는 작은 점, 반경 이름표 */
+.site-mk {
+  position: relative;
+  width: 0;
+  height: 0;
+}
+.site-mk i {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 2px 10px rgba(30, 128, 253, 0.55);
+}
+.site-mk div {
+  position: absolute;
+  top: -50px;
+  left: 14px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.site-mk b {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+}
+.site-dot {
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--ink-2);
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+}
+.site-dot:hover {
+  border-color: var(--blue);
+}
+.ring-mk {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
 }
 
 /* 사업장 등록 양식: 왼쪽 지도(지역 찾기 · 차례 고르기 · 위치 고르기), 오른쪽 입력칸 */
