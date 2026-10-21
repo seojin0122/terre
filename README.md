@@ -22,7 +22,7 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
 ## 파일 구조
 ```
 .gitlab-ci.yml                 CI/CD 파이프라인
-docker-compose.yml             db · backend · screening · web (개발: `up -d db`, 전체: `--profile app`)
+docker-compose.yml             db · redis · backend · screening · web (개발: `up -d db redis`, 전체: `--profile app`)
 .env.example                   .env 템플릿 (배포용 키 2개 포함)
 backend/Dockerfile             Spring Boot 멀티스테이지 빌드
 frontend/Dockerfile, nginx.conf  React 빌드 + nginx 서빙, /api 프록시
@@ -80,4 +80,4 @@ docs/팀원 가이드.md, docs/인프라 구성 현황.md
 ## 실제 코드 넣을 때
 - `backend/`, `frontend/`, `screening/`, `scripts/` 의 코드는 담당자가 자기 브랜치에서 만들어 MR 로 올림 (Dockerfile·.dockerignore 는 이미 있음)
 - API 경로는 `/api/v1/**` (web nginx 가 backend 로 프록시)
-- 로컬 DB 는 `docker compose --env-file .env up -d db` (PostGIS 17, 127.0.0.1:5440)
+- 로컬 DB·Redis 는 `docker compose --env-file .env up -d db redis` (PostGIS 17 5440, Redis 6379)

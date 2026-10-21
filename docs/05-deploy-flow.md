@@ -6,7 +6,7 @@
    └→ GitLab CI: test → build(이미지) → deploy-dev (자동)
 develop → main MR 머지
    └→ GitLab CI: test → build → deploy-prod (수동 ▶)
-서버: docker compose --profile app pull → up -d  (db / backend / screening / web)
+서버: docker compose --profile app pull → up -d  (db / redis / backend / screening / web)
 바깥에 열리는 건 web(8088) 하나. HTTPS 는 호스트 nginx 를 앞에 둠 (docker/nginx/default.conf 예시)
 ```
 
