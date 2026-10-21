@@ -8,12 +8,15 @@ import { IndustryPicker } from '../analysis/site/IndustryPicker';
 
 const reason = (e: unknown) => (e instanceof ApiError ? e.message : '');
 
-export function DiagnosisActivity({ site, hasResult, open, onDone }: {
+export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
   site: SiteDetail;
   hasResult: boolean;
   /** 처음에 펼칠지(진단 전이거나 예전 진단이면 펼친다) */
   open: boolean;
-  onDone: () => void;
+  /** "저장하고 진단"을 누름(예전 진단 실패 문구를 지운다) */
+  onStart: () => void;
+  /** 저장했음. 진단이 실패했으면 그 이유(화면이 입력 카드 밖에 보여 준다) */
+  onDone: (runError: string | null) => void;
 }) {
   const [ind, setInd] = useState<IndustryHit | null>(industryOf(site));
   const [energy, setEnergy] = useState<string | null>(site.energySource);
@@ -27,6 +30,7 @@ export function DiagnosisActivity({ site, hasResult, open, onDone }: {
     if (ind.energyMode === 'select' && !energy) return setError(T.needEnergy);
     setBusy(true);
     setError(null);
+    onStart();
     try {
       await api.put(`/sites/${site.id}`, siteBody(site, {
         industryCode: ind.code, energySource: ind.energyMode === 'select' ? energy : null,
@@ -37,13 +41,14 @@ export function DiagnosisActivity({ site, hasResult, open, onDone }: {
       setBusy(false);
       return;
     }
+    let runError: string | null = null;
     try {
       await diagnosisApi.run(site.id);
     } catch (err) {
-      setError(`${T.runFailed} ${reason(err)}`);
+      runError = `${T.runFailed} ${reason(err)}`;
     }
     setBusy(false);
-    onDone();
+    onDone(runError);
   };
 
   const field = (k: keyof typeof f, label: string, ph: string, max: number) => (

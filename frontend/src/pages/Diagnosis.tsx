@@ -63,8 +63,11 @@ function DiagnosisFor() {
   const latest = useLoad(`assessment:${site.id}:${version}`, () => diagnosisApi.latest(site.id), T.loadError);
   const a = latest.data;
   const detail = st.detail.data;
+  // 저장은 됐는데 진단이 실패한 이유. 저장 뒤 상세를 다시 받으며 입력 카드가 새로 그려져도 남게 여기에 둔다
+  const [runError, setRunError] = useState<string | null>(null);
 
-  const done = () => {
+  const done = (error: string | null) => {
+    setRunError(error);
     setVersion(v => v + 1);
     st.reload(); // 목록 · 지도 · 사업장 카드도 바뀐 업종으로
   };
@@ -80,13 +83,14 @@ function DiagnosisFor() {
       {!detail ? (
         st.detail.error
           ? <LoadError message={`${T.loadError} ${st.detail.error}`} retryLabel={T.retry} onRetry={st.detail.retry} />
-          : <div className="empty-note">{T.assessLoading}</div>
+          : <div className="empty-note">{T.siteLoading}</div>
       ) : (
         // 저장한 값이 바뀌면 입력칸도 새 값으로 다시 그린다
         <DiagnosisActivity
           key={[detail.industryCode, detail.energySource, detail.processText, detail.scaleText, detail.materialText].join('|')}
-          site={detail} hasResult={!!a} open={!a || a.stale} onDone={done} />
+          site={detail} hasResult={!!a} open={!a || a.stale} onStart={() => setRunError(null)} onDone={done} />
       )}
+      {runError && <p className="form-error" role="alert">{runError}</p>}
       {latest.loading ? (
         <div className="empty-note">{T.assessLoading}</div>
       ) : latest.error ? (

@@ -42,7 +42,9 @@ export const DIAGNOSIS_TEXT = {
 
   notYet: '아직 진단 전입니다. 사업 활동 정보를 확인하고 "저장하고 진단"을 눌러 주세요.',
   assessLoading: '진단 결과를 받는 중…',
-  pressuresTitle: '잠재 압력 13개',
+  siteLoading: '사업장 정보를 받는 중…',
+  /** 받은 압력 수로(대조표는 13개) */
+  pressuresTitle: (n: number) => `잠재 압력 ${n}개`,
   assessedAt: '진단',
   industry: '업종',
   multiIsic: '복수 업종 대응',

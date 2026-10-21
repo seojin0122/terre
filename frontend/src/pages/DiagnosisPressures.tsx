@@ -36,7 +36,7 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
   return (
     <section className="dg-card dg-result">
       <div className="dg-head">
-        <b>{T.pressuresTitle}</b>
+        <b>{T.pressuresTitle(a.pressures.length)}</b>
         <small><time dateTime={a.createdAt}>{when(a.createdAt)}</time> {T.assessedAt}</small>
       </div>
       <p className="dg-ind">
@@ -71,8 +71,10 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
       <p className="hint">{T.noRank}</p>
       <p className="hint">{T.legendNa}</p>
       <p className="hint">{T.legendNd}</p>
-      {/* 압력 출처에 대조표 버전이 들어 있다. 없으면 대조표 버전 이름(같은 이름은 한 번만) */}
-      <p className="src-line">{T.source}: {a.pressures[0]?.source || [...new Set(a.tableVersions.map(v => v.label))].join(' · ')}</p>
+      {/* 압력마다의 출처(대조표 버전이 들어 있다). 없으면 대조표 버전 이름. 같은 것은 한 번만 */}
+      <p className="src-line">
+        {T.source}: {[...new Set(a.pressures.map(p => p.source).filter(Boolean))].join(' · ') || [...new Set(a.tableVersions.map(v => v.label))].join(' · ')}
+      </p>
     </section>
   );
 }
