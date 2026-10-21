@@ -266,6 +266,14 @@ function loadAssessments(): MockAssessment[] {
   }
 }
 
+function saveAssessments(rows: MockAssessment[]) {
+  try {
+    sessionStorage.setItem(ASSESS_KEY, JSON.stringify(rows));
+  } catch {
+    // 저장소를 못 쓰면 새로 고칠 때 진단 기록이 사라질 뿐이다
+  }
+}
+
 /** 진단에 쓰는 사업장 정보. 이 값이 바뀌면 예전 진단이 된다(공정 · 규모 · 원료는 아직 계산에 쓰지 않아 뺀다) */
 const snapshotOf = (s: SiteDetail) => JSON.stringify([s.industryCode, s.energySource, s.lat, s.lng, s.boundary]);
 
@@ -297,11 +305,7 @@ function runAssessment(site: SiteDetail): MockAssessment | string {
     pressures: mockPressures(ind.code, ind.energyMode === 'select' ? site.energySource : null),
     tableVersions: [{ label: '가짜 대조표' }],
   };
-  try {
-    sessionStorage.setItem(ASSESS_KEY, JSON.stringify([...all, a]));
-  } catch {
-    // 저장소를 못 쓰면 새로 고칠 때 진단 기록이 사라질 뿐이다
-  }
+  saveAssessments([...all, a]);
   return a;
 }
 
@@ -313,6 +317,7 @@ const REFERENCE: DiagnosisReference = {
 };
 
 const SITES_KEY = 'terre.mock.sites';
+const SITE_SEQ_KEY = 'terre.mock.siteSeq';
 
 // 공시 기준 목록: 기능명세 16·20행. 코드는 기준 데이터(framework.code)와 같다. ISSB · KSSB 는 확인 후 추가
 const FRAMEWORKS: Framework[] = [
@@ -387,6 +392,32 @@ function orgFrameworks(): Record<number, string[]> {
 
 function saveOrgFrameworks(orgId: number, codes: string[]) {
   write(ORG_FRAMEWORKS_KEY, JSON.stringify({ ...orgFrameworks(), [orgId]: codes }));
+}
+
+/**
+ * 새 사업장 번호. 실제 DB 처럼 늘기만 하고, 지운 사업장 번호를 다시 쓰지 않는다
+ * (다시 쓰면 새 사업장에 지운 사업장의 진단 기록이 붙는다)
+ */
+function nextSiteId(sites: SiteDetail[]): number {
+  let last = 0;
+  try {
+    last = Number(sessionStorage.getItem(SITE_SEQ_KEY)) || 0;
+  } catch {
+    // 저장소를 못 쓰면 지금 목록 · 진단 기록의 가장 큰 번호로 정한다
+  }
+  const id = Math.max(last, 0, ...sites.map(x => x.id), ...loadAssessments().map(a => a.siteId)) + 1;
+  rememberSiteId(id);
+  return id;
+}
+
+/** 쓴 적 있는 가장 큰 사업장 번호를 기억한다 */
+function rememberSiteId(id: number) {
+  try {
+    const last = Number(sessionStorage.getItem(SITE_SEQ_KEY)) || 0;
+    sessionStorage.setItem(SITE_SEQ_KEY, String(Math.max(last, id)));
+  } catch {
+    // 저장소를 못 쓰면 번호를 기억하지 못할 뿐이다
+  }
 }
 
 function saveSites(rows: SiteDetail[]) {
@@ -611,7 +642,7 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const b = (body ?? {}) as Partial<SiteBody>;
     if (me.role !== 'CORP' && b.orgId == null) return fail(400, '사업장을 등록할 기업을 골라 주세요.');
     const org = me.org ?? { id: b.orgId!, name: `기업 ${b.orgId}` };
-    const site = toSite(b, { id: Math.max(0, ...sites.map(x => x.id)) + 1, orgId: org.id, orgName: org.name });
+    const site = toSite(b, { id: nextSiteId(sites), orgId: org.id, orgName: org.name });
     if (typeof site === 'string') return fail(400, site);
     saveSites([...sites, site]);
     return ok(structuredClone(site), 201);
@@ -653,6 +684,9 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   }
   if (found && method === 'DELETE') {
     saveSites(sites.filter(x => x.id !== found.id));
+    // 그 사업장의 진단 기록도 지우고, 지운 번호는 다시 쓰지 않게 기억해 둔다
+    saveAssessments(loadAssessments().filter(a => a.siteId !== found.id));
+    rememberSiteId(found.id);
     return ok(undefined, 204);
   }
 
