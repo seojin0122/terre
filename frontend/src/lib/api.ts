@@ -80,10 +80,20 @@ const NO_REFRESH = new Set(['/auth/login', '/auth/logout', '/auth/refresh', '/au
  */
 let refreshing: Promise<boolean> | null = null;
 
+/**
+ * 재발급에 성공한 횟수. 요청을 보낸 뒤 이 값이 바뀌었으면, 401 은 재발급 전 쿠키로 보낸 요청의 늦은 응답이다.
+ * 이미 새 접속 토큰이 있으니 재발급하지 않고 바로 다시 보낸다.
+ */
+let refreshedCount = 0;
+
 /** 접속 토큰을 다시 받는다. 성공(204)이면 true. 서버에 닿지 못하면 ApiError(0) 를 던진다(로그아웃하지 않는다) */
 function refreshSession(): Promise<boolean> {
   refreshing ??= send('POST', '/auth/refresh')
-    .then(res => res.status >= 200 && res.status < 300)
+    .then(res => {
+      const ok = res.status >= 200 && res.status < 300;
+      if (ok) refreshedCount += 1;
+      return ok;
+    })
     .finally(() => {
       refreshing = null;
     });
@@ -91,9 +101,11 @@ function refreshSession(): Promise<boolean> {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const seen = refreshedCount;
   let res = await send(method, path, body);
-  // 접속 토큰(30분)이 끝났으면 재발급 토큰으로 다시 받고, 원래 요청을 한 번만 다시 보낸다
-  if (res.status === 401 && !NO_REFRESH.has(path) && (await refreshSession())) {
+  // 접속 토큰(30분)이 끝났으면 재발급 토큰으로 다시 받고, 원래 요청을 한 번만 다시 보낸다.
+  // 보낸 뒤 이미 재발급됐으면 재발급 없이 다시 보낸다
+  if (res.status === 401 && !NO_REFRESH.has(path) && (refreshedCount !== seen || (await refreshSession()))) {
     res = await send(method, path, body);
   }
   const { status, data } = res;
