@@ -387,3 +387,43 @@ export interface SpeciesCard {
   /** 사진 원본 페이지 */
   photoPage: string | null;
 }
+
+/** 사업장 주변 보호지역 한 건(지정 한 건씩) */
+export interface NearbyArea {
+  id: number;
+  kind: string;
+  kindName: string;
+  name: string;
+  /** 사업장(영역이 있으면 영역 경계)까지 거리(m). 안이면 0 */
+  distanceM: number;
+  inside: boolean;
+  /** 반경(m) → 그 원과 겹친 면적(m²) */
+  overlapM2: Record<string, number>;
+  source: string;
+}
+
+/**
+ * GET /sites/{id}/nearby 의 응답: 진단 없이 지금 위치로 계산한 반경 안 집계와 민감지역 내 · 근접 판정.
+ * 자료가 없으면(…Layer=false) 0 이 아니라 '데이터 없음'으로 보인다
+ */
+export interface SiteNearby {
+  siteId: number;
+  /** 집계 반경(m), 작은 것부터 */
+  radiiM: number[];
+  /** 민감지역 근접 판정에 쓰는 반경(m) */
+  coreRadiusM: number;
+  /** 반경 안 보호지역(가장 큰 반경 안, 가까운 순) */
+  protectedAreas: NearbyArea[];
+  /** 민감지역 판정에 쓰도록 설정한 자료만. 일반 보호지역 집계와 따로 */
+  sensitiveAreas: NearbyArea[];
+  /** 반경(m) → 그 원과 겹친 보호지역 면적(m², 겹친 곳은 한 번만 센 합집합) */
+  protectedUnionM2: Record<string, number>;
+  /** 반경별 보호종 관측 기록 종 수. speciesMinRadiusM 보다 작은 반경은 빠진다(위치를 짐작할 수 있어서) */
+  species: { radiusM: number; total: number; grade1: number; grade2: number }[];
+  speciesMinRadiusM: number;
+  sources: string[];
+  /** 보호지역 자료 · 민감지역 판정용 자료 · 종 관측 기록이 있는지 */
+  protectedLayer: boolean;
+  sensitiveLayer: boolean;
+  speciesLayer: boolean;
+}

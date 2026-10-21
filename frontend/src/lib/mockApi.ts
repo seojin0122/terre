@@ -20,6 +20,7 @@
 // | GET  /reference/industries | 미정       | 미협의   |
 // | GET  /reference/diagnosis  | 미정       | 미협의   |
 // | GET  /sites, POST /sites, GET · PUT · DELETE /sites/{id} | #31 이성훈 | 미협의 |
+// | GET  /sites/{id}/nearby  | #45 이성훈    | 미협의   |
 // | GET  /report/frameworks | #59 이성훈    | 미협의   |
 // | GET  /report/summary    | #59 이성훈    | 미협의   |
 
@@ -32,6 +33,7 @@ import {
   type LoginRequest,
   type MapLayers,
   type Me,
+  type NearbyArea,
   type OnboardingRequest,
   type ProtectedOverlap,
   type RawResponse,
@@ -42,6 +44,7 @@ import {
   type SignupRequest,
   type SiteBody,
   type SiteDetail,
+  type SiteNearby,
   type SpeciesCard,
 } from './api';
 
@@ -178,6 +181,45 @@ function speciesCards(codes: string[]): SpeciesCard[] {
     .map(k => ({ ktsn: k, ...SPECIES[k], photoUrl: null, photoCredit: null, photoPage: null }))
     .sort((x, y) => (x.grade ?? 'Z').localeCompare(y.grade ?? 'Z') || x.koreanName.localeCompare(y.koreanName, 'ko'))
     .slice(0, 5);
+}
+
+/** 집계 반경 · 민감지역 판정 반경 · 보호종 수를 보여 줄 가장 작은 반경(m). 2차 멘토링: 5 km 로 시작, 1 km 종 표시는 지양 */
+const RADII_M = [1000, 5000, 10000];
+const CORE_RADIUS_M = 5000;
+const SPECIES_MIN_RADIUS_M = 5000;
+
+/**
+ * 사업장 주변 집계(화면 확인용 어림값). 사업장이 든 지역(과 그 위 지역)의 보호지역 예시를 쓰고,
+ * 거리는 사업장 · 보호지역 번호로 정한 고정 값이라 같은 사업장은 늘 같은 결과가 나온다
+ */
+function siteNearby(site: SiteDetail): SiteNearby {
+  const codes = Object.keys(NATURE).filter(c => site.regionCode?.startsWith(c));
+  const seen = new Map<number, NearbyArea>();
+  codes.flatMap(c => NATURE[c].areas).forEach(([id, kind, kindName, name, km2]) => {
+    if (seen.has(id)) return;
+    const raw = ((site.id * 7919 + id * 104729) % 9000) + 200;
+    const distanceM = raw < 900 ? 0 : raw;
+    const overlapM2 = Object.fromEntries(RADII_M.map(r => {
+      const reach = Math.max(0, r - distanceM);
+      return [String(r), Math.round(Math.min(km2 * 1e6, Math.PI * reach * reach * 0.3))];
+    }));
+    seen.set(id, { id, kind, kindName, name, distanceM, inside: distanceM === 0, overlapM2, source: '가짜 데이터' });
+  });
+  const areas = [...seen.values()].filter(a => a.distanceM <= RADII_M[RADII_M.length - 1]).sort((a, b) => a.distanceM - b.distanceM);
+  const sensitive = new Set(LAYERS.layers.filter(l => l.sensitiveArea).map(l => l.code));
+  const sp = [...new Set(codes.flatMap(c => NATURE[c].species))].map(k => SPECIES[k]);
+  return {
+    siteId: site.id, radiiM: RADII_M, coreRadiusM: CORE_RADIUS_M,
+    protectedAreas: areas, sensitiveAreas: areas.filter(a => sensitive.has(a.kind)),
+    protectedUnionM2: Object.fromEntries(RADII_M.map(r => [String(r), areas.reduce((t, a) => t + (a.overlapM2[String(r)] ?? 0), 0)])),
+    // 반경이 크면 더 많은 종이 든다고 어림한다(작은 반경은 위치를 짐작할 수 있어 내지 않는다)
+    species: RADII_M.filter(r => r >= SPECIES_MIN_RADIUS_M).map((r, i) => {
+      const n = sp.slice(0, Math.max(0, sp.length - 1 + i));
+      return { radiusM: r, total: n.length, grade1: n.filter(x => x.grade === 'I').length, grade2: n.filter(x => x.grade === 'II').length };
+    }),
+    speciesMinRadiusM: SPECIES_MIN_RADIUS_M, sources: ['가짜 데이터'],
+    protectedLayer: true, sensitiveLayer: true, speciesLayer: true,
+  };
 }
 
 const REFERENCE: DiagnosisReference = {
@@ -459,6 +501,14 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     if (typeof site === 'string') return fail(400, site);
     saveSites([...sites, site]);
     return ok(structuredClone(site), 201);
+  }
+  // [가짜 API] GET /sites/{id}/nearby
+  // 실제 담당: #45 이성훈 · 상태: 미협의 (화면 #56 하서진)
+  // 가정: 반경(1 · 5 · 10 km)별 보호지역 건수 · 겹친 면적(합집합) · 보호종 수(5 km 부터), 민감지역 판정 반경 5 km, 남의 사업장은 404
+  const nearbyId = method === 'GET' ? pathname.match(/^\/sites\/(\d+)\/nearby$/)?.[1] : undefined;
+  if (nearbyId) {
+    const site = visible.find(x => x.id === Number(nearbyId));
+    return site ? ok(siteNearby(site)) : fail(404, '찾는 사업장이 없습니다.');
   }
   const siteId = pathname.match(/^\/sites\/(\d+)$/)?.[1];
   const found = siteId ? visible.find(x => x.id === Number(siteId)) : undefined;
