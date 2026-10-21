@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -301,7 +302,16 @@ def _areas(conn, rows, kind, source, srid):
 
 
 def load_park_buffers(conn, raw_dir=RAW):
+    from rasterio.crs import CRS
+    from rasterio.errors import CRSError
+
     path = Path(raw_dir) / "national_parks_20231231" / "공원경계버퍼" / "BSI_NPK_BBNDR"
+    try:
+        srid = CRS.from_wkt(path.with_suffix(".prj").read_text(encoding="utf-8-sig")).to_epsg()
+    except (OSError, UnicodeError, CRSError) as exc:
+        raise LoadError("국립공원 버퍼의 PRJ 좌표계 파일을 읽을 수 없습니다") from exc
+    if srid != 5179:
+        raise LoadError("국립공원 3km 버퍼는 EPSG:5179 원본이어야 합니다")
     rows = []
     try:
         with shapefile.Reader(str(path), encoding="cp949") as reader:
@@ -318,8 +328,8 @@ def load_park_buffers(conn, raw_dir=RAW):
     _areas(conn, rows, "NATIONAL_PARK_3KM", SRC_PARK, 5179)
     with conn.cursor() as cur:
         _source(cur, "NP_BUFFER", "국립공원 주변 3km 범위", "국립공원공단",
-                "공공데이터포털 원본 이용조건 확인", "2023-12-31", "국립공원 주변 3km 판정(공원 경계 아님)",
-                "https://www.data.go.kr/")
+                "이용허락범위 제한 없음(공공데이터포털)", "2023-12-31", "국립공원 주변 3km 판정(공원 경계 아님)",
+                "https://www.data.go.kr/data/15017313/fileData.do")
     log(f"국립공원 주변 3km {len(rows)}개 조각 적재 준비 완료")
 
 
@@ -400,8 +410,12 @@ def _norm_sci(value):
     return re.sub(r"\s+", " ", _text(value).lower())
 
 
-def load_species(conn, raw_dir=RAW):
+def load_species(conn, raw_dir=RAW, *, unmatched_report=None):
     raw_dir = Path(raw_dir)
+    if unmatched_report is not None:
+        unmatched_report = Path(unmatched_report)
+        if unmatched_report.suffix.lower() != ".csv" or unmatched_report.resolve().is_relative_to(raw_dir.resolve()):
+            raise LoadError("미연결 종 보고서는 원본 폴더 밖의 CSV 경로로 지정하세요")
     rows = {}
     try:
         with closing(openpyxl.load_workbook(raw_dir / "national_species_list_2025_v1.0.xlsx", read_only=True,
@@ -432,7 +446,7 @@ def load_species(conn, raw_dir=RAW):
         if sci:
             by_sci.setdefault(_norm_sci(sci), set()).add(ktsn)
         by_kor.setdefault(kor, set()).add(ktsn)
-    endangered = {}
+    endangered, unmatched = {}, []
     try:
         with (raw_dir / "endangered_species_20241231.csv").open(encoding="cp949", newline="") as stream:
             reader = csv.DictReader(stream)
@@ -444,6 +458,9 @@ def load_species(conn, raw_dir=RAW):
                 korean = by_kor.get(_text(record.get("국명")), set())
                 candidates = scientific or korean
                 if len(candidates) != 1 or (scientific and korean and scientific.isdisjoint(korean)):
+                    if unmatched_report is not None:
+                        unmatched.append({key: record.get(key, "") for key in reader.fieldnames})
+                        continue
                     raise LoadError("멸종위기종을 국가생물종목록의 한 종으로 연결할 수 없습니다")
                 ktsn = next(iter(candidates))
                 grade = _text(record.get("등급")) or None
@@ -480,9 +497,24 @@ def load_species(conn, raw_dir=RAW):
         """)
         _source(cur, "SPECIES_LIST", "2025 국가생물종목록", "국립생물자원관", "공공누리 3유형",
                 "2025 v1.0", "생물종 검색·분류", "https://species.nibr.go.kr/")
-        _source(cur, "ENDANGERED", "한국의 멸종위기종", "국립생물자원관", "원본 이용조건 확인",
-                "2024-12-31", "멸종위기 등급·국가적색목록·IUCN·고유종", "https://species.nibr.go.kr/")
-    log(f"생물종 {len(rows)}종, 멸종위기 목록 {len(endangered)}종 적재 준비 완료")
+        _source(cur, "ENDANGERED", "한국의 멸종위기종", "국립생물자원관", "이용허락범위 제한 없음(공공데이터포털)",
+                "2024-12-31", "멸종위기 등급·국가적색목록·IUCN·고유종",
+                "https://www.data.go.kr/data/3071040/fileData.do")
+    if unmatched_report is not None:
+        unmatched_report.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
+                                             dir=unmatched_report.parent, suffix=".tmp", delete=False) as stream:
+                temporary = Path(stream.name)
+                writer = csv.DictWriter(stream, fieldnames=reader.fieldnames)
+                writer.writeheader()
+                writer.writerows(unmatched)
+            temporary.replace(unmatched_report)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    log(f"생물종 {len(rows)}종, 멸종위기 목록 {len(endangered)}종 적재 준비 완료 · 미연결 보류 {len(unmatched)}종")
 
 
 def _settings(env_file):
@@ -521,6 +553,8 @@ def main(argv=None):
     parser.add_argument("targets", nargs="*", help="all 또는 regions coast parks3km vworld[:종류,...] species")
     parser.add_argument("--raw-dir", type=Path, default=RAW, help="원본 파일 디렉터리")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env", help="환경변수 기본값 파일")
+    parser.add_argument("--unmatched-species-report", type=Path,
+                        help="미연결 멸종위기종을 이 CSV에 보류하고 연결된 종만 적재(기본은 전체 실패)")
     try:
         args = parser.parse_args(argv)
         targets = args.targets or ["all"]
@@ -547,7 +581,7 @@ def main(argv=None):
                 elif target == "parks3km":
                     load_park_buffers(conn, args.raw_dir)
                 elif target == "species":
-                    load_species(conn, args.raw_dir)
+                    load_species(conn, args.raw_dir, unmatched_report=args.unmatched_species_report)
                 else:
                     kinds = target.partition(":")[2].split(",") if ":" in target else None
                     load_vworld(conn, settings["VWORLD_API_KEY"], kinds)
