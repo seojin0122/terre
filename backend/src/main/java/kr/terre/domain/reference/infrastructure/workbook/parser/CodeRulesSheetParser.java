@@ -1,0 +1,128 @@
+package kr.terre.domain.reference.infrastructure.workbook.parser;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
+
+/** 01 시트는 여러 표가 있어 각 표의 제목 줄을 찾아 읽는다. */
+public final class CodeRulesSheetParser {
+    private static final Map<String, String> LOCATIONS = Map.of("높음", "HIGH", "보통", "MID", "낮음", "LOW", "데이터없음", "ND");
+    private static final Map<String, String> GROUPS = Map.of("우선확인", "FIRST", "확인", "CHECK", "참고", "REFERENCE",
+            "해당없음", "NOT_RELEVANT", "산정불가", "INCALCULABLE");
+
+    public record Result(List<Pressure> pressures, Rules rules) {}
+
+    public Result parse(WorkbookTable table) {
+        if (table == null) {
+            return new Result(List.of(), Rules.empty());
+        }
+        List<Pressure> pressures = new ArrayList<>();
+        Map<String, Integer> levels = new LinkedHashMap<>();
+        Map<String, Integer> locations = new LinkedHashMap<>();
+        Map<String, Map<String, String>> matrix = new LinkedHashMap<>();
+        for (int r = 0; r <= table.lastRow(); r++) {
+            var row = table.row(r);
+            String a = table.text(row, 0);
+            if (a.equals("압력ID")) {
+                for (int k = r + 1; k <= table.lastRow(); k++) {
+                    var value = table.row(k);
+                    String code = table.text(value, 0);
+                    if (!code.matches("P\\d{2}")) {
+                        break;
+                    }
+                    pressures.add(new Pressure(code, table.text(value, 1), table.text(value, 2), table.text(value, 3),
+                            new Source(table.name(), k + 1, Map.of("압력ID", 1, "압력유형(국문)", 2))));
+                }
+            } else if (a.equals("저장 값")) {
+                for (int k = r + 1; k <= table.lastRow(); k++) {
+                    var value = table.row(k);
+                    String raw = table.text(value, 0);
+                    if (raw.isEmpty()) {
+                        break;
+                    }
+                    String code = WorkbookTable.levelCode(raw);
+                    Integer score = table.integer(value, 2);
+                    if (code.isEmpty()) {
+                        table.error(value, 0, "저장 값", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
+                    } else if (score != null && levels.putIfAbsent(code, score) != null) {
+                        table.error(value, 0, "저장 값", "DUPLICATE_VALUE", "같은 수준이 두 번 나옵니다");
+                    }
+                }
+            } else if (a.equals("값") && table.text(row, 1).equals("점수")) {
+                for (int k = r + 1; k <= table.lastRow(); k++) {
+                    var value = table.row(k);
+                    String raw = table.text(value, 0);
+                    String code = LOCATIONS.get(WorkbookTable.compact(raw));
+                    if (code == null) {
+                        if (!raw.isEmpty() && locations.size() < LOCATIONS.size()) {
+                            table.error(value, 0, "값", "INVALID_VALUE", "허용된 위치 민감도가 아닙니다");
+                        }
+                        break;
+                    }
+                    Integer score = table.integer(value, 1);
+                    if (score != null && locations.putIfAbsent(code, score) != null) {
+                        table.error(value, 0, "값", "DUPLICATE_VALUE", "같은 위치 민감도가 두 번 나옵니다");
+                    }
+                }
+            } else if (a.startsWith("압력수준") && a.contains("위치")) {
+                Map<Integer, String> columns = new LinkedHashMap<>();
+                for (int c = 1; c < row.getLastCellNum(); c++) {
+                    String code = LOCATIONS.get(beforeParen(table.text(row, c)));
+                    if (code != null) {
+                        if (columns.containsValue(code)) {
+                            table.error(row, c, "위치 민감도", "DUPLICATE_COLUMN", "같은 위치 민감도 열이 두 번 나옵니다");
+                        }
+                        columns.put(c, code);
+                    }
+                }
+                for (int k = r + 1; k <= table.lastRow(); k++) {
+                    var value = table.row(k);
+                    String raw = table.text(value, 0);
+                    String code = WorkbookTable.levelCode(beforeParen(raw));
+                    if (code.isEmpty()) {
+                        if (!raw.isEmpty() && !raw.startsWith("※") && matrix.size() < 7) {
+                            table.error(value, 0, "압력수준", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
+                        }
+                        break;
+                    }
+                    Map<String, String> groups = new LinkedHashMap<>();
+                    for (var column : columns.entrySet()) {
+                        String group = GROUPS.get(beforeParen(table.text(value, column.getKey())));
+                        if (group == null) {
+                            table.error(value, column.getKey(), "확인 우선 그룹", "INVALID_VALUE", "허용된 확인 우선 그룹이 아닙니다");
+                        } else {
+                            groups.put(column.getValue(), group);
+                        }
+                    }
+                    if (matrix.putIfAbsent(code, groups) != null) {
+                        table.error(value, 0, "압력수준", "DUPLICATE_VALUE", "같은 압력 수준 행이 두 번 나옵니다");
+                    }
+                    for (String location : LOCATIONS.values()) {
+                        if (!groups.containsKey(location)) {
+                            table.error(value, 0, "확인 우선 그룹", "INCOMPLETE_RULES", "확인 우선 그룹의 위치 민감도 칸이 모자랍니다");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (levels.isEmpty() || locations.isEmpty() || matrix.isEmpty()) {
+            table.warning(null, "", "MISSING_RULES", "점수와 매트릭스가 모두 갖춰지지 않아 판정 규칙을 읽지 않았습니다");
+            return new Result(pressures, Rules.empty());
+        }
+        if (levels.size() != 7 || locations.size() != 4 || !matrix.keySet().equals(levels.keySet())) {
+            table.error(table.row(0), 0, "판정 규칙", "INCOMPLETE_RULES", "수준·위치 민감도·매트릭스의 코드 구성이 완전하지 않습니다");
+        }
+        return new Result(pressures, new Rules(levels, locations, matrix));
+    }
+
+    private static String beforeParen(String value) {
+        int index = value.indexOf('(');
+        return WorkbookTable.compact(index < 0 ? value : value.substring(0, index));
+    }
+}
