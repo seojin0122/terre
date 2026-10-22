@@ -172,6 +172,9 @@ export const reportApi = {
   // TODO(API 협의): GET /report/summary?framework= → ReportSummary. 이번에는 기업 전체 한 가지(사업장별은 나중에 site 쿼리)
   summary: (framework: string, scope: ReportScope = {}) =>
     api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org })}`),
+  // TODO(API 협의): GET /report/items?framework= → ReportItem[] (indicator.sort 순). 상태 거르기는 화면이 한다(서버 쿼리로 할지 미정)
+  items: (framework: string, scope: ReportScope = {}) =>
+    api.get<ReportItem[]>(`/report/items${query({ framework, org: scope.org })}`),
 };
 
 // ── 응답 모양 ───────────────────────────────────────────────
@@ -364,6 +367,60 @@ export interface ReportSummary {
   evidenceClass: Record<EvidenceClass, number>;
   /** 마지막으로 근거가 바뀐 시각(ISO). 근거가 하나도 없으면 null */
   updatedAt: string | null;
+}
+
+/** 근거항목 상태. ReportSummary 의 met · explained · unmet 과 같은 뜻이고, 목록의 상태별 개수는 요약 숫자와 같아야 한다 */
+export type ItemStatus = 'met' | 'explained' | 'unmet';
+
+/** 못 채운 이유(indicator_explanation.kind) — 해당 없음 · 측정 불가 · 추정값 */
+export type ExplanationKind = 'NOT_MATERIAL' | 'NOT_MEASURABLE' | 'ESTIMATE';
+
+/** 근거를 어디서 얻었는지(evidence.source_kind) — 지도 · 진단 · 직접 입력 */
+export type EvidenceSource = 'MAP' | 'DIAG' | 'MANUAL';
+
+// TODO(API 협의): 응답 필드 이름. 근거항목이 indicator 한 줄인지, 지표 하나에 근거항목 여러 개인지(ReportSummary 위 TODO 와 같은 질문)
+// TODO(API 협의): 공시 항목(disclosure_code)별로 묶어서 줄지. 지금은 평평한 목록을 화면이 그대로 그린다
+/** GET /report/items 의 항목. 근거항목 하나(indicator 기준)와 그 근거 · 설명 */
+export interface ReportItem {
+  /** indicator.id. 근거 입력 · 설명 완료 창(#82)이 이 값으로 연다 */
+  id: number;
+  code: string;
+  name: string;
+  /** 영역 — 예: 전략, 거버넌스 */
+  pillar: string | null;
+  disclosureCode: string | null;
+  disclosureName: string | null;
+  /** TNFD LEAP 단계(L · E · A · P). 다른 기준은 null */
+  leapStage: string | null;
+  evidenceClass: EvidenceClass;
+  /** 입력 방식(text · number · file · csv · map · auto). #82 입력 창이 쓴다 */
+  inputType: string | null;
+  /** 필요한 자료. 미대응일 때 무엇을 넣으면 되는지 보여 준다 */
+  requiredData: string | null;
+  status: ItemStatus;
+  /** 충족이면 근거. 아니면 null */
+  evidence: ItemEvidence | null;
+  /** 설명 완료면 못 채운 이유. 아니면 null */
+  explanation: ItemExplanation | null;
+}
+
+/** evidence 한 줄 */
+export interface ItemEvidence {
+  valueText: string | null;
+  valueNum: number | null;
+  unit: string | null;
+  sourceKind: EvidenceSource;
+  /** 출처 이름 — 예: 사업장 이름, 올린 파일 이름 */
+  sourceLabel: string | null;
+  updatedAt: string;
+}
+
+/** indicator_explanation 한 줄 */
+export interface ItemExplanation {
+  kind: ExplanationKind;
+  reason: string;
+  /** 앞으로 채울 계획 */
+  plan: string | null;
 }
 
 // TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장
