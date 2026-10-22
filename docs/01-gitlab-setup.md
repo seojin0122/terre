@@ -49,10 +49,9 @@ git checkout -b develop && git push -u origin develop
 
 | Key                 | 값                                  | 비고 |
 |---------------------|-------------------------------------|------|
-| `EC2_HOST`          | EC2 퍼블릭 IP 또는 도메인           |      |
-| `EC2_USER`          | `ubuntu`                            |      |
-| `EC2_SSH_KEY`       | **CI 전용 개인키** 전체 내용 (아래 생성 절차) | 여러 줄이라 Masked 불가 → Visibility: Hidden |
 | `CI_RUNNER_READY`   | `true`                              | Runner 등록 후에만 추가. 없으면 파이프라인 미생성 |
+
+배포 job 이 서버 안의 shell Runner 에서 돌기 때문에 EC2 접속용 변수(호스트·SSH 키)는 필요 없다.
 
 ### CI 전용 SSH 키 (개인 pem 대신)
 로컬에서 키를 만들고 공개키만 서버에 등록한다. 개인 pem 을 GitLab 에 올리지 않기 위함.

@@ -1,50 +1,54 @@
 # 02. GitLab Runner 설정
 
-SSAFY GitLab(lab.ssafy.com)은 공용 Shared Runner가 없거나 제한적이므로 **팀 EC2에 직접 Runner를 설치**한다.
+SSAFY GitLab(lab.ssafy.com)에는 공용 Runner 가 없어서 **팀 EC2 에 Runner 를 직접 설치**한다.
+Runner 는 2개다. 테스트는 언어별 컨테이너 안에서 돌리고(docker executor), 배포는 서버에서 compose 를 직접 실행한다(shell executor).
+
+| Runner | executor | 태그 | 하는 job | 실행 계정 |
+|---|---|---|---|---|
+| ec2-docker | docker | `docker` (untagged 허용) | backend-test · frontend-test · screening-test | 컨테이너 |
+| ec2-shell-deploy | shell | `deploy` | deploy-dev · deploy-prod · rollback | ubuntu (docker 그룹, `~/app/.env` 접근) |
+
+GitLab Container Registry(lab.ssafy.com:5050)는 개인 PC · EC2 어디서도 접속되지 않는다. 그래서 build 단계가 없고, 배포 job 이 서버에서 `docker compose up -d --build` 로 이미지를 만든다 (docs/05).
 
 ## 1. EC2 기본 세팅
 ```bash
 # 로컬에서
-ssh -i key.pem ubuntu@<EC2_IP> 'bash -s' < scripts/setup-server.sh
+ssh -i K15C107T.pem ubuntu@k15c107.p.ssafy.io 'bash -s' < scripts/setup-server.sh
 ```
-Docker 설치, 방화벽(22/80/443/8088), `~/app` 디렉토리 생성까지 수행.
+Docker 설치, UFW 에 80 · 443 · 8088 추가, `~/app` 디렉토리 생성. 이어서 `~/app/.env` 를 만든다 (docs/07 §6).
 
-## 2. Runner 등록 토큰 발급
+## 2. Runner 토큰 발급 (2개)
 GitLab 프로젝트 → **Settings → CI/CD → Runners → New project runner**
-- Tags: 비워두고 "Run untagged jobs" 체크
-- 생성 후 나오는 `glrt-...` 토큰 복사
+- 테스트용: Tags `docker`, "Run untagged jobs" **체크**
+- 배포용: Tags `deploy`, "Run untagged jobs" **해제**
+생성 후 나오는 `glrt-...` 토큰을 각각 복사한다.
 
-## 3. Runner 설치/등록
+## 3. Runner 설치 · 등록
 ```bash
-scp -i key.pem scripts/install-runner.sh ubuntu@<EC2_IP>:~/
-ssh -i key.pem ubuntu@<EC2_IP> 'bash ~/install-runner.sh glrt-xxxxxxxx'
+scp -i K15C107T.pem scripts/install-runner.sh ubuntu@k15c107.p.ssafy.io:~/
+ssh -i K15C107T.pem ubuntu@k15c107.p.ssafy.io 'bash ~/install-runner.sh glrt-<docker> glrt-<shell>'
 ```
-GitLab Runners 화면에 초록불 뜨면 완료.
+GitLab Runners 화면에 둘 다 초록불이면 완료. 서비스는 `ubuntu` 계정으로 돈다 (`/etc/gitlab-runner/config.toml`, 작업 폴더 `/home/ubuntu/gitlab-runner`).
 
-그 다음 **Settings → CI/CD → Variables** 에 `CI_RUNNER_READY` = `true` 추가. 이 변수가 없으면 파이프라인이 생성되지 않도록 .gitlab-ci.yml 에 게이트가 걸려 있다. 그리고 **Settings → Merge requests → "Pipelines must succeed"** 를 다시 켠다 (Runner 없는 동안은 꺼 둬야 머지 가능).
+## 4. CI 변수 · 설정
+**Settings → CI/CD → Variables**
 
-## 4. docker:dind 동작 확인
-`/etc/gitlab-runner/config.toml` 에서 아래 값 확인:
-```toml
-[runners.docker]
-  privileged = true
-  volumes = ["/certs/client", "/var/run/docker.sock:/var/run/docker.sock", "/cache"]
-```
-변경했으면 `sudo gitlab-runner restart`.
+| Key | 값 | 비고 |
+|---|---|---|
+| `CI_RUNNER_READY` | `true` | 이 변수가 없으면 파이프라인이 생성되지 않는다 (.gitlab-ci.yml 의 게이트) |
 
-## 5. EC2 사양 참고
-- t3.medium(2vCPU/4GB) 이상 권장. t2.micro 는 Gradle 빌드 중 OOM 난다.
-- 메모리 부족하면 스왑 추가:
-```bash
-sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
-sudo mkswap /swapfile && sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-```
+서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다.
+**Settings → Merge requests → "Pipelines must succeed"** 는 팀장과 정해서 켠다.
+
+## 5. 동작 확인
+develop 에 머지(또는 푸시)하면 **Build → Pipelines** 에서 test → deploy-dev 순으로 돈다.
+deploy-dev 로그에 "정상: web 200, backend UP" 이 찍히면 성공. 화면은 http://k15c107.p.ssafy.io:8088.
 
 ## 6. 자주 나는 문제
 | 증상 | 원인 / 해결 |
-|------|-------------|
-| `Cannot connect to the Docker daemon` | privileged=true 누락, 또는 dind 서비스 미기동 |
-| `permission denied ... id_rsa` | `EC2_SSH_KEY` 변수에 줄바꿈 깨짐 → Type Variable, 값 그대로 붙여넣기 |
-| `Host key verification failed` | ssh-keyscan 단계에서 `EC2_HOST` 오타 |
-| Gradle 빌드 Killed | 메모리 부족 → 스왑 또는 인스턴스 업그레이드 |
+|---|---|
+| job 이 pending 에서 안 움직임 | Runner 오프라인. 서버에서 `sudo gitlab-runner status`, `sudo gitlab-runner restart` |
+| deploy job 에서 `permission denied` (docker) | Runner 가 ubuntu 가 아닌 계정으로 돎. `sudo gitlab-runner install --user ubuntu ...` 다시 |
+| `.env 가 없다` | `~/app/.env` 누락. docs/07 §6 대로 작성 |
+| 빌드가 Killed | 메모리 부족. `free -h` 확인, 스왑 추가 (`fallocate -l 4G /swapfile ...`) |
+| 배포 후 상태 확인 실패 | `docker compose --env-file ~/app/.env --profile app logs --tail=100 backend` 로 원인 확인 후 rollback job |

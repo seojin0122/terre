@@ -9,10 +9,10 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
       │  push / MR
       ▼
   GitLab CI (.gitlab-ci.yml)
-   test → build(Docker 이미지 → GitLab Registry) → deploy(SSH)
+   test(docker executor) → deploy(shell executor, 서버에서 직접 빌드. Registry 5050 접속 불가)
       │
       ▼
-  서버 (Ubuntu, GitLab Runner + Docker Compose, 서비스 5개)
+  서버 k15c107.p.ssafy.io (Ubuntu 24.04, GitLab Runner 2개 + Docker Compose, 서비스 5개)
    [호스트 nginx HTTPS(선택)] ─► web(nginx + React 화면, 8088) ─► /api ─► backend(Spring Boot 8080)
                                                                         ├─► db(PostgreSQL 17 + PostGIS 3.5)
                                                                         ├─► redis(Redis 7, 로그인 토큰 캐시)
@@ -33,7 +33,7 @@ data/raw, data/company         원본·회사 자료 자리 (Git 제외, README 
 .gitmessage                    커밋 메시지 템플릿
 scripts/githooks/              commit-msg(커밋 형식), pre-push(브랜치 이름) 검사 훅
 scripts/setup-server.sh        서버 최초 세팅
-scripts/install-runner.sh      GitLab Runner 설치/등록
+scripts/install-runner.sh      GitLab Runner 2개 설치/등록 (docker · shell)
 scripts/backup-db.sh           PostgreSQL 일일 백업
 docs/01~05, 07                 단계별 설정 가이드 (07: 개인 PC·서버에서 compose 전체 띄우기)
 docs/팀원 가이드.md, docs/인프라 구성 현황.md
@@ -49,10 +49,10 @@ docs/팀원 가이드.md, docs/인프라 구성 현황.md
 - [x] Jira 통합 (커밋·MR 연결, 머지 시 자동 완료 검증) → [docs/03](docs/03-jira-integration.md)
 - [x] 팀 협업 규칙 정리 → [docs/04](docs/04-branch-convention.md)
 - [x] 커밋·브랜치 이름 검사 훅, 로컬 개발 compose
-- [ ] **서버 세팅 + Runner 등록** → [docs/02](docs/02-runner-setup.md)
-- [ ] CI/CD Variables 입력 (EC2_HOST, EC2_USER, EC2_SSH_KEY, CI_RUNNER_READY)
-- [ ] 서버 `~/app/.env` 작성, 도메인/인증서, DB 백업 cron
-- [ ] "Pipelines must succeed" 재활성화 후 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
+- [x] 서버 세팅 + Runner 2개 등록 (10/22) → [docs/02](docs/02-runner-setup.md)
+- [x] 서버 `~/app/.env` 작성, 5개 서비스 기동 확인 → [docs/07](docs/07-local-full-run.md)
+- [ ] CI/CD Variables `CI_RUNNER_READY=true`, 파이프라인 end-to-end 확인 → [docs/05](docs/05-deploy-flow.md)
+- [ ] 도메인/HTTPS (김주형 -51·-77), DB 백업 cron, "Pipelines must succeed" (팀장 합의)
 
 ## 가정한 것 (다르면 수정 필요)
 | 항목 | 가정 | 바꿀 곳 |

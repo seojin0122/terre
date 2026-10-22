@@ -3,19 +3,20 @@
 ## 전체 흐름
 ```
 개발자 push(feature) → MR → develop 머지
-   └→ GitLab CI: test → build(이미지) → deploy-dev (자동)
+   └→ GitLab CI: test(docker executor) → deploy-dev(shell executor, 서버에서 compose up -d --build)
 develop → main MR 머지
-   └→ GitLab CI: test → build → deploy-prod (수동 ▶)
-서버: docker compose --profile app pull → up -d  (db / redis / backend / screening / web)
-바깥에 열리는 건 web(8088) 하나. HTTPS 는 호스트 nginx 를 앞에 둠 (docker/nginx/default.conf 예시)
+   └→ GitLab CI: test → deploy-prod (수동 ▶)
+서버: 소스를 받아 직접 빌드 → 이미지 태그 = 커밋 해시 → db / redis / backend / screening / web
+바깥에 열리는 건 web(8088) 하나. HTTPS 는 호스트 nginx 를 앞에 둠 (docker/nginx/default.conf 예시, -51 결정 후)
+GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤백은 서버에 남은 이전 태그로 (rollback job).
 ```
 
 ## EC2 디렉토리 구조
 ```
 /home/ubuntu/app/
-├── docker-compose.yml      ← CI 가 매 배포마다 scp 로 덮어씀
-├── .env                    ← 수동 관리 (.env.example 참고, COOKIE_SECURE·WEB_PORT 포함)
-├── scripts/backup-db.sh    ← CI 가 복사
+├── .env                    ← 수동 관리 (.env.example 참고, COOKIE_SECURE·WEB_PORT·TILES_DIR 포함, 600)
+├── repo/                   ← 최초 기동용 develop 클론 (CI 는 /home/ubuntu/gitlab-runner/builds/… 에서 띄움)
+├── scripts/backup-db.sh
 ├── data/tiles/dem/         ← 고도 타일 (개발 PC 에서 복사, 선택)
 └── backups/                ← DB 백업
 ```
@@ -25,22 +26,25 @@ develop → main MR 머지
 2. `~/app/.env` 작성
 3. 도메인 연결 후 인증서: `sudo certbot certonly --standalone -d <도메인>`
 4. 호스트 nginx 설치 후 `docker/nginx/default.conf` 를 `/etc/nginx/sites-available/terre` 로 복사, `YOUR_DOMAIN` 치환, `.env` 의 `COOKIE_SECURE=true`
-5. GitLab Runner 등록 (docs/02)
-6. CI/CD Variables 입력 (docs/01 §6)
-7. develop 에 아무 커밋이나 푸시 → 파이프라인 확인
+5. GitLab Runner 2개 등록 (docs/02)
+6. CI/CD Variables 에 `CI_RUNNER_READY=true`
+7. develop 에 머지 → 파이프라인 test → deploy-dev 확인
 
-## 수동 롤백
+## 롤백
+1. GitLab **Build → Pipelines** → develop 의 최근 파이프라인 → `rollback` job → 변수 `ROLLBACK_TAG` 에 이전 커밋 short sha → 실행
+2. 수동으로 할 때 (서버에서):
 ```bash
-cd ~/app
-IMAGE_TAG=<이전 커밋 short sha> docker compose --env-file .env --profile app up -d backend screening web
+cd ~/gitlab-runner/builds/*/0/s15-final/S15P31C107 2>/dev/null || cd ~/app/repo
+docker images | grep s15p31c107          # 남아 있는 태그 확인 (최근 5개)
+IMAGE_TAG=<이전 커밋 short sha> docker compose --env-file ~/app/.env --profile app up -d --no-build backend screening web
 ```
-이미지 태그는 GitLab **Deploy → Container Registry** 에서 확인.
 
 ## 로그 확인
 ```bash
-docker compose --env-file .env logs -f backend
-docker compose --env-file .env logs -f screening
-docker compose --env-file .env logs -f web
+cd ~/app/repo   # 또는 CI 작업 폴더
+docker compose --env-file ~/app/.env logs -f backend
+docker compose --env-file ~/app/.env logs -f screening
+docker compose --env-file ~/app/.env logs -f web
 ```
 
 ## DB 백업
