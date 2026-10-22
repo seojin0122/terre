@@ -89,10 +89,25 @@ docker compose --env-file .env --profile app down -v     # 볼륨까지 삭제 (
 
 서버 사양 참고: 유휴 상태 합계 약 550MB. 빌드(Gradle·npm)는 별도로 1~2GB 를 쓰므로 Runner 를 같은 서버에 두면 4GB 이상 권장.
 
-## 6. 서버에서 쓸 실행 순서 (요약)
+## 6. 서버 기동 결과 (2026-10-22, k15c107.p.ssafy.io)
+
+SSAFY EC2: Ubuntu 24.04 · CPU 4 · 메모리 15GB · 디스크 309GB. `scripts/setup-server.sh` 로 Docker 29.9 설치, UFW 에 80·443·8088 추가 (22 는 기본).
+
+| 항목 | 결과 |
+|---|---|
+| 소스 | `~/app/repo` 에 develop 클론 (읽기 전용 배포 토큰, 12/1 만료). `.env` 는 `~/app/.env` (600) |
+| 빌드·기동 | 서버에서 `IMAGE_TAG=<커밋> docker compose --env-file ~/app/.env --profile app up -d --build`, 약 2분 30초 |
+| 이미지 | backend 611MB · screening 204MB · web 76MB, 태그 = 커밋 해시 |
+| 서비스 | 5개 running, db · redis · screening healthy. Flyway 9개 적용 |
+| 확인 | 내부 `/actuator/health` UP, 외부 `http://k15c107.p.ssafy.io:8088` 200, `/api/v1/ping` 401(프록시 정상), Redis PONG |
+| 메모리 (유휴) | backend 475MB · db 52MB · screening 34MB · redis 4MB · web 5MB |
+
+**GitLab Container Registry(lab.ssafy.com:5050)는 개인 PC · EC2 어디서도 접속되지 않는다.** 그래서 이미지를 Registry 에 올리지 않고 서버에서 직접 빌드한다. CI 도 같은 방식이다 (docs/05).
+
+## 7. 서버에서 쓸 실행 순서 (요약)
 1. `scripts/setup-server.sh` 로 Docker 설치
 2. `~/app/.env` 작성 (운영 값, `COOKIE_SECURE`·`WEB_PORT` 포함)
-3. `docker compose --env-file .env --profile app pull` (CI 가 올린 이미지) 또는 `--build`
-4. `docker compose --env-file .env --profile app up -d`
+3. `~/app/repo` 에 develop 클론 (배포 토큰)
+4. `cd ~/app/repo && IMAGE_TAG=$(git rev-parse --short HEAD) docker compose --env-file ~/app/.env --profile app up -d --build`
 5. 3절의 확인 항목을 같은 순서로 점검 (3-1 테스트 계정은 서버에 넣지 않음)
 6. 이후 배포는 CI 가 3~4번을 자동으로 수행 (docs/05)

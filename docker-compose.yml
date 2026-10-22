@@ -69,7 +69,7 @@ services:
     volumes:
       - files:/data
       # 고도 타일(scripts/build_dem_tiles.py 로 만든 것, 읽기만). 없으면 지도 지형이 평평하게 보여요
-      - ./data/tiles:/tiles:ro
+      - ${TILES_DIR:-./data/tiles}:/tiles:ro   # 서버는 .env 의 TILES_DIR 로 절대경로 지정 (CI 가 다른 폴더에서 띄워도 같은 타일)
     depends_on:
       db:
         condition: service_healthy
