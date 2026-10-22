@@ -11,6 +11,7 @@ import { useLoad } from '../lib/useLoad';
 import { ConflictNotice } from '../components/ConflictNotice';
 import { LoadError } from '../components/LoadError';
 import { REPORT_TEXT as T } from '../copy/report';
+import { ReportEvidenceList } from './ReportEvidenceList';
 import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
@@ -51,7 +52,7 @@ export function Report() {
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
             <ReportReadiness framework={current.code} org={org} />
-            {/* #55 공시 항목별 근거 목록 · 상태 필터 자리 */}
+            <ReportEvidenceList framework={current.code} org={org} />
             {/* #66 TNFD LEAP 요약 · 내보내기 자리 */}
           </div>
         </>

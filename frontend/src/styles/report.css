@@ -183,3 +183,135 @@
   color: var(--ink-3);
   font-size: 12px;
 }
+
+/* 공시 항목별 근거(#55). 상태는 색 점 · 배지와 함께 이름을 늘 적는다 */
+.item-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.item-filter button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.item-filter button b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.item-filter button:hover {
+  border-color: var(--ink-3);
+}
+.item-filter button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.item-filter button[aria-pressed='true'] b {
+  color: #fff;
+}
+.item-filter button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.st-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.item-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.item-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.item-row:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.item-action {
+  flex: none;
+}
+.item-status {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.item-status.st-met {
+  background: var(--nature-soft);
+  color: var(--nature);
+}
+.item-status.st-explained {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.item-status.st-unmet {
+  background: var(--soft-2);
+  color: var(--ink-2);
+}
+.st-dot.st-met {
+  background: var(--nature);
+}
+.st-dot.st-explained {
+  background: var(--blue);
+}
+.st-dot.st-unmet {
+  background: var(--ink-3);
+}
+.item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.item-code {
+  font-variant-numeric: tabular-nums;
+}
+.item-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.item-detail p {
+  margin: 0;
+  color: var(--ink);
+}
+.item-detail small {
+  color: var(--ink-2);
+  font-size: 12px;
+}
