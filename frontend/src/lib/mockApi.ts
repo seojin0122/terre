@@ -354,14 +354,15 @@ const REPORT_SUMMARY: Record<string, Omit<ReportSummary, 'framework' | 'response
 
 // [가짜 API] 예시 값: 근거항목 이름 · 영역 · 필요한 자료 · 충족일 때 보여 줄 근거. 공시 기준마다 앞에서부터 totalItems 개를 쓴다
 // 이름과 값은 화면 확인용으로 지어낸 것
-const ITEM_BASE: { name: string; pillar: string; requiredData: string; value: string }[] = [
+/** num 이 있으면 숫자 근거로 내려준다. 작은 소수 · 빈 글 값처럼 화면이 놓치기 쉬운 경우를 일부러 넣었다 */
+const ITEM_BASE: { name: string; pillar: string; requiredData: string; value: string; num?: { value: number; unit: string } }[] = [
   { name: '사업장과 보호지역의 거리', pillar: '전략', requiredData: '사업장 위치', value: '가장 가까운 보호지역까지 1.2km' },
   { name: '사업장 주변 멸종위기종 분포', pillar: '전략', requiredData: '사업장 위치 · 분석 반경', value: '반경 안 멸종위기종 3종' },
-  { name: '토지 이용 변화 면적', pillar: '지표와 목표', requiredData: '사업장 영역', value: '최근 5년 변화 0.8ha' },
+  { name: '토지 이용 변화 면적', pillar: '지표와 목표', requiredData: '사업장 영역', value: '', num: { value: 0.0004, unit: 'ha' } },
   { name: '생태계 상태 지표', pillar: '지표와 목표', requiredData: '자연 진단 결과', value: '생태계 상태 보통' },
   { name: '자연 관련 위험 식별 절차', pillar: '위험 관리', requiredData: '자연 진단 결과', value: '자연 진단으로 압력 요인 5개 식별' },
   { name: '생태계 서비스 의존도', pillar: '전략', requiredData: '업종 · 자연 진단 결과', value: '수자원 의존도 높음' },
-  { name: '수자원 취수량', pillar: '지표와 목표', requiredData: '연간 취수량(㎥)', value: '연 12,400㎥' },
+  { name: '수자원 취수량', pillar: '지표와 목표', requiredData: '연간 취수량(㎥)', value: '연 12,400㎥', num: { value: 12400.5, unit: '㎥' } },
   { name: '복원 · 보전 활동 실적', pillar: '지표와 목표', requiredData: '실행 프로젝트 기록', value: '하천 정화 활동 2회' },
   { name: '침입외래종 관리', pillar: '위험 관리', requiredData: '모니터링 기록', value: '분기마다 점검' },
   { name: '오염물질 배출량', pillar: '지표와 목표', requiredData: '배출량 측정 자료', value: '연 3.1톤' },
@@ -418,7 +419,7 @@ function reportItems(framework: string): ReportItem[] {
       requiredData: base.requiredData,
       status,
       evidence: status === 'met' ? {
-        valueText: base.value, valueNum: null, unit: null,
+        valueText: base.num && base.value ? null : base.value, valueNum: base.num?.value ?? null, unit: base.num?.unit ?? null,
         sourceKind: evidenceClass === 'CORP_INPUT' ? 'MANUAL' : i % 2 ? 'DIAG' : 'MAP',
         sourceLabel: evidenceClass === 'CORP_INPUT' ? '직접 입력' : '광주 하남 공장',
         updatedAt: row.updatedAt ?? '2026-10-01T09:00:00+09:00',

@@ -24,6 +24,13 @@ const STATUS_NAME = Object.fromEntries(ITEM_STATUSES.map(s => [s.key, s.name])) 
 const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name])) as Record<EvidenceClass, string>;
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { dateStyle: 'medium' });
 
+/** 근거 값 글. 글 값이 비었으면 숫자를 쓰고, 숫자는 받은 자릿수 그대로 둔다(기본 세 자리 반올림이면 0.0004 ha 가 0 ha 로 보인다) */
+function evidenceValue(text: string | null, num: number | null, unit: string | null): string | null {
+  if (text?.trim()) return text;
+  if (num == null || !Number.isFinite(num)) return null;
+  return `${num.toLocaleString('ko-KR', { maximumFractionDigits: 20 })}${unit ? ` ${unit}` : ''}`;
+}
+
 export function ReportEvidenceList({
   framework,
   org,
@@ -229,7 +236,7 @@ function ItemDetail({ it }: { it: ReportItem }) {
   const rows: { label: string; value: ReactNode }[] = [];
   if (it.status === 'met' && it.evidence) {
     const e = it.evidence;
-    const value = e.valueText ?? (e.valueNum != null ? `${e.valueNum.toLocaleString('ko-KR')}${e.unit ? ` ${e.unit}` : ''}` : null);
+    const value = evidenceValue(e.valueText, e.valueNum, e.unit);
     if (value) rows.push({ label: T.evidence, value });
     rows.push({ label: T.source, value: [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ') });
   }
