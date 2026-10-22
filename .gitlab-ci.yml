@@ -1,24 +1,28 @@
 # ============================================================
 # S15P31C107 GitLab CI/CD (Terre)
-# 흐름: MR / develop / main → 바뀐 영역만 테스트
-#       develop·main 푸시 → Docker 이미지(backend, screening, web) → Registry → 서버 배포
+# 흐름: MR / develop / main → 바뀐 영역만 테스트 (docker executor Runner)
+#       develop 머지 → 서버(EC2)에서 직접 빌드·기동 (shell executor Runner, ubuntu 계정)
+#       main 머지 → 같은 배포를 수동 승인(▶)으로
 # 서비스 구성은 docker-compose.yml (db · redis · backend · screening · web)
+#
+# 왜 서버에서 빌드하나: GitLab Container Registry(lab.ssafy.com:5050)가 개인 PC · EC2 어디서도
+# 접속되지 않아 이미지를 올려 둘 곳이 없다. 대신 서버가 소스를 받아 compose --build 로 만들고
+# 이미지에 커밋 해시 태그를 붙여 둔다. 롤백은 이전 태그로 다시 띄운다 (rollback job).
 # ============================================================
 
 stages:
   - test
-  - build
   - deploy
 
 variables:
-  DOCKER_TLS_CERTDIR: ""
   GIT_DEPTH: "10"
+  APP_DIR: /home/ubuntu/app          # 서버의 .env · data · backups 위치 (Runner 가 ubuntu 로 돌아 접근 가능)
+  COMPOSE: docker compose --env-file /home/ubuntu/app/.env --profile app
+  KEEP_IMAGES: "5"                   # 롤백용으로 남길 커밋 태그 수
 
 # 공통 규칙: Runner 준비 전(CI_RUNNER_READY != "true")에는 파이프라인을 만들지 않음
-#   → Runner 없이 pending/failed 로 쌓이는 파이프라인 방지
-#   주의: "Pipelines must succeed" 가 켜져 있으면 파이프라인이 없어도 머지가 막힘 (ci_must_pass)
-#         Runner 등록 전까지는 Settings → Merge requests 에서 그 옵션을 꺼 둘 것
-#   서버 Runner 등록 후: Variables 에 CI_RUNNER_READY = true 추가 + 옵션 다시 켜기
+#   서버 Runner 등록 후 Settings → CI/CD → Variables 에 CI_RUNNER_READY = true 추가
+#   "Pipelines must succeed" 는 팀장과 정해서 켠다 (Jira -36)
 workflow:
   rules:
     - if: $CI_RUNNER_READY != "true"
@@ -27,11 +31,12 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "develop"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# ---------- TEST ----------
+# ---------- TEST (docker executor, 태그 docker) ----------
 # backend `test` 태스크는 integration 태그를 제외하므로 DB·Redis 없이 돈다 (build.gradle).
-# 통합 테스트(integrationTest)를 CI 에 넣을 때 postgis·redis 서비스를 그 job 에 붙인다.
+# 통합 테스트(integrationTest)를 CI 에 넣을 때 그 job 에 postgis·redis 서비스를 붙인다.
 backend-test:
   stage: test
+  tags: [docker]
   image: eclipse-temurin:17-jdk
   variables:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
@@ -57,6 +62,7 @@ backend-test:
 
 frontend-test:
   stage: test
+  tags: [docker]
   image: node:22-alpine
   cache:
     key:
@@ -78,6 +84,7 @@ frontend-test:
 
 screening-test:
   stage: test
+  tags: [docker]
   image: python:3.12-slim
   cache:
     key: pip-$CI_COMMIT_REF_SLUG
@@ -100,68 +107,45 @@ screening-test:
         - screening/**/*
         - .gitlab-ci.yml
 
-# ---------- BUILD (Docker 이미지 → GitLab Registry) ----------
-.docker_build:
-  stage: build
-  image: docker:27
-  services:
-    - docker:27-dind
-  before_script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-  script:
-    - IMAGE=$CI_REGISTRY_IMAGE/$SERVICE
-    - docker pull $IMAGE:latest || true
-    - docker build --cache-from $IMAGE:latest -t $IMAGE:$CI_COMMIT_SHORT_SHA -t $IMAGE:latest ./$CONTEXT
-    - docker push $IMAGE:$CI_COMMIT_SHORT_SHA
-    - docker push $IMAGE:latest
-  rules:
-    - if: $CI_COMMIT_BRANCH == "develop"
-    - if: $CI_COMMIT_BRANCH == "main"
-
-backend-build:
-  extends: .docker_build
-  variables: { SERVICE: backend, CONTEXT: backend }
-
-screening-build:
-  extends: .docker_build
-  variables: { SERVICE: screening, CONTEXT: screening }
-
-web-build:
-  extends: .docker_build
-  variables: { SERVICE: web, CONTEXT: frontend }
-
-# ---------- DEPLOY ----------
-# 서버에 SSH 접속 → compose 파일 갱신 → Registry 이미지 pull → --profile app 으로 재기동
-# 서버에는 ~/app/.env (.env.example 참고) 와 ~/app/data/tiles (선택) 가 미리 있어야 함
+# ---------- DEPLOY (shell executor, 태그 deploy, 서버에서 직접 빌드) ----------
+# Runner 가 이 저장소를 서버의 작업 폴더에 받아 두고, 그 폴더에서 compose 를 실행한다.
+# compose 프로젝트 이름이 terre-service 로 고정돼 있어 어느 폴더에서 띄워도 같은 볼륨(dbdata·redisdata·files)을 쓴다.
 .deploy:
   stage: deploy
-  image: alpine:3.20
+  tags: [deploy]
+  resource_group: server      # 배포·롤백 job 은 서버에서 한 번에 하나만 (동시 compose up 방지)
+  variables:
+    GIT_STRATEGY: fetch
   before_script:
-    - apk add --no-cache openssh-client
-    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
-    - echo "$EC2_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa && chmod 600 ~/.ssh/id_rsa
-    - ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+    - test -f "$APP_DIR/.env" || { echo "$APP_DIR/.env 가 없다 (docs/07 §6)"; exit 1; }
+    - export IMAGE_TAG=$CI_COMMIT_SHORT_SHA
+    - echo "배포 대상 커밋 $IMAGE_TAG ($CI_COMMIT_REF_NAME)"
   script:
-    - ssh $EC2_USER@$EC2_HOST "mkdir -p /home/$EC2_USER/app/scripts /home/$EC2_USER/app/data/tiles"
-    - scp docker-compose.yml $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/docker-compose.yml
-    - scp scripts/backup-db.sh $EC2_USER@$EC2_HOST:/home/$EC2_USER/app/scripts/backup-db.sh
+    # 1) 서버에서 빌드하고 바뀐 컨테이너만 교체
+    - $COMPOSE up -d --build --remove-orphans
+    # 2) 준비될 때까지 기다린 뒤 상태 확인 (web 200, backend health UP)
     - |
-      ssh $EC2_USER@$EC2_HOST bash -s <<EOS
-        set -e
-        cd /home/$EC2_USER/app
-        echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-        export IMAGE_TAG=$CI_COMMIT_SHORT_SHA
-        export CI_REGISTRY_IMAGE=$CI_REGISTRY_IMAGE
-        docker compose --env-file .env --profile app pull backend screening web
-        docker compose --env-file .env --profile app up -d --remove-orphans
-        docker image prune -f
-      EOS
+      for i in $(seq 1 40); do
+        if curl -sf -o /dev/null http://localhost:8088/ && \
+           $COMPOSE exec -T screening python -c "import urllib.request,sys; r=urllib.request.urlopen('http://backend:8080/actuator/health',timeout=5); sys.exit(0 if b'\"UP\"' in r.read() else 1)" 2>/dev/null; then
+          echo "정상: web 200, backend UP (${i}회 시도)"; break
+        fi
+        [ "$i" -eq 40 ] && { echo "배포 후 상태 확인 실패"; $COMPOSE ps; $COMPOSE logs --tail=50 backend; exit 1; }
+        sleep 5
+      done
+    - $COMPOSE ps
+    # 3) 롤백용 태그 KEEP_IMAGES 개만 남기고 오래된 이미지 정리
+    - |
+      for svc in backend screening web; do
+        docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' | grep "/$svc:" | grep -v ':latest' | sort -k2 -r | tail -n +$((KEEP_IMAGES+1)) | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
+      done
+      docker image prune -f >/dev/null
 
 deploy-dev:
   extends: .deploy
   environment:
     name: development
-    url: http://$EC2_HOST:8088
+    url: http://k15c107.p.ssafy.io:8088
   rules:
     - if: $CI_COMMIT_BRANCH == "develop"
 
@@ -169,7 +153,29 @@ deploy-prod:
   extends: .deploy
   environment:
     name: production
-    url: https://$EC2_HOST
+    url: http://k15c107.p.ssafy.io:8088
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual   # 운영 배포는 버튼 눌러서 수동 승인
+
+# 롤백: Build → Pipelines → 해당 파이프라인의 rollback job 에서 ROLLBACK_TAG(이전 커밋 short sha)를 넣고 실행.
+# 남아 있는 태그는 서버에서 `docker images | grep s15p31c107` 로 확인.
+rollback:
+  stage: deploy
+  tags: [deploy]
+  resource_group: server
+  variables:
+    GIT_STRATEGY: fetch
+    ROLLBACK_TAG: ""
+  script:
+    - test -n "$ROLLBACK_TAG" || { echo "ROLLBACK_TAG(이전 커밋 short sha)를 지정해야 한다"; exit 1; }
+    # compose 는 job 환경변수 CI_REGISTRY_IMAGE 를 .env 보다 우선해 쓰므로 같은 값으로 확인한다
+    - docker image inspect "$CI_REGISTRY_IMAGE/backend:$ROLLBACK_TAG" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다"; docker images | grep s15p31c107 || true; exit 1; }
+    - export IMAGE_TAG=$ROLLBACK_TAG
+    - $COMPOSE up -d --no-build backend screening web
+    - sleep 20
+    - $COMPOSE ps
+    - curl -sf -o /dev/null http://localhost:8088/ && echo "롤백 완료 ($ROLLBACK_TAG)"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main"
+      when: manual
