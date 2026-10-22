@@ -1,0 +1,260 @@
+// 보고서 가운데(#55, 화면명세서 S-16 ④): 고른 공시 기준의 근거항목을 공시 항목별로 묶어 상태(충족 · 설명 완료 · 미충족)와 함께 보여 준다.
+// 상태로 거르고, 근거 분류(확보완료 · 확보가능 · 기업입력)로 더 좁힌다. 고른 값은 주소 ?status= · ?class= 에 둔다(없으면 전체).
+// 거르기는 받은 목록을 화면에서 한다. 항목을 펼치면 근거 · 이유 · 필요한 자료가 보이고,
+// 그 아래 버튼 자리(renderAction)에 근거 입력(S-17) · 못 채운 이유 적기(S-18) 버튼(#82)이 붙는다.
+
+import { useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
+import { reportApi, type EvidenceClass, type ItemStatus, type ReportItem } from '../lib/api';
+import { useLoad } from '../lib/useLoad';
+import { LoadError } from '../components/LoadError';
+import {
+  EVIDENCE_CLASSES,
+  EVIDENCE_SOURCE_NAME,
+  EXPLANATION_KIND_NAME,
+  INPUT_TYPE_NAME,
+  ITEM_STATUSES,
+  REPORT_TEXT as T,
+} from '../copy/report';
+
+/** 이 구역의 id. 요약의 "미충족 N개 바로 보기"가 여기로 내려온다 */
+export const ITEMS_SECTION_ID = 'report-items';
+
+const STATUS_NAME = Object.fromEntries(ITEM_STATUSES.map(s => [s.key, s.name])) as Record<ItemStatus, string>;
+const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name])) as Record<EvidenceClass, string>;
+const dateText = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { dateStyle: 'medium' });
+
+/** 근거 값 글. 글 값이 비었으면 숫자를 쓰고, 숫자는 받은 자릿수 그대로 둔다(기본 세 자리 반올림이면 0.0004 ha 가 0 ha 로 보인다) */
+function evidenceValue(text: string | null, num: number | null, unit: string | null): string | null {
+  if (text?.trim()) return text;
+  if (num == null || !Number.isFinite(num)) return null;
+  return `${num.toLocaleString('ko-KR', { maximumFractionDigits: 20 })}${unit ? ` ${unit}` : ''}`;
+}
+
+export function ReportEvidenceList({
+  framework,
+  org,
+  renderAction,
+}: {
+  framework: string;
+  org: number | null;
+  /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
+  renderAction?: (item: ReportItem) => ReactNode;
+}) {
+  const items = useLoad(`items:${framework}:${org}`, () => reportApi.items(framework, { org }), T.loadError);
+  const [sp, setSp] = useSearchParams();
+  const rawStatus = sp.get('status');
+  const rawClass = sp.get('class');
+  const status = ITEM_STATUSES.find(s => s.key === rawStatus)?.key ?? null;
+  const cls = EVIDENCE_CLASSES.find(c => c.key === rawClass)?.key ?? null;
+
+  const setParam = (key: 'status' | 'class', value: string | null) =>
+    setSp(prev => {
+      const p = new URLSearchParams(prev);
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+
+  return (
+    <section id={ITEMS_SECTION_ID} className="report-card" aria-labelledby="report-items-h">
+      <h2 id="report-items-h" className="report-h">
+        {T.itemsTitle}
+        {items.data && <small className="report-h-count"> · {T.count(items.data.length)}</small>}
+      </h2>
+      <p className="report-meta">{T.itemsNote}</p>
+      {items.loading ? (
+        <div className="empty-note">{T.itemsLoading}</div>
+      ) : items.error || !items.data ? (
+        <LoadError message={items.error ?? T.loadError} retryLabel={T.retry} onRetry={items.retry} />
+      ) : items.data.length === 0 ? (
+        <div className="empty-note">{T.noItems}</div>
+      ) : (
+        <ItemBrowser
+          all={items.data}
+          status={status}
+          cls={cls}
+          onStatus={v => setParam('status', v)}
+          onClass={v => setParam('class', v)}
+          renderAction={renderAction}
+        />
+      )}
+    </section>
+  );
+}
+
+function ItemBrowser({
+  all,
+  status,
+  cls,
+  onStatus,
+  onClass,
+  renderAction,
+}: {
+  all: ReportItem[];
+  status: ItemStatus | null;
+  cls: EvidenceClass | null;
+  onStatus: (v: ItemStatus | null) => void;
+  onClass: (v: EvidenceClass | null) => void;
+  renderAction?: (item: ReportItem) => ReactNode;
+}) {
+  // 상태 버튼 개수는 고른 근거 분류 안에서, 근거 분류 버튼 개수는 고른 상태 안에서 센다
+  const inClass = cls ? all.filter(it => it.evidenceClass === cls) : all;
+  const inStatus = status ? all.filter(it => it.status === status) : all;
+  const shown = inClass.filter(it => !status || it.status === status);
+  const [classOpen, setClassOpen] = useState(!!cls);
+
+  return (
+    <>
+      <div className="item-filter" role="group" aria-label={T.filterLabel}>
+        <FilterButton on={!status} label={T.filterAll} n={inClass.length} onClick={() => onStatus(null)} />
+        {ITEM_STATUSES.map(s => (
+          <FilterButton key={s.key} on={status === s.key} label={s.name} n={inClass.filter(it => it.status === s.key).length}
+            dot={`st-${s.key}`} onClick={() => onStatus(s.key)} />
+        ))}
+      </div>
+
+      {/* 근거 분류로 좁히기: 골라 둔 값이 있으면 처음부터 펼친다 */}
+      <details className="item-class-filter" open={classOpen} onToggle={e => setClassOpen(e.currentTarget.open)}>
+        <summary>
+          {T.classFilter} · {cls ? CLASS_NAME[cls] : T.filterAll}
+        </summary>
+        <div className="item-filter" role="group" aria-label={T.classFilterLabel}>
+          <FilterButton on={!cls} label={T.filterAll} n={inStatus.length} onClick={() => onClass(null)} />
+          {EVIDENCE_CLASSES.map(c => (
+            <FilterButton key={c.key} on={cls === c.key} label={c.name} n={inStatus.filter(it => it.evidenceClass === c.key).length}
+              dot={`ev-${c.key}`} onClick={() => onClass(c.key)} />
+          ))}
+        </div>
+      </details>
+
+      <p className="report-meta item-shown" aria-live="polite">
+        {status ? STATUS_NAME[status] : T.anyStatus} · {cls ? CLASS_NAME[cls] : T.anyClass} · {T.shown(shown.length)}
+      </p>
+
+      {shown.length === 0 ? (
+        <div className="empty-note">{T.noFilteredItems}</div>
+      ) : (
+        <div className="item-groups">
+          {groupByDisclosure(all, shown).map(g => (
+            <section key={g.key} className="item-group" aria-label={g.title}>
+              <h3 className="item-group-h">
+                <span>
+                  {g.code && <b>{g.code}</b>} {g.name}
+                </span>
+                <small>{T.groupMet(g.met, g.total)}</small>
+              </h3>
+              <ul className="item-list">
+                {g.items.map(it => (
+                  <ItemCard key={it.id} it={it} action={renderAction?.(it)} />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function FilterButton({ on, label, n, dot, onClick }: { on: boolean; label: string; n: number; dot?: string; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}>
+      {dot && <i className={`st-dot ${dot}`} aria-hidden="true" />}
+      {label} <b>{n}</b>
+    </button>
+  );
+}
+
+interface Group {
+  key: string;
+  code: string | null;
+  name: string;
+  title: string;
+  /** 거르기와 상관없이 그 공시 항목의 충족 수 · 전체 수 */
+  met: number;
+  total: number;
+  /** 거른 뒤 보일 근거항목 */
+  items: ReportItem[];
+}
+
+// TODO(API 협의): 공시 항목별 묶음을 서버가 줄지. 지금은 disclosureCode 로 화면이 묶는다(처음 나온 순서, 항목 순서는 서버 순서 그대로)
+/** 공시 항목(disclosureCode)별로 묶는다. 보일 항목이 없는 공시 항목은 뺀다 */
+function groupByDisclosure(all: ReportItem[], shown: ReportItem[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const it of all) {
+    const key = it.disclosureCode ?? '';
+    let g = groups.get(key);
+    if (!g) {
+      const name = it.disclosureCode ? (it.disclosureName ?? '') : T.noDisclosure;
+      g = { key, code: it.disclosureCode, name, title: [it.disclosureCode, name].filter(Boolean).join(' '), met: 0, total: 0, items: [] };
+      groups.set(key, g);
+    }
+    g.total += 1;
+    if (it.status === 'met') g.met += 1;
+  }
+  // shown 은 all 을 순서대로 거른 것이라 그대로 넣는다(id 로 다시 찾지 않아서 id 가 겹쳐도 거른 항목이 섞이지 않는다)
+  for (const it of shown) groups.get(it.disclosureCode ?? '')!.items.push(it);
+  return [...groups.values()].filter(g => g.items.length > 0);
+}
+
+/** 근거항목 하나. 머리(이름 · 배지)를 누르면 펼친다 */
+function ItemCard({ it, action }: { it: ReportItem; action?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const bodyId = `item-${it.id}-body`;
+  const inputName = it.inputType ? INPUT_TYPE_NAME[it.inputType] : undefined;
+  return (
+    <li className={`item-card${open ? ' open' : ''}`}>
+      <button type="button" className="item-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
+        <span className="item-title">
+          <b>{it.name}</b>
+          <small>{T.stateLine[it.status]}</small>
+        </span>
+        <span className="item-badges">
+          <span className={`item-status st-${it.status}`}>{STATUS_NAME[it.status]}</span>
+          <span className="item-badge">{CLASS_NAME[it.evidenceClass]}</span>
+          {inputName && <span className="item-type">{inputName}</span>}
+        </span>
+        <i className="item-caret" aria-hidden="true" />
+      </button>
+      {open && (
+        <div id={bodyId} className="item-body">
+          <ItemDetail it={it} />
+          <p className="item-meta">
+            <span>{it.code}</span>
+            {it.leapStage && <span>LEAP {it.leapStage}</span>}
+          </p>
+          {action && <div className="item-action">{action}</div>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** 충족이면 근거 값 · 출처, 설명 완료면 이유 · 계획. 늘 필요한 자료를 같이 보여 준다 */
+function ItemDetail({ it }: { it: ReportItem }) {
+  const rows: { label: string; value: ReactNode }[] = [];
+  if (it.status === 'met' && it.evidence) {
+    const e = it.evidence;
+    const value = evidenceValue(e.valueText, e.valueNum, e.unit);
+    if (value) rows.push({ label: T.evidence, value });
+    rows.push({ label: T.source, value: [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ') });
+  }
+  if (it.status === 'explained' && it.explanation) {
+    const x = it.explanation;
+    rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
+    if (x.plan) rows.push({ label: T.plan, value: x.plan });
+  }
+  if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
+  if (!rows.length) return null;
+  return (
+    <dl className="item-detail">
+      {rows.map(r => (
+        <div key={r.label}>
+          <dt>{r.label}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

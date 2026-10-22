@@ -1,10 +1,12 @@
 // 보고서 위쪽(#54): 고른 공시 기준의 근거 준비 수준(대응률 요약)과 근거 3분류 비율.
 // 차트 라이브러리 없이 CSS 막대로 그린다. 색만으로 가리지 않게 이름 · 개수 · % 를 같이 보여 준다.
 
+import { useSearchParams } from 'react-router';
 import { reportApi, type ReportSummary } from '../lib/api';
 import { useLoad } from '../lib/useLoad';
 import { LoadError } from '../components/LoadError';
 import { EVIDENCE_CLASSES, REPORT_TEXT as T } from '../copy/report';
+import { ITEMS_SECTION_ID } from './ReportEvidenceList';
 
 const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
 const dateText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
@@ -41,8 +43,19 @@ export function ReportReadiness({ framework, org }: { framework: string; org: nu
   );
 }
 
-/** 큰 숫자 대응률 + 충족 · 설명 완료 · 미대응 / 전체 */
+/** 큰 숫자 대응률 + 충족 · 설명 완료 · 미충족 / 전체 */
 function Readiness({ d }: { d: ReportSummary }) {
+  const [, setSp] = useSearchParams();
+  // 아래 근거 목록(#55)을 미충족만 걸러 보이게 하고 그 자리로 내려간다(근거 분류 거르기는 푼다)
+  const jumpToUnmet = () => {
+    setSp(prev => {
+      const p = new URLSearchParams(prev);
+      p.set('status', 'unmet');
+      p.delete('class');
+      return p;
+    }, { replace: true });
+    document.getElementById(ITEMS_SECTION_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   return (
     <>
       <div className="readiness">
@@ -61,6 +74,11 @@ function Readiness({ d }: { d: ReportSummary }) {
           <span>{T.unmet} <b>{d.unmet}</b></span>
           <span className="total">/ {T.total} <b>{d.totalItems}</b></span>
         </p>
+        {d.unmet > 0 && (
+          <button type="button" className="btn unmet-jump" onClick={jumpToUnmet}>
+            {T.unmetJump(d.unmet)} <span aria-hidden="true">↓</span>
+          </button>
+        )}
       </div>
       {d.totalItems === 0 && <p className="report-meta">{T.noItems}</p>}
       <p className="report-meta">{T.explainedNote}</p>

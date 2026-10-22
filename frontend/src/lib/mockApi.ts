@@ -26,6 +26,7 @@
 // | POST /sites/{id}/assessments, GET /sites/{id}/assessments/latest | #46 이성훈 | 미협의 |
 // | GET  /report/frameworks | #59 이성훈    | 미협의   |
 // | GET  /report/summary    | #59 이성훈    | 미협의   |
+// | GET  /report/items      | 미정          | 미협의   |
 
 import {
   PASSWORD_MIN_LENGTH,
@@ -46,6 +47,10 @@ import {
   type RegionDetail,
   type RegionHit,
   type RegionLevel,
+  type EvidenceClass,
+  type ExplanationKind,
+  type ItemStatus,
+  type ReportItem,
   type ReportSummary,
   type SignupRequest,
   type SiteBody,
@@ -343,9 +348,86 @@ const DEFAULT_ORG_FRAMEWORKS: Record<number, string[]> = { 10: ['TNFD', 'GRI101'
 const REPORT_SUMMARY: Record<string, Omit<ReportSummary, 'framework' | 'responseRate'>> = {
   TNFD: { totalItems: 14, met: 5, explained: 2, unmet: 7, evidenceClass: { SECURED: 6, OBTAINABLE: 5, CORP_INPUT: 3 }, updatedAt: '2026-10-17T09:30:00+09:00' },
   GRI101: { totalItems: 12, met: 3, explained: 1, unmet: 8, evidenceClass: { SECURED: 4, OBTAINABLE: 3, CORP_INPUT: 5 }, updatedAt: '2026-10-15T14:10:00+09:00' },
-  ESRS_E4: { totalItems: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: null },
+  ESRS_E4: { totalItems: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: '2026-10-12T11:00:00+09:00' },
   CDSB: { totalItems: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null },
 };
+
+// [가짜 API] 예시 값: 근거항목 이름 · 영역 · 필요한 자료 · 충족일 때 보여 줄 근거. 공시 기준마다 앞에서부터 totalItems 개를 쓴다
+// 이름과 값은 화면 확인용으로 지어낸 것
+/** num 이 있으면 숫자 근거로 내려준다. 작은 소수 · 빈 글 값처럼 화면이 놓치기 쉬운 경우를 일부러 넣었다 */
+const ITEM_BASE: { name: string; pillar: string; requiredData: string; value: string; num?: { value: number; unit: string } }[] = [
+  { name: '사업장과 보호지역의 거리', pillar: '전략', requiredData: '사업장 위치', value: '가장 가까운 보호지역까지 1.2km' },
+  { name: '사업장 주변 멸종위기종 분포', pillar: '전략', requiredData: '사업장 위치 · 분석 반경', value: '반경 안 멸종위기종 3종' },
+  { name: '토지 이용 변화 면적', pillar: '지표와 목표', requiredData: '사업장 영역', value: '', num: { value: 0.0004, unit: 'ha' } },
+  { name: '생태계 상태 지표', pillar: '지표와 목표', requiredData: '자연 진단 결과', value: '생태계 상태 보통' },
+  { name: '자연 관련 위험 식별 절차', pillar: '위험 관리', requiredData: '자연 진단 결과', value: '자연 진단으로 압력 요인 5개 식별' },
+  { name: '생태계 서비스 의존도', pillar: '전략', requiredData: '업종 · 자연 진단 결과', value: '수자원 의존도 높음' },
+  { name: '수자원 취수량', pillar: '지표와 목표', requiredData: '연간 취수량(㎥)', value: '연 12,400㎥', num: { value: 12400.5, unit: '㎥' } },
+  { name: '복원 · 보전 활동 실적', pillar: '지표와 목표', requiredData: '실행 프로젝트 기록', value: '하천 정화 활동 2회' },
+  { name: '침입외래종 관리', pillar: '위험 관리', requiredData: '모니터링 기록', value: '분기마다 점검' },
+  { name: '오염물질 배출량', pillar: '지표와 목표', requiredData: '배출량 측정 자료', value: '연 3.1톤' },
+  { name: '생물다양성 관련 이사회 감독', pillar: '거버넌스', requiredData: '이사회 회의록 · 위원회 규정', value: 'ESG 위원회가 분기마다 검토' },
+  { name: '자연 관련 목표', pillar: '지표와 목표', requiredData: '목표 문서', value: '2030년까지 사업장 녹지 10% 늘리기' },
+  { name: '공급망의 자연 영향 평가', pillar: '전략', requiredData: '협력사 목록 · 평가 자료', value: '주요 협력사 12곳 평가' },
+  { name: '이해관계자 참여 절차', pillar: '거버넌스', requiredData: '참여 절차 문서', value: '지역 주민 간담회 연 1회' },
+  { name: '자연 관련 기회', pillar: '전략', requiredData: '사업 계획 자료', value: '친환경 소재 전환 검토' },
+  { name: '전환 계획', pillar: '전략', requiredData: '전환 계획 문서', value: '2027년 계획 수립 예정' },
+];
+
+// [가짜 API] 예시 값: 설명 완료일 때 보여 줄 이유. 차례로 돌려 쓴다
+const EXPLANATIONS: { kind: ExplanationKind; reason: string; plan: string | null }[] = [
+  { kind: 'NOT_MATERIAL', reason: '사업장이 하천과 떨어져 있어 해당하지 않습니다.', plan: null },
+  { kind: 'NOT_MEASURABLE', reason: '측정 장비가 없어 아직 잴 수 없습니다.', plan: '2027년 상반기에 측정 장비를 들일 계획입니다.' },
+  { kind: 'ESTIMATE', reason: '같은 업종 평균으로 추정했습니다.', plan: '실측값이 나오면 바꿉니다.' },
+];
+
+// [가짜 API] 예시 값: 영역마다 공시 항목 하나로 묶는다(실제 공시 항목 코드 · 이름은 indicator.disclosure_code · disclosure_name)
+const DISCLOSURES: Record<string, { code: string; name: string }> = {
+  거버넌스: { code: 'GOV-A', name: '거버넌스 · 감독 체계' },
+  전략: { code: 'STR-A', name: '전략 · 의존과 영향' },
+  '위험 관리': { code: 'RIM-A', name: '위험 관리 · 식별과 평가' },
+  '지표와 목표': { code: 'MT-A', name: '지표와 목표' },
+};
+const LEAP = ['L', 'E', 'A', 'P'];
+const CLASS_ORDER: EvidenceClass[] = ['SECURED', 'OBTAINABLE', 'CORP_INPUT'];
+const STATUS_ORDER: ItemStatus[] = ['met', 'explained', 'unmet'];
+
+/**
+ * 공시 기준 하나의 근거항목 목록. REPORT_SUMMARY 의 숫자로 만들어서 상태별 · 3분류별 개수가 요약과 늘 같다.
+ * 확보 완료(지도 · 진단) 근거항목부터 충족으로 채운다
+ */
+function reportItems(framework: string): ReportItem[] {
+  const row = REPORT_SUMMARY[framework];
+  if (!row) return [];
+  const classes = CLASS_ORDER.flatMap(c => Array<EvidenceClass>(row.evidenceClass[c]).fill(c));
+  const statuses = STATUS_ORDER.flatMap(st => Array<ItemStatus>(row[st]).fill(st));
+  const fwIndex = FRAMEWORKS.findIndex(f => f.code === framework);
+  return classes.map((evidenceClass, i): ReportItem => {
+    const base = ITEM_BASE[i % ITEM_BASE.length];
+    const status = statuses[i];
+    const disclosure = DISCLOSURES[base.pillar];
+    return {
+      id: (fwIndex + 1) * 100 + i + 1,
+      code: `${framework}-${String(i + 1).padStart(2, '0')}`,
+      name: base.name,
+      pillar: base.pillar,
+      disclosureCode: disclosure.code,
+      disclosureName: disclosure.name,
+      leapStage: framework === 'TNFD' ? LEAP[i % LEAP.length] : null,
+      evidenceClass,
+      inputType: evidenceClass === 'CORP_INPUT' ? 'text' : evidenceClass === 'SECURED' ? 'auto' : 'file',
+      requiredData: base.requiredData,
+      status,
+      evidence: status === 'met' ? {
+        valueText: base.num && base.value ? null : base.value, valueNum: base.num?.value ?? null, unit: base.num?.unit ?? null,
+        sourceKind: evidenceClass === 'CORP_INPUT' ? 'MANUAL' : i % 2 ? 'DIAG' : 'MAP',
+        sourceLabel: evidenceClass === 'CORP_INPUT' ? '직접 입력' : '광주 하남 공장',
+        updatedAt: row.updatedAt ?? '2026-10-01T09:00:00+09:00',
+      } : null,
+      explanation: status === 'explained' ? EXPLANATIONS[i % EXPLANATIONS.length] : null,
+    };
+  });
+}
 
 function read(key: string): string | null {
   try {
@@ -735,6 +817,17 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     if (!framework || !row) return fail(404, '찾는 공시 기준이 없습니다.');
     const responseRate = row.totalItems ? row.met / row.totalItems : null;
     return ok({ ...structuredClone(row), framework, responseRate } satisfies ReportSummary);
+  }
+
+  // [가짜 API] GET /report/items?framework=&org=
+  // 실제 담당: 미정 · 상태: 미협의
+  // 가정: 공시 기준 하나의 근거항목 목록(indicator.sort 순) 200 ReportItem[]. 없는 기준이면 404
+  //       상태(met · explained · unmet)별 개수는 GET /report/summary 와 같다. 상태 거르기는 화면이 한다
+  // TODO(API 협의): 기업마다 근거가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
+  if (route === 'GET /report/items') {
+    const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
+    if (!framework) return fail(404, '찾는 공시 기준이 없습니다.');
+    return ok(reportItems(framework.code));
   }
 
   return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);
