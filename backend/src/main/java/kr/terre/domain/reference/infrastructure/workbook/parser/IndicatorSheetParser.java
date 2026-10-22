@@ -25,7 +25,9 @@ public final class IndicatorSheetParser {
                 table.problem(row, "framework", "REQUIRED_VALUE", "공시 기준이 비어 있습니다");
                 continue;
             }
-            String framework = FRAMEWORKS.stream().filter(code -> raw.startsWith(code.replace("_", ""))).findFirst().orElse(null);
+            String framework = FRAMEWORKS.stream()
+                    .filter(code -> raw.matches(code.replace("_", "") + "(?:\\([^()]+\\))?"))
+                    .findFirst().orElse(null);
             if (framework == null) {
                 table.warning(row, "framework", "UNKNOWN_FRAMEWORK", "지원하지 않는 공시 기준의 행을 건너뛰었습니다");
                 continue;

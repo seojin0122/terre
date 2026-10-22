@@ -106,6 +106,49 @@ class CompanyWorkbookStartupLoaderTest {
         }
     }
 
+    @Test
+    void 임의의_중복_헤더_값은_오류안내와_시작로그에_남기지_않는다(CapturedOutput output) throws Exception {
+        String rawHeader = "출력금지_시험용_중복헤더";
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("02_업종-압력");
+            var header = sheet.getRow(0);
+            int column = header.getLastCellNum();
+            header.createCell(column).setCellValue(rawHeader);
+            header.createCell(column + 1).setCellValue(rawHeader);
+            Files.write(directory.resolve("시험대조표.xlsx"), WorkbookFixtures.bytes(workbook));
+
+            var result = loader(directory).validateNewest().orElseThrow();
+            assertThat(result.ok()).isFalse();
+            var duplicate = result.errors().stream().filter(error -> error.code().equals("DUPLICATE_COLUMN"))
+                    .findFirst().orElseThrow();
+            assertThat(duplicate.row()).isEqualTo(1);
+            assertThat(duplicate.column()).isEqualTo(column + 2);
+            assertThat(duplicate.columnName()).doesNotContain(rawHeader);
+            assertThat(duplicate.location()).contains("!X1").doesNotContain(rawHeader);
+            assertThat(duplicate.message()).doesNotContain(rawHeader);
+        }
+        loader(directory).run(new DefaultApplicationArguments());
+        assertThat(output).contains("02_업종-압력!X1", "같은 열 이름이 두 번 나옵니다").doesNotContain(rawHeader);
+    }
+
+    @Test
+    void 접두어로_찾은_열의_원본_설명도_시작로그에_남기지_않는다(CapturedOutput output) throws Exception {
+        String description = "출력금지_시험용_헤더설명";
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("04_KSIC-ISIC연계");
+            sheet.getRow(0).getCell(3).setCellValue("review_flag(" + description + ")");
+            sheet.getRow(1).getCell(3).setCellValue("INVALID");
+            Files.write(directory.resolve("시험대조표.xlsx"), WorkbookFixtures.bytes(workbook));
+            var result = loader(directory).validateNewest().orElseThrow();
+            assertThat(result.errors()).anySatisfy(error -> {
+                assertThat(error.columnName()).isEqualTo("review_flag");
+                assertThat(error.location()).isEqualTo("04_KSIC-ISIC연계!D2 (review_flag)");
+            });
+        }
+        loader(directory).run(new DefaultApplicationArguments());
+        assertThat(output).contains("04_KSIC-ISIC연계!D2").doesNotContain(description);
+    }
+
     @Configuration(proxyBeanMethods = false)
     @Import({CompanyWorkbookStartupLoader.class, ValidateCompanyWorkbookService.class, PoiCompanyWorkbookReader.class})
     static class StartupConfiguration {}

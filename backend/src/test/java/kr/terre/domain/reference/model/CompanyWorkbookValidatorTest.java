@@ -4,7 +4,9 @@ import java.util.List;
 import java.util.Map;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Activity;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Industry;
+import kr.terre.domain.reference.model.CompanyWorkbookData.IndustryLink;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Issue;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
 import org.junit.jupiter.api.Test;
@@ -81,5 +83,64 @@ class CompanyWorkbookValidatorTest {
         assertThatThrownBy(() -> result.rowCounts().clear()).isInstanceOf(UnsupportedOperationException.class);
         var rules = new Rules(Map.of("M", 3), Map.of("HIGH", 3), Map.of("M", Map.of("HIGH", "FIRST")));
         assertThatThrownBy(() -> rules.matrix().get("M").clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void 압력표가_있으면_전체_정의와_실제_참조_대상을_검사한다() {
+        var source = new Source("01_시험", 3, Map.of("압력ID", 1, "압력유형(국문)", 2));
+        var data = new CompanyWorkbookData(null, null, List.of(new Pressure("P01", "시험 압력", null, null, source)),
+                List.of(industry("시험", Map.of())), List.of(), List.of(),
+                List.of(issue("시험", List.of("P02"))), List.of(activity("I01")), List.of(), Rules.empty());
+        var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(data,
+                Map.of("01_시험", 1), List.of(), List.of()));
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errors()).anyMatch(error -> error.code().equals("INCOMPLETE_PRESSURES"));
+        assertThat(result.errors()).anyMatch(error -> error.code().equals("UNKNOWN_REFERENCE")
+                && error.location().equals("06_시험!C2 (linked_pressure_ids)"));
+    }
+
+    @Test
+    void 발전원_표가_존재하면_빈_대상_목록도_참조_오류다() {
+        var source = new Source("02_시험", 2, Map.of("energy_source_id_auto", 4));
+        var industry = new Industry("01110", "시험", null, null, null, "auto", "E01", null, Map.of(), source);
+        var read = read(List.of(industry), List.of(issue("시험", List.of("P01"))), List.of(activity("I01")));
+        var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(read.data(),
+                Map.of("05_시험", 0), List.of(), List.of()));
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errors()).singleElement().satisfies(error -> {
+            assertThat(error.code()).isEqualTo("UNKNOWN_REFERENCE");
+            assertThat(error.location()).isEqualTo("02_시험!D2 (energy_source_id_auto)");
+        });
+        assertThat(CompanyWorkbookValidator.validate(read).ok()).isTrue();
+    }
+
+    @Test
+    void 업종별_복수_국제업종은_허용하되_동일한_연결쌍은_중복이다() {
+        var source = new Source("04_시험", 4, Map.of("isic4_code", 2));
+        var links = List.of(new IndustryLink("01110", "0111", null, true, source),
+                new IndustryLink("01110", "0112", null, true, source),
+                new IndustryLink("01110", "0111", null, true, source));
+        var data = new CompanyWorkbookData(null, null, List.of(), List.of(industry("시험", Map.of())),
+                links, List.of(), List.of(issue("시험", List.of("P01"))), List.of(activity("I01")), List.of(), Rules.empty());
+        var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(data, Map.of(), List.of(), List.of()));
+        assertThat(result.errors()).singleElement().satisfies(error -> {
+            assertThat(error.code()).isEqualTo("DUPLICATE_VALUE");
+            assertThat(error.location()).isEqualTo("04_시험!B4 (isic4_code)");
+        });
+    }
+
+    @Test
+    void 같은_이슈의_위치설명도_일치해야_합칠_수_있다() {
+        var first = issue("시험", List.of("P01"));
+        var source = new Source("06_시험", 3, Map.of("location_trigger", 4));
+        var second = new Issue(first.code(), first.name(), first.pressureCodes(), "출력금지_시험조건", 1, source);
+        var result = CompanyWorkbookValidator.validate(read(List.of(industry("시험", Map.of())),
+                List.of(first, second), List.of(activity("I01"))));
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errors()).singleElement().satisfies(error -> {
+            assertThat(error.code()).isEqualTo("INCONSISTENT_ISSUE");
+            assertThat(error.location()).isEqualTo("06_시험!D3 (location_trigger)");
+            assertThat(error.message()).doesNotContain(second.locationNote());
+        });
     }
 }

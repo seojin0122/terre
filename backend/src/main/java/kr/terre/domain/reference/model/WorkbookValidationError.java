@@ -15,6 +15,6 @@ public record WorkbookValidationError(
         for (int n = column; n > 0; n = (n - 1) / 26) {
             letters.append((char) ('A' + (n - 1) % 26));
         }
-        return sheet + "!" + letters.reverse() + row + " (" + columnName + ")";
+        return sheet + "!" + letters.reverse() + row + (columnName.isEmpty() ? "" : " (" + columnName + ")");
     }
 }

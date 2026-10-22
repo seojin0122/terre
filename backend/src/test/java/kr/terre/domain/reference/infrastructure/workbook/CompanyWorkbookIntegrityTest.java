@@ -1,0 +1,229 @@
+package kr.terre.domain.reference.infrastructure.workbook;
+
+import java.io.ByteArrayInputStream;
+import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
+import kr.terre.domain.reference.model.WorkbookValidationResult;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class CompanyWorkbookIntegrityTest {
+    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader());
+
+    private WorkbookValidationResult validate(XSSFWorkbook workbook) throws Exception {
+        return service.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"02_업종-압력, ksic11_code, 1110.4", "04_KSIC-ISIC연계, ksic11_code, 1110.4",
+            "04_KSIC-ISIC연계, isic4_code, 111.4"})
+    void 코드의_소수를_정수_표시형식으로_숨겨도_거절한다(String sheetName, String column, double number) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet(sheetName);
+            int index = WorkbookFixtures.column(sheet, column);
+            var cell = sheet.getRow(1).getCell(index);
+            cell.setCellValue(number);
+            var style = workbook.createCellStyle();
+            style.setDataFormat(workbook.createDataFormat().getFormat("0"));
+            cell.setCellStyle(style);
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anySatisfy(error -> {
+                assertThat(error.code()).isEqualTo("INVALID_NUMBER");
+                assertThat(error.sheet()).isEqualTo(sheetName);
+                assertThat(error.row()).isEqualTo(2);
+                assertThat(error.column()).isEqualTo(index + 1);
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"02_업종-압력, ksic11_code, 1110", "04_KSIC-ISIC연계, ksic11_code, 1110",
+            "04_KSIC-ISIC연계, isic4_code, 111"})
+    void 정수_코드는_표시형식과_관계없이_앞자리_0을_보완한다(String sheetName, String column, double number) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet(sheetName);
+            var cell = sheet.getRow(1).getCell(WorkbookFixtures.column(sheet, column));
+            cell.setCellValue(number);
+            var style = workbook.createCellStyle();
+            style.setDataFormat(workbook.createDataFormat().getFormat("0%"));
+            cell.setCellStyle(style);
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.data().industries().get(0).code()).isEqualTo("01110");
+            assertThat(result.data().industryLinks().get(0).ksicCode()).isEqualTo("01110");
+            assertThat(result.data().industryLinks().get(0).isicCode()).isEqualTo("0111");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {17, 26, 32})
+    void 규칙표의_첫_코드가_빠지면_그_칸을_알리고_뒤의_행도_읽는다(int rowIndex) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var row = workbook.getSheet("01_코드표·규칙").getRow(rowIndex);
+            row.removeCell(row.getCell(0));
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("REQUIRED_VALUE")
+                    && error.location().equals("01_코드표·규칙!A" + (rowIndex + 1)
+                    + (rowIndex == 17 ? " (저장 값)" : rowIndex == 26 ? " (값)" : " (압력수준)")));
+            assertThat(result.warnings()).noneMatch(error -> error.code().equals("MISSING_RULES"));
+            assertThat(result.data().rules().levelScores()).hasSize(rowIndex == 17 ? 6 : 7);
+            assertThat(result.data().rules().locationScores()).hasSize(rowIndex == 26 ? 3 : 4);
+            assertThat(result.data().rules().matrix()).hasSize(rowIndex == 32 ? 6 : 7);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {17, 26, 32})
+    void 코드가_빠진_규칙행_다음의_잘못된_값도_검사한다(int rowIndex) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("01_코드표·규칙");
+            sheet.getRow(rowIndex).removeCell(sheet.getRow(rowIndex).getCell(0));
+            int column = rowIndex == 17 ? 2 : 1;
+            var cell = sheet.getRow(rowIndex + 1).getCell(column);
+            if (rowIndex == 32) {
+                cell.setCellValue("출력금지_잘못된그룹");
+            } else {
+                cell.setCellValue(1.5);
+            }
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anySatisfy(error -> {
+                assertThat(error.row()).isEqualTo(rowIndex + 2);
+                assertThat(error.column()).isEqualTo(column + 1);
+                assertThat(error.code()).isEqualTo(rowIndex == 32 ? "INVALID_VALUE" : "INVALID_NUMBER");
+                assertThat(error.message()).doesNotContain("출력금지");
+            });
+        }
+    }
+
+    @Test
+    void 규칙_절_자체가_없으면_기존처럼_경고하고_규칙을_비운다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("01_코드표·규칙");
+            for (int row = 16; row <= 23; row++) {
+                sheet.removeRow(sheet.getRow(row));
+            }
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.warnings()).anyMatch(error -> error.code().equals("MISSING_RULES"));
+            assertThat(result.data().rules().levelScores()).isEmpty();
+        }
+    }
+
+    @Test
+    void 절_제목과_각주는_규칙_데이터로_읽지_않는다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("01_코드표·규칙");
+            WorkbookFixtures.row(sheet, 15, "B. 수준 값");
+            WorkbookFixtures.row(sheet, 24, "C. 위치 민감도");
+            WorkbookFixtures.row(sheet, 30, "D. 확인 우선 그룹");
+            WorkbookFixtures.row(sheet, 39, "※ 시험용 각주");
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.warnings()).isEmpty();
+            assertThat(result.data().pressures()).hasSize(13);
+            assertThat(result.data().rules().levelScores()).hasSize(7);
+            assertThat(result.data().rules().locationScores()).hasSize(4);
+            assertThat(result.data().rules().matrix()).hasSize(7);
+        }
+    }
+
+    @Test
+    void 빠진_압력_정의와_그_압력을_가리키는_참조를_함께_알린다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("01_코드표·규칙");
+            sheet.removeRow(sheet.getRow(3));
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.data().pressures()).hasSize(12);
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("INCOMPLETE_PRESSURES")
+                    && error.location().equals("01_코드표·규칙"));
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("UNKNOWN_REFERENCE")
+                    && error.location().equals("06_이슈-활동!C2 (linked_pressure_ids)"));
+        }
+    }
+
+    @Test
+    void 발전원_시트가_있지만_대상이_비면_참조_칸의_오류다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("05_발전원(보조)");
+            sheet.removeRow(sheet.getRow(1));
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("UNKNOWN_REFERENCE")
+                    && error.location().equals("02_업종-압력!T2 (energy_source_id_auto)"));
+        }
+    }
+
+    @Test
+    void 발전원_시트_자체가_없으면_기존처럼_경고한다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            workbook.removeSheetAt(workbook.getSheetIndex("05_발전원(보조)"));
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.warnings()).anyMatch(error -> error.code().equals("MISSING_SHEET") && error.sheet().equals("05_"));
+        }
+    }
+
+    @Test
+    void 동일한_업종과_국제업종의_연결쌍은_중복이다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            WorkbookFixtures.row(workbook.getSheet("04_KSIC-ISIC연계"), 3, "01110", "0111", "시험 중복 연결", "Y");
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("DUPLICATE_VALUE")
+                    && error.location().equals("04_KSIC-ISIC연계!B4 (isic4_code)"));
+        }
+    }
+
+    @Test
+    void 같은_이슈의_위치조건_설명이_다르면_뒤의_칸을_알린다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            workbook.getSheet("06_이슈-활동").getRow(2).getCell(3).setCellValue("출력금지_다른조건");
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).anySatisfy(error -> {
+                assertThat(error.code()).isEqualTo("INCONSISTENT_ISSUE");
+                assertThat(error.location()).isEqualTo("06_이슈-활동!D3 (location_trigger)");
+                assertThat(error.message()).doesNotContain("출력금지");
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TNFDX", "GRI1010", "ESRS_E40", "CDSBX", "TNFD(시험 설명", "GRI101(시험 설명)뒤값"})
+    void 공시기준_코드_오타와_잘못된_설명은_경고하고_건너뛴다(String framework) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue(framework);
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.data().indicators()).hasSize(1);
+            assertThat(result.data().indicators().get(0).framework()).isEqualTo("GRI101");
+            assertThat(result.warnings()).singleElement().satisfies(error -> {
+                assertThat(error.code()).isEqualTo("UNKNOWN_FRAMEWORK");
+                assertThat(error.location()).isEqualTo("07_프레임워크지표!A2 (framework)");
+                assertThat(error.message()).doesNotContain(framework);
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"TNFD, TNFD", "GRI 101, GRI101", "ESRS_E4, ESRS_E4", "CDSB, CDSB",
+            "TNFD(시험 설명), TNFD", "GRI 101 (시험 설명), GRI101", "ESRS·E4(시험 설명), ESRS_E4", "cdsb (시험 설명), CDSB"})
+    void 공시기준의_전체_코드와_괄호_설명만_허용한다(String framework, String expected) throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue(framework);
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.warnings()).isEmpty();
+            assertThat(result.data().indicators()).hasSize(2);
+            assertThat(result.data().indicators().get(0).framework()).isEqualTo(expected);
+        }
+    }
+}

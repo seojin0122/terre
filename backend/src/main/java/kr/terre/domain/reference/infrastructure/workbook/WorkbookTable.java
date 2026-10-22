@@ -45,7 +45,7 @@ public final class WorkbookTable {
             for (Cell cell : header) {
                 String name = text(header, cell.getColumnIndex());
                 if (!name.isEmpty() && columns.putIfAbsent(name, cell.getColumnIndex() + 1) != null) {
-                    error(header, cell.getColumnIndex(), name, "DUPLICATE_COLUMN", "같은 열 이름이 두 번 나옵니다");
+                    error(header, cell.getColumnIndex(), "", "DUPLICATE_COLUMN", "같은 열 이름이 두 번 나옵니다");
                 }
             }
         }
@@ -94,7 +94,14 @@ public final class WorkbookTable {
     }
 
     public String starting(String prefix) {
-        return columns.keySet().stream().filter(name -> name.startsWith(prefix)).findFirst().orElse(null);
+        Integer column = columns.entrySet().stream().filter(entry -> entry.getKey().startsWith(prefix))
+                .map(Map.Entry::getValue).findFirst().orElse(null);
+        if (column == null) {
+            return null;
+        }
+        // 원본 제목의 괄호 안 설명 대신 정해진 이름으로 값을 읽고 오류를 안내한다.
+        columns.putIfAbsent(prefix, column);
+        return prefix;
     }
 
     public String get(Row row, String name) {
@@ -104,6 +111,16 @@ public final class WorkbookTable {
 
     public String optional(Row row, String name) {
         return nullable(get(row, name));
+    }
+
+    public String digits(Row row, String name, int width) {
+        Integer column = columns.get(name);
+        Cell cell = row == null || column == null ? null : row.getCell(column - 1);
+        if (cell != null && cell.getCellType() == CellType.NUMERIC) {
+            Integer value = integer(row, name);
+            return value == null ? "" : digits(value.toString(), width);
+        }
+        return digits(get(row, name), width);
     }
 
     public String text(Row row, int column) {
@@ -119,24 +136,27 @@ public final class WorkbookTable {
     }
 
     public Integer integer(Row row, String column) {
-        String value = get(row, column);
-        if (value.isEmpty()) {
-            return null;
-        }
-        try {
-            return new BigDecimal(value).intValueExact();
-        } catch (NumberFormatException | ArithmeticException e) {
-            problem(row, column, "INVALID_NUMBER", "정수를 입력해 주세요");
-            return null;
-        }
+        Integer index = columns.get(column);
+        return index == null ? null : integer(row, index - 1, column, false);
     }
 
     public Integer integer(Row row, int column) {
-        String value = text(row, column);
+        return integer(row, column, "점수", true);
+    }
+
+    private Integer integer(Row row, int column, String columnName, boolean required) {
+        Cell cell = row == null ? null : row.getCell(column);
         try {
+            if (cell != null && cell.getCellType() == CellType.NUMERIC) {
+                return BigDecimal.valueOf(cell.getNumericCellValue()).intValueExact();
+            }
+            String value = text(row, column);
+            if (value.isEmpty() && !required) {
+                return null;
+            }
             return new BigDecimal(value).intValueExact();
         } catch (NumberFormatException | ArithmeticException e) {
-            error(row, column, "점수", "INVALID_NUMBER", "점수는 정수여야 합니다");
+            error(row, column, columnName, "INVALID_NUMBER", required ? "점수는 정수여야 합니다" : "정수를 입력해 주세요");
             return null;
         }
     }
@@ -177,7 +197,8 @@ public final class WorkbookTable {
     }
 
     public void problem(Row row, String column, String code, String message) {
-        errors.add(source(row).problem(column, code, message));
+        errors.add(row == null ? new WorkbookValidationError(name(), 0, 0, column, code, message)
+                : source(row).problem(column, code, message));
     }
 
     public void error(Row row, int column, String name, String code, String message) {
@@ -235,11 +256,7 @@ public final class WorkbookTable {
         return LEVEL_CODES.getOrDefault(compact(value), "");
     }
 
-    public static String ksic(String value) {
-        return digits(value, 5);
-    }
-
-    public static String digits(String value, int width) {
+    private static String digits(String value, int width) {
         String code = value.endsWith(".0") ? value.substring(0, value.length() - 2) : value;
         return code.matches("\\d+") && code.length() < width ? "0".repeat(width - code.length()) + code : code;
     }

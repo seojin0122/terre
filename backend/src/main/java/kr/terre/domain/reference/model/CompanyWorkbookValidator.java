@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
@@ -12,6 +13,8 @@ import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
 /** 셀을 읽는 방법과 분리한 대조표 업무 규칙. 원본 값은 오류 문구에 넣지 않는다. */
 public final class CompanyWorkbookValidator {
     private static final Set<String> LEVELS = Set.of("VH", "H", "M", "L", "VL", "NA", "ND");
+    private static final Set<String> PRESSURE_CODES = Set.of("P01", "P02", "P03", "P04", "P05", "P06", "P07",
+            "P08", "P09", "P10", "P11", "P12", "P13");
     private CompanyWorkbookValidator() {}
 
     public static WorkbookValidationResult validate(WorkbookValidationResult read) {
@@ -37,8 +40,9 @@ public final class CompanyWorkbookValidator {
             unique(energy.code(), energies, energy.source(), "energy_source_id", errors);
             levels(energy.levels(), energy.source(), errors);
         }
+        boolean hasEnergyTable = sheetName(read, "05") != null || !data.energySources().isEmpty();
         for (var industry : data.industries()) {
-            if (!energies.isEmpty() && industry.energySource() != null && !energies.contains(industry.energySource())) {
+            if (hasEnergyTable && industry.energySource() != null && !energies.contains(industry.energySource())) {
                 errors.add(industry.source().problem("energy_source_id_auto", "UNKNOWN_REFERENCE", "발전원 시트에 없는 코드입니다"));
             }
         }
@@ -48,12 +52,24 @@ public final class CompanyWorkbookValidator {
             required(pressure.name(), pressure.source(), "압력유형(국문)", errors);
             pressureCode(pressure.code(), pressure.source(), "압력ID", errors);
         }
+        String pressureSheet = sheetName(read, "01");
+        if (pressureSheet == null && !data.pressures().isEmpty()) {
+            pressureSheet = data.pressures().get(0).source().sheet();
+        }
+        if (pressureSheet != null && !pressures.containsAll(PRESSURE_CODES)) {
+            errors.add(new WorkbookValidationError(pressureSheet, 0, 0, "압력ID", "INCOMPLETE_PRESSURES",
+                    "압력표에 P01부터 P13까지 모두 있어야 합니다"));
+        }
+        Set<List<String>> links = new HashSet<>();
         for (var link : data.industryLinks()) {
             if (!industries.contains(link.ksicCode())) {
                 errors.add(link.source().problem("ksic11_code", "UNKNOWN_REFERENCE", "업종 시트에 없는 코드입니다"));
             }
             if (!link.isicCode().matches("\\d{4}")) {
                 errors.add(link.source().problem("isic4_code", "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+            }
+            if (!links.add(List.of(link.ksicCode(), link.isicCode()))) {
+                errors.add(link.source().problem("isic4_code", "DUPLICATE_VALUE", "같은 업종·국제 업종 연결이 두 번 나옵니다"));
             }
         }
         Set<String> issueCodes = new HashSet<>();
@@ -66,11 +82,17 @@ public final class CompanyWorkbookValidator {
             if (previous != null && (!previous.name().equals(issue.name()) || !previous.pressureCodes().equals(issue.pressureCodes()))) {
                 errors.add(issue.source().problem("issue_id", "INCONSISTENT_ISSUE", "같은 이슈의 이름과 연결 압력이 서로 다릅니다"));
             }
+            if (previous != null && !Objects.equals(previous.locationNote(), issue.locationNote())) {
+                errors.add(issue.source().problem("location_trigger", "INCONSISTENT_ISSUE", "같은 이슈의 위치 조건 설명이 서로 다릅니다"));
+            }
             if (issue.pressureCodes().isEmpty()) {
                 errors.add(issue.source().problem("linked_pressure_ids", "REQUIRED_VALUE", "연결 압력 코드가 필요합니다"));
             }
             for (String pressure : issue.pressureCodes()) {
                 pressureCode(pressure, issue.source(), "linked_pressure_ids", errors);
+                if (pressureSheet != null && PRESSURE_CODES.contains(pressure) && !pressures.contains(pressure)) {
+                    errors.add(issue.source().problem("linked_pressure_ids", "UNKNOWN_REFERENCE", "압력표에 없는 코드입니다"));
+                }
             }
         }
         Set<String> activities = new HashSet<>();
@@ -97,6 +119,10 @@ public final class CompanyWorkbookValidator {
         return new WorkbookValidationResult(normalized, read.rowCounts(), errors, read.warnings());
     }
 
+    private static String sheetName(WorkbookValidationResult read, String prefix) {
+        return read.rowCounts().keySet().stream().filter(name -> name.startsWith(prefix + "_")).findFirst().orElse(null);
+    }
+
     private static void required(String value, Source source, String column, List<WorkbookValidationError> errors) {
         if (value == null || value.isBlank()) {
             errors.add(source.problem(column, "REQUIRED_VALUE", "필수 값이 비어 있습니다"));
@@ -119,7 +145,7 @@ public final class CompanyWorkbookValidator {
     }
 
     private static void pressureCode(String code, Source source, String column, List<WorkbookValidationError> errors) {
-        if (!code.matches("P(?:0[1-9]|1[0-3])")) {
+        if (!PRESSURE_CODES.contains(code)) {
             errors.add(source.problem(column, "INVALID_VALUE", "압력 코드는 P01부터 P13까지 사용할 수 있습니다"));
         }
     }

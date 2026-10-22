@@ -17,7 +17,7 @@ public final class IndustryLinkSheetParser {
             if (!review.isEmpty() && !"Y".equalsIgnoreCase(review) && !"N".equalsIgnoreCase(review)) {
                 table.problem(row, flag, "INVALID_VALUE", "복수 업종 대응은 Y 또는 N으로 입력해 주세요");
             }
-            result.add(new IndustryLink(WorkbookTable.ksic(table.get(row, "ksic11_code")), WorkbookTable.digits(table.get(row, "isic4_code"), 4),
+            result.add(new IndustryLink(table.digits(row, "ksic11_code", 5), table.digits(row, "isic4_code", 4),
                     table.optional(row, "isic4_name_en"), "Y".equalsIgnoreCase(table.get(row, flag)), table.source(row)));
         }
         return result;

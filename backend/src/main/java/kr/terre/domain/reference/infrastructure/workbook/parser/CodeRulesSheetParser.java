@@ -8,6 +8,7 @@ import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
+import org.apache.poi.ss.usermodel.Row;
 
 /** 01 시트는 여러 표가 있어 각 표의 제목 줄을 찾아 읽는다. */
 public final class CodeRulesSheetParser {
@@ -25,44 +26,84 @@ public final class CodeRulesSheetParser {
         Map<String, Integer> levels = new LinkedHashMap<>();
         Map<String, Integer> locations = new LinkedHashMap<>();
         Map<String, Map<String, String>> matrix = new LinkedHashMap<>();
+        boolean pressureHeaderFound = false;
+        boolean levelHeaderFound = false;
+        boolean locationHeaderFound = false;
+        boolean matrixHeaderFound = false;
         for (int r = 0; r <= table.lastRow(); r++) {
             var row = table.row(r);
             String a = table.text(row, 0);
             if (a.equals("압력ID")) {
+                pressureHeaderFound = true;
+                int count = pressures.size();
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String code = table.text(value, 0);
-                    if (!code.matches("P\\d{2}")) {
+                    boolean noDetails = !hasDetails(table, value);
+                    if (code.isEmpty() && noDetails) {
+                        continue;
+                    }
+                    if (nextSection(table, value)) {
                         break;
+                    }
+                    if (!code.matches("P\\d{2}")) {
+                        table.error(value, 0, "압력ID", "INVALID_VALUE", "압력 코드는 P01처럼 입력해 주세요");
+                        continue;
                     }
                     pressures.add(new Pressure(code, table.text(value, 1), table.text(value, 2), table.text(value, 3),
                             new Source(table.name(), k + 1, Map.of("압력ID", 1, "압력유형(국문)", 2))));
                 }
+                if (pressures.size() == count) {
+                    table.error(row, 0, "압력ID", "EMPTY_TABLE", "압력 데이터가 없습니다");
+                }
             } else if (a.equals("저장 값")) {
+                levelHeaderFound = true;
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String raw = table.text(value, 0);
-                    if (raw.isEmpty()) {
+                    if (nextSection(table, value)) {
                         break;
                     }
+                    if (raw.isEmpty()) {
+                        if (hasDetails(table, value)) {
+                            table.error(value, 0, "저장 값", "REQUIRED_VALUE", "압력 수준 코드가 비어 있습니다");
+                        }
+                        continue;
+                    }
                     String code = WorkbookTable.levelCode(raw);
-                    Integer score = table.integer(value, 2);
                     if (code.isEmpty()) {
+                        if (!hasDetails(table, value) && levels.size() == 7) {
+                            break;
+                        }
                         table.error(value, 0, "저장 값", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
-                    } else if (score != null && levels.putIfAbsent(code, score) != null) {
+                        continue;
+                    }
+                    Integer score = table.integer(value, 2);
+                    if (score != null && levels.putIfAbsent(code, score) != null) {
                         table.error(value, 0, "저장 값", "DUPLICATE_VALUE", "같은 수준이 두 번 나옵니다");
                     }
                 }
             } else if (a.equals("값") && table.text(row, 1).equals("점수")) {
+                locationHeaderFound = true;
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String raw = table.text(value, 0);
+                    if (nextSection(table, value)) {
+                        break;
+                    }
+                    if (raw.isEmpty()) {
+                        if (hasDetails(table, value)) {
+                            table.error(value, 0, "값", "REQUIRED_VALUE", "위치 민감도 코드가 비어 있습니다");
+                        }
+                        continue;
+                    }
                     String code = LOCATIONS.get(WorkbookTable.compact(raw));
                     if (code == null) {
-                        if (!raw.isEmpty() && locations.size() < LOCATIONS.size()) {
-                            table.error(value, 0, "값", "INVALID_VALUE", "허용된 위치 민감도가 아닙니다");
+                        if (!hasDetails(table, value) && locations.size() == LOCATIONS.size()) {
+                            break;
                         }
-                        break;
+                        table.error(value, 0, "값", "INVALID_VALUE", "허용된 위치 민감도가 아닙니다");
+                        continue;
                     }
                     Integer score = table.integer(value, 1);
                     if (score != null && locations.putIfAbsent(code, score) != null) {
@@ -70,6 +111,7 @@ public final class CodeRulesSheetParser {
                     }
                 }
             } else if (a.startsWith("압력수준") && a.contains("위치")) {
+                matrixHeaderFound = true;
                 Map<Integer, String> columns = new LinkedHashMap<>();
                 for (int c = 1; c < row.getLastCellNum(); c++) {
                     String code = LOCATIONS.get(beforeParen(table.text(row, c)));
@@ -83,12 +125,22 @@ public final class CodeRulesSheetParser {
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String raw = table.text(value, 0);
+                    if (nextSection(table, value)) {
+                        break;
+                    }
+                    if (raw.isEmpty()) {
+                        if (hasDetails(table, value)) {
+                            table.error(value, 0, "압력수준", "REQUIRED_VALUE", "압력 수준 코드가 비어 있습니다");
+                        }
+                        continue;
+                    }
                     String code = WorkbookTable.levelCode(beforeParen(raw));
                     if (code.isEmpty()) {
-                        if (!raw.isEmpty() && !raw.startsWith("※") && matrix.size() < 7) {
-                            table.error(value, 0, "압력수준", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
+                        if (!hasDetails(table, value) && matrix.size() == 7) {
+                            break;
                         }
-                        break;
+                        table.error(value, 0, "압력수준", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
+                        continue;
                     }
                     Map<String, String> groups = new LinkedHashMap<>();
                     for (var column : columns.entrySet()) {
@@ -111,7 +163,10 @@ public final class CodeRulesSheetParser {
                 }
             }
         }
-        if (levels.isEmpty() || locations.isEmpty() || matrix.isEmpty()) {
+        if (!pressureHeaderFound) {
+            table.problem(null, "압력ID", "MISSING_HEADER", "압력표의 압력ID 제목 칸을 찾을 수 없습니다");
+        }
+        if (!levelHeaderFound || !locationHeaderFound || !matrixHeaderFound) {
             table.warning(null, "", "MISSING_RULES", "점수와 매트릭스가 모두 갖춰지지 않아 판정 규칙을 읽지 않았습니다");
             return new Result(pressures, Rules.empty());
         }
@@ -119,6 +174,25 @@ public final class CodeRulesSheetParser {
             table.error(table.row(0), 0, "판정 규칙", "INCOMPLETE_RULES", "수준·위치 민감도·매트릭스의 코드 구성이 완전하지 않습니다");
         }
         return new Result(pressures, new Rules(levels, locations, matrix));
+    }
+
+    private static boolean hasDetails(WorkbookTable table, Row row) {
+        if (row != null) {
+            for (int column = 1; column < row.getLastCellNum(); column++) {
+                if (!table.text(row, column).isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean nextSection(WorkbookTable table, Row row) {
+        String value = table.text(row, 0);
+        return value.equals("압력ID") || value.equals("저장 값")
+                || (value.equals("값") && table.text(row, 1).equals("점수"))
+                || (value.startsWith("압력수준") && value.contains("위치"))
+                || (!hasDetails(table, row) && (value.matches("[A-D][.．].*") || value.startsWith("※")));
     }
 
     private static String beforeParen(String value) {
