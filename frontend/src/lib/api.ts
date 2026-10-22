@@ -379,10 +379,14 @@ export type ExplanationKind = 'NOT_MATERIAL' | 'NOT_MEASURABLE' | 'ESTIMATE';
 export type EvidenceSource = 'MAP' | 'DIAG' | 'MANUAL';
 
 // TODO(API 협의): 응답 필드 이름. 근거항목이 indicator 한 줄인지, 지표 하나에 근거항목 여러 개인지(ReportSummary 위 TODO 와 같은 질문)
-// TODO(API 협의): 공시 항목(disclosure_code)별로 묶어서 줄지. 지금은 평평한 목록을 화면이 그대로 그린다
-/** GET /report/items 의 항목. 근거항목 하나(indicator 기준)와 그 근거 · 설명 */
+// TODO(API 협의): 공시 항목(disclosure_code)별로 묶어서 줄지. 지금은 평평한 목록을 받아 화면이 disclosureCode 로 묶는다
+/** GET /report/items 의 항목. 근거항목 하나와 그 근거 · 설명 */
 export interface ReportItem {
-  /** indicator.id. 근거 입력 · 설명 완료 창(#82)이 이 값으로 연다 */
+  // TODO(API 협의): 근거항목 고유 번호와 세는 단위. 지표 하나에 근거항목이 여러 개면 indicator.id 와 따로 받아야 한다
+  /**
+   * 근거항목 고유 번호. 목록 안에서 겹치지 않아야 한다(화면의 key · 거르기 · #82 입력 창이 이 값을 쓴다).
+   * 지금은 근거항목 = indicator 한 줄로 보고 indicator.id 로 가정한다
+   */
   id: number;
   code: string;
   name: string;
