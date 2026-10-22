@@ -163,7 +163,9 @@ a {
 .top {
   position: sticky;
   top: 0;
-  z-index: 5;
+  /* 계정 메뉴(.account-pop)가 이 안에 있어 이 값을 따른다. 지도 위 요소(map.css 최대 8)보다 크고,
+     좁은 화면의 왼쪽 메뉴(.side 20) · 어두운 막(.side-dim 15)보다는 작게 */
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 12px;
