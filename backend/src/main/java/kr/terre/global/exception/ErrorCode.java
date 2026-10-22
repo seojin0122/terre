@@ -15,6 +15,8 @@ public enum ErrorCode {
 	ACCOUNT_DISABLED(HttpStatus.FORBIDDEN, "정지된 계정입니다."),
 	INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요."),
 	MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
+	COMPANY_WORKBOOK_UNREADABLE(HttpStatus.BAD_REQUEST, "대조표 엑셀(.xlsx)을 읽지 못했습니다."),
+	COMPANY_WORKBOOK_ACCESS_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "대조표 파일에 접근하지 못했습니다."),
 	// Redis·DB 같은 저장소 장애일 때 쓰는 코드 (뼈대: 아직 어떤 핸들러도 이 코드로 바꾸지 않는다)
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 뒤에 다시 시도해 주세요.");
 

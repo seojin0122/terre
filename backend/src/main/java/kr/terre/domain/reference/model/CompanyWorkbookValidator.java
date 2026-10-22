@@ -1,0 +1,152 @@
+package kr.terre.domain.reference.model;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
+
+/** 셀을 읽는 방법과 분리한 대조표 업무 규칙. 원본 값은 오류 문구에 넣지 않는다. */
+public final class CompanyWorkbookValidator {
+    private static final Set<String> LEVELS = Set.of("VH", "H", "M", "L", "VL", "NA", "ND");
+    private static final Set<String> PRESSURE_CODES = Set.of("P01", "P02", "P03", "P04", "P05", "P06", "P07",
+            "P08", "P09", "P10", "P11", "P12", "P13");
+    private CompanyWorkbookValidator() {}
+
+    public static WorkbookValidationResult validate(WorkbookValidationResult read) {
+        var errors = new ArrayList<>(read.errors());
+        var data = read.data();
+        Set<String> industries = new HashSet<>();
+        for (var industry : data.industries()) {
+            required(industry.code(), industry.source(), "ksic11_code", errors);
+            required(industry.name(), industry.source(), "ksic11_name_ko", errors);
+            if (!industry.code().matches("\\d{5}")) {
+                errors.add(industry.source().problem("ksic11_code", "INVALID_VALUE", "업종 코드는 다섯 자리 숫자여야 합니다"));
+            }
+            unique(industry.code(), industries, industry.source(), "ksic11_code", errors);
+            levels(industry.levels(), industry.source(), errors);
+            if (industry.encoreRows() != null && industry.encoreRows() < 0) {
+                errors.add(industry.source().problem("n_encore_rows", "INVALID_VALUE", "기준 활동 수는 0 이상이어야 합니다"));
+            }
+        }
+        Set<String> energies = new HashSet<>();
+        for (var energy : data.energySources()) {
+            required(energy.code(), energy.source(), "energy_source_id", errors);
+            required(energy.name(), energy.source(), "energy_source_ko", errors);
+            unique(energy.code(), energies, energy.source(), "energy_source_id", errors);
+            levels(energy.levels(), energy.source(), errors);
+        }
+        boolean hasEnergyTable = sheetName(read, "05") != null || !data.energySources().isEmpty();
+        for (var industry : data.industries()) {
+            if (hasEnergyTable && industry.energySource() != null && !energies.contains(industry.energySource())) {
+                errors.add(industry.source().problem("energy_source_id_auto", "UNKNOWN_REFERENCE", "발전원 시트에 없는 코드입니다"));
+            }
+        }
+        Set<String> pressures = new HashSet<>();
+        for (var pressure : data.pressures()) {
+            unique(pressure.code(), pressures, pressure.source(), "압력ID", errors);
+            required(pressure.name(), pressure.source(), "압력유형(국문)", errors);
+            pressureCode(pressure.code(), pressure.source(), "압력ID", errors);
+        }
+        String pressureSheet = sheetName(read, "01");
+        if (pressureSheet == null && !data.pressures().isEmpty()) {
+            pressureSheet = data.pressures().get(0).source().sheet();
+        }
+        if (pressureSheet != null && !pressures.containsAll(PRESSURE_CODES)) {
+            errors.add(new WorkbookValidationError(pressureSheet, 0, 0, "압력ID", "INCOMPLETE_PRESSURES",
+                    "압력표에 P01부터 P13까지 모두 있어야 합니다"));
+        }
+        Set<List<String>> links = new HashSet<>();
+        for (var link : data.industryLinks()) {
+            if (!industries.contains(link.ksicCode())) {
+                errors.add(link.source().problem("ksic11_code", "UNKNOWN_REFERENCE", "업종 시트에 없는 코드입니다"));
+            }
+            if (!link.isicCode().matches("\\d{4}")) {
+                errors.add(link.source().problem("isic4_code", "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+            }
+            if (!links.add(List.of(link.ksicCode(), link.isicCode()))) {
+                errors.add(link.source().problem("isic4_code", "DUPLICATE_VALUE", "같은 업종·국제 업종 연결이 두 번 나옵니다"));
+            }
+        }
+        Set<String> issueCodes = new HashSet<>();
+        Map<String, CompanyWorkbookData.Issue> issues = new LinkedHashMap<>();
+        for (var issue : data.issues()) {
+            required(issue.code(), issue.source(), "issue_id", errors);
+            required(issue.name(), issue.source(), "issue_name_ko", errors);
+            issueCodes.add(issue.code());
+            var previous = issues.putIfAbsent(issue.code(), issue);
+            if (previous != null && (!previous.name().equals(issue.name()) || !previous.pressureCodes().equals(issue.pressureCodes()))) {
+                errors.add(issue.source().problem("issue_id", "INCONSISTENT_ISSUE", "같은 이슈의 이름과 연결 압력이 서로 다릅니다"));
+            }
+            if (previous != null && !Objects.equals(previous.locationNote(), issue.locationNote())) {
+                errors.add(issue.source().problem("location_trigger", "INCONSISTENT_ISSUE", "같은 이슈의 위치 조건 설명이 서로 다릅니다"));
+            }
+            if (issue.pressureCodes().isEmpty()) {
+                errors.add(issue.source().problem("linked_pressure_ids", "REQUIRED_VALUE", "연결 압력 코드가 필요합니다"));
+            }
+            for (String pressure : issue.pressureCodes()) {
+                pressureCode(pressure, issue.source(), "linked_pressure_ids", errors);
+                if (pressureSheet != null && PRESSURE_CODES.contains(pressure) && !pressures.contains(pressure)) {
+                    errors.add(issue.source().problem("linked_pressure_ids", "UNKNOWN_REFERENCE", "압력표에 없는 코드입니다"));
+                }
+            }
+        }
+        Set<String> activities = new HashSet<>();
+        for (var activity : data.activities()) {
+            required(activity.code(), activity.source(), "activity_id", errors);
+            required(activity.name(), activity.source(), "activity_name_ko", errors);
+            unique(activity.code(), activities, activity.source(), "activity_id", errors);
+            if (!issueCodes.contains(activity.issueCode())) {
+                errors.add(activity.source().problem("issue_id", "UNKNOWN_REFERENCE", "활동에 연결된 이슈가 없습니다"));
+            }
+        }
+        Set<String> indicators = new HashSet<>();
+        for (var indicator : data.indicators()) {
+            required(indicator.code(), indicator.source(), "evidence_id", errors);
+            required(indicator.name(), indicator.source(), "evidence_name_ko", errors);
+            required(indicator.disclosureCode(), indicator.source(), "indicator_id", errors);
+            unique(indicator.framework() + "|" + indicator.code(), indicators, indicator.source(), "evidence_id", errors);
+            if (!Set.of("SECURED", "OBTAINABLE", "CORP_INPUT").contains(indicator.evidenceClass())) {
+                errors.add(indicator.source().problem("evidence_class", "INVALID_VALUE", "허용된 근거 분류가 아닙니다"));
+            }
+        }
+        var normalized = new CompanyWorkbookData(data.dataVersion(), data.refDate(), data.pressures(), data.industries(),
+                data.industryLinks(), data.energySources(), List.copyOf(issues.values()), data.activities(), data.indicators(), data.rules());
+        return new WorkbookValidationResult(normalized, read.rowCounts(), errors, read.warnings());
+    }
+
+    private static String sheetName(WorkbookValidationResult read, String prefix) {
+        return read.rowCounts().keySet().stream().filter(name -> name.startsWith(prefix + "_")).findFirst().orElse(null);
+    }
+
+    private static void required(String value, Source source, String column, List<WorkbookValidationError> errors) {
+        if (value == null || value.isBlank()) {
+            errors.add(source.problem(column, "REQUIRED_VALUE", "필수 값이 비어 있습니다"));
+        }
+    }
+
+    private static void unique(String value, Set<String> seen, Source source, String column,
+                               List<WorkbookValidationError> errors) {
+        if (!seen.add(value)) {
+            errors.add(source.problem(column, "DUPLICATE_VALUE", "같은 코드가 두 번 나옵니다"));
+        }
+    }
+
+    private static void levels(Map<String, String> levels, Source source, List<WorkbookValidationError> errors) {
+        levels.forEach((column, value) -> {
+            if (!LEVELS.contains(value)) {
+                errors.add(source.problem(column, "INVALID_VALUE", "허용된 압력 수준이 아닙니다"));
+            }
+        });
+    }
+
+    private static void pressureCode(String code, Source source, String column, List<WorkbookValidationError> errors) {
+        if (!PRESSURE_CODES.contains(code)) {
+            errors.add(source.problem(column, "INVALID_VALUE", "압력 코드는 P01부터 P13까지 사용할 수 있습니다"));
+        }
+    }
+}
