@@ -380,6 +380,13 @@ const EXPLANATIONS: { kind: ExplanationKind; reason: string; plan: string | null
   { kind: 'ESTIMATE', reason: '같은 업종 평균으로 추정했습니다.', plan: '실측값이 나오면 바꿉니다.' },
 ];
 
+// [가짜 API] 예시 값: 영역마다 공시 항목 하나로 묶는다(실제 공시 항목 코드 · 이름은 indicator.disclosure_code · disclosure_name)
+const DISCLOSURES: Record<string, { code: string; name: string }> = {
+  거버넌스: { code: 'GOV-A', name: '거버넌스 · 감독 체계' },
+  전략: { code: 'STR-A', name: '전략 · 의존과 영향' },
+  '위험 관리': { code: 'RIM-A', name: '위험 관리 · 식별과 평가' },
+  '지표와 목표': { code: 'MT-A', name: '지표와 목표' },
+};
 const LEAP = ['L', 'E', 'A', 'P'];
 const CLASS_ORDER: EvidenceClass[] = ['SECURED', 'OBTAINABLE', 'CORP_INPUT'];
 const STATUS_ORDER: ItemStatus[] = ['met', 'explained', 'unmet'];
@@ -397,14 +404,14 @@ function reportItems(framework: string): ReportItem[] {
   return classes.map((evidenceClass, i): ReportItem => {
     const base = ITEM_BASE[i % ITEM_BASE.length];
     const status = statuses[i];
-    const group = Math.floor(i / 4) + 1;
+    const disclosure = DISCLOSURES[base.pillar];
     return {
       id: (fwIndex + 1) * 100 + i + 1,
       code: `${framework}-${String(i + 1).padStart(2, '0')}`,
       name: base.name,
       pillar: base.pillar,
-      disclosureCode: `${framework} ${base.pillar} ${group}`,
-      disclosureName: `${base.pillar} 공시 ${group}`,
+      disclosureCode: disclosure.code,
+      disclosureName: disclosure.name,
       leapStage: framework === 'TNFD' ? LEAP[i % LEAP.length] : null,
       evidenceClass,
       inputType: evidenceClass === 'CORP_INPUT' ? 'text' : evidenceClass === 'SECURED' ? 'auto' : 'file',

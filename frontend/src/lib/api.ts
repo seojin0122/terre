@@ -395,7 +395,7 @@ export interface ReportItem {
   evidenceClass: EvidenceClass;
   /** 입력 방식(text · number · file · csv · map · auto). #82 입력 창이 쓴다 */
   inputType: string | null;
-  /** 필요한 자료. 미대응일 때 무엇을 넣으면 되는지 보여 준다 */
+  /** 필요한 자료. 미충족일 때 무엇을 넣으면 되는지 보여 준다 */
   requiredData: string | null;
   status: ItemStatus;
   /** 충족이면 근거. 아니면 null */

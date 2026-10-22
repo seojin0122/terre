@@ -1,24 +1,27 @@
-// 보고서 가운데(#55): 고른 공시 기준의 근거항목마다 근거와 상태(충족 · 설명 완료 · 미대응)를 보여 주고, 상태로 거른다.
-// 고른 상태는 주소 ?status= 에 둔다(없으면 전체). 거르기는 받은 목록을 화면에서 한다.
-// 줄마다 오른쪽에 버튼 자리(renderAction)를 둔다 → 근거 입력 · 설명 완료 창(#82)이 여기에 "입력" 버튼을 붙인다.
+// 보고서 가운데(#55, 화면명세서 S-16 ④): 고른 공시 기준의 근거항목을 공시 항목별로 묶어 상태(충족 · 설명 완료 · 미충족)와 함께 보여 준다.
+// 상태로 거르고, 근거 분류(확보완료 · 확보가능 · 기업입력)로 더 좁힌다. 고른 값은 주소 ?status= · ?class= 에 둔다(없으면 전체).
+// 거르기는 받은 목록을 화면에서 한다. 항목을 펼치면 근거 · 이유 · 필요한 자료가 보이고,
+// 그 아래 버튼 자리(renderAction)에 근거 입력(S-17) · 못 채운 이유 적기(S-18) 버튼(#82)이 붙는다.
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { reportApi, type ItemStatus, type ReportItem } from '../lib/api';
+import { reportApi, type EvidenceClass, type ItemStatus, type ReportItem } from '../lib/api';
 import { useLoad } from '../lib/useLoad';
 import { LoadError } from '../components/LoadError';
 import {
   EVIDENCE_CLASSES,
   EVIDENCE_SOURCE_NAME,
   EXPLANATION_KIND_NAME,
+  INPUT_TYPE_NAME,
   ITEM_STATUSES,
   REPORT_TEXT as T,
 } from '../copy/report';
 
-type Filter = ItemStatus | 'all';
+/** 이 구역의 id. 요약의 "미충족 N개 바로 보기"가 여기로 내려온다 */
+export const ITEMS_SECTION_ID = 'report-items';
 
 const STATUS_NAME = Object.fromEntries(ITEM_STATUSES.map(s => [s.key, s.name])) as Record<ItemStatus, string>;
-const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name]));
+const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name])) as Record<EvidenceClass, string>;
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { dateStyle: 'medium' });
 
 export function ReportEvidenceList({
@@ -28,25 +31,30 @@ export function ReportEvidenceList({
 }: {
   framework: string;
   org: number | null;
-  /** 줄 오른쪽에 붙일 버튼(#82). 없으면 비워 둔다 */
+  /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
   renderAction?: (item: ReportItem) => ReactNode;
 }) {
   const items = useLoad(`items:${framework}:${org}`, () => reportApi.items(framework, { org }), T.loadError);
   const [sp, setSp] = useSearchParams();
-  const raw = sp.get('status');
-  const filter: Filter = ITEM_STATUSES.some(s => s.key === raw) ? (raw as ItemStatus) : 'all';
+  const rawStatus = sp.get('status');
+  const rawClass = sp.get('class');
+  const status = ITEM_STATUSES.find(s => s.key === rawStatus)?.key ?? null;
+  const cls = EVIDENCE_CLASSES.find(c => c.key === rawClass)?.key ?? null;
 
-  const pick = (next: Filter) =>
+  const setParam = (key: 'status' | 'class', value: string | null) =>
     setSp(prev => {
       const p = new URLSearchParams(prev);
-      if (next === 'all') p.delete('status');
-      else p.set('status', next);
+      if (value) p.set(key, value);
+      else p.delete(key);
       return p;
     }, { replace: true });
 
   return (
-    <section className="report-card" aria-labelledby="report-items-h">
-      <h2 id="report-items-h" className="report-h">{T.itemsTitle}</h2>
+    <section id={ITEMS_SECTION_ID} className="report-card" aria-labelledby="report-items-h">
+      <h2 id="report-items-h" className="report-h">
+        {T.itemsTitle}
+        {items.data && <small className="report-h-count"> · {T.count(items.data.length)}</small>}
+      </h2>
       <p className="report-meta">{T.itemsNote}</p>
       {items.loading ? (
         <div className="empty-note">{T.itemsLoading}</div>
@@ -55,102 +63,191 @@ export function ReportEvidenceList({
       ) : items.data.length === 0 ? (
         <div className="empty-note">{T.noItems}</div>
       ) : (
-        <ItemList all={items.data} filter={filter} onPick={pick} renderAction={renderAction} />
+        <ItemBrowser
+          all={items.data}
+          status={status}
+          cls={cls}
+          onStatus={v => setParam('status', v)}
+          onClass={v => setParam('class', v)}
+          renderAction={renderAction}
+        />
       )}
     </section>
   );
 }
 
-function ItemList({
+function ItemBrowser({
   all,
-  filter,
-  onPick,
+  status,
+  cls,
+  onStatus,
+  onClass,
   renderAction,
 }: {
   all: ReportItem[];
-  filter: Filter;
-  onPick: (f: Filter) => void;
+  status: ItemStatus | null;
+  cls: EvidenceClass | null;
+  onStatus: (v: ItemStatus | null) => void;
+  onClass: (v: EvidenceClass | null) => void;
   renderAction?: (item: ReportItem) => ReactNode;
 }) {
-  const shown = filter === 'all' ? all : all.filter(it => it.status === filter);
-  const buttons: { key: Filter; name: string; n: number }[] = [
-    { key: 'all', name: T.filterAll, n: all.length },
-    ...ITEM_STATUSES.map(s => ({ key: s.key, name: s.name, n: all.filter(it => it.status === s.key).length })),
-  ];
+  // 상태 버튼 개수는 고른 근거 분류 안에서, 근거 분류 버튼 개수는 고른 상태 안에서 센다
+  const inClass = cls ? all.filter(it => it.evidenceClass === cls) : all;
+  const inStatus = status ? all.filter(it => it.status === status) : all;
+  const shown = inClass.filter(it => !status || it.status === status);
+  const [classOpen, setClassOpen] = useState(!!cls);
+
   return (
     <>
       <div className="item-filter" role="group" aria-label={T.filterLabel}>
-        {buttons.map(b => (
-          <button key={b.key} type="button" aria-pressed={filter === b.key} onClick={() => onPick(b.key)}>
-            {b.key !== 'all' && <i className={`st-dot st-${b.key}`} aria-hidden="true" />}
-            {b.name} <b>{b.n}</b>
-          </button>
+        <FilterButton on={!status} label={T.filterAll} n={inClass.length} onClick={() => onStatus(null)} />
+        {ITEM_STATUSES.map(s => (
+          <FilterButton key={s.key} on={status === s.key} label={s.name} n={inClass.filter(it => it.status === s.key).length}
+            dot={`st-${s.key}`} onClick={() => onStatus(s.key)} />
         ))}
       </div>
-      <p className="report-meta" aria-live="polite">{T.shownCount(shown.length, all.length)}</p>
+
+      {/* 근거 분류로 좁히기: 골라 둔 값이 있으면 처음부터 펼친다 */}
+      <details className="item-class-filter" open={classOpen} onToggle={e => setClassOpen(e.currentTarget.open)}>
+        <summary>
+          {T.classFilter} · {cls ? CLASS_NAME[cls] : T.filterAll}
+        </summary>
+        <div className="item-filter" role="group" aria-label={T.classFilterLabel}>
+          <FilterButton on={!cls} label={T.filterAll} n={inStatus.length} onClick={() => onClass(null)} />
+          {EVIDENCE_CLASSES.map(c => (
+            <FilterButton key={c.key} on={cls === c.key} label={c.name} n={inStatus.filter(it => it.evidenceClass === c.key).length}
+              dot={`ev-${c.key}`} onClick={() => onClass(c.key)} />
+          ))}
+        </div>
+      </details>
+
+      <p className="report-meta item-shown" aria-live="polite">
+        {status ? STATUS_NAME[status] : T.anyStatus} · {cls ? CLASS_NAME[cls] : T.anyClass} · {T.shown(shown.length)}
+      </p>
+
       {shown.length === 0 ? (
         <div className="empty-note">{T.noFilteredItems}</div>
       ) : (
-        <ul className="item-list">
-          {shown.map(it => (
-            <ItemRow key={it.id} it={it} action={renderAction?.(it)} />
+        <div className="item-groups">
+          {groupByDisclosure(all, shown).map(g => (
+            <section key={g.key} className="item-group" aria-label={g.title}>
+              <h3 className="item-group-h">
+                <span>
+                  {g.code && <b>{g.code}</b>} {g.name}
+                </span>
+                <small>{T.groupMet(g.met, g.total)}</small>
+              </h3>
+              <ul className="item-list">
+                {g.items.map(it => (
+                  <ItemCard key={it.id} it={it} action={renderAction?.(it)} />
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
     </>
   );
 }
 
-function ItemRow({ it, action }: { it: ReportItem; action?: ReactNode }) {
-  const meta = [
-    it.disclosureCode && (it.disclosureName ? `${it.disclosureCode} ${it.disclosureName}` : it.disclosureCode),
-    CLASS_NAME[it.evidenceClass],
-    it.leapStage && `LEAP ${it.leapStage}`,
-  ].filter(Boolean);
+function FilterButton({ on, label, n, dot, onClick }: { on: boolean; label: string; n: number; dot?: string; onClick: () => void }) {
   return (
-    <li className="item-row">
-      <div className="item-top">
-        <span className={`item-status st-${it.status}`}>{STATUS_NAME[it.status]}</span>
-        <b className="item-name">{it.name}</b>
-        {action && <div className="item-action">{action}</div>}
-      </div>
-      <p className="item-meta">
-        <span className="item-code">{it.code}</span>
-        {meta.map(m => <span key={m as string}>{m}</span>)}
-      </p>
-      <ItemDetail it={it} />
+    <button type="button" aria-pressed={on} onClick={onClick}>
+      {dot && <i className={`st-dot ${dot}`} aria-hidden="true" />}
+      {label} <b>{n}</b>
+    </button>
+  );
+}
+
+interface Group {
+  key: string;
+  code: string | null;
+  name: string;
+  title: string;
+  /** 거르기와 상관없이 그 공시 항목의 충족 수 · 전체 수 */
+  met: number;
+  total: number;
+  /** 거른 뒤 보일 근거항목 */
+  items: ReportItem[];
+}
+
+// TODO(API 협의): 공시 항목별 묶음을 서버가 줄지. 지금은 disclosureCode 로 화면이 묶는다(처음 나온 순서, 항목 순서는 서버 순서 그대로)
+/** 공시 항목(disclosureCode)별로 묶는다. 보일 항목이 없는 공시 항목은 뺀다 */
+function groupByDisclosure(all: ReportItem[], shown: ReportItem[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const it of all) {
+    const key = it.disclosureCode ?? '';
+    let g = groups.get(key);
+    if (!g) {
+      const name = it.disclosureCode ? (it.disclosureName ?? '') : T.noDisclosure;
+      g = { key, code: it.disclosureCode, name, title: [it.disclosureCode, name].filter(Boolean).join(' '), met: 0, total: 0, items: [] };
+      groups.set(key, g);
+    }
+    g.total += 1;
+    if (it.status === 'met') g.met += 1;
+  }
+  const visible = new Set(shown.map(it => it.id));
+  for (const it of all) if (visible.has(it.id)) groups.get(it.disclosureCode ?? '')!.items.push(it);
+  return [...groups.values()].filter(g => g.items.length > 0);
+}
+
+/** 근거항목 하나. 머리(이름 · 배지)를 누르면 펼친다 */
+function ItemCard({ it, action }: { it: ReportItem; action?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const bodyId = `item-${it.id}-body`;
+  const inputName = it.inputType ? INPUT_TYPE_NAME[it.inputType] : undefined;
+  return (
+    <li className={`item-card${open ? ' open' : ''}`}>
+      <button type="button" className="item-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
+        <span className="item-title">
+          <b>{it.name}</b>
+          <small>{T.stateLine[it.status]}</small>
+        </span>
+        <span className="item-badges">
+          <span className={`item-status st-${it.status}`}>{STATUS_NAME[it.status]}</span>
+          <span className="item-badge">{CLASS_NAME[it.evidenceClass]}</span>
+          {inputName && <span className="item-type">{inputName}</span>}
+        </span>
+        <i className="item-caret" aria-hidden="true" />
+      </button>
+      {open && (
+        <div id={bodyId} className="item-body">
+          <ItemDetail it={it} />
+          <p className="item-meta">
+            <span>{it.code}</span>
+            {it.leapStage && <span>LEAP {it.leapStage}</span>}
+          </p>
+          {action && <div className="item-action">{action}</div>}
+        </div>
+      )}
     </li>
   );
 }
 
-/** 충족이면 근거 값 · 출처, 설명 완료면 이유, 미대응이면 필요한 자료 */
+/** 충족이면 근거 값 · 출처, 설명 완료면 이유 · 계획. 늘 필요한 자료를 같이 보여 준다 */
 function ItemDetail({ it }: { it: ReportItem }) {
+  const rows: { label: string; value: ReactNode }[] = [];
   if (it.status === 'met' && it.evidence) {
     const e = it.evidence;
-    const value = e.valueText ?? (e.valueNum != null ? `${e.valueNum.toLocaleString('ko-KR')}${e.unit ? ` ${e.unit}` : ''}` : '');
-    const source = [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ');
-    return (
-      <div className="item-detail">
-        {value && <p>{value}</p>}
-        <small>{source}</small>
-      </div>
-    );
+    const value = e.valueText ?? (e.valueNum != null ? `${e.valueNum.toLocaleString('ko-KR')}${e.unit ? ` ${e.unit}` : ''}` : null);
+    if (value) rows.push({ label: T.evidence, value });
+    rows.push({ label: T.source, value: [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ') });
   }
   if (it.status === 'explained' && it.explanation) {
     const x = it.explanation;
-    return (
-      <div className="item-detail">
-        <p>
-          <b>{EXPLANATION_KIND_NAME[x.kind]}</b> {x.reason}
-        </p>
-        {x.plan && <small>{T.plan}: {x.plan}</small>}
-      </div>
-    );
+    rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
+    if (x.plan) rows.push({ label: T.plan, value: x.plan });
   }
-  if (!it.requiredData) return null;
+  if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
+  if (!rows.length) return null;
   return (
-    <div className="item-detail">
-      <small>{T.requiredData}: {it.requiredData}</small>
-    </div>
+    <dl className="item-detail">
+      {rows.map(r => (
+        <div key={r.label}>
+          <dt>{r.label}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
