@@ -135,6 +135,35 @@ class CompanyWorkbookIntegrityTest {
     }
 
     @Test
+    void 위치_점수표의_분석반경_안내행은_데이터와_구분한다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            WorkbookFixtures.row(workbook.getSheet("01_코드표·규칙"), 30, "분석 반경은 시험 설정으로 관리");
+            var result = validate(workbook);
+            assertThat(result.ok()).isTrue();
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.warnings()).isEmpty();
+            assertThat(result.data().rules().locationScores()).hasSize(4);
+            assertThat(result.data().rules().matrix()).hasSize(7);
+        }
+    }
+
+    @Test
+    void 분석반경_안내_뒤의_잘못된_코드와_중복행도_검사한다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("01_코드표·규칙");
+            sheet.shiftRows(31, sheet.getLastRowNum(), 2);
+            WorkbookFixtures.row(sheet, 30, "분석 반경은 시험 설정으로 관리");
+            WorkbookFixtures.row(sheet, 31, "출력금지_잘못된코드");
+            WorkbookFixtures.row(sheet, 32, "높음", 3, "시험 조건");
+            var result = validate(workbook);
+            assertThat(result.ok()).isFalse();
+            assertThat(result.errors()).noneMatch(error -> error.row() == 31 && error.column() == 1);
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("INVALID_VALUE") && error.row() == 32);
+            assertThat(result.errors()).anyMatch(error -> error.code().equals("DUPLICATE_VALUE") && error.row() == 33);
+        }
+    }
+
+    @Test
     void 빠진_압력_정의와_그_압력을_가리키는_참조를_함께_알린다() throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
             var sheet = workbook.getSheet("01_코드표·규칙");
@@ -197,7 +226,8 @@ class CompanyWorkbookIntegrityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"TNFDX", "GRI1010", "ESRS_E40", "CDSBX", "TNFD(시험 설명", "GRI101(시험 설명)뒤값"})
+    @ValueSource(strings = {"TNFDX", "GRI1010", "ESRS_E40", "CDSBX", "TNFD(시험 설명", "GRI101(시험 설명)뒤값",
+            "TNFDX 참고", "GRI1010 참고", "CDSBX 참고", "CDSB 참고("})
     void 공시기준_코드_오타와_잘못된_설명은_경고하고_건너뛴다(String framework) throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
             workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue(framework);
@@ -215,8 +245,9 @@ class CompanyWorkbookIntegrityTest {
 
     @ParameterizedTest
     @CsvSource({"TNFD, TNFD", "GRI 101, GRI101", "ESRS_E4, ESRS_E4", "CDSB, CDSB",
-            "TNFD(시험 설명), TNFD", "GRI 101 (시험 설명), GRI101", "ESRS·E4(시험 설명), ESRS_E4", "cdsb (시험 설명), CDSB"})
-    void 공시기준의_전체_코드와_괄호_설명만_허용한다(String framework, String expected) throws Exception {
+            "TNFD(시험 설명), TNFD", "GRI 101 (시험 설명), GRI101", "ESRS·E4(시험 설명), ESRS_E4", "cdsb (시험 설명), CDSB",
+            "CDSB 참고, CDSB", "TNFD 시험 안내, TNFD", "GRI 101 시험 안내, GRI101", "ESRS E4 시험 안내, ESRS_E4"})
+    void 공시기준의_전체_코드와_허용된_설명을_정규화한다(String framework, String expected) throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
             workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue(framework);
             var result = validate(workbook);

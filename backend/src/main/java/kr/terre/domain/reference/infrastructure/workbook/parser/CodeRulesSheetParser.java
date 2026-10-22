@@ -8,6 +8,7 @@ import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 
 /** 01 시트는 여러 표가 있어 각 표의 제목 줄을 찾아 읽는다. */
@@ -30,9 +31,28 @@ public final class CodeRulesSheetParser {
         boolean levelHeaderFound = false;
         boolean locationHeaderFound = false;
         boolean matrixHeaderFound = false;
+        Row levelEvidence = null;
+        Row locationEvidence = null;
+        Row matrixEvidence = null;
         for (int r = 0; r <= table.lastRow(); r++) {
             var row = table.row(r);
             String a = table.text(row, 0);
+            boolean levelRow = !WorkbookTable.levelCode(beforeParen(a)).isEmpty();
+            // 절 제목이 생략돼도 남은 열 제목과 데이터 모양으로 표의 존재를 확인한다.
+            if (levelEvidence == null && (a.matches("B[.．].*") || table.text(row, 2).equals("점수")
+                    || (levelRow && numeric(table, row, 2)))) {
+                levelEvidence = a.matches("B[.．].*") ? afterTitle(table, row) : row;
+            }
+            if (locationEvidence == null && (a.matches("C[.．].*") || table.text(row, 1).equals("점수")
+                    || (LOCATIONS.containsKey(WorkbookTable.compact(a)) && numeric(table, row, 1)))) {
+                locationEvidence = a.matches("C[.．].*") ? afterTitle(table, row) : row;
+            }
+            if (matrixEvidence == null && (a.matches("D[.．].*")
+                    || (LOCATIONS.containsKey(beforeParen(table.text(row, 1)))
+                    && LOCATIONS.containsKey(beforeParen(table.text(row, 2))))
+                    || (levelRow && GROUPS.containsKey(beforeParen(table.text(row, 1)))))) {
+                matrixEvidence = a.matches("D[.．].*") ? afterTitle(table, row) : row;
+            }
             if (a.equals("압력ID")) {
                 pressureHeaderFound = true;
                 int count = pressures.size();
@@ -58,6 +78,7 @@ public final class CodeRulesSheetParser {
                 }
             } else if (a.equals("저장 값")) {
                 levelHeaderFound = true;
+                levelEvidence = row;
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String raw = table.text(value, 0);
@@ -72,9 +93,6 @@ public final class CodeRulesSheetParser {
                     }
                     String code = WorkbookTable.levelCode(raw);
                     if (code.isEmpty()) {
-                        if (!hasDetails(table, value) && levels.size() == 7) {
-                            break;
-                        }
                         table.error(value, 0, "저장 값", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
                         continue;
                     }
@@ -85,6 +103,7 @@ public final class CodeRulesSheetParser {
                 }
             } else if (a.equals("값") && table.text(row, 1).equals("점수")) {
                 locationHeaderFound = true;
+                locationEvidence = row;
                 for (int k = r + 1; k <= table.lastRow(); k++) {
                     var value = table.row(k);
                     String raw = table.text(value, 0);
@@ -97,11 +116,11 @@ public final class CodeRulesSheetParser {
                         }
                         continue;
                     }
+                    if (raw.startsWith("분석 반경은") && !hasDetails(table, value)) {
+                        continue;
+                    }
                     String code = LOCATIONS.get(WorkbookTable.compact(raw));
                     if (code == null) {
-                        if (!hasDetails(table, value) && locations.size() == LOCATIONS.size()) {
-                            break;
-                        }
                         table.error(value, 0, "값", "INVALID_VALUE", "허용된 위치 민감도가 아닙니다");
                         continue;
                     }
@@ -112,6 +131,7 @@ public final class CodeRulesSheetParser {
                 }
             } else if (a.startsWith("압력수준") && a.contains("위치")) {
                 matrixHeaderFound = true;
+                matrixEvidence = row;
                 Map<Integer, String> columns = new LinkedHashMap<>();
                 for (int c = 1; c < row.getLastCellNum(); c++) {
                     String code = LOCATIONS.get(beforeParen(table.text(row, c)));
@@ -136,9 +156,6 @@ public final class CodeRulesSheetParser {
                     }
                     String code = WorkbookTable.levelCode(beforeParen(raw));
                     if (code.isEmpty()) {
-                        if (!hasDetails(table, value) && matrix.size() == 7) {
-                            break;
-                        }
                         table.error(value, 0, "압력수준", "INVALID_VALUE", "허용된 압력 수준이 아닙니다");
                         continue;
                     }
@@ -166,14 +183,51 @@ public final class CodeRulesSheetParser {
         if (!pressureHeaderFound) {
             table.problem(null, "압력ID", "MISSING_HEADER", "압력표의 압력ID 제목 칸을 찾을 수 없습니다");
         }
+        missingHeader(table, levelHeaderFound, levelEvidence, "저장 값");
+        missingHeader(table, locationHeaderFound, locationEvidence, "값");
+        missingHeader(table, matrixHeaderFound, matrixEvidence, "압력수준");
+        if (levelHeaderFound && levels.size() != 7) {
+            table.error(levelEvidence, 0, "저장 값", "INCOMPLETE_RULES", "수준 점수 표의 코드 구성이 완전하지 않습니다");
+        }
+        if (locationHeaderFound && locations.size() != LOCATIONS.size()) {
+            table.error(locationEvidence, 0, "값", "INCOMPLETE_RULES", "위치 점수 표의 코드 구성이 완전하지 않습니다");
+        }
+        if (matrixHeaderFound && matrix.size() != 7) {
+            table.error(matrixEvidence, 0, "압력수준", "INCOMPLETE_RULES", "매트릭스의 압력 수준 코드 구성이 완전하지 않습니다");
+        }
         if (!levelHeaderFound || !locationHeaderFound || !matrixHeaderFound) {
-            table.warning(null, "", "MISSING_RULES", "점수와 매트릭스가 모두 갖춰지지 않아 판정 규칙을 읽지 않았습니다");
+            if ((!levelHeaderFound && levelEvidence == null) || (!locationHeaderFound && locationEvidence == null)
+                    || (!matrixHeaderFound && matrixEvidence == null)) {
+                table.warning(null, "", "MISSING_RULES", "점수와 매트릭스가 모두 갖춰지지 않아 판정 규칙을 읽지 않았습니다");
+            }
             return new Result(pressures, Rules.empty());
         }
-        if (levels.size() != 7 || locations.size() != 4 || !matrix.keySet().equals(levels.keySet())) {
-            table.error(table.row(0), 0, "판정 규칙", "INCOMPLETE_RULES", "수준·위치 민감도·매트릭스의 코드 구성이 완전하지 않습니다");
-        }
         return new Result(pressures, new Rules(levels, locations, matrix));
+    }
+
+    private static void missingHeader(WorkbookTable table, boolean found, Row evidence, String name) {
+        if (!found && evidence != null) {
+            table.error(evidence, 0, name, "MISSING_HEADER", "규칙 표의 제목 칸을 확인해 주세요");
+        }
+    }
+
+    private static Row afterTitle(WorkbookTable table, Row title) {
+        for (int index = title.getRowNum() + 1; index <= table.lastRow(); index++) {
+            Row row = table.row(index);
+            String value = table.text(row, 0);
+            if (value.matches("[A-D][.．].*") || value.startsWith("※")) {
+                break;
+            }
+            if (!value.isEmpty() || hasDetails(table, row)) {
+                return row;
+            }
+        }
+        return title;
+    }
+
+    private static boolean numeric(WorkbookTable table, Row row, int column) {
+        var cell = row == null ? null : row.getCell(column);
+        return cell != null && (cell.getCellType() == CellType.NUMERIC || table.text(row, column).matches("[+-]?\\d+"));
     }
 
     private static boolean hasDetails(WorkbookTable table, Row row) {

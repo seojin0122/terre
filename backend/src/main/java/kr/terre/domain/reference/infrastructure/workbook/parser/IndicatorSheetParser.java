@@ -6,11 +6,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Indicator;
 
 public final class IndicatorSheetParser {
-    private static final List<String> FRAMEWORKS = List.of("ESRS_E4", "GRI101", "TNFD", "CDSB");
+    private static final Pattern FRAMEWORK = Pattern.compile(
+            "(TNFD|GRI[\\s_·]*101|ESRS[\\s_·]*E4|CDSB)(?:\\s*\\([^()]+\\)|\\s+[^()]+)?",
+            Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> CLASSES = Map.of("확보완료", "SECURED", "확보가능", "OBTAINABLE", "기업입력", "CORP_INPUT");
 
     public List<Indicator> parse(WorkbookTable table) {
@@ -20,17 +23,19 @@ public final class IndicatorSheetParser {
         List<Indicator> result = new ArrayList<>();
         Map<String, Integer> sorts = new LinkedHashMap<>();
         for (var row : table.rows()) {
-            String raw = WorkbookTable.compact(table.get(row, "framework")).replaceAll("[_·]", "");
+            String raw = table.get(row, "framework");
             if (raw.isEmpty()) {
                 table.problem(row, "framework", "REQUIRED_VALUE", "공시 기준이 비어 있습니다");
                 continue;
             }
-            String framework = FRAMEWORKS.stream()
-                    .filter(code -> raw.matches(code.replace("_", "") + "(?:\\([^()]+\\))?"))
-                    .findFirst().orElse(null);
-            if (framework == null) {
+            var matched = FRAMEWORK.matcher(raw);
+            if (!matched.matches()) {
                 table.warning(row, "framework", "UNKNOWN_FRAMEWORK", "지원하지 않는 공시 기준의 행을 건너뛰었습니다");
                 continue;
+            }
+            String framework = WorkbookTable.compact(matched.group(1)).replaceAll("[_·]", "");
+            if (framework.equals("ESRSE4")) {
+                framework = "ESRS_E4";
             }
             String input = table.get(row, "input_type").toLowerCase(Locale.ROOT);
             if (!Set.of("auto", "map", "text", "number", "file", "csv").contains(input)) {

@@ -94,13 +94,17 @@ public final class WorkbookTable {
     }
 
     public String starting(String prefix) {
-        Integer column = columns.entrySet().stream().filter(entry -> entry.getKey().startsWith(prefix))
-                .map(Map.Entry::getValue).findFirst().orElse(null);
-        if (column == null) {
+        List<Integer> matches = columns.entrySet().stream().filter(entry -> entry.getKey().startsWith(prefix))
+                .map(Map.Entry::getValue).distinct().toList();
+        if (matches.isEmpty()) {
             return null;
         }
+        for (int index = 1; index < matches.size(); index++) {
+            errors.add(new WorkbookValidationError(name(), 1, matches.get(index), prefix,
+                    "DUPLICATE_COLUMN", "같은 의미의 열이 두 번 나옵니다"));
+        }
         // 원본 제목의 괄호 안 설명 대신 정해진 이름으로 값을 읽고 오류를 안내한다.
-        columns.putIfAbsent(prefix, column);
+        columns.put(prefix, matches.get(0));
         return prefix;
     }
 
@@ -211,40 +215,49 @@ public final class WorkbookTable {
     }
 
     public String firstValue(String column) {
+        String first = null;
         for (Row row : rows()) {
             String value = get(row, column);
-            if (!value.isEmpty()) {
-                return value;
+            if (first == null && !value.isEmpty()) {
+                first = value;
             }
         }
-        return null;
+        return first;
     }
 
     public LocalDate firstDate(String column) {
+        LocalDate first = null;
         for (Row row : rows()) {
-            Integer index = columns.get(column);
-            Cell cell = index == null ? null : row.getCell(index - 1);
-            if (cell == null) {
-                continue;
+            LocalDate date = date(row, column);
+            if (first == null) {
+                first = date;
             }
-            if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
-                return cell.getLocalDateTimeCellValue().toLocalDate();
-            }
-            String value = get(row, column);
-            if (value.isEmpty()) {
-                continue;
-            }
-            for (String pattern : List.of("uuuu-M-d", "M/d/uu")) {
-                try {
-                    return LocalDate.parse(value.replace('.', '-'), DateTimeFormatter.ofPattern(pattern)
-                            .withResolverStyle(ResolverStyle.STRICT));
-                } catch (DateTimeParseException ignored) {
-                    // 다음 날짜 형식을 확인한다.
-                }
-            }
-            problem(row, column, "INVALID_DATE", "기준일은 올바른 날짜여야 합니다");
+        }
+        return first;
+    }
+
+    private LocalDate date(Row row, String column) {
+        Integer index = columns.get(column);
+        Cell cell = index == null ? null : row.getCell(index - 1);
+        if (cell == null) {
             return null;
         }
+        if (cell.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
+            return cell.getLocalDateTimeCellValue().toLocalDate();
+        }
+        String value = get(row, column);
+        if (value.isEmpty()) {
+            return null;
+        }
+        for (String pattern : List.of("uuuu-M-d", "M/d/uu")) {
+            try {
+                return LocalDate.parse(value.replace('.', '-'), DateTimeFormatter.ofPattern(pattern)
+                        .withResolverStyle(ResolverStyle.STRICT));
+            } catch (DateTimeParseException ignored) {
+                // 다음 날짜 형식을 확인한다.
+            }
+        }
+        problem(row, column, "INVALID_DATE", "기준일은 올바른 날짜여야 합니다");
         return null;
     }
 

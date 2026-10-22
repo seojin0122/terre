@@ -1,6 +1,7 @@
 package kr.terre.domain.reference.infrastructure.workbook;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -76,7 +77,7 @@ public class CompanyWorkbookStartupLoader implements ApplicationRunner {
                 String name = path.getFileName().toString();
                 return !name.startsWith("~$") && name.contains("대조표") && name.toLowerCase(Locale.ROOT).endsWith(".xlsx");
             }).max(Comparator.comparing(this::modifiedAt).thenComparing(path -> path.getFileName().toString()));
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             throw new CustomException(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED);
         }
     }

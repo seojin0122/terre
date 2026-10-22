@@ -1,9 +1,12 @@
 package kr.terre.domain.reference.infrastructure.workbook;
 
+import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.stream.Stream;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -22,6 +25,7 @@ import org.springframework.context.annotation.Import;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockStatic;
 
 @ExtendWith(OutputCaptureExtension.class)
 class CompanyWorkbookStartupLoaderTest {
@@ -72,6 +76,22 @@ class CompanyWorkbookStartupLoaderTest {
         Path file = Files.writeString(directory.resolve("폴더가아님"), "시험");
         assertThatThrownBy(() -> loader(file).validateNewest()).isInstanceOfSatisfying(CustomException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED));
+    }
+
+    @Test
+    void 폴더_순회중_IO_실패도_안전하게_기록하고_시작을_유지한다(CapturedOutput output) {
+        var loader = loader(directory);
+        try (var files = mockStatic(Files.class)) {
+            files.when(() -> Files.list(directory)).thenAnswer(invocation -> Stream.<Path>generate(() -> {
+                throw new UncheckedIOException(new IOException("출력금지_시험경로"));
+            }));
+            assertThatThrownBy(loader::validateNewest).isInstanceOfSatisfying(CustomException.class, error -> {
+                assertThat(error.getErrorCode()).isEqualTo(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED);
+                assertThat(error.getMessage()).doesNotContain("출력금지");
+            });
+            assertThatCode(() -> loader.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
+        }
+        assertThat(output).contains("COMPANY_WORKBOOK_ACCESS_FAILED").doesNotContain("출력금지");
     }
 
     @Test
