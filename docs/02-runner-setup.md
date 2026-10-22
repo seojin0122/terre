@@ -6,7 +6,7 @@ Runner 는 2개다. 테스트는 언어별 컨테이너 안에서 돌리고(dock
 | Runner | executor | 태그 | 하는 job | 실행 계정 |
 |---|---|---|---|---|
 | ec2-docker | docker | `docker` (untagged 허용) | backend-test · frontend-test · screening-test | 컨테이너 |
-| ec2-shell-deploy | shell | `deploy` | deploy-dev · deploy-prod · rollback | ubuntu (docker 그룹, `~/app/.env` 접근) |
+| ec2-shell-deploy | shell | `deploy` | deploy-dev · deploy-prod · rollback | ubuntu (docker 그룹, `~/app/.env` 접근). **Protected** (보호 브랜치 develop · main 의 job 만 실행. 아무 MR 이 `deploy` 태그 job 을 넣어도 서버에서 돌지 않음) |
 
 GitLab Container Registry(lab.ssafy.com:5050)는 개인 PC · EC2 어디서도 접속되지 않는다. 그래서 build 단계가 없고, 배포 job 이 서버에서 `docker compose up -d --build` 로 이미지를 만든다 (docs/05).
 
@@ -20,7 +20,7 @@ Docker 설치, UFW 에 80 · 443 · 8088 추가, `~/app` 디렉토리 생성. �
 ## 2. Runner 토큰 발급 (2개)
 GitLab 프로젝트 → **Settings → CI/CD → Runners → New project runner**
 - 테스트용: Tags `docker`, "Run untagged jobs" **체크**
-- 배포용: Tags `deploy`, "Run untagged jobs" **해제**
+- 배포용: Tags `deploy`, "Run untagged jobs" **해제**, 등록 후 Runners → 편집 → **Protected** 체크 (또는 API `access_level=ref_protected`)
 생성 후 나오는 `glrt-...` 토큰을 각각 복사한다.
 
 ## 3. Runner 설치 · 등록
@@ -37,7 +37,7 @@ GitLab Runners 화면에 둘 다 초록불이면 완료. 서비스는 `ubuntu` �
 |---|---|---|
 | `CI_RUNNER_READY` | `true` | 이 변수가 없으면 파이프라인이 생성되지 않는다 (.gitlab-ci.yml 의 게이트) |
 
-서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다.
+서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다. 배포·롤백 job 은 `resource_group: server` 로 묶여 서버에서 한 번에 하나만 돈다.
 **Settings → Merge requests → "Pipelines must succeed"** 는 팀장과 정해서 켠다.
 
 ## 5. 동작 확인

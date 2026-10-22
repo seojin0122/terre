@@ -113,6 +113,7 @@ screening-test:
 .deploy:
   stage: deploy
   tags: [deploy]
+  resource_group: server      # 배포·롤백 job 은 서버에서 한 번에 하나만 (동시 compose up 방지)
   variables:
     GIT_STRATEGY: fetch
   before_script:
@@ -162,12 +163,14 @@ deploy-prod:
 rollback:
   stage: deploy
   tags: [deploy]
+  resource_group: server
   variables:
     GIT_STRATEGY: fetch
     ROLLBACK_TAG: ""
   script:
     - test -n "$ROLLBACK_TAG" || { echo "ROLLBACK_TAG(이전 커밋 short sha)를 지정해야 한다"; exit 1; }
-    - docker image inspect "$(grep -oE 'CI_REGISTRY_IMAGE=.*' $APP_DIR/.env | cut -d= -f2)/backend:$ROLLBACK_TAG" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다"; docker images | grep s15p31c107 || true; exit 1; }
+    # compose 는 job 환경변수 CI_REGISTRY_IMAGE 를 .env 보다 우선해 쓰므로 같은 값으로 확인한다
+    - docker image inspect "$CI_REGISTRY_IMAGE/backend:$ROLLBACK_TAG" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다"; docker images | grep s15p31c107 || true; exit 1; }
     - export IMAGE_TAG=$ROLLBACK_TAG
     - $COMPOSE up -d --no-build backend screening web
     - sleep 20
