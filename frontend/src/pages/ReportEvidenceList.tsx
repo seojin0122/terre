@@ -186,8 +186,8 @@ function groupByDisclosure(all: ReportItem[], shown: ReportItem[]): Group[] {
     g.total += 1;
     if (it.status === 'met') g.met += 1;
   }
-  const visible = new Set(shown.map(it => it.id));
-  for (const it of all) if (visible.has(it.id)) groups.get(it.disclosureCode ?? '')!.items.push(it);
+  // shown 은 all 을 순서대로 거른 것이라 그대로 넣는다(id 로 다시 찾지 않아서 id 가 겹쳐도 거른 항목이 섞이지 않는다)
+  for (const it of shown) groups.get(it.disclosureCode ?? '')!.items.push(it);
   return [...groups.values()].filter(g => g.items.length > 0);
 }
 
