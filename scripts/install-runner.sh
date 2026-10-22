@@ -17,6 +17,7 @@ if ! command -v gitlab-runner >/dev/null; then
 fi
 
 sudo gitlab-runner uninstall >/dev/null 2>&1 || true
+sudo -u "$RUN_USER" mkdir -p "/home/$RUN_USER/gitlab-runner"   # 없으면 서비스가 chdir 실패로 바로 죽는다
 sudo gitlab-runner install --user "$RUN_USER" --working-directory "/home/$RUN_USER/gitlab-runner"
 
 sudo gitlab-runner register --non-interactive \
