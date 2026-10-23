@@ -3,6 +3,7 @@ package kr.terre.domain.site.application;
 import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.OrganizationNames;
@@ -28,6 +29,8 @@ public class SiteService {
 	private final SiteRepository siteRepository;
 	// 업종 코드가 업종 표에 있는지 확인하는 포트.
 	private final IndustryCatalog industries;
+	// 발전원 코드가 발전원 표에 있는지 확인하는 포트 (등록 · 수정에서 없는 코드를 거절하는 데 쓴다).
+	private final EnergySourceCatalog energySources;
 	// 기업 번호로 기업 이름을 찾는 포트 (등록 · 수정 결과의 기업 이름에 쓴다).
 	private final OrganizationNames organizations;
 

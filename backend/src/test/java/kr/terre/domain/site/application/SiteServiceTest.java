@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.OrganizationNames;
@@ -44,6 +45,10 @@ class SiteServiceTest {
 	// 업종 표 포트를 가짜로 대체한다.
 	@Mock
 	IndustryCatalog industries;
+
+	// 발전원 표 포트를 가짜로 대체한다. 따로 정하지 않으면 exists 는 false(표에 없음)를 돌려준다.
+	@Mock
+	EnergySourceCatalog energySources;
 
 	// 기업 이름 포트를 가짜로 대체한다. 따로 정하지 않으면 nameOf 는 빈 Optional 을 돌려준다.
 	@Mock
@@ -159,6 +164,26 @@ class SiteServiceTest {
 
 		// 실행(When): 7번 회원이 사업장을 등록한다
 		// 검증(Then): 요청 값이 잘못됐으므로 INVALID_REQUEST(400) 예외가 나야 한다
+		assertThatThrownBy(() -> service.register(actor, command))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(siteRepository, never()).save(any(Site.class));
+	}
+
+	@Test
+	void 발전원_코드가_발전원_표에_없으면_INVALID_REQUEST_로_거절하고_저장하지_않는다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 발전원 표에는 "ZZZ" 가 없다. 없으면 exists 가 false 를 돌려준다
+		given(energySources.exists("ZZZ")).willReturn(false);
+		// 준비(Given): 요청은 표에 없는 발전원 코드 "ZZZ" 를 담는다 (업종 · 영역은 없음)
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, null, null, null,
+				"ZZZ", null, null, null, null);
+
+		// 실행(When): 7번 회원이 사업장을 등록한다
+		// 검증(Then): 요청 값이 잘못됐으므로 INVALID_REQUEST(400) 예외가 나야 한다 (지금은 DB 외래키 위반까지 가서 503 이 된다)
 		assertThatThrownBy(() -> service.register(actor, command))
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
