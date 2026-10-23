@@ -48,6 +48,7 @@ deploy-dev 로그에 "정상: web 200, backend UP" 이 찍히면 성공. 화면�
 | 증상 | 원인 / 해결 |
 |---|---|
 | job 이 pending 에서 안 움직임 | Runner 서비스가 죽어 있음. `sudo systemctl status gitlab-runner`, `sudo journalctl -u gitlab-runner -n 20`. 작업 폴더 `/home/ubuntu/gitlab-runner` 가 없으면 `chdir … no such file` 로 바로 죽는다 → `mkdir -p` 후 `sudo systemctl restart gitlab-runner` |
+| deploy job 이 **Preparing environment: exit status 1** 로 1초 만에 실패 | ubuntu 의 `~/.bash_logout` 이 `clear_console` 을 호출하는데 터미널 없는 Runner 셸에서 실패한다. `setup-server.sh` 가 `[ -t 0 ]` 가드를 넣은 파일로 바꿔 둔다. 이미 세팅한 서버는 그 블록만 복사해 `~/.bash_logout` 을 고친 뒤 job 재시도 (10/23 job 704569 → 704755 로 확인) |
 | deploy job 에서 `permission denied` (docker) | Runner 가 ubuntu 가 아닌 계정으로 돎. `sudo gitlab-runner install --user ubuntu ...` 다시 |
 | `.env 가 없다` | `~/app/.env` 누락. docs/07 §6 대로 작성 |
 | 빌드가 Killed | 메모리 부족. `free -h` 확인, 스왑 추가 (`fallocate -l 4G /swapfile ...`) |
