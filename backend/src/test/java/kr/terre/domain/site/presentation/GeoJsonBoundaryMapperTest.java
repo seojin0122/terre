@@ -60,6 +60,57 @@ class GeoJsonBoundaryMapperTest {
 		assertThat(boundary.polygons().get(1).get(0).get(0)).isEqualTo(new Position(127.078, 37.566));
 	}
 
+	// 아래 3개(toGeoJson)도 RED 없이 처음부터 통과하는 테스트다. 영역을 GeoJSON 으로 되돌릴 때 좌표 순서나 구역 순서가 틀리면
+	// 지도에서 위치가 어긋나므로 확인한다.
+
+	@Test
+	void Polygon_을_영역으로_바꿨다가_다시_GeoJSON_으로_바꾸면_처음_JSON_과_같다() {
+		// 준비(Given): 사각형 Polygon. 고리 1개, 점 5개(처음과 끝이 같아 닫힘), 좌표는 [경도, 위도].
+		String json = """
+				{"type":"Polygon","coordinates":[[[126.978,37.566],[126.980,37.566],[126.980,37.5675],[126.978,37.5675],[126.978,37.566]]]}
+				""";
+		// 준비(Given): 글자를 JsonNode 로 읽는다. 비교할 "처음 JSON" 이 된다.
+		JsonNode original = objectMapper.readTree(json);
+		// 준비(Given): GeoJSON 을 도메인 값 SiteBoundary 로 바꾼다.
+		SiteBoundary boundary = GeoJsonBoundaryMapper.toBoundary(original);
+
+		// 실행(When): 도메인 값을 다시 GeoJSON 으로 바꾼다.
+		JsonNode result = GeoJsonBoundaryMapper.toGeoJson(boundary);
+
+		// 검증(Then): 왕복해도 type · 좌표 순서 · 점 개수가 그대로여야 하므로 처음 JSON 과 같아야 한다.
+		assertThat(result).isEqualTo(original);
+	}
+
+	@Test
+	void 구역이_둘이면_MultiPolygon_으로_내보내고_순서를_지킨다() {
+		// 준비(Given): 서로 다른 두 사각형 구역을 가진 영역. 첫째는 경도 126.978, 둘째는 경도 127.078 에서 시작한다.
+		SiteBoundary boundary = new SiteBoundary(List.of(
+				List.of(List.of(new Position(126.978, 37.566), new Position(126.980, 37.566),
+						new Position(126.980, 37.5675), new Position(126.978, 37.5675), new Position(126.978, 37.566))),
+				List.of(List.of(new Position(127.078, 37.566), new Position(127.080, 37.566),
+						new Position(127.080, 37.5675), new Position(127.078, 37.5675), new Position(127.078, 37.566)))));
+
+		// 실행(When): 영역을 GeoJSON 으로 바꾼다.
+		JsonNode result = GeoJsonBoundaryMapper.toGeoJson(boundary);
+
+		// 검증(Then): 구역이 2개이므로 Polygon 이 아니라 MultiPolygon 이어야 한다.
+		assertThat(result.path("type").asString()).isEqualTo("MultiPolygon");
+		// 검증(Then): 폴리곤 목록의 크기가 구역 수와 같은 2 여야 한다.
+		assertThat(result.path("coordinates")).hasSize(2);
+		// 검증(Then): 두 번째 폴리곤의 바깥 고리 첫 점은 [경도, 위도] 순서로 [127.078, 37.566] 이어야 한다(순서가 바뀌거나 뒤집히면 안 된다).
+		assertThat(result.path("coordinates").get(1).get(0).get(0))
+				.isEqualTo(objectMapper.readTree("[127.078,37.566]"));
+	}
+
+	@Test
+	void 영역이_없으면_null_을_돌려준다() {
+		// 실행(When): 영역이 없는(null) 사업장을 GeoJSON 으로 바꾼다.
+		JsonNode result = GeoJsonBoundaryMapper.toGeoJson(null);
+
+		// 검증(Then): 내보낼 영역이 없으므로 결과도 null 이어야 한다(응답의 boundary 칸이 null 로 내려간다).
+		assertThat(result).isNull();
+	}
+
 	// 아래 3개는 RED 없이 통과하는 보강 테스트다. 모양이 틀린 입력이 NullPointerException 이 아니라
 	// 쉬운 메시지의 IllegalArgumentException 이 되는지 확인한다(컨트롤러가 이를 400 으로 바꾼다).
 
