@@ -40,13 +40,15 @@ public class SiteService {
 	public SiteView register(Actor actor, SiteCommand command) {
 		// 1) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
-		// 2) 기업은 요청이 아니라 요청한 사람의 소속 기업으로 정해 사업장을 만든다 (아직 저장 전이라 번호는 null)
+		// 2) 발전원 코드를 확인한다 (코드가 있는데 표에 없으면 잘못된 요청 예외 — 저장하지 않는다)
+		verifyEnergySource(command);
+		// 3) 기업은 요청이 아니라 요청한 사람의 소속 기업으로 정해 사업장을 만든다 (아직 저장 전이라 번호는 null)
 		Site site = buildSite(null, actor.orgId(), command);
-		// 3) 저장하면 번호가 붙은 저장 결과가 돌아온다
+		// 4) 저장하면 번호가 붙은 저장 결과가 돌아온다
 		Site saved = siteRepository.save(site);
-		// 4) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
+		// 5) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
-		// 5) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
+		// 6) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
 		return new SiteView(saved, orgName, industryName);
 	}
 
@@ -86,13 +88,15 @@ public class SiteService {
 		Site existing = findOwnSite(actor, siteId);
 		// 3) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
-		// 4) 같은 번호 · 같은 기업으로 새 값을 담은 사업장을 만든다 (대표점 · 면적 계산 규칙은 등록과 같다)
+		// 4) 발전원 코드를 확인한다 (코드가 있는데 표에 없으면 잘못된 요청 예외 — 저장하지 않는다)
+		verifyEnergySource(command);
+		// 5) 같은 번호 · 같은 기업으로 새 값을 담은 사업장을 만든다 (대표점 · 면적 계산 규칙은 등록과 같다)
 		Site site = buildSite(existing.id(), existing.orgId(), command);
-		// 5) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
+		// 6) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
 		Site saved = siteRepository.save(site);
-		// 6) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
+		// 7) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
-		// 7) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
+		// 8) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
 		return new SiteView(saved, orgName, industryName);
 	}
 
@@ -134,6 +138,18 @@ public class SiteService {
 		// 예: code = "XX" 가 표에 없으면 빈 Optional 이 오고, 그러면 잘못된 요청(INVALID_REQUEST) 예외
 		return industries.nameOf(command.industryCode())
 				.orElseThrow(() -> new CustomException(ErrorCode.INVALID_REQUEST));
+	}
+
+	// 발전원 코드가 있으면 발전원 표에 있는지 확인한다. 코드가 없으면(null) 확인할 것이 없다
+	private void verifyEnergySource(SiteCommand command) {
+		// 1) 코드가 없으면 발전원 표를 보지 않고 그대로 끝낸다
+		if (command.energySource() == null) {
+			return;
+		}
+		// 2) 예: code = "ZZZ" 가 표에 없으면 exists 가 false 이고, 그러면 잘못된 요청(INVALID_REQUEST) 예외
+		if (!energySources.exists(command.energySource())) {
+			throw new CustomException(ErrorCode.INVALID_REQUEST, "발전원 코드가 올바르지 않습니다.");
+		}
 	}
 
 	// 목록용 업종 이름 찾기. 코드가 없으면 업종 표를 보지 않고 null, 표에 없는 코드여도 조회라서 막지 않고 null
