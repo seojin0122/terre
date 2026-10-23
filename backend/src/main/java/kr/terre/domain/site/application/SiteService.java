@@ -65,8 +65,14 @@ public class SiteService {
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
 	public SiteView get(Actor actor, long siteId) {
-		// 아직 구현하지 않았다 (GREEN 단계에서 채운다)
-		throw new UnsupportedOperationException();
+		// 1~2) 내 기업의 사업장을 찾는다. 없거나 남의 사업장이면 SITE_NOT_FOUND 예외 (findOwnSite 참고)
+		Site site = findOwnSite(actor, siteId);
+		// 3) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
+		String orgName = orgNameOf(actor);
+		// 4) 업종 이름을 찾는다 (코드가 없거나 표에 없으면 조회라서 막지 않고 null — lookupIndustryName 참고)
+		String industryName = lookupIndustryName(site.industryCode());
+		// 5) 사업장 · 기업 이름 · 업종 이름을 묶어 돌려준다
+		return new SiteView(site, orgName, industryName);
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
