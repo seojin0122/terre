@@ -20,12 +20,10 @@ CREATE TABLE isic (
     PRIMARY KEY (code)
 );
 
--- 2) 업종-국제 업종 연결 (industry_isic) — KSIC 하나와 ISIC 하나의 짝
+-- 2) 업종-국제 업종 연결 (industry_isic) — KSIC 하나와 ISIC 하나의 짝. 줄이 있다는 것이 곧 "대응한다"는 뜻이다
 CREATE TABLE industry_isic (
     industry_code VARCHAR(40) NOT NULL,  -- 업종 코드 — → 업종(industry)
     isic_code VARCHAR(10) NOT NULL,      -- 국제 업종 코드 — → 국제 업종(isic)
-    relation VARCHAR(10),                -- 관계 종류(KSIC→ISIC 대응 방향, 예: N:N)
-    multi_isic BOOLEAN NOT NULL DEFAULT false,  -- 이 업종이 국제 업종 여러 개에 대응하는지(검토 필요 표시)
     encore_match VARCHAR(20),            -- 기준 활동 대응 단위(예: class)
     encore_row_id VARCHAR(40),           -- 기준 활동 행 번호
     version VARCHAR(40),                 -- 대응표 버전
@@ -37,7 +35,8 @@ CREATE TABLE industry_isic (
 -- 거꾸로(ISIC -> KSIC) 찾을 때 쓴다
 CREATE INDEX idx_industry_isic_isic_code ON industry_isic (isic_code);
 
--- 3) industry 에서 목록을 이어 붙이던 칸을 없앤다. multi_isic(복수 ISIC 대응 표시)는 짝마다 붙는 값이라 연결표로 옮겼다.
+-- 3) industry 에서 목록을 이어 붙이던 칸을 없앤다. 관계 종류(1:1, 1:N, N:N)와 복수 대응 여부(multi_isic)는
+--    연결표의 줄 수를 세면 알 수 있어서 따로 저장하지 않는다.
 ALTER TABLE industry
     DROP COLUMN isic_codes,
     DROP COLUMN isic_names,

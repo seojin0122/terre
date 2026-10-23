@@ -24,14 +24,6 @@ public class IndustryIsicEntity {
 	@EmbeddedId
 	private IndustryIsicId id;
 
-	/** 관계 종류(KSIC→ISIC 대응 방향, 예: N:N) */
-	@Column(name = "relation", length = 10)
-	private String relation;
-
-	/** 이 업종이 국제 업종 여러 개에 대응하는지(검토 필요 표시) */
-	@Column(name = "multi_isic", nullable = false)
-	private boolean multiIsic;
-
 	/** 기준 활동 대응 단위(예: class) */
 	@Column(name = "encore_match", length = 20)
 	private String encoreMatch;
