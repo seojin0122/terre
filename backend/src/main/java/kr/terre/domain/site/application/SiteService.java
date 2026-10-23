@@ -27,7 +27,7 @@ public class SiteService {
 	private final SiteRepository siteRepository;
 	// 업종 코드가 업종 표에 있는지 확인하는 포트.
 	private final IndustryCatalog industries;
-	// 기업 번호로 기업 이름을 찾는 포트 (아직 쓰지 않음, GREEN 에서 쓴다).
+	// 기업 번호로 기업 이름을 찾는 포트 (등록 · 수정 결과의 기업 이름에 쓴다).
 	private final OrganizationNames organizations;
 
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
@@ -40,8 +40,10 @@ public class SiteService {
 		Site site = buildSite(null, actor.orgId(), command);
 		// 3) 저장하면 번호가 붙은 저장 결과가 돌아온다
 		Site saved = siteRepository.save(site);
-		// 4) 저장 결과와 업종 이름을 묶어 돌려준다 (기업 이름은 아직 조회하지 않아 null)
-		return new SiteView(saved, null, industryName);
+		// 4) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
+		String orgName = orgNameOf(actor);
+		// 5) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
+		return new SiteView(saved, orgName, industryName);
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -56,8 +58,10 @@ public class SiteService {
 		Site site = buildSite(existing.id(), existing.orgId(), command);
 		// 5) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
 		Site saved = siteRepository.save(site);
-		// 6) 저장 결과와 업종 이름을 묶어 돌려준다 (기업 이름은 아직 조회하지 않아 null)
-		return new SiteView(saved, null, industryName);
+		// 6) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
+		String orgName = orgNameOf(actor);
+		// 7) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
+		return new SiteView(saved, orgName, industryName);
 	}
 
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -81,6 +85,12 @@ public class SiteService {
 		}
 		// 3) 내 기업의 사업장이면 그대로 돌려준다
 		return site;
+	}
+
+	// 요청한 사람의 소속 기업 이름을 찾는다. 이름을 못 찾아도 저장은 이미 끝났으므로 막지 않고 null 을 돌려준다
+	private String orgNameOf(Actor actor) {
+		// 예: 기업 3 이 있으면 Optional.of("테르전자") → "테르전자", 없으면 빈 Optional → null
+		return organizations.nameOf(actor.orgId()).orElse(null);
 	}
 
 	// 업종 코드가 있으면 업종 표에서 이름을 찾는다. 코드가 없으면(null) 이름도 null
