@@ -426,7 +426,8 @@ function reportItems(framework: string): ReportItem[] {
       disclosureName: disclosure.name,
       leapStage: framework === 'TNFD' ? LEAP[i % LEAP.length] : null,
       evidenceClass,
-      inputType: evidenceClass === 'CORP_INPUT' ? 'text' : evidenceClass === 'SECURED' ? 'auto' : 'file',
+      // 숫자 근거가 있는 항목은 숫자 입력으로 둔다(근거 입력 창의 숫자 · 단위 칸 확인용)
+      inputType: evidenceClass === 'SECURED' ? 'auto' : base.num ? 'number' : evidenceClass === 'CORP_INPUT' ? 'text' : 'file',
       requiredData: base.requiredData,
       status,
       evidence: status === 'met' ? {
