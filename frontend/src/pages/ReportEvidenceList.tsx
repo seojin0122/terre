@@ -12,6 +12,7 @@ import { LoadError } from '../components/LoadError';
 import {
   EVIDENCE_CLASSES,
   EVIDENCE_SOURCE_NAME,
+  EXPLANATION_FIELDS,
   EXPLANATION_KIND_NAME,
   INPUT_TYPE_NAME,
   ITEM_STATUSES,
@@ -238,7 +239,7 @@ function ItemCard({ it, action }: { it: ReportItem; action?: ReactNode }) {
   );
 }
 
-/** 충족이면 근거 값 · 출처, 설명 완료면 이유 · 계획. 늘 필요한 자료를 같이 보여 준다 */
+/** 충족이면 근거 값 · 출처 · 신뢰도, 설명 완료면 이유 · 계획 · 추정값. 늘 필요한 자료를 같이 보여 준다 */
 function ItemDetail({ it }: { it: ReportItem }) {
   const rows: { label: string; value: ReactNode }[] = [];
   if (it.status === 'met' && it.evidence) {
@@ -252,8 +253,15 @@ function ItemDetail({ it }: { it: ReportItem }) {
   }
   if (it.status === 'explained' && it.explanation) {
     const x = it.explanation;
-    rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
+    if (x.reason) rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
     if (x.plan) rows.push({ label: T.plan, value: x.plan });
+    // TODO(API 협의): 추정값의 신뢰도를 서버가 따로 줄지. 지금은 화면명세 S-18 대로 추정값은 늘 Potential
+    if (x.estimateValue) rows.push({
+      label: EXPLANATION_FIELDS.estimateValue.label,
+      value: <>{x.estimateValue} <span className="item-verify vf-POTENTIAL">{VERIFICATION_NAME.POTENTIAL}</span></>,
+    });
+    if (x.method) rows.push({ label: EXPLANATION_FIELDS.method.label, value: x.method });
+    if (x.assumption) rows.push({ label: EXPLANATION_FIELDS.assumption.label, value: x.assumption });
   }
   if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
   if (!rows.length) return null;

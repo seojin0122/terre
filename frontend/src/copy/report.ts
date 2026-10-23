@@ -86,6 +86,31 @@ export const REPORT_TEXT = {
   numberInvalid: '숫자로 적어 주세요.',
   fileType: 'CSV · XLSX · PDF · Word 파일만 첨부할 수 있습니다.',
   fileSize: '30 MB 이하 파일만 첨부할 수 있습니다.',
+
+  // 못 채운 이유 적기 창(화면명세서 S-18)
+  actionExplain: '채우지 못한 이유 적기',
+  explainTitle: '채우지 못한 이유 적기',
+  explainKind: '못 채운 이유 종류',
+  explainNotice: '저장하면 설명 완료로 따로 표시합니다. 대응률의 충족에는 들어가지 않고 전체에는 들어갑니다.',
+  estimateNotice: '추정값은 검증 전이므로 Potential로 표시합니다.',
+  kindRequired: '못 채운 이유의 종류를 골라 주세요.',
+  emptyFields: (names: string[]) => `빈 칸이 있습니다: ${names.join(', ')}. 채운 뒤 저장해 주세요.`,
+};
+
+/** 못 채운 이유 종류별 설명. 종류 고르기에 같이 보여 준다 */
+export const EXPLANATION_KIND_DESC: Record<ExplanationKind, string> = {
+  NOT_MATERIAL: '이 기업에는 해당하지 않는 근거항목입니다.',
+  NOT_MEASURABLE: '지금은 잴 수 없어, 앞으로 채울 계획을 적습니다.',
+  ESTIMATE: '실측값 대신 추정한 값을 적습니다. Potential로 표시합니다.',
+};
+
+/** 못 채운 이유 칸. label 은 칸 이름, required 는 비었을 때 문구 */
+export const EXPLANATION_FIELDS: Record<'reason' | 'plan' | 'estimateValue' | 'method' | 'assumption', { label: string; placeholder: string; required: string }> = {
+  reason: { label: '사유', placeholder: '예: 사업장이 하천과 떨어져 있어 해당하지 않습니다.', required: '사유를 적어 주세요.' },
+  plan: { label: REPORT_TEXT.plan, placeholder: '예: 2027년 상반기에 측정 장비를 들일 계획입니다.', required: '개선 계획을 적어 주세요.' },
+  estimateValue: { label: '추정값', placeholder: '예: 연 9,800㎥', required: '추정값을 적어 주세요.' },
+  method: { label: '산출 방법', placeholder: '예: 같은 업종 평균 취수 원단위 × 연간 생산량', required: '산출 방법을 적어 주세요.' },
+  assumption: { label: '가정', placeholder: '예: 올해 생산량이 지난해와 같다고 가정', required: '가정을 적어 주세요.' },
 };
 
 /** 근거 신뢰도(evidence.verification). 서버가 정한 값을 그대로 보여 준다 */
