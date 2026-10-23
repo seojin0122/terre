@@ -3,6 +3,7 @@
 
 import { useSearchParams } from 'react-router';
 import { reportApi, type ReportSummary } from '../lib/api';
+import { useKeep } from '../lib/useKeep';
 import { useLoad } from '../lib/useLoad';
 import { LoadError } from '../components/LoadError';
 import { EVIDENCE_CLASSES, REPORT_TEXT as T } from '../copy/report';
@@ -11,15 +12,18 @@ import { ITEMS_SECTION_ID } from './ReportEvidenceList';
 const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
 const dateText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-export function ReportReadiness({ framework, org }: { framework: string; org: number | null }) {
-  const s = useLoad(`summary:${framework}:${org}`, () => reportApi.summary(framework, { org }), T.loadError);
-  const d = s.data;
+/** rev 가 바뀌면(근거 · 이유를 저장하면) 다시 받는다. 다시 받는 동안에는 받아 둔 값을 그대로 보여 준다 */
+export function ReportReadiness({ framework, org, rev = 0 }: { framework: string; org: number | null; rev?: number }) {
+  const scope = `summary:${framework}:${org}`;
+  const s = useLoad(`${scope}:${rev}`, () => reportApi.summary(framework, { org }), T.loadError);
+  const d = useKeep(scope, s.data, s.loading);
+  const loading = s.loading && !d;
   return (
     <>
       <section className="report-card" aria-labelledby="report-readiness-h">
         <h2 id="report-readiness-h" className="report-h">{T.readinessTitle}</h2>
         <p className="report-note">{T.readinessNote}</p>
-        {s.loading ? (
+        {loading ? (
           <div className="empty-note">{T.summaryLoading}</div>
         ) : s.error || !d ? (
           <LoadError message={s.error ?? T.loadError} retryLabel={T.retry} onRetry={s.retry} />
@@ -31,7 +35,7 @@ export function ReportReadiness({ framework, org }: { framework: string; org: nu
       <section className="report-card" aria-labelledby="report-class-h">
         <h2 id="report-class-h" className="report-h">{T.classTitle}</h2>
         <p className="report-meta">{T.classNote}</p>
-        {s.loading ? (
+        {loading ? (
           <div className="empty-note">{T.summaryLoading}</div>
         ) : !d ? (
           <div className="empty-note">{T.classUnavailable}</div>

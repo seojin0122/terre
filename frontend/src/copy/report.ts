@@ -2,7 +2,7 @@
 // 보고서 화면 문구. 화면은 이 데이터를 그리기만 한다(legal.ts 와 같은 방식).
 // 말투: 문장은 ~합니다, 요청은 ~해 주세요. 버튼 · 이름표는 짧은 명사형
 
-import type { EvidenceClass, EvidenceSource, ExplanationKind, ItemStatus } from '../lib/api';
+import type { EvidenceClass, EvidenceSource, EvidenceVerification, ExplanationKind, ItemStatus } from '../lib/api';
 
 const REPORT_TEXT_UNMET = '미충족';
 
@@ -57,6 +57,66 @@ export const REPORT_TEXT = {
   source: '출처',
   plan: '개선 계획',
   stateLine: { met: '근거 입력 완료', explained: '못 채운 이유 적음', unmet: '근거 필요' } as Record<ItemStatus, string>,
+  verification: '신뢰도',
+  attachedFile: '첨부 파일',
+
+  // 펼친 항목 아래 버튼(#82)
+  actionEvidence: '근거 입력',
+  cancel: '취소',
+  save: '저장',
+  saving: '저장 중…',
+  saveError: '저장하지 못했습니다.',
+  optional: '선택',
+
+  // 근거 입력 창(화면명세서 S-17)
+  evidenceTitle: '근거 입력',
+  evidenceGuide: '입력 안내',
+  noGuide: '이 근거항목에는 아직 입력 안내가 없습니다.',
+  evidenceText: '근거 내용',
+  evidenceTextPlaceholder: '근거가 되는 사실이나 값을 적어 주세요.',
+  evidenceNumber: '값',
+  evidenceUnit: '단위',
+  evidenceUnitPlaceholder: '예: ㎥, ha, 톤',
+  evidenceFile: '근거 파일',
+  fileHint: 'CSV · XLSX · PDF · Word, 30 MB 이하',
+  fileCurrent: '지금 첨부',
+  fileRemove: '첨부 빼기',
+  fileNotice: '파일 내용은 자동으로 읽지 않습니다. 첨부한 근거는 검증 전이므로 Potential로 표시합니다.',
+  evidenceEmpty: '근거 내용을 적거나 파일을 첨부해 주세요.',
+  numberInvalid: '숫자로 적어 주세요.',
+  fileType: 'CSV · XLSX · PDF · Word 파일만 첨부할 수 있습니다.',
+  fileSize: '30 MB 이하 파일만 첨부할 수 있습니다.',
+
+  // 못 채운 이유 적기 창(화면명세서 S-18)
+  actionExplain: '채우지 못한 이유 적기',
+  explainTitle: '채우지 못한 이유 적기',
+  explainKind: '못 채운 이유 종류',
+  explainNotice: '저장하면 설명 완료로 따로 표시합니다. 대응률의 충족에는 들어가지 않고 전체에는 들어갑니다.',
+  estimateNotice: '추정값은 검증 전이므로 Potential로 표시합니다.',
+  kindRequired: '못 채운 이유의 종류를 골라 주세요.',
+  emptyFields: (names: string[]) => `빈 칸이 있습니다: ${names.join(', ')}. 채운 뒤 저장해 주세요.`,
+};
+
+/** 못 채운 이유 종류별 설명. 종류 고르기에 같이 보여 준다 */
+export const EXPLANATION_KIND_DESC: Record<ExplanationKind, string> = {
+  NOT_MATERIAL: '이 기업에는 해당하지 않는 근거항목입니다.',
+  NOT_MEASURABLE: '지금은 잴 수 없어, 앞으로 채울 계획을 적습니다.',
+  ESTIMATE: '실측값 대신 추정한 값을 적습니다. Potential로 표시합니다.',
+};
+
+/** 못 채운 이유 칸. label 은 칸 이름, required 는 비었을 때 문구 */
+export const EXPLANATION_FIELDS: Record<'reason' | 'plan' | 'estimateValue' | 'method' | 'assumption', { label: string; placeholder: string; required: string }> = {
+  reason: { label: '사유', placeholder: '예: 사업장이 하천과 떨어져 있어 해당하지 않습니다.', required: '사유를 적어 주세요.' },
+  plan: { label: REPORT_TEXT.plan, placeholder: '예: 2027년 상반기에 측정 장비를 들일 계획입니다.', required: '개선 계획을 적어 주세요.' },
+  estimateValue: { label: '추정값', placeholder: '예: 연 9,800㎥', required: '추정값을 적어 주세요.' },
+  method: { label: '산출 방법', placeholder: '예: 같은 업종 평균 취수 원단위 × 연간 생산량', required: '산출 방법을 적어 주세요.' },
+  assumption: { label: '가정', placeholder: '예: 올해 생산량이 지난해와 같다고 가정', required: '가정을 적어 주세요.' },
+};
+
+/** 근거 신뢰도(evidence.verification). 서버가 정한 값을 그대로 보여 준다 */
+export const VERIFICATION_NAME: Record<EvidenceVerification, string> = {
+  POTENTIAL: 'Potential · 검증 전',
+  VERIFIED: 'Verified · 검증 완료',
 };
 
 /** 근거항목 상태. 이 순서대로 거르기 버튼을 그린다. 이름은 위쪽 요약(충족 · 설명 완료 · 미충족)과 같다 */

@@ -6,15 +6,18 @@
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { reportApi, type EvidenceClass, type ItemStatus, type ReportItem } from '../lib/api';
+import { useKeep } from '../lib/useKeep';
 import { useLoad } from '../lib/useLoad';
 import { LoadError } from '../components/LoadError';
 import {
   EVIDENCE_CLASSES,
   EVIDENCE_SOURCE_NAME,
+  EXPLANATION_FIELDS,
   EXPLANATION_KIND_NAME,
   INPUT_TYPE_NAME,
   ITEM_STATUSES,
   REPORT_TEXT as T,
+  VERIFICATION_NAME,
 } from '../copy/report';
 
 /** 이 구역의 id. 요약의 "미충족 N개 바로 보기"가 여기로 내려온다 */
@@ -34,14 +37,19 @@ function evidenceValue(text: string | null, num: number | null, unit: string | n
 export function ReportEvidenceList({
   framework,
   org,
+  rev = 0,
   renderAction,
 }: {
   framework: string;
   org: number | null;
+  /** 바뀌면(근거 · 이유를 저장하면) 다시 받는다. 다시 받는 동안에는 받아 둔 목록을 그대로 보여 줘서 펼친 항목이 접히지 않는다 */
+  rev?: number;
   /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
   renderAction?: (item: ReportItem) => ReactNode;
 }) {
-  const items = useLoad(`items:${framework}:${org}`, () => reportApi.items(framework, { org }), T.loadError);
+  const scope = `items:${framework}:${org}`;
+  const items = useLoad(`${scope}:${rev}`, () => reportApi.items(framework, { org }), T.loadError);
+  const data = useKeep(scope, items.data, items.loading);
   const [sp, setSp] = useSearchParams();
   const rawStatus = sp.get('status');
   const rawClass = sp.get('class');
@@ -60,18 +68,18 @@ export function ReportEvidenceList({
     <section id={ITEMS_SECTION_ID} className="report-card" aria-labelledby="report-items-h">
       <h2 id="report-items-h" className="report-h">
         {T.itemsTitle}
-        {items.data && <small className="report-h-count"> · {T.count(items.data.length)}</small>}
+        {data && <small className="report-h-count"> · {T.count(data.length)}</small>}
       </h2>
       <p className="report-meta">{T.itemsNote}</p>
-      {items.loading ? (
+      {items.loading && !data ? (
         <div className="empty-note">{T.itemsLoading}</div>
-      ) : items.error || !items.data ? (
+      ) : items.error || !data ? (
         <LoadError message={items.error ?? T.loadError} retryLabel={T.retry} onRetry={items.retry} />
-      ) : items.data.length === 0 ? (
+      ) : data.length === 0 ? (
         <div className="empty-note">{T.noItems}</div>
       ) : (
         <ItemBrowser
-          all={items.data}
+          all={data}
           status={status}
           cls={cls}
           onStatus={v => setParam('status', v)}
@@ -231,19 +239,29 @@ function ItemCard({ it, action }: { it: ReportItem; action?: ReactNode }) {
   );
 }
 
-/** 충족이면 근거 값 · 출처, 설명 완료면 이유 · 계획. 늘 필요한 자료를 같이 보여 준다 */
+/** 충족이면 근거 값 · 출처 · 신뢰도, 설명 완료면 이유 · 계획 · 추정값. 늘 필요한 자료를 같이 보여 준다 */
 function ItemDetail({ it }: { it: ReportItem }) {
   const rows: { label: string; value: ReactNode }[] = [];
   if (it.status === 'met' && it.evidence) {
     const e = it.evidence;
     const value = evidenceValue(e.valueText, e.valueNum, e.unit);
     if (value) rows.push({ label: T.evidence, value });
+    if (e.fileName) rows.push({ label: T.attachedFile, value: e.fileName });
     rows.push({ label: T.source, value: [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ') });
+    // 신뢰도는 서버가 정한 값 그대로(입력했다고 화면이 Verified 로 바꾸지 않는다)
+    rows.push({ label: T.verification, value: <span className={`item-verify vf-${e.verification}`}>{VERIFICATION_NAME[e.verification]}</span> });
   }
   if (it.status === 'explained' && it.explanation) {
     const x = it.explanation;
-    rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
+    if (x.reason) rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
     if (x.plan) rows.push({ label: T.plan, value: x.plan });
+    // TODO(API 협의): 추정값의 신뢰도를 서버가 따로 줄지. 지금은 화면명세 S-18 대로 추정값은 늘 Potential
+    if (x.estimateValue) rows.push({
+      label: EXPLANATION_FIELDS.estimateValue.label,
+      value: <>{x.estimateValue} <span className="item-verify vf-POTENTIAL">{VERIFICATION_NAME.POTENTIAL}</span></>,
+    });
+    if (x.method) rows.push({ label: EXPLANATION_FIELDS.method.label, value: x.method });
+    if (x.assumption) rows.push({ label: EXPLANATION_FIELDS.assumption.label, value: x.assumption });
   }
   if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
   if (!rows.length) return null;

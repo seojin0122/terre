@@ -442,3 +442,121 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+/* 바로 아래 버튼만. 대화상자도 이 안에 그려지므로 창 안 버튼에는 닿지 않게 한다 */
+.item-action > .btn {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+/* 근거 신뢰도: 서버가 정한 값(Potential 검증 전 · Verified 검증 완료) */
+.item-verify {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.item-verify.vf-POTENTIAL {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.item-verify.vf-VERIFIED {
+  background: var(--nature-soft);
+  color: var(--nature);
+}
+
+/* ── 근거 입력 · 못 채운 이유 적기 창(#82) ─────────── */
+.report-modal {
+  overflow-y: auto;
+}
+.report-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.report-form-item {
+  margin: 0;
+  font-size: 14px;
+}
+.report-form-item small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.report-guide {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.report-guide p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+.report-num {
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  gap: 8px;
+}
+.report-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.report-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.report-form .field.invalid .inp {
+  border-color: var(--crit);
+}
+.report-kinds {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.report-kinds legend {
+  margin-bottom: 7px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.report-kinds label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.report-kinds label.on {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.report-kinds.invalid label {
+  border-color: var(--crit);
+}
+.report-kinds input {
+  margin: 3px 0 0;
+  accent-color: var(--blue);
+}
+.report-kinds span {
+  display: grid;
+  gap: 2px;
+  font-size: 13.5px;
+}
+.report-kinds small {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}

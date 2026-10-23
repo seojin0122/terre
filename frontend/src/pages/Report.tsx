@@ -1,9 +1,10 @@
 // 보고서(04 단계). 지도 오른쪽 패널 안에 열린다. 위에서부터
-//   공시 기준 탭 · 근거 준비 수준(#54) → 공시 항목별 근거 목록 · 상태 필터(#55) → TNFD LEAP 요약 · 내보내기(#66) → 이해상충 고지(#40)
+//   공시 기준 탭 · 근거 준비 수준(#54) → 공시 항목별 근거 목록 · 상태 필터(#55) · 근거 입력 · 못 채운 이유 적기(#82)
+//   → TNFD LEAP 요약 · 내보내기(#66) → 이해상충 고지(#40)
 // 고른 공시 기준은 주소 ?framework= 에 둔다. 새로 고쳐도 남고, 아래 구역(#55)도 같은 값을 쓴다.
 // 탭은 첫 설정에서 고른 공시 기준. 고른 게 없으면 전체 공시 기준을 보여 준다(기능명세 20행: 보고서에서 대상 프레임워크를 고른다).
 
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { referenceApi, reportApi, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -12,6 +13,7 @@ import { ConflictNotice } from '../components/ConflictNotice';
 import { LoadError } from '../components/LoadError';
 import { REPORT_TEXT as T } from '../copy/report';
 import { ReportEvidenceList } from './ReportEvidenceList';
+import { ReportItemAction } from './ReportItemAction';
 import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
@@ -23,6 +25,10 @@ export function Report() {
   // TODO(API 협의): 컨설턴트는 지도 화면에서 고른 고객사(?org=) 기준. 기업 담당자는 서버가 자기 기업으로 본다
   const org = me?.role === 'CONSULTANT' ? Number(sp.get('org')) || null : null;
   const list = useLoad(`frameworks:${org}`, () => loadTabs(org), T.loadError);
+  // TODO(API 협의): 근거 · 못 채운 이유 입력은 기업 담당자만. 컨설턴트는 보기만 한다(#102 와 같은 방식)
+  const canInput = me?.role === 'CORP';
+  // 저장할 때마다 늘린다. 요약 · 목록이 같은 범위(기업, 컨설턴트면 ?org=)로 서버 값을 다시 받는다
+  const [rev, setRev] = useState(0);
 
   const frameworks = list.data?.frameworks ?? [];
   // 주소에 없거나 목록에 없는 값이면 첫 번째 탭
@@ -51,8 +57,9 @@ export function Report() {
           {list.data?.all && <p className="report-meta">{T.allFrameworks}</p>}
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
-            <ReportReadiness framework={current.code} org={org} />
-            <ReportEvidenceList framework={current.code} org={org} />
+            <ReportReadiness framework={current.code} org={org} rev={rev} />
+            <ReportEvidenceList framework={current.code} org={org} rev={rev}
+              renderAction={canInput ? it => <ReportItemAction item={it} scope={{ org }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
             {/* #66 TNFD LEAP 요약 · 내보내기 자리 */}
           </div>
         </>
