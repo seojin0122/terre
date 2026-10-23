@@ -1,8 +1,10 @@
 package kr.terre.global.security;
 
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.crypto.spec.SecretKeySpec;
 import kr.terre.TerreProperties;
 import org.springframework.context.annotation.Bean;
@@ -48,6 +50,7 @@ public class SecurityConfig {
      * 토큰이 없는 것으로 다룬다. 그래야 정지된 회원도 로그아웃으로 쿠키를 지울 수 있다.
      */
     private static final Set<String> TOKEN_OPTIONAL_PATHS = Set.of("/api/v1/auth/logout", "/api/v1/auth/refresh");
+    private static final Pattern VECTOR_TILE_PATH = Pattern.compile("/api/v1/tiles/[^/]+/[^/]+/[^/]+/[^/]+\\.mvt");
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, BearerTokenResolver cookieTokenResolver,
@@ -60,6 +63,7 @@ public class SecurityConfig {
                         // 가입·로그인·로그아웃·재발급은 로그인 없이 호출할 수 있다(가입은 로그인 전에 하는 일이다).
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/signup", "/api/v1/auth/login",
                                 "/api/v1/auth/logout", "/api/v1/auth/refresh").permitAll()
+                        .requestMatchers(SecurityConfig::isPublicMapGet).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // 오류 응답을 그리는 내부 경로(/error)는 로그인 없이 열어 둔다. 막으면 오류가 401 로 덮여 버린다.
                         .requestMatchers("/error").permitAll()
@@ -80,6 +84,10 @@ public class SecurityConfig {
     BearerTokenResolver cookieTokenResolver(JwtDecoder activeJwtDecoder,
             Converter<Jwt, AbstractAuthenticationToken> memberJwtConverter) {
         return request -> {
+            // 공개 기준 지도는 MapLibre가 직접 요청하므로 만료·폐기 쿠키에 영향을 받지 않는다.
+            if (isPublicMapGet(request)) {
+                return null;
+            }
             // 1) 쿠키 목록을 꺼낸다. 쿠키가 하나도 없으면 null 이다.
             Cookie[] cookies = request.getCookies();
             if (cookies == null) {
@@ -103,6 +111,12 @@ public class SecurityConfig {
             }
             return null;
         };
+    }
+
+    private static boolean isPublicMapGet(HttpServletRequest request) {
+        return HttpMethod.GET.matches(request.getMethod())
+                && ("/api/v1/layers".equals(request.getRequestURI())
+                || VECTOR_TILE_PATH.matcher(request.getRequestURI()).matches());
     }
 
     /**
