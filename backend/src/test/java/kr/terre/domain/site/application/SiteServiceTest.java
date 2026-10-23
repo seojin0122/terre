@@ -10,17 +10,17 @@ import static org.mockito.Mockito.verify;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
-import kr.terre.domain.site.model.ActorLookup;
+import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
-import kr.terre.domain.site.model.SiteActor;
 import kr.terre.domain.site.model.SiteBoundary;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -30,10 +30,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class SiteServiceTest {
-
-	// 회원 정보 포트를 가짜로 대체한다.
-	@Mock
-	ActorLookup actorLookup;
 
 	// 면적 · 대표점 계산 포트를 가짜로 대체한다.
 	@Mock
@@ -53,8 +49,8 @@ class SiteServiceTest {
 
 	@Test
 	void 기업_담당자가_영역만_넣어_등록하면_계산한_면적과_대표점으로_자기_기업_사업장을_저장한다() {
-		// 준비(Given): 7번 회원은 기업 3("테르전자") 소속 기업 담당자(CORP)
-		given(actorLookup.find(7L)).willReturn(Optional.of(new SiteActor(7L, "CORP", 3L, "테르전자")));
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
 		// 준비(Given): 요청에 담길 직사각형 영역(닫힌 고리: 처음 점과 끝 점이 같다)
 		SiteBoundary boundary = new SiteBoundary(List.of(List.of(List.of(
 				new Position(126.0, 37.0), new Position(127.0, 37.0), new Position(127.0, 38.0),
@@ -71,7 +67,7 @@ class SiteServiceTest {
 				null, null, null, null, null);
 
 		// 실행(When): 7번 회원이 사업장을 등록한다
-		SiteView view = service.register(7L, command);
+		SiteView view = service.register(actor, command);
 
 		// 검증(Then): 저장소에 실제로 넘어간 사업장을 붙잡는다
 		ArgumentCaptor<Site> saved = ArgumentCaptor.forClass(Site.class);
@@ -91,14 +87,12 @@ class SiteServiceTest {
 		assertThat(saved.getValue().boundary()).isEqualTo(boundary);
 		// 검증(Then): 호출한 쪽에는 저장소가 돌려준 저장 결과(번호 100)가 담겨야 한다
 		assertThat(view.site()).isSameAs(stored);
-		// 검증(Then): 화면에 보일 기업 이름은 회원의 소속 기업 이름이어야 한다
-		assertThat(view.orgName()).isEqualTo("테르전자");
 	}
 
 	@Test
 	void 업종_코드가_업종_표에_없으면_INVALID_REQUEST_로_거절하고_저장하지_않는다() {
-		// 준비(Given): 7번 회원은 기업 3("테르전자") 소속 기업 담당자(CORP)라 권한 검사는 통과한다
-		given(actorLookup.find(7L)).willReturn(Optional.of(new SiteActor(7L, "CORP", 3L, "테르전자")));
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
 		// 준비(Given): 업종 표에는 "ZZ999" 가 없다. 없으면 빈 Optional 이 돌아온다
 		given(industries.nameOf("ZZ999")).willReturn(Optional.empty());
 		// 준비(Given): 요청은 표에 없는 업종 코드 "ZZ999" 를 담는다 (영역은 없음)
@@ -107,7 +101,7 @@ class SiteServiceTest {
 
 		// 실행(When): 7번 회원이 사업장을 등록한다
 		// 검증(Then): 요청 값이 잘못됐으므로 INVALID_REQUEST(400) 예외가 나야 한다
-		assertThatThrownBy(() -> service.register(7L, command))
+		assertThatThrownBy(() -> service.register(actor, command))
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
 
@@ -117,8 +111,8 @@ class SiteServiceTest {
 
 	@Test
 	void 다른_기업의_사업장을_수정하면_SITE_NOT_FOUND_로_거절하고_저장하지_않는다() {
-		// 준비(Given): 7번 회원은 기업 3("테르전자") 소속 기업 담당자(CORP)
-		given(actorLookup.find(7L)).willReturn(Optional.of(new SiteActor(7L, "CORP", 3L, "테르전자")));
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
 		// 준비(Given): 50번 사업장은 기업 9 소유다 (회원의 기업 3 과 다르다)
 		Site otherOrgSite = new Site(50L, 9L, "남의 공장", 37.5, 127.0, null, null,
 				null, null, null, null, null, null);
@@ -129,7 +123,7 @@ class SiteServiceTest {
 
 		// 실행(When): 7번 회원이 50번 사업장을 수정한다
 		// 검증(Then): 다른 기업 것은 존재하지 않는 것처럼 SITE_NOT_FOUND(404) 예외가 나야 한다
-		assertThatThrownBy(() -> service.update(7L, 50L, command))
+		assertThatThrownBy(() -> service.update(actor, 50L, command))
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
 
