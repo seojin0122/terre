@@ -28,7 +28,7 @@ class LoginServiceTest {
 
 	// 인증이 성공해 주어진 상태의 회원이 돌아오는 상황을 만든다.
 	private LoginService serviceAuthenticatedAs(MemberStatus status) {
-		Member member = new Member(1L, 10L, EMAIL, "hash", "테스트", MemberRole.CORP, status, true);
+		Member member = new Member(1L, 10L, EMAIL, "hash", "테스트", MemberRole.CORP, status, true, null, null);
 		given(credentialsAuthenticator.authenticate(EMAIL, PASSWORD)).willReturn(Optional.of(member));
 		return new LoginService(credentialsAuthenticator);
 	}
@@ -50,13 +50,6 @@ class LoginServiceTest {
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_CREDENTIALS)
 				// 검증(Then): 화면에 그대로 보이는 문구이므로 "~합니다" 체여야 한다
 				.hasMessage("이메일 또는 비밀번호가 맞지 않습니다.");
-	}
-
-	@Test
-	void PENDING_계정이_인증에_성공하면_AccountPending() {
-		assertThatThrownBy(() -> serviceAuthenticatedAs(MemberStatus.PENDING).login(EMAIL, PASSWORD))
-				.isInstanceOf(CustomException.class)
-				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCOUNT_PENDING);
 	}
 
 	@Test

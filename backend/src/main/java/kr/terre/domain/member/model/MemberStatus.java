@@ -6,9 +6,6 @@ package kr.terre.domain.member.model;
  */
 public enum MemberStatus {
 
-	/** 승인 대기 */
-	PENDING,
-
 	/** 사용 중 */
 	ACTIVE,
 

@@ -10,7 +10,6 @@ import java.util.HexFormat;
 import kr.terre.TerreProperties;
 import kr.terre.domain.member.model.Member;
 import kr.terre.domain.member.model.MemberRepository;
-import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.domain.member.model.RefreshLookup;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.global.exception.CustomException;
@@ -63,12 +62,10 @@ public class LoginSessionService {
 			tokenStore.revokeAll(memberId);
 			throw new CustomException(ErrorCode.INVALID_REFRESH_TOKEN);
 		}
-		// 8) 회원이 로그인할 수 없는 상태(승인 대기·정지 등)이면: 토큰을 모두 지우고 상태에 맞는 예외로 거절한다.
+		// 8) 회원이 로그인할 수 없는 상태(정지 등)이면: 토큰을 모두 지우고 정지 예외로 거절한다.
 		if (!member.canLogin()) {
 			tokenStore.revokeAll(memberId);
-			throw new CustomException(member.status() == MemberStatus.PENDING
-					? ErrorCode.ACCOUNT_PENDING
-					: ErrorCode.ACCOUNT_DISABLED);
+			throw new CustomException(ErrorCode.ACCOUNT_DISABLED);
 		}
 		// 9) 이 리프레시와 함께 발급됐던 이전 액세스 jti 가 있으면 허용 목록에서 지운다. 이 줄 뒤부터 이전 액세스는 남은 유효시간이 있어도 거절된다.
 		//    null 이면(이 기능 이전에 저장된 리프레시 등) 지울 대상을 모르니 건너뛴다.
@@ -88,8 +85,12 @@ public class LoginSessionService {
 		}
 		// 2) 리프레시 원문이 있으면(null 도 "" 도 아님) 해시로 바꿔 저장소에서 소비한다. 소비하면 저장소에서 지워져 다시 쓸 수 없다.
 		if (rawRefreshToken != null && !rawRefreshToken.isEmpty()) {
-			// 3) 결과(VALID/REUSED/UNKNOWN)는 쓰지 않는다. 어느 쪽이든 지우는 것이 목적이다.
-			tokenStore.consumeRefresh(sha256Hex(rawRefreshToken));
+			RefreshLookup lookup = tokenStore.consumeRefresh(sha256Hex(rawRefreshToken));
+			// 3) 이 리프레시와 함께 발급된 액세스 jti 가 있으면 그것도 허용 목록에서 지운다. 회원이 정지돼 액세스 jti 를 못 받은 로그아웃이어도
+			//    다시 활성화된 뒤 만료 전에 옛 액세스를 쓸 수 없게 한다. (결과가 UNKNOWN 이면 jti 가 null 이라 건너뛴다)
+			if (lookup.accessJti() != null) {
+				tokenStore.revokeAccess(lookup.accessJti());
+			}
 		}
 		// 4) 둘 다 없으면 위 두 분기를 모두 건너뛰므로 저장소는 한 번도 불리지 않는다.
 	}

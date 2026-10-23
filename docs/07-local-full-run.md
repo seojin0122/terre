@@ -55,7 +55,7 @@ insert into member (org_id, email, password_hash, name, department, role, status
  ((select id from organization where name='테스트 기업'), 'corp@terre.local', :'h', '테스트 기업담당자', 'ESG팀', 'CORP', 'ACTIVE', now());
 SQL
 ```
-브라우저 `http://localhost:8088` 에서 `admin@terre.local` / 위에서 정한 `<비밀번호>` 로 로그인. 비밀번호는 각자 정하고 문서·채팅에 적지 않는다. 상태가 `PENDING` 이면 로그인이 거부되므로 `ACTIVE` 로 넣는다.
+브라우저 `http://localhost:8088` 에서 `admin@terre.local` / 위에서 정한 `<비밀번호>` 로 로그인. 비밀번호는 각자 정하고 문서·채팅에 적지 않는다. 상태가 `DISABLED` 이면 로그인이 거부되므로 `ACTIVE` 로 넣는다.
 
 ## 4. 내리기
 ```bash

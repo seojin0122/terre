@@ -67,7 +67,7 @@ class LoginSessionServiceTest {
 		// 준비(Given): 옛 원문의 해시를 소비하면 "정상(VALID), 회원 1번"이 돌아온다
 		given(tokenStore.consumeRefresh(sha256Hex(OLD_REFRESH))).willReturn(RefreshLookup.valid(MEMBER_ID, "old-jti"));
 		// 준비(Given): 회원 1번은 로그인 가능한 ACTIVE 회원이다
-		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true);
+		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true, null, null);
 		// 준비(Given): 저장소에서 1번을 찾으면 위 회원이 나온다
 		given(memberRepository.findById(MEMBER_ID)).willReturn(Optional.of(member));
 		// 준비(Given): 발급기는 jti "new-jti", 유효 30분짜리 액세스 토큰을 돌려준다
@@ -138,7 +138,7 @@ class LoginSessionServiceTest {
 		// 준비(Given): 리프레시 자체는 정상(VALID, 회원 1번)이다
 		given(tokenStore.consumeRefresh(anyString())).willReturn(RefreshLookup.valid(MEMBER_ID, "old-jti"));
 		// 준비(Given): 하지만 회원은 DISABLED(정지) 상태다
-		Member disabled = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.DISABLED, true);
+		Member disabled = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.DISABLED, true, null, null);
 		// 준비(Given): 저장소에서 1번을 찾으면 정지된 회원이 나온다
 		given(memberRepository.findById(MEMBER_ID)).willReturn(Optional.of(disabled));
 
@@ -158,7 +158,7 @@ class LoginSessionServiceTest {
 	@Test
 	void 세션을_시작하면_새_액세스와_리프레시를_만들어_해시만_저장한다() throws Exception {
 		// 준비(Given): 로그인에 성공한 ACTIVE 회원 1번이다
-		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true);
+		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true, null, null);
 		// 준비(Given): 발급기는 jti "start-jti", 유효 30분짜리 액세스 토큰을 돌려준다
 		IssuedAccessToken issued = new IssuedAccessToken("start.access.token", "start-jti", Duration.ofMinutes(30));
 		// 준비(Given): 회원 번호와 역할 이름("CORP")으로 발급을 요청하면 위 토큰이 나온다
@@ -184,7 +184,7 @@ class LoginSessionServiceTest {
 	@Test
 	void 세션을_두_번_시작하면_리프레시_원문이_서로_다르다() {
 		// 준비(Given): ACTIVE 회원 1번이다
-		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true);
+		Member member = new Member(MEMBER_ID, 10L, "user@example.com", "hash", "테스트", MemberRole.CORP, MemberStatus.ACTIVE, true, null, null);
 		// 준비(Given): 발급기는 어떤 요청에도 액세스 토큰을 돌려준다
 		given(accessTokenIssuer.issue(MEMBER_ID, "CORP"))
 				.willReturn(new IssuedAccessToken("a.b.c", "some-jti", Duration.ofMinutes(30)));
@@ -212,6 +212,18 @@ class LoginSessionServiceTest {
 		verify(tokenStore).revokeAccess("jti-1");
 		// 검증(Then): 리프레시는 원문이 아니라 SHA-256 해시로 소비해 지워져야 한다
 		verify(tokenStore).consumeRefresh(sha256Hex(OLD_REFRESH));
+	}
+
+	@Test
+	void 로그아웃하면_액세스_jti_가_없어도_리프레시와_함께_발급된_액세스를_폐기한다() throws Exception {
+		// 준비(Given): 리프레시를 소비하면 "이 리프레시와 함께 발급된 액세스 jti 는 linked-jti" 가 돌아온다
+		given(tokenStore.consumeRefresh(sha256Hex(OLD_REFRESH))).willReturn(RefreshLookup.valid(MEMBER_ID, "linked-jti"));
+
+		// 실행(When): 액세스 jti 는 모르는(null) 채 리프레시 원문만으로 로그아웃한다(예: 회원이 정지돼 액세스 인증이 거절된 경우)
+		newService().logout(null, OLD_REFRESH);
+
+		// 검증(Then): 함께 발급된 액세스(linked-jti)도 허용 목록에서 지워야 한다(그래야 다시 활성화돼도 옛 액세스를 못 쓴다)
+		verify(tokenStore).revokeAccess("linked-jti");
 	}
 
 	@Test

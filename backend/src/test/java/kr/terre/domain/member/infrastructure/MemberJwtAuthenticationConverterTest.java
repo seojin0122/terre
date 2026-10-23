@@ -37,7 +37,7 @@ class MemberJwtAuthenticationConverterTest {
 	}
 
 	private static Member member(MemberRole role, MemberStatus status) {
-		return new Member(1L, 10L, "user@example.com", "hash", "테스트", role, status, true);
+		return new Member(1L, 10L, "user@example.com", "hash", "테스트", role, status, true, null, null);
 	}
 
 	@Test
