@@ -41,15 +41,16 @@ public class SiteService {
 	public SiteView register(Actor actor, SiteCommand command) {
 		// 1) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
+		EnergyMode energyMode = lookupEnergyMode(command.industryCode());
 		// 2) 발전원은 buildSite 에서 업종의 처리 방식에 맞춰 정리하고 검증한다
 		// 3) 기업은 요청이 아니라 요청한 사람의 소속 기업으로 정해 사업장을 만든다 (아직 저장 전이라 번호는 null)
-		Site site = buildSite(null, actor.orgId(), command);
+		Site site = buildSite(null, actor.orgId(), command, energyMode);
 		// 4) 저장하면 번호가 붙은 저장 결과가 돌아온다
 		Site saved = siteRepository.save(site);
 		// 5) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 6) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName);
+		return new SiteView(saved, orgName, industryName, energyMode);
 	}
 
 	/** 내 기업의 사업장 목록을 조회한다. 기업 담당자(CORP)이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -62,7 +63,8 @@ public class SiteService {
 		String orgName = orgNameOf(actor);
 		// 3) 사업장마다 업종 이름을 찾아 (사업장, 기업 이름, 업종 이름) 으로 묶는다
 		return sites.stream()
-				.map(site -> new SiteView(site, orgName, lookupIndustryName(site.industryCode())))
+				.map(site -> new SiteView(site, orgName, lookupIndustryName(site.industryCode()),
+						lookupEnergyMode(site.industryCode())))
 				.toList();
 	}
 
@@ -77,7 +79,7 @@ public class SiteService {
 		// 4) 업종 이름을 찾는다 (코드가 없거나 표에 없으면 조회라서 막지 않고 null — lookupIndustryName 참고)
 		String industryName = lookupIndustryName(site.industryCode());
 		// 5) 사업장 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(site, orgName, industryName);
+		return new SiteView(site, orgName, industryName, lookupEnergyMode(site.industryCode()));
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -88,15 +90,16 @@ public class SiteService {
 		Site existing = findOwnSite(actor, siteId);
 		// 3) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
+		EnergyMode energyMode = lookupEnergyMode(command.industryCode());
 		// 4) 발전원은 buildSite 에서 업종의 처리 방식에 맞춰 정리하고 검증한다
 		// 5) 같은 번호 · 같은 기업으로 새 값을 담은 사업장을 만든다 (대표점 · 면적 계산 규칙은 등록과 같다)
-		Site site = buildSite(existing.id(), existing.orgId(), command);
+		Site site = buildSite(existing.id(), existing.orgId(), command, energyMode);
 		// 6) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
 		Site saved = siteRepository.save(site);
 		// 7) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 8) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName);
+		return new SiteView(saved, orgName, industryName, energyMode);
 	}
 
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -140,10 +143,8 @@ public class SiteService {
 	}
 
 	// 선택형 업종만 사용자 발전원을 저장하며, 저장할 코드가 기준표에 없으면 저장 전에 거절한다
-	private String energySourceOf(SiteCommand command) {
-		EnergyMode mode = command.industryCode() == null ? EnergyMode.NONE
-				: industries.energyModeOf(command.industryCode());
-		String energySource = mode.selectedEnergySource(command.energySource());
+	private String energySourceOf(SiteCommand command, EnergyMode energyMode) {
+		String energySource = energyMode == null ? null : energyMode.selectedEnergySource(command.energySource());
 		if (energySource != null && !energySources.exists(energySource)) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, "발전원 코드가 올바르지 않습니다.");
 		}
@@ -160,9 +161,14 @@ public class SiteService {
 		return industries.nameOf(industryCode).orElse(null);
 	}
 
+	// 저장과 응답에 같은 처리 방식을 쓴다. 업종 미선택이면 처리 방식도 없다.
+	private EnergyMode lookupEnergyMode(String industryCode) {
+		return industryCode == null ? null : industries.energyModeOf(industryCode);
+	}
+
 	// 요청 값으로 사업장을 만든다. 영역이 있으면 계산한 대표점을 쓰고, 면적은 요청에 없을 때만 계산값을 쓴다
-	private Site buildSite(Long id, long orgId, SiteCommand command) {
-		String energySource = energySourceOf(command);
+	private Site buildSite(Long id, long orgId, SiteCommand command, EnergyMode energyMode) {
+		String energySource = energySourceOf(command, energyMode);
 		// 1) 요청의 위도 · 경도 · 면적을 기본값으로 둔다 (영역이 없으면 이 값을 그대로 쓴다)
 		//    Double 로 둔다: 영역이 있는 요청은 위도 · 경도가 비어(null) 올 수 있어, 여기서 double 로 풀면 NullPointerException 이 난다
 		//    영역이 없으면 요청 변환(SiteRequest.toCommand)이 위도 · 경도가 있는지 이미 확인했다

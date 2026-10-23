@@ -214,12 +214,16 @@ class SiteServiceTest {
 		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, "IND", null, null,
 				"SOLAR", null, null, null, null);
 
-		Site registered = service.register(actor, command).site();
-		Site updated = service.update(actor, 50L, command).site();
+		SiteView registeredView = service.register(actor, command);
+		SiteView updatedView = service.update(actor, 50L, command);
+		Site registered = registeredView.site();
+		Site updated = updatedView.site();
 
 		String expected = mode == EnergyMode.SELECT ? "SOLAR" : null;
 		assertThat(registered.energySource()).isEqualTo(expected);
 		assertThat(updated.energySource()).isEqualTo(expected);
+		assertThat(registeredView.energyMode()).isEqualTo(mode);
+		assertThat(updatedView.energyMode()).isEqualTo(mode);
 		if (mode != EnergyMode.SELECT) {
 			verify(energySources, never()).exists(anyString());
 		}
@@ -314,6 +318,7 @@ class SiteServiceTest {
 		given(organizations.nameOf(3L)).willReturn(Optional.of("테르전자"));
 		// 준비(Given): 업종 표는 코드 "24111" 의 이름으로 "1차 철강 제조업" 을 돌려준다
 		given(industries.nameOf("24111")).willReturn(Optional.of("1차 철강 제조업"));
+		given(industries.energyModeOf("24111")).willReturn(EnergyMode.SELECT);
 
 		// 실행(When): 7번 회원이 사업장 목록을 조회한다
 		List<SiteView> views = service.list(actor);
@@ -328,8 +333,10 @@ class SiteServiceTest {
 		assertThat(views).extracting(SiteView::orgName).containsOnly("테르전자");
 		// 검증(Then): 업종 코드 "24111" 이 있는 사업장은 업종 표에서 찾은 이름이 담겨야 한다
 		assertThat(views.get(0).industryName()).isEqualTo("1차 철강 제조업");
+		assertThat(views.get(0).energyMode()).isEqualTo(EnergyMode.SELECT);
 		// 검증(Then): 업종 코드가 없는(null) 사업장은 업종 이름도 null 이어야 한다 (빈 문자열이나 0 이 아니다)
 		assertThat(views.get(1).industryName()).isNull();
+		assertThat(views.get(1).energyMode()).isNull();
 	}
 
 	@Test
@@ -345,6 +352,7 @@ class SiteServiceTest {
 		given(organizations.nameOf(3L)).willReturn(Optional.of("테르전자"));
 		// 준비(Given): 업종 표는 코드 "24111" 의 이름으로 "1차 철강 제조업" 을 돌려준다
 		given(industries.nameOf("24111")).willReturn(Optional.of("1차 철강 제조업"));
+		given(industries.energyModeOf("24111")).willReturn(EnergyMode.SELECT);
 
 		// 실행(When): 7번 회원이 50번 사업장의 상세를 조회한다
 		SiteView view = service.get(actor, 50L);
@@ -355,5 +363,6 @@ class SiteServiceTest {
 		assertThat(view.orgName()).isEqualTo("테르전자");
 		// 검증(Then): 업종 코드 "24111" 에 해당하는 업종 이름이 담겨야 한다
 		assertThat(view.industryName()).isEqualTo("1차 철강 제조업");
+		assertThat(view.energyMode()).isEqualTo(EnergyMode.SELECT);
 	}
 }

@@ -1,9 +1,15 @@
 package kr.terre.domain.site.model;
 
+import java.util.Locale;
+
 /** 업종의 발전원 처리 방식. 사업장에는 사용자가 고르는 발전원만 저장한다. */
 public enum EnergyMode {
 
 	AUTO, SELECT, NONE;
+
+	public String code() {
+		return name().toLowerCase(Locale.ROOT);
+	}
 
 	public static EnergyMode fromCode(String code) {
 		if (code == null) {
