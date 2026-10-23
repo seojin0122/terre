@@ -1,8 +1,10 @@
 package kr.terre.domain.site.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
@@ -10,12 +12,15 @@ import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.site.model.ActorLookup;
 import kr.terre.domain.site.model.GeometryMetrics;
+import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteActor;
 import kr.terre.domain.site.model.SiteBoundary;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -37,6 +42,10 @@ class SiteServiceTest {
 	// 사업장 저장소 포트를 가짜로 대체한다.
 	@Mock
 	SiteRepository siteRepository;
+
+	// 업종 표 포트를 가짜로 대체한다.
+	@Mock
+	IndustryCatalog industries;
 
 	// 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
 	@InjectMocks
@@ -84,5 +93,25 @@ class SiteServiceTest {
 		assertThat(view.site()).isSameAs(stored);
 		// 검증(Then): 화면에 보일 기업 이름은 회원의 소속 기업 이름이어야 한다
 		assertThat(view.orgName()).isEqualTo("테르전자");
+	}
+
+	@Test
+	void 업종_코드가_업종_표에_없으면_INVALID_REQUEST_로_거절하고_저장하지_않는다() {
+		// 준비(Given): 7번 회원은 기업 3("테르전자") 소속 기업 담당자(CORP)라 권한 검사는 통과한다
+		given(actorLookup.find(7L)).willReturn(Optional.of(new SiteActor(7L, "CORP", 3L, "테르전자")));
+		// 준비(Given): 업종 표에는 "ZZ999" 가 없다. 없으면 빈 Optional 이 돌아온다
+		given(industries.nameOf("ZZ999")).willReturn(Optional.empty());
+		// 준비(Given): 요청은 표에 없는 업종 코드 "ZZ999" 를 담는다 (영역은 없음)
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, "ZZ999", null, null,
+				null, null, null, null, null);
+
+		// 실행(When): 7번 회원이 사업장을 등록한다
+		// 검증(Then): 요청 값이 잘못됐으므로 INVALID_REQUEST(400) 예외가 나야 한다
+		assertThatThrownBy(() -> service.register(7L, command))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(siteRepository, never()).save(any(Site.class));
 	}
 }

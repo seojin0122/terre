@@ -3,6 +3,7 @@ package kr.terre.domain.site.application;
 import java.math.BigDecimal;
 import kr.terre.domain.site.model.ActorLookup;
 import kr.terre.domain.site.model.GeometryMetrics;
+import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteActor;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
@@ -23,6 +24,8 @@ public class SiteService {
 	private final SiteGeometryCalculator geometryCalculator;
 	// 사업장 저장소 포트.
 	private final SiteRepository siteRepository;
+	// 업종 코드가 업종 표에 있는지 확인하는 포트.
+	private final IndustryCatalog industries;
 
 	/** 사업장을 등록한다. */
 	public SiteView register(long memberId, SiteCommand command) {

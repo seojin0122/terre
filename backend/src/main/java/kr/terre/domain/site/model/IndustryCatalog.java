@@ -1,0 +1,10 @@
+package kr.terre.domain.site.model;
+
+import java.util.Optional;
+
+/** 업종 표(industry)를 읽는 포트. 구현은 infrastructure 에서 업종 기준표를 조회해 만든다. */
+public interface IndustryCatalog {
+
+	/** 업종 코드로 업종 이름을 찾는다. 코드가 표에 없으면 빈 Optional. */
+	Optional<String> nameOf(String code);
+}
