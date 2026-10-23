@@ -54,6 +54,9 @@ public class ApplyCompanyWorkbookService {
         Set<String> sheets = validation.rowCounts().keySet().stream()
                 .filter(name -> name.matches("(?:01|02|04|05|06|07)_.*"))
                 .map(name -> name.substring(0, 2)).collect(Collectors.toUnmodifiableSet());
+        if (!sheets.contains("05") || data.energySources().isEmpty()) {
+            CompanyWorkbookValidator.requireInheritedEnergySources(data, repository.activeEnergyPressureCodes());
+        }
         var versions = repository.save(data, sha256, sheets);
         var indicators = data.indicators().stream().map(i -> new DisclosureIndicatorInput(
                 i.framework(), i.code(), i.name(), i.disclosureCode(), i.disclosureName(),

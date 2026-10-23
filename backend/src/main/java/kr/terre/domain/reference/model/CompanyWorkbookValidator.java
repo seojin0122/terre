@@ -140,6 +140,21 @@ public final class CompanyWorkbookValidator {
         return new WorkbookValidationResult(normalized, read.rowCounts(), errors.stream().distinct().toList(), read.warnings());
     }
 
+    /** 발전원 시트를 생략하면 기존 활성 자료가 자동 발전원 참조를 모두 충족해야 한다. */
+    public static void requireInheritedEnergySources(CompanyWorkbookData data,
+                                                    Map<String, Set<String>> availablePressureCodes) {
+        for (var industry : data.industries()) {
+            if (!"auto".equals(industry.energyMode())) {
+                continue;
+            }
+            String source = industry.energySource();
+            if (source == null || source.isBlank()
+                    || !availablePressureCodes.getOrDefault(source, Set.of()).containsAll(PRESSURE_CODES)) {
+                throw new IllegalStateException("자동 발전원 참조를 승계할 기존 목록과 활성 버전의 압력 자료가 부족합니다");
+            }
+        }
+    }
+
     private static String sheetName(WorkbookValidationResult read, String prefix) {
         return read.rowCounts().keySet().stream().filter(name -> name.startsWith(prefix + "_")).findFirst().orElse(null);
     }

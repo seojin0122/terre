@@ -2,6 +2,7 @@ package kr.terre.domain.reference.infrastructure.repository;
 
 import java.sql.Date;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,20 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
         Long count = db.queryForObject("SELECT count(*) FROM table_version WHERE kind = ? AND active = ?",
                 Long.class, kind, true);
         return count != null && count > 0;
+    }
+
+    @Override
+    public Map<String, Set<String>> activeEnergyPressureCodes() {
+        Map<String, Set<String>> codes = new LinkedHashMap<>();
+        db.query("""
+                SELECT e.code, p.pressure_code FROM energy_source e
+                JOIN energy_source_pressure p ON p.source_code = e.code
+                WHERE p.version_id = (SELECT id FROM table_version WHERE kind = ? AND active = ?
+                                      ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+                """, rs -> {
+            codes.computeIfAbsent(rs.getString("code"), key -> new HashSet<>()).add(rs.getString("pressure_code"));
+        }, INDUSTRY_PRESSURE, true);
+        return codes;
     }
 
     @Override
