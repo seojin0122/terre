@@ -33,8 +33,12 @@ public final class GeoJsonBoundaryMapper {
 		if (geometry == null || geometry.isNull()) {
 			return null;
 		}
-		// 2) "type" 칸의 글자를 꺼낸다. 예: "Polygon" 또는 "MultiPolygon". 칸이 없으면 빈 글자 "" 가 담긴다.
-		String type = geometry.path("type").asString();
+		// 2) 문자열인지 먼저 확인해 잘못된 자료형도 기존 입력 오류 경로로 거절한다.
+		JsonNode typeNode = geometry.path("type");
+		if (!typeNode.isString()) {
+			throw new IllegalArgumentException("영역의 type 은 문자열이어야 합니다.");
+		}
+		String type = typeNode.asString();
 		// 3) "coordinates" 칸을 꺼낸다. 칸이 없으면 비어 있는 노드(MissingNode)가 담긴다.
 		JsonNode coordinates = geometry.path("coordinates");
 		// 4) Polygon 이면 coordinates 는 고리 목록이다 → 폴리곤 하나만 담은 영역을 만들어 돌려준다.

@@ -7,6 +7,8 @@ import java.util.List;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.SiteBoundary;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -109,6 +111,15 @@ class GeoJsonBoundaryMapperTest {
 
 		// 검증(Then): 내보낼 영역이 없으므로 결과도 null 이어야 한다(응답의 boundary 칸이 null 로 내려간다).
 		assertThat(result).isNull();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"{\"type\":{}}", "{\"type\":[]}"})
+	void type이_객체나_배열이면_IllegalArgumentException으로_거절한다(String json) {
+		JsonNode geometry = objectMapper.readTree(json);
+
+		assertThatThrownBy(() -> GeoJsonBoundaryMapper.toBoundary(geometry))
+				.isInstanceOf(IllegalArgumentException.class);
 	}
 
 	// 아래 3개는 RED 없이 통과하는 보강 테스트다. 모양이 틀린 입력이 NullPointerException 이 아니라

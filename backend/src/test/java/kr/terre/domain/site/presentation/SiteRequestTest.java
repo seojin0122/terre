@@ -9,6 +9,9 @@ import kr.terre.domain.site.application.SiteCommand;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -51,6 +54,33 @@ class SiteRequestTest {
 		SiteRequest request = request(null, null, null);
 
 		// 실행(When) · 검증(Then): 사업장 위치를 알 수 없으므로 잘못된 요청(INVALID_REQUEST, 400) 이어야 한다
+		assertThatThrownBy(request::toCommand)
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+	}
+
+	@ParameterizedTest
+	@NullSource
+	@ValueSource(strings = {"null"})
+	void 영역이_없거나_JSON_null이어도_좌표가_있으면_명령을_만든다(String json) {
+		JsonNode boundary = json == null ? null : objectMapper.readTree(json);
+
+		SiteCommand command = request(37.5, 127.0, boundary).toCommand();
+
+		assertThat(command.boundary()).isNull();
+		assertThat(command.lat()).isEqualTo(37.5);
+		assertThat(command.lng()).isEqualTo(127.0);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"1", "\"Polygon\"", "true", "[]", "{}",
+			"{\"type\":null}", "{\"type\":1}", "{\"type\":true}",
+			"{\"type\":{}}", "{\"type\":[]}", "{\"type\":\"Point\"}"
+	})
+	void 영역이나_type의_자료형이_틀리면_INVALID_REQUEST로_거절한다(String json) {
+		SiteRequest request = request(37.5, 127.0, objectMapper.readTree(json));
+
 		assertThatThrownBy(request::toCommand)
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);

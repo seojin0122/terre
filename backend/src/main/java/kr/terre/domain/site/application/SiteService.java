@@ -18,6 +18,7 @@ import kr.terre.global.security.permission.RequireOrg;
 import kr.terre.global.security.permission.RequireRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 사업장 유스케이스. */
 @Service
@@ -38,6 +39,7 @@ public class SiteService {
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
+	@Transactional
 	public SiteView register(Actor actor, SiteCommand command) {
 		// 1) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
@@ -85,6 +87,7 @@ public class SiteService {
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
+	@Transactional
 	public SiteView update(Actor actor, long siteId, SiteCommand command) {
 		// 1~2) 내 기업의 사업장을 찾는다. 없거나 남의 사업장이면 SITE_NOT_FOUND 예외 (findOwnSite 참고)
 		Site existing = findOwnSite(actor, siteId);
@@ -105,6 +108,7 @@ public class SiteService {
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
+	@Transactional
 	public void delete(Actor actor, long siteId) {
 		// 1) 내 기업의 사업장인지 확인한다. 없거나 남의 사업장이면 여기서 SITE_NOT_FOUND 예외가 나고 삭제하지 않는다
 		findOwnSite(actor, siteId);
@@ -191,8 +195,12 @@ public class SiteService {
 			}
 		}
 		// 3) 값을 묶어 사업장을 만든다
-		return new Site(id, orgId, command.name(), lat, lng, command.industryCode(), areaHa,
-				command.boundary(), energySource, command.activityNote(), command.processText(),
-				command.scaleText(), command.materialText());
+		try {
+			return new Site(id, orgId, command.name(), lat, lng, command.industryCode(), areaHa,
+					command.boundary(), energySource, command.activityNote(), command.processText(),
+					command.scaleText(), command.materialText());
+		} catch (IllegalArgumentException e) {
+			throw new CustomException(ErrorCode.INVALID_REQUEST, e.getMessage());
+		}
 	}
 }
