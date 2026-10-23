@@ -171,9 +171,12 @@ rollback:
     ROLLBACK_TAG: ""
   script:
     - test -n "$ROLLBACK_TAG" || { echo "ROLLBACK_TAG(이전 커밋 short sha)를 지정해야 한다"; exit 1; }
-    # compose 는 job 환경변수 CI_REGISTRY_IMAGE 를 .env 보다 우선해 쓰므로 같은 값으로 확인한다
-    - docker image inspect "$CI_REGISTRY_IMAGE/backend:$ROLLBACK_TAG" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다"; docker images | grep s15p31c107 || true; exit 1; }
-    - export IMAGE_TAG=$ROLLBACK_TAG
+    # 이미지 이름은 compose 가 실제로 쓰는 값에서 읽는다. (이 GitLab 은 CI_REGISTRY_IMAGE 를 job 에 주지 않아
+    #  그 변수로 만들면 "/backend:태그" 가 되어 못 찾는다 — 10/23 job 704920 로 확인)
+    - IMAGE_TAG=$ROLLBACK_TAG; export IMAGE_TAG
+    - BACKEND_IMAGE=$($COMPOSE config --images 2>/dev/null | grep '/backend:' | head -1)
+    - test -n "$BACKEND_IMAGE" || { echo "compose 에서 backend 이미지 이름을 읽지 못했다"; exit 1; }
+    - docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다 ($BACKEND_IMAGE)"; docker images | grep "${BACKEND_IMAGE%/*}" || true; exit 1; }
     - $COMPOSE up -d --no-build backend screening web
     - sleep 20
     - $COMPOSE ps
