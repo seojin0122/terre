@@ -1,6 +1,7 @@
 // 근거 입력 창(#82, 화면명세서 S-17): 입력 안내(필요한 자료)를 보고 글이나 숫자 값을 적고, 근거 파일을 붙인다(선택).
 // 충족 · 신뢰도(Potential/Verified)는 서버가 판정해 돌려준 값으로만 보인다. 화면은 저장만 하고 상태를 바꾸지 않는다.
-// 파일은 저장할 때 먼저 올리고(POST /uploads) 받은 번호를 근거와 같이 보낸다. 근거 저장이 실패해도 올린 파일은 기억해 두고 다시 올리지 않는다.
+// 파일은 저장할 때 먼저 올리고(POST /uploads) 받은 번호를 근거와 같이 보낸다. 근거 저장이 실패해도 올린 파일은 기억해 두고, 같은 파일로 다시 저장할 때는 다시 올리지 않는다.
+// 저장하는 동안에는 파일 바꾸기 · 첨부 빼기를 막는다(올리는 파일과 고른 파일이 달라지지 않게).
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Modal } from '../components/Modal';
@@ -57,9 +58,10 @@ function EvidenceForm({ item, scope, onCancel, onSaved }: {
   const [unit, setUnit] = useState(ev?.unit ?? '');
   /** 이미 붙어 있는 파일. 빼면 null */
   const [current, setCurrent] = useState(ev?.uploadId != null ? { id: ev.uploadId, fileName: ev.fileName ?? T.attachedFile } : null);
-  /** 새로 고른 파일과, 이미 올렸으면 받은 번호 */
+  /** 새로 고른 파일 */
   const [file, setFile] = useState<File | null>(null);
-  const [uploaded, setUploaded] = useState<UploadedFile | null>(null);
+  /** 이미 올린 파일과 받은 번호. 고른 파일이 바로 그 파일일 때만 다시 쓴다(늦게 온 이전 파일의 응답을 새 파일에 쓰지 않게) */
+  const [uploaded, setUploaded] = useState<{ file: File; res: UploadedFile } | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +70,6 @@ function EvidenceForm({ item, scope, onCancel, onSaved }: {
 
   const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0] ?? null;
-    setUploaded(null);
     if (f && fileProblem(f)) {
       setErrors(er => ({ ...er, file: fileProblem(f)! }));
       setFile(null);
@@ -100,8 +101,8 @@ function EvidenceForm({ item, scope, onCancel, onSaved }: {
     try {
       let uploadId = current?.id ?? null;
       if (file) {
-        const up = uploaded ?? (await uploadApi.upload(file));
-        setUploaded(up);
+        const up = uploaded?.file === file ? uploaded.res : await uploadApi.upload(file);
+        setUploaded({ file, res: up });
         uploadId = up.id;
       }
       await reportApi.saveEvidence(item.id, {
@@ -159,13 +160,13 @@ function EvidenceForm({ item, scope, onCancel, onSaved }: {
         {current && !file && (
           <p className="report-file">
             <span>{T.fileCurrent}: {current.fileName}</span>
-            <button type="button" className="text-btn" onClick={() => setCurrent(null)}>{T.fileRemove}</button>
+            <button type="button" className="text-btn" disabled={busy} onClick={() => setCurrent(null)}>{T.fileRemove}</button>
           </p>
         )}
         <input ref={fileRef} id={`ev-${item.id}-file`} className="inp" type="file"
           accept={UPLOAD_EXTENSIONS.map(x => `.${x}`).join(',')}
           aria-invalid={!!errors.file} aria-describedby={`ev-${item.id}-file-hint${errors.file ? ` ${fileErrId}` : ''}`}
-          onChange={pickFile} />
+          disabled={busy} onChange={pickFile} />
         <small id={`ev-${item.id}-file-hint`} className="hint">{T.fileHint}</small>
         {errors.file && <p id={fileErrId} className="field-error">{errors.file}</p>}
       </div>
