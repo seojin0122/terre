@@ -37,13 +37,15 @@ export interface RawResponse {
 }
 
 async function fetchSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
+  // 파일(FormData)은 그대로 보낸다. Content-Type(multipart 경계값 포함)은 브라우저가 붙인다
+  const form = body instanceof FormData;
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       method,
       credentials: 'include',
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: body !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
+      body: form ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError(0, '서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.');
@@ -175,7 +177,28 @@ export const reportApi = {
   // TODO(API 협의): GET /report/items?framework= → ReportItem[] (indicator.sort 순). 상태 거르기는 화면이 한다(서버 쿼리로 할지 미정)
   items: (framework: string, scope: ReportScope = {}) =>
     api.get<ReportItem[]>(`/report/items${query({ framework, org: scope.org })}`),
+  // TODO(API 협의): PUT /report/items/{id}/evidence → 200 ReportItem(서버가 판정한 상태). {id} 는 ReportItem.id(지금은 indicator.id 로 가정)
+  //                 기업 전체(site_id null)로 저장. 저장하면 그 근거항목의 못 채운 이유는 지우는지(가짜 API 는 지운다)
+  saveEvidence: (id: number, body: EvidenceInput, scope: ReportScope = {}) =>
+    api.put<ReportItem>(`/report/items/${id}/evidence${query({ org: scope.org })}`, body),
+  // TODO(API 협의): PUT /report/items/{id}/explanation → 200 ReportItem. 종류별 필수 칸이 비면 400. 저장하면 근거는 지우는지(가짜 API 는 지운다)
+  saveExplanation: (id: number, body: ExplanationInput, scope: ReportScope = {}) =>
+    api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org })}`, body),
 };
+
+// TODO(API 협의): POST /uploads (multipart, 필드 이름 file) → 201 UploadedFile. 형식이 틀리면 400, 크기를 넘으면 413
+export const uploadApi = {
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post<UploadedFile>('/uploads', form);
+  },
+};
+
+// TODO(API 협의): 허용 형식 · 크기 제한(화면명세 S-17: CSV · XLSX · PDF · Word, 30 MB 이하). 서버도 같은 값으로 거절한다
+/** 근거 파일로 올릴 수 있는 확장자와 최대 크기. 화면이 먼저 막는다 */
+export const UPLOAD_EXTENSIONS = ['csv', 'xlsx', 'pdf', 'doc', 'docx'];
+export const UPLOAD_MAX_BYTES = 30 * 1024 * 1024;
 
 // ── 응답 모양 ───────────────────────────────────────────────
 
@@ -408,6 +431,9 @@ export interface ReportItem {
   explanation: ItemExplanation | null;
 }
 
+/** 근거 신뢰도(evidence.verification) — POTENTIAL 검증 전 · VERIFIED 검증 완료 */
+export type EvidenceVerification = 'POTENTIAL' | 'VERIFIED';
+
 /** evidence 한 줄 */
 export interface ItemEvidence {
   valueText: string | null;
@@ -416,15 +442,55 @@ export interface ItemEvidence {
   sourceKind: EvidenceSource;
   /** 출처 이름 — 예: 사업장 이름, 올린 파일 이름 */
   sourceLabel: string | null;
+  // TODO(API 협의): 저장 직후 POTENTIAL 인지, VERIFIED 로 바뀌는 조건(컨설턴트 검토 #61?)
+  /** 신뢰도. 서버가 정한 값 그대로 보여 준다 */
+  verification: EvidenceVerification;
+  // TODO(API 협의): 첨부 파일을 번호(evidence.upload_id)와 이름으로 같이 줄지. 근거 입력 창이 지금 첨부를 보여 주는 데 쓴다
+  /** 첨부 파일. 없으면 null */
+  uploadId: number | null;
+  fileName: string | null;
   updatedAt: string;
 }
 
 /** indicator_explanation 한 줄 */
 export interface ItemExplanation {
   kind: ExplanationKind;
-  reason: string;
-  /** 앞으로 채울 계획 */
+  // TODO(API 협의): DB reason 은 NOT NULL 인데 추정값은 사유 칸이 없다(화면명세 S-18). 추정값이면 null 로 둘지
+  /** 사유. 해당 없음 · 측정 불가에서 쓴다 */
+  reason: string | null;
+  /** 개선 계획. 측정 불가에서 쓴다 */
   plan: string | null;
+  // TODO(API 협의): 산출 방법(method) · 가정(assumption) 칸은 DB 에 아직 없다(#60 에서 V13 이상으로 추가)
+  /** 추정값에서 쓰는 추정값 · 산출 방법 · 가정 */
+  estimateValue: string | null;
+  method: string | null;
+  assumption: string | null;
+}
+
+/** PUT /report/items/{id}/evidence 의 요청. 글이나 숫자 하나, 또는 첨부 파일 */
+export interface EvidenceInput {
+  valueText: string | null;
+  valueNum: number | null;
+  unit: string | null;
+  /** POST /uploads 로 받은 번호. 첨부를 빼면 null */
+  uploadId: number | null;
+}
+
+/** PUT /report/items/{id}/explanation 의 요청. 고른 종류의 칸만 채우고 나머지는 null */
+export interface ExplanationInput {
+  kind: ExplanationKind;
+  reason: string | null;
+  plan: string | null;
+  estimateValue: string | null;
+  method: string | null;
+  assumption: string | null;
+}
+
+/** POST /uploads 의 응답 */
+export interface UploadedFile {
+  id: number;
+  fileName: string;
+  sizeBytes: number;
 }
 
 // TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장

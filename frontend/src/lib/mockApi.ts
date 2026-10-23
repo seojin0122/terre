@@ -1,6 +1,7 @@
 // 개발용 가짜 API. 백엔드가 없을 때 .env 의 VITE_MOCK_API=true 로 켠다(api.ts 의 USE_MOCK, 개발 서버에서만).
 // 실제 API 와 같은 경로 · 같은 응답 모양을 흉내 낸다. 탭을 닫으면 지워지는 sessionStorage 에
-// "누구로 로그인했는지"(이메일), 접속 토큰이 끝나는 시각, 가입한 계정의 내 정보, 등록한 사업장만 적어 둔다.
+// "누구로 로그인했는지"(이메일), 접속 토큰이 끝나는 시각, 가입한 계정의 내 정보, 등록한 사업장,
+// 보고서에 저장한 근거 · 못 채운 이유와 올린 파일 이름 · 크기(파일 내용은 저장하지 않는다)만 적어 둔다.
 // 토큰 · 비밀번호는 저장하지 않는다.
 // 그래서 가짜 API 로그인은 비밀번호를 검사하지 않는다(비어 있지만 않으면 통과).
 //
@@ -27,9 +28,14 @@
 // | GET  /report/frameworks | #59 이성훈    | 미협의   |
 // | GET  /report/summary    | #59 이성훈    | 미협의   |
 // | GET  /report/items      | 미정          | 미협의   |
+// | PUT  /report/items/{id}/evidence    | #60 이성훈 | 미협의 |
+// | PUT  /report/items/{id}/explanation | #60 이성훈 | 미협의 |
+// | POST /uploads           | #60 이성훈    | 미협의   |
 
 import {
   PASSWORD_MIN_LENGTH,
+  UPLOAD_EXTENSIONS,
+  UPLOAD_MAX_BYTES,
   type Area,
   type Assessment,
   type DiagnosisReference,
@@ -48,7 +54,11 @@ import {
   type RegionHit,
   type RegionLevel,
   type EvidenceClass,
+  type EvidenceInput,
+  type ExplanationInput,
   type ExplanationKind,
+  type ItemEvidence,
+  type ItemExplanation,
   type ItemStatus,
   type ReportItem,
   type ReportSummary,
@@ -57,6 +67,7 @@ import {
   type SiteDetail,
   type SiteNearby,
   type SpeciesCard,
+  type UploadedFile,
 } from './api';
 
 /** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
@@ -375,10 +386,10 @@ const ITEM_BASE: { name: string; pillar: string; requiredData: string; value: st
 ];
 
 // [가짜 API] 예시 값: 설명 완료일 때 보여 줄 이유. 차례로 돌려 쓴다
-const EXPLANATIONS: { kind: ExplanationKind; reason: string; plan: string | null }[] = [
-  { kind: 'NOT_MATERIAL', reason: '사업장이 하천과 떨어져 있어 해당하지 않습니다.', plan: null },
-  { kind: 'NOT_MEASURABLE', reason: '측정 장비가 없어 아직 잴 수 없습니다.', plan: '2027년 상반기에 측정 장비를 들일 계획입니다.' },
-  { kind: 'ESTIMATE', reason: '같은 업종 평균으로 추정했습니다.', plan: '실측값이 나오면 바꿉니다.' },
+const EXPLANATIONS: ItemExplanation[] = [
+  { kind: 'NOT_MATERIAL', reason: '사업장이 하천과 떨어져 있어 해당하지 않습니다.', plan: null, estimateValue: null, method: null, assumption: null },
+  { kind: 'NOT_MEASURABLE', reason: '측정 장비가 없어 아직 잴 수 없습니다.', plan: '2027년 상반기에 측정 장비를 들일 계획입니다.', estimateValue: null, method: null, assumption: null },
+  { kind: 'ESTIMATE', reason: null, plan: null, estimateValue: '연 9,800㎥', method: '같은 업종 평균 취수 원단위 × 연간 생산량', assumption: '2026년 생산량이 2025년과 같다고 가정' },
 ];
 
 // [가짜 API] 예시 값: 영역마다 공시 항목 하나로 묶는다(실제 공시 항목 코드 · 이름은 indicator.disclosure_code · disclosure_name)
@@ -422,12 +433,81 @@ function reportItems(framework: string): ReportItem[] {
         valueText: base.num && base.value ? null : base.value, valueNum: base.num?.value ?? null, unit: base.num?.unit ?? null,
         sourceKind: evidenceClass === 'CORP_INPUT' ? 'MANUAL' : i % 2 ? 'DIAG' : 'MAP',
         sourceLabel: evidenceClass === 'CORP_INPUT' ? '직접 입력' : '광주 하남 공장',
+        // 지도 · 진단에서 나온 근거는 확인됨, 직접 입력은 검증 전으로 지어냈다
+        verification: evidenceClass === 'CORP_INPUT' ? 'POTENTIAL' : 'VERIFIED',
+        uploadId: null,
+        fileName: null,
         updatedAt: row.updatedAt ?? '2026-10-01T09:00:00+09:00',
       } : null,
       explanation: status === 'explained' ? EXPLANATIONS[i % EXPLANATIONS.length] : null,
     };
   });
 }
+
+// [가짜 API] 보고서에 저장한 근거 · 못 채운 이유. { 근거항목 id: 저장한 것 }. 근거항목 id 는 공시 기준마다 달라서 기준으로 나누지 않는다
+// TODO(API 협의): 기업마다 따로 저장해야 하지만 가짜 API 는 모든 기업이 같이 쓴다
+const REPORT_SAVED_KEY = 'terre.mock.reportSaved';
+/** [가짜 API] 올린 파일. { 번호: 이름 · 크기 } */
+const UPLOADS_KEY = 'terre.mock.uploads';
+type SavedItem = { evidence: ItemEvidence; explanation: null } | { evidence: null; explanation: ItemExplanation; savedAt: string };
+
+function loadJson<T>(key: string, empty: T): T {
+  try {
+    return (JSON.parse(read(key) ?? 'null') as T | null) ?? empty;
+  } catch {
+    return empty;
+  }
+}
+
+/** [가짜 API] 지어낸 목록 위에 저장한 근거 · 이유를 덮는다. 판정(충족 · 설명 완료)은 여기서만 흉내 낸다 */
+function savedReportItems(framework: string): ReportItem[] {
+  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+  return reportItems(framework).map(it => {
+    const s = saved[it.id];
+    if (!s) return it;
+    return { ...it, status: s.evidence ? 'met' : 'explained', evidence: s.evidence, explanation: s.explanation };
+  });
+}
+
+/** [가짜 API] 덮은 목록으로 요약 숫자를 다시 센다(목록의 상태별 개수와 늘 같게) */
+function savedReportSummary(framework: Framework): ReportSummary | null {
+  const row = REPORT_SUMMARY[framework.code];
+  if (!row) return null;
+  const items = savedReportItems(framework.code);
+  const n = (st: ItemStatus) => items.filter(it => it.status === st).length;
+  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+  const times = [row.updatedAt, ...items.map(it => saved[it.id]).filter(Boolean).map(s => (s.evidence ? s.evidence.updatedAt : s.savedAt))]
+    .filter((t): t is string => !!t);
+  const latest = times.length ? times.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : null;
+  const met = n('met');
+  return {
+    ...structuredClone(row),
+    framework,
+    met,
+    explained: n('explained'),
+    unmet: n('unmet'),
+    responseRate: row.totalItems ? met / row.totalItems : null,
+    updatedAt: latest,
+  };
+}
+
+/** [가짜 API] 근거항목 id 로 항목을 찾는다 */
+function findReportItem(id: number): ReportItem | null {
+  for (const f of FRAMEWORKS) {
+    const item = savedReportItems(f.code).find(it => it.id === id);
+    if (item) return item;
+  }
+  return null;
+}
+
+function saveReportItem(id: number, value: SavedItem) {
+  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+  saved[id] = value;
+  write(REPORT_SAVED_KEY, JSON.stringify(saved));
+}
+
+const blank = (v: unknown) => typeof v !== 'string' || !v.trim();
+const textOrNull = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 function read(key: string): string | null {
   try {
@@ -811,12 +891,12 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 가정: 공시 기준 하나의 근거 준비 수준(기업 전체) 200 ReportSummary. 없는 기준이면 404
   //       대응률 = 충족된 근거항목 ÷ 전체 근거항목(대조표 01 시트 B65. 설명 완료는 따로 세고 분모에는 넣는다). 0개면 null
   // TODO(API 협의): 기업마다 숫자가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
+  //       저장한 근거 · 이유가 있으면 목록(GET /report/items)과 같은 값으로 다시 센다
   if (route === 'GET /report/summary') {
     const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
-    const row = framework && REPORT_SUMMARY[framework.code];
-    if (!framework || !row) return fail(404, '찾는 공시 기준이 없습니다.');
-    const responseRate = row.totalItems ? row.met / row.totalItems : null;
-    return ok({ ...structuredClone(row), framework, responseRate } satisfies ReportSummary);
+    const summary = framework && savedReportSummary(framework);
+    if (!summary) return fail(404, '찾는 공시 기준이 없습니다.');
+    return ok(summary);
   }
 
   // [가짜 API] GET /report/items?framework=&org=
@@ -827,7 +907,83 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   if (route === 'GET /report/items') {
     const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
     if (!framework) return fail(404, '찾는 공시 기준이 없습니다.');
-    return ok(reportItems(framework.code));
+    return ok(savedReportItems(framework.code));
+  }
+
+  // [가짜 API] POST /uploads (multipart, 필드 이름 file)
+  // 실제 담당: #60 이성훈 · 상태: 미협의
+  // 가정: 201 UploadedFile. 파일이 없거나 형식이 틀리면 400, 30 MB 를 넘으면 413. 파일 내용은 읽지 않는다
+  if (route === 'POST /uploads') {
+    if (me.role !== 'CORP') return fail(403, '기업 담당자만 근거를 올릴 수 있습니다.');
+    const file = body instanceof FormData ? body.get('file') : null;
+    if (!(file instanceof File)) return fail(400, '올릴 파일을 골라 주세요.');
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!UPLOAD_EXTENSIONS.includes(ext)) return fail(400, 'CSV · XLSX · PDF · Word 파일만 올릴 수 있습니다.');
+    if (file.size > UPLOAD_MAX_BYTES) return fail(413, '30 MB 이하 파일만 올릴 수 있습니다.');
+    const uploads = loadJson<Record<string, UploadedFile>>(UPLOADS_KEY, {});
+    const id = Math.max(0, ...Object.keys(uploads).map(Number)) + 1;
+    const saved: UploadedFile = { id, fileName: file.name, sizeBytes: file.size };
+    write(UPLOADS_KEY, JSON.stringify({ ...uploads, [id]: saved }));
+    return ok(saved, 201);
+  }
+
+  // [가짜 API] PUT /report/items/{id}/evidence?org=
+  // 실제 담당: #60 이성훈 · 상태: 미협의
+  // 가정: 200 ReportItem. 서버가 충족 · POTENTIAL(직접 입력)로 판정하고, 그 근거항목의 못 채운 이유는 지운다
+  //       글 · 숫자 · 파일 중 하나도 없으면 400, 없는 파일 번호면 400, 없는 근거항목이면 404, 기업 담당자가 아니면 403
+  // TODO(API 협의): 컨설턴트에게 입력 권한이 있는지. 지금은 기업 담당자만
+  const itemSave = method === 'PUT' ? pathname.match(/^\/report\/items\/(\d+)\/(evidence|explanation)$/) : null;
+  if (itemSave?.[2] === 'evidence') {
+    if (me.role !== 'CORP') return fail(403, '기업 담당자만 근거를 입력할 수 있습니다.');
+    const item = findReportItem(Number(itemSave[1]));
+    if (!item) return fail(404, '찾는 근거항목이 없습니다.');
+    const req = (body ?? {}) as Partial<EvidenceInput>;
+    const valueText = textOrNull(req.valueText);
+    const valueNum = typeof req.valueNum === 'number' && Number.isFinite(req.valueNum) ? req.valueNum : null;
+    const upload = req.uploadId != null ? loadJson<Record<string, UploadedFile>>(UPLOADS_KEY, {})[req.uploadId] : null;
+    if (req.uploadId != null && !upload) return fail(400, '올린 파일을 찾지 못했습니다. 파일을 다시 골라 주세요.');
+    if (valueText == null && valueNum == null && !upload) return fail(400, '근거 내용을 적거나 파일을 첨부해 주세요.');
+    const evidence: ItemEvidence = {
+      valueText,
+      valueNum,
+      unit: valueNum != null ? textOrNull(req.unit) : null,
+      sourceKind: 'MANUAL',
+      sourceLabel: upload ? upload.fileName : '직접 입력',
+      verification: 'POTENTIAL',
+      uploadId: upload?.id ?? null,
+      fileName: upload?.fileName ?? null,
+      updatedAt: new Date().toISOString(),
+    };
+    saveReportItem(item.id, { evidence, explanation: null });
+    return ok({ ...item, status: 'met', evidence, explanation: null } satisfies ReportItem);
+  }
+
+  // [가짜 API] PUT /report/items/{id}/explanation?org=
+  // 실제 담당: #60 이성훈 · 상태: 미협의
+  // 가정: 200 ReportItem. 서버가 설명 완료로 판정하고(대응률 분자에서 빠지고 분모에는 남는다), 그 근거항목의 근거는 지운다
+  //       종류별 필수 칸(해당 없음: 사유 / 측정 불가: 사유 · 개선 계획 / 추정값: 추정값 · 산출 방법 · 가정)이 비면 400
+  if (itemSave?.[2] === 'explanation') {
+    if (me.role !== 'CORP') return fail(403, '기업 담당자만 못 채운 이유를 적을 수 있습니다.');
+    const item = findReportItem(Number(itemSave[1]));
+    if (!item) return fail(404, '찾는 근거항목이 없습니다.');
+    const req = (body ?? {}) as Partial<ExplanationInput>;
+    const kinds: ExplanationKind[] = ['NOT_MATERIAL', 'NOT_MEASURABLE', 'ESTIMATE'];
+    if (!req.kind || !kinds.includes(req.kind)) return fail(400, '못 채운 이유의 종류를 골라 주세요.');
+    const est = req.kind === 'ESTIMATE';
+    if (!est && blank(req.reason)) return fail(400, '사유를 적어 주세요.');
+    if (req.kind === 'NOT_MEASURABLE' && blank(req.plan)) return fail(400, '개선 계획을 적어 주세요.');
+    if (est && (blank(req.estimateValue) || blank(req.method) || blank(req.assumption)))
+      return fail(400, '추정값 · 산출 방법 · 가정을 모두 적어 주세요.');
+    const explanation: ItemExplanation = {
+      kind: req.kind,
+      reason: est ? null : textOrNull(req.reason),
+      plan: req.kind === 'NOT_MEASURABLE' ? textOrNull(req.plan) : null,
+      estimateValue: est ? textOrNull(req.estimateValue) : null,
+      method: est ? textOrNull(req.method) : null,
+      assumption: est ? textOrNull(req.assumption) : null,
+    };
+    saveReportItem(item.id, { evidence: null, explanation, savedAt: new Date().toISOString() });
+    return ok({ ...item, status: 'explained', evidence: null, explanation } satisfies ReportItem);
   }
 
   return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);
