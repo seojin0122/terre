@@ -18,8 +18,25 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 
-	// 한 번의 질의로 면적(㎡ -> ha)과 대표점(위도, 경도)을 모두 구한다.
-	// 값은 ?1 파라미터로만 넘긴다. SRID 4326 = 위경도 좌표계, ::geography 로 캐스팅해야 면적이 ㎡ 로 나온다.
+	// 한 번의 질의로 면적(㎡ -> ha)과 대표점(위도, 경도)을 모두 구한다. 값은 ?1 파라미터로만 넘긴다.
+	//
+	// 아래 SQL 에 나오는 PostGIS(지도 계산용 PostgreSQL 확장) 함수 설명. 함수 이름을 누르면 공식 문서(그림 · 예제 포함)가 열린다.
+	//
+	//  - ST_GeomFromText(wkt)  https://postgis.net/docs/ST_GeomFromText.html
+	//      글자로 쓴 도형(WKT, 예: "MULTIPOLYGON (((경도 위도, ...)))")을 DB 가 계산할 수 있는 도형(geometry)으로 바꾼다.
+	//  - ST_SetSRID(g, 4326)  https://postgis.net/docs/ST_SetSRID.html
+	//      도형에 "이 좌표는 위도 · 경도(WGS84, 번호 4326)다"라는 좌표계 번호표(SRID)를 붙인다. 이게 없으면 좌표가 무슨 단위인지 몰라 면적을 못 구한다.
+	//  - g::geography  https://postgis.net/docs/geography.html
+	//      geometry 를 geography 로 바꾼다. geometry 는 지도를 평평한 종이로 보고 계산(단위가 '도')하지만,
+	//      geography 는 지구 타원체 위에서 계산해서 길이는 미터, 면적은 ㎡ 로 정확히 나온다.
+	//  - ST_Area(geography)  https://postgis.net/docs/ST_Area.html
+	//      영역의 면적. geography 로 넣었으므로 ㎡ 단위다. 1ha = 10,000㎡ 라서 10000.0 으로 나눠 ha 로 바꾼다.
+	//  - ST_PointOnSurface(g)  https://postgis.net/docs/ST_PointOnSurface.html
+	//      영역 '안'에 반드시 놓이는 점 하나(대표점). 무게중심(ST_Centroid)은 ㄴ자 · 초승달 모양에서 영역 밖에 놓일 수 있어서 쓰지 않는다.
+	//  - ST_X(점) / ST_Y(점)  https://postgis.net/docs/ST_X.html , https://postgis.net/docs/ST_Y.html
+	//      점의 X 값(경도)과 Y 값(위도)을 숫자로 꺼낸다. 좌표는 (경도, 위도) 순서이므로 X = 경도, Y = 위도다.
+	//
+	// 바깥의 'from (select ... as g) t' 는 도형 g 를 한 번만 만들어 두고 위의 세 함수가 같은 g 를 쓰게 하려는 임시 표(서브쿼리)다.
 	private static final String QUERY = """
 			select ST_Area(g::geography) / 10000.0, ST_Y(ST_PointOnSurface(g)), ST_X(ST_PointOnSurface(g))
 			from (select ST_SetSRID(ST_GeomFromText(?1), 4326) as g) t

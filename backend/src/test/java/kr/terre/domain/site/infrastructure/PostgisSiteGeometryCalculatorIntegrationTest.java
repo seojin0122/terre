@@ -66,7 +66,7 @@ class PostgisSiteGeometryCalculatorIntegrationTest {
 		// 검증(Then): 대표점의 위도가 직사각형 위도 범위 안이어야 한다
 		assertThat(metrics.lat()).isBetween(37.5660, 37.5675);
 	}
-	
+
 	@Test
 	void 오목한_ㄴ자_폴리곤에서도_대표점이_폴리곤_안에_있다() {
 		// 준비(Given): 가는 ㄴ자 모양. 무게중심(●)은 두 팔 사이의 빈 구석(영역 밖)에 놓이고, 대표점(★)은 영역 안에 놓인다.
