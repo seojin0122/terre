@@ -55,6 +55,21 @@ crontab -e
 ```
 복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose --env-file .env exec -T db psql -U terre -d terre`
 
+## 배포 검증 기록 (2026-10-23, S15P31C107-72)
+
+| # | 종류 | 방법 | 결과 |
+|---|---|---|---|
+| 1 | 환경 준비 | 배포 Runner 의 터미널 없는 로그인 셸 종료 코드 | exit 0 (`.bash_logout` 가드 적용 후) |
+| 2 | 테스트 단계 | MR 파이프라인 (Draft MR !53) | backend · frontend · screening 3개 success, ec2-docker |
+| 3 | 재배포 | develop deploy-dev 재실행 (job 704993, 7ba73857) | success, "web 200, backend UP" |
+| 4 | 동시 배포 방지 | deploy-dev 실행 1초 뒤 rollback 실행 (job 705047 / 704299) | rollback 이 `waiting_for_resource` 로 대기 후 실행. resource_group 정상 |
+| 5 | 롤백 | rollback ROLLBACK_TAG=c7fbb25 (job 704920) | **실패** → 원인: 이 GitLab 은 job 에 `CI_REGISTRY_IMAGE` 를 주지 않아 이미지 이름이 깨짐. compose config 로 읽도록 수정 (이 MR). 머지 후 재검증 |
+| 6 | 없는 태그 롤백 | ROLLBACK_TAG=deadbee1 (job 704570) | 실패 메시지 "태그 이미지가 없다", 서버 변경 없음 |
+| 7 | 최신 복귀 | deploy-dev 재실행 (job 705024) | success, 7ba73857 |
+| 8 | 배포 Runner 보호 | 보호 안 된 MR 에 `deploy` 태그 job (Draft MR !53, pipeline 238320) | 어떤 Runner 도 받지 않아 pending. 테스트 job 은 docker Runner 가 정상 실행 |
+
+재배포는 캐시 덕에 약 15초, 첫 빌드는 약 2분 30초. 롤백 job 은 이미지가 있으면 빌드 없이 수십 초.
+
 ## 인증서 갱신 (3개월마다)
 ```bash
 sudo certbot renew && sudo systemctl reload nginx
