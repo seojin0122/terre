@@ -3,6 +3,7 @@ package kr.terre.global.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
+import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -52,13 +53,13 @@ class RolePermissionAspectTest {
 		assertThat(target.called).isFalse();
 	}
 
-	/** 테스트용 대상: @RequireCorp 가 붙은 메서드와 실행 여부 기록 필드. */
+	/** 테스트용 대상: @RequireRole(CORP) 가 붙은 메서드와 실행 여부 기록 필드. */
 	public static class Target {
 
 		// 메서드가 실제로 실행됐는지 기록한다.
 		boolean called = false;
 
-		@RequireCorp
+		@RequireRole(MemberRole.CORP)
 		public String run() {
 			// 실행되면 기록을 남긴다.
 			called = true;

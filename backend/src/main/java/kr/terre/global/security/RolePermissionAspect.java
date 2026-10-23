@@ -10,9 +10,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class RolePermissionAspect {
 
-	// @RequireCorp 가 붙은 메서드를 감싼다.
-	@Around("@annotation(kr.terre.global.security.RequireCorp)")
-	public Object checkCorp(ProceedingJoinPoint joinPoint) throws Throwable {
+	// @RequireRole 이 붙은 메서드를 감싸고, 붙은 어노테이션 값을 requireRole 로 받는다.
+	@Around("@annotation(requireRole)")
+	public Object checkRole(ProceedingJoinPoint joinPoint, RequireRole requireRole) throws Throwable {
 		// 뼈대: 권한 확인 없이 그대로 실행한다(GREEN 에서 구현).
 		return joinPoint.proceed();
 	}
