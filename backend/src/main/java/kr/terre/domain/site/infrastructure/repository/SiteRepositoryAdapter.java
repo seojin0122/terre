@@ -11,8 +11,10 @@ import kr.terre.domain.site.model.SiteRepository;
 import lombok.RequiredArgsConstructor;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.LinearRing;
 import org.locationtech.jts.geom.MultiPolygon;
+import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.stereotype.Component;
@@ -29,24 +31,35 @@ class SiteRepositoryAdapter implements SiteRepository {
 
 	@Override
 	public Site save(Site site) {
-		// 1) 도메인 값을 엔티티로 바꾼다. 대표 위치는 점(Point), 영역은 있을 때만 MULTIPOLYGON 으로
-		SiteEntity entity = SiteEntity.builder()
-				.id(site.id())
-				.orgId(site.orgId())
-				.name(site.name())
-				.geom(GEOMETRY.createPoint(new Coordinate(site.lng(), site.lat())))
-				.industryCode(site.industryCode())
-				.areaHa(site.areaHa())
-				.boundary(site.boundary() == null ? null : toMultiPolygon(site.boundary()))
-				.energySource(site.energySource())
-				.activityNote(site.activityNote())
-				.processText(site.processText())
-				.scaleText(site.scaleText())
-				.materialText(site.materialText())
-				.build();
-		// 2) 저장한다
+		// 1) 도메인 값에서 대표 위치(점)와 영역(있을 때만 MULTIPOLYGON)을 만든다
+		Point geom = GEOMETRY.createPoint(new Coordinate(site.lng(), site.lat()));
+		MultiPolygon boundary = site.boundary() == null ? null : toMultiPolygon(site.boundary());
+		SiteEntity entity;
+		if (site.id() == null) {
+			// 2) 번호가 없으면 새 사업장이므로 새 엔티티를 만든다
+			entity = SiteEntity.builder()
+					.orgId(site.orgId())
+					.name(site.name())
+					.geom(geom)
+					.industryCode(site.industryCode())
+					.areaHa(site.areaHa())
+					.boundary(boundary)
+					.energySource(site.energySource())
+					.activityNote(site.activityNote())
+					.processText(site.processText())
+					.scaleText(site.scaleText())
+					.materialText(site.materialText())
+					.build();
+		} else {
+			// 3) 번호가 있으면 수정이다. 기존 엔티티를 읽어 와서 바뀌는 칸만 갱신한다
+			//    (새로 만들어 덮으면 읍면동 코드 · 이슈 수 · 만든 시각이 null 로 지워질 수 있다)
+			entity = jpa.findById(site.id()).orElseThrow();
+			entity.apply(site.name(), geom, site.industryCode(), site.areaHa(), boundary, site.energySource(),
+					site.activityNote(), site.processText(), site.scaleText(), site.materialText());
+		}
+		// 4) 저장한다
 		SiteEntity saved = jpa.save(entity);
-		// 3) 번호(id)가 붙은 도메인 값으로 돌려준다. 나머지 값은 저장 전 그대로다
+		// 5) 번호(id)가 붙은 도메인 값으로 돌려준다. 나머지 값은 저장 전 그대로다
 		return new Site(saved.getId(), site.orgId(), site.name(), site.lat(), site.lng(), site.industryCode(),
 				site.areaHa(), site.boundary(), site.energySource(), site.activityNote(), site.processText(),
 				site.scaleText(), site.materialText());
@@ -54,8 +67,41 @@ class SiteRepositoryAdapter implements SiteRepository {
 
 	@Override
 	public Optional<Site> findById(long id) {
-		// 뼈대: 구현은 GREEN 단계에서 한다
-		throw new UnsupportedOperationException();
+		// 엔티티를 찾아 도메인 사업장으로 바꾼다. 없으면 빈 Optional
+		return jpa.findById(id).map(SiteRepositoryAdapter::toDomain);
+	}
+
+	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
+	private static Site toDomain(SiteEntity e) {
+		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),
+				e.getIndustryCode(), e.getAreaHa(), e.getBoundary() == null ? null : toBoundary(e.getBoundary()),
+				e.getEnergySource(), e.getActivityNote(), e.getProcessText(), e.getScaleText(), e.getMaterialText());
+	}
+
+	// JTS MultiPolygon 을 폴리곤 → 고리 → 위치(경도, 위도) 구조의 SiteBoundary 로 바꾼다
+	private static SiteBoundary toBoundary(MultiPolygon multi) {
+		List<List<List<Position>>> polygons = new ArrayList<>();
+		for (int i = 0; i < multi.getNumGeometries(); i++) {
+			Polygon polygon = (Polygon) multi.getGeometryN(i);
+			List<List<Position>> rings = new ArrayList<>();
+			// 첫 고리 = 바깥 경계
+			rings.add(toPositions(polygon.getExteriorRing()));
+			// 나머지 고리 = 구멍
+			for (int h = 0; h < polygon.getNumInteriorRing(); h++) {
+				rings.add(toPositions(polygon.getInteriorRingN(h)));
+			}
+			polygons.add(rings);
+		}
+		return new SiteBoundary(polygons);
+	}
+
+	// 고리의 좌표들을 위치 목록으로 바꾼다 (x = 경도, y = 위도)
+	private static List<Position> toPositions(LineString ring) {
+		List<Position> positions = new ArrayList<>();
+		for (Coordinate c : ring.getCoordinates()) {
+			positions.add(new Position(c.x, c.y));
+		}
+		return positions;
 	}
 
 	// 폴리곤 목록을 JTS MultiPolygon 으로 바꾼다
