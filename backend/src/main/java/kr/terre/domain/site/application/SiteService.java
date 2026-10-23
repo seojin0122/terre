@@ -146,8 +146,10 @@ public class SiteService {
 	// 요청 값으로 사업장을 만든다. 영역이 있으면 계산한 대표점을 쓰고, 면적은 요청에 없을 때만 계산값을 쓴다
 	private Site buildSite(Long id, long orgId, SiteCommand command) {
 		// 1) 요청의 위도 · 경도 · 면적을 기본값으로 둔다 (영역이 없으면 이 값을 그대로 쓴다)
-		double lat = command.lat();
-		double lng = command.lng();
+		//    Double 로 둔다: 영역이 있는 요청은 위도 · 경도가 비어(null) 올 수 있어, 여기서 double 로 풀면 NullPointerException 이 난다
+		//    영역이 없으면 요청 변환(SiteRequest.toCommand)이 위도 · 경도가 있는지 이미 확인했다
+		Double lat = command.lat();
+		Double lng = command.lng();
 		BigDecimal areaHa = command.areaHa();
 		// 2) 영역이 있으면 계산기로 면적과 대표점을 구한다
 		if (command.boundary() != null) {
