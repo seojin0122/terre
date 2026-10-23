@@ -1,6 +1,9 @@
-package kr.terre.global.security;
+package kr.terre.global.security.config;
 
 import java.util.List;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.CurrentActor;
+import kr.terre.global.security.actor.CurrentActorArgumentResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;

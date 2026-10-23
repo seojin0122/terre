@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.token;
 
 import java.time.Duration;
 

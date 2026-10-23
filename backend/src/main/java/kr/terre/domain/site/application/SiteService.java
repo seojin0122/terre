@@ -11,7 +11,7 @@ import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
-import kr.terre.global.security.RequireRole;
+import kr.terre.global.security.permission.RequireRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

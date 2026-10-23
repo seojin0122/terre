@@ -19,7 +19,7 @@ import kr.terre.domain.member.model.PasswordHasher;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
-import kr.terre.global.security.IssuedAccessToken;
+import kr.terre.global.security.token.IssuedAccessToken;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;

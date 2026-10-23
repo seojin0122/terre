@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.config;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;

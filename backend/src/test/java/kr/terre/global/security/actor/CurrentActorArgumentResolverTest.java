@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.actor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

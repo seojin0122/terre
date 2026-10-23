@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.actor;
 
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;

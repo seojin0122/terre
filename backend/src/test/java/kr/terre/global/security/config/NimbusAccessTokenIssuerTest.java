@@ -1,15 +1,18 @@
-package kr.terre.global.security;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+package kr.terre.global.security.config;
 
 import java.time.Duration;
 import java.time.Instant;
 import kr.terre.TerreProperties;
+import kr.terre.global.security.config.SecurityConfig;
+import kr.terre.global.security.token.IssuedAccessToken;
+import kr.terre.global.security.token.NimbusAccessTokenIssuer;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 
 /** 발급한 토큰을 SecurityConfig 의 실제 디코더로 검증해, 발급과 검증이 서로 맞는지 확인한다. */
 class NimbusAccessTokenIssuerTest {

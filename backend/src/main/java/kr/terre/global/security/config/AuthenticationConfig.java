@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.config;
 
 import kr.terre.domain.member.infrastructure.MemberUserDetailsService;
 import org.springframework.context.annotation.Bean;

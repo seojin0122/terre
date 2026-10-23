@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.token;
 
 /** 로그인 토큰(JWT) 발급 포트. 서명 구현은 따로 둔다. */
 public interface AccessTokenIssuer {

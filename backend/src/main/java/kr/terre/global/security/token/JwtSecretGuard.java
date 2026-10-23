@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.token;
 
 import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;

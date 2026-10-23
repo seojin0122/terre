@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.actor;
 
 import java.util.Collection;
 import org.springframework.security.core.GrantedAuthority;

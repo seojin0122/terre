@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.permission;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
