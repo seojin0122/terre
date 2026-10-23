@@ -22,6 +22,7 @@ public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 	//
 	// 아래 SQL 에 나오는 PostGIS(지도 계산용 PostgreSQL 확장) 함수 설명. 함수 이름을 누르면 공식 문서(그림 · 예제 포함)가 열린다.
 	//
+	//  https://kimhongsi.tistory.com/entry/GIS-Well-known-text-WKT-%EB%9C%BB-%EC%97%AD%ED%95%A0
 	//  - ST_GeomFromText(wkt)  https://postgis.net/docs/ST_GeomFromText.html
 	//      글자로 쓴 도형(WKT, 예: "MULTIPOLYGON (((경도 위도, ...)))")을 DB 가 계산할 수 있는 도형(geometry)으로 바꾼다.
 	//  - ST_SetSRID(g, 4326)  https://postgis.net/docs/ST_SetSRID.html
