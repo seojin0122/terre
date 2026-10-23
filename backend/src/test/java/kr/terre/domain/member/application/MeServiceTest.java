@@ -24,9 +24,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class MeServiceTest {
 
 	private static final Member CORP = new Member(1L, 10L, "corp@example.com", "hash", "기업담당", MemberRole.CORP,
-			MemberStatus.ACTIVE, true);
+			MemberStatus.ACTIVE, true, null, null);
 	private static final Member ADMIN = new Member(2L, null, "admin@example.com", "hash", "관리자", MemberRole.ADMIN,
-			MemberStatus.ACTIVE, false);
+			MemberStatus.ACTIVE, false, null, null);
 
 	@Mock
 	MemberRepository memberRepository;

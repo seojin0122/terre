@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
+import kr.terre.domain.member.model.UserType;
 import kr.terre.global.entity.BaseTimeEntity;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -59,17 +60,33 @@ import lombok.NoArgsConstructor;
 	@Builder.Default
 	private MemberRole role = MemberRole.CORP;
 
-	/** 계정 상태 — PENDING 승인 대기 · ACTIVE 사용 중 · DISABLED 정지 */
+	/** 계정 상태 — ACTIVE 사용 중 · DISABLED 정지 */
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", length = 20, nullable = false)
 	@Builder.Default
-	private MemberStatus status = MemberStatus.PENDING;
+	private MemberStatus status = MemberStatus.ACTIVE;
 
 	/** 사용자 유형 — 첫 설정에서 고른 직무 */
+	@Enumerated(EnumType.STRING)
 	@Column(name = "user_type", length = 50)
-	private String userType;
+	private UserType userType;
 
 	/** 첫 설정 마친 시각 */
 	@Column(name = "onboarded_at")
 	private OffsetDateTime onboardedAt;
+
+	/** 도메인 회원의 값으로 이 엔티티의 칸들을 갱신한다(번호·생성 시각은 그대로 둔다). */
+	public void updateFrom(Long orgId, String email, String passwordHash, String name, String department,
+			MemberRole role, MemberStatus status, UserType userType, OffsetDateTime onboardedAt) {
+		// 1) 받은 값을 필드에 그대로 옮긴다(업무 판단은 하지 않는다)
+		this.orgId = orgId;
+		this.email = email;
+		this.passwordHash = passwordHash;
+		this.name = name;
+		this.department = department;
+		this.role = role;
+		this.status = status;
+		this.userType = userType;
+		this.onboardedAt = onboardedAt;
+	}
 }

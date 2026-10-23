@@ -2,7 +2,6 @@ package kr.terre.domain.member.application;
 
 import kr.terre.domain.member.model.CredentialsAuthenticator;
 import kr.terre.domain.member.model.Member;
-import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -20,9 +19,7 @@ public class LoginService {
 		Member member = credentialsAuthenticator.authenticate(email, rawPassword)
 				.orElseThrow(() -> new CustomException(ErrorCode.INVALID_CREDENTIALS));
 		if (!member.canLogin()) {
-			throw new CustomException(member.status() == MemberStatus.PENDING
-					? ErrorCode.ACCOUNT_PENDING
-					: ErrorCode.ACCOUNT_DISABLED);
+			throw new CustomException(ErrorCode.ACCOUNT_DISABLED);
 		}
 		return member;
 	}

@@ -13,6 +13,7 @@ import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -37,7 +38,15 @@ public class SecurityConfig {
     public static final String TOKEN_COOKIE = "terre_token";
     /** 리프레시 토큰을 담는 쿠키 이름. */
     public static final String REFRESH_COOKIE = "terre_refresh";
-    /** 로그아웃·재발급 경로. 접속 토큰 해석에 실패해도(만료·폐기) 401 을 내지 않고 토큰이 없는 것으로 다룬다. */
+    /**
+     * 가입·로그인 경로. 로그인 전에 호출하는 공개 경로라서 브라우저에 남은 접속 쿠키(폐기·만료·소유 회원 정지·삭제 등)와
+     * 상관없이 처리돼야 한다(새 계정 가입 · 계정 전환 포함). 그래서 이 경로에서는 접속 토큰 쿠키를 아예 읽지 않는다.
+     */
+    private static final Set<String> ANONYMOUS_PATHS = Set.of("/api/v1/auth/signup", "/api/v1/auth/login");
+    /**
+     * 로그아웃·재발급 경로. 접속 토큰을 쓸 수 없으면(해석 실패, 또는 소유 회원이 정지·삭제돼 인증 변환기가 거절) 401 을 내지 않고
+     * 토큰이 없는 것으로 다룬다. 그래야 정지된 회원도 로그아웃으로 쿠키를 지울 수 있다.
+     */
     private static final Set<String> TOKEN_OPTIONAL_PATHS = Set.of("/api/v1/auth/logout", "/api/v1/auth/refresh");
 
     @Bean
@@ -48,8 +57,9 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/logout",
-                                "/api/v1/auth/refresh").permitAll()
+                        // 가입·로그인·로그아웃·재발급은 로그인 없이 호출할 수 있다(가입은 로그인 전에 하는 일이다).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/signup", "/api/v1/auth/login",
+                                "/api/v1/auth/logout", "/api/v1/auth/refresh").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // 오류 응답을 그리는 내부 경로(/error)는 로그인 없이 열어 둔다. 막으면 오류가 401 로 덮여 버린다.
                         .requestMatchers("/error").permitAll()
@@ -67,7 +77,8 @@ public class SecurityConfig {
      * 토큰이 유효하지 않으면 쿠키가 없는 것처럼(null) 다뤄요.
      */
     @Bean
-    BearerTokenResolver cookieTokenResolver(JwtDecoder activeJwtDecoder) {
+    BearerTokenResolver cookieTokenResolver(JwtDecoder activeJwtDecoder,
+            Converter<Jwt, AbstractAuthenticationToken> memberJwtConverter) {
         return request -> {
             // 1) 쿠키 목록을 꺼낸다. 쿠키가 하나도 없으면 null 이다.
             Cookie[] cookies = request.getCookies();
@@ -77,11 +88,16 @@ public class SecurityConfig {
             for (Cookie cookie : cookies) {
                 if (TOKEN_COOKIE.equals(cookie.getName())) {
                     String token = cookie.getValue();
-                    // 2) 로그아웃·재발급 경로이면 토큰이 유효한지 먼저 확인한다. 유효하지 않으면(만료·폐기) null 로 로그인 전 취급해 401 을 막는다.
-                    if (TOKEN_OPTIONAL_PATHS.contains(request.getRequestURI()) && !isValid(activeJwtDecoder, token)) {
+                    String uri = request.getRequestURI();
+                    // 2) 가입·로그인 경로이면 쿠키 상태와 상관없이 토큰이 없는 것으로 다룬다(공개 경로가 옛 쿠키 때문에 401 이 되지 않게).
+                    if (ANONYMOUS_PATHS.contains(uri)) {
                         return null;
                     }
-                    // 3) 그 밖의 경로, 또는 유효한 토큰은 그대로 돌려준다.
+                    // 3) 로그아웃·재발급 경로이면 토큰을 쓸 수 있는지 먼저 확인한다. 쓸 수 없으면(만료·폐기·회원 정지·삭제) null 로 로그인 전 취급해 401 을 막는다.
+                    if (TOKEN_OPTIONAL_PATHS.contains(uri) && !isUsable(activeJwtDecoder, memberJwtConverter, token)) {
+                        return null;
+                    }
+                    // 4) 그 밖의 경로, 또는 쓸 수 있는 토큰은 그대로 돌려준다.
                     return token;
                 }
             }
@@ -89,12 +105,16 @@ public class SecurityConfig {
         };
     }
 
-    /** 디코더(서명·만료·허용 목록 검증 포함)로 토큰을 해석해 보고, 실패하면 false 를 돌려줘요. */
-    private static boolean isValid(JwtDecoder decoder, String token) {
+    /**
+     * 토큰을 쓸 수 있는지 확인한다. 디코더(서명·만료·허용 목록 검증 포함)로 해석하고, 소유 회원이 지금도 인증 변환기를 통과하는지
+     * (정지·삭제되지 않았는지)까지 본다. 둘 중 하나라도 실패하면 false 를 돌려준다.
+     */
+    private static boolean isUsable(JwtDecoder decoder, Converter<Jwt, AbstractAuthenticationToken> memberConverter,
+            String token) {
         try {
-            decoder.decode(token);
+            memberConverter.convert(decoder.decode(token));
             return true;
-        } catch (JwtException e) {
+        } catch (JwtException | AuthenticationException e) {
             return false;
         }
     }

@@ -41,7 +41,7 @@ class SpringCredentialsAuthenticatorTest {
 
 	private Member memberWith(MemberStatus status) {
 		Member member = new Member(1L, 10L, EMAIL, passwordEncoder.encode(PASSWORD), "테스트",
-				MemberRole.CORP, status, true);
+				MemberRole.CORP, status, true, null, null);
 		given(memberRepository.findByEmail(EMAIL)).willReturn(Optional.of(member));
 		return member;
 	}
@@ -60,18 +60,18 @@ class SpringCredentialsAuthenticatorTest {
 		assertThat(authenticator.authenticate(EMAIL, "wrong-pass")).isEmpty();
 	}
 
-	// 핵심 보안 규칙: 상태(PENDING) 때문에 먼저 막히거나 다른 예외가 새면 안 되고, 틀린 비밀번호와 같은 결과여야 한다.
+	// 핵심 보안 규칙: 상태(DISABLED) 때문에 먼저 막히거나 다른 예외가 새면 안 되고, 틀린 비밀번호와 같은 결과여야 한다.
 	@Test
-	void PENDING_계정이_틀린_비밀번호면_빈_값을_돌려준다() {
-		memberWith(MemberStatus.PENDING);
+	void DISABLED_계정이_틀린_비밀번호면_빈_값을_돌려준다() {
+		memberWith(MemberStatus.DISABLED);
 
 		assertThat(authenticator.authenticate(EMAIL, "wrong-pass")).isEmpty();
 	}
 
-	// 상태 판단은 LoginService 몫이므로, 비밀번호가 맞으면 PENDING 이어도 회원을 돌려준다.
+	// 상태 판단은 LoginService 몫이므로, 비밀번호가 맞으면 DISABLED 여도 회원을 돌려준다.
 	@Test
-	void PENDING_계정이_맞는_비밀번호면_그_회원을_돌려준다() {
-		Member member = memberWith(MemberStatus.PENDING);
+	void DISABLED_계정이_맞는_비밀번호면_그_회원을_돌려준다() {
+		Member member = memberWith(MemberStatus.DISABLED);
 
 		assertThat(authenticator.authenticate(EMAIL, PASSWORD)).containsSame(member);
 	}
