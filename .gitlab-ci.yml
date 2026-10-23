@@ -112,6 +112,50 @@ screening-test:
 # ---------- DEPLOY (shell executor, 태그 deploy, 서버에서 직접 빌드) ----------
 # Runner 가 이 저장소를 서버의 작업 폴더에 받아 두고, 그 폴더에서 compose 를 실행한다.
 # compose 프로젝트 이름이 terre-service 로 고정돼 있어 어느 폴더에서 띄워도 같은 볼륨(dbdata·redisdata·files)을 쓴다.
+
+# 공통 확인 1) 준비될 때까지 기다린 뒤 상태 확인 (web 200 + backend /actuator/health UP). 못 넘기면 job 실패
+.health_check:
+  script:
+    - |
+      for i in $(seq 1 40); do
+        if curl -sf -o /dev/null http://localhost:8088/ && \
+           $COMPOSE exec -T screening python -c "import urllib.request,sys; r=urllib.request.urlopen('http://backend:8080/actuator/health',timeout=5); sys.exit(0 if b'\"UP\"' in r.read() else 1)" 2>/dev/null; then
+          echo "정상: web 200, backend UP (${i}회 시도)"; break
+        fi
+        [ "$i" -eq 40 ] && { echo "상태 확인 실패: web 또는 backend 가 200초 안에 준비되지 않음"; $COMPOSE ps; $COMPOSE logs --tail=50 backend; exit 1; }
+        sleep 5
+      done
+    - $COMPOSE ps
+
+# 공통 확인 2) 인증 API 확인. CI 변수 SMOKE_EMAIL · SMOKE_PASSWORD(protected · masked, docs/02 §4)의 계정으로
+#   로그인(200) → 내 정보 조회 /api/v1/me(200). 변수가 없으면 건너뛰고 경고만 남긴다.
+.api_check:
+  script:
+    - |
+      if [ -n "$SMOKE_EMAIL" ] && [ -n "$SMOKE_PASSWORD" ]; then
+        CJ=$(mktemp)
+        code=$(curl -s -o /dev/null -w '%{http_code}' -c "$CJ" -H 'Content-Type: application/json' \
+               -d "{\"email\":\"$SMOKE_EMAIL\",\"password\":\"$SMOKE_PASSWORD\"}" http://localhost:8088/api/v1/auth/login)
+        [ "$code" = "200" ] || { echo "인증 API 실패: 로그인 $code"; rm -f "$CJ"; exit 1; }
+        code=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" http://localhost:8088/api/v1/me)
+        [ "$code" = "200" ] || { echo "인증 API 실패: /api/v1/me $code"; rm -f "$CJ"; exit 1; }
+        curl -s -o /dev/null -b "$CJ" -X POST http://localhost:8088/api/v1/auth/logout || true
+        rm -f "$CJ"
+        echo "인증 API 정상: login 200, /api/v1/me 200"
+      else
+        echo "경고: SMOKE_EMAIL · SMOKE_PASSWORD 변수가 없어 인증 API 확인을 건너뜀 (docs/02 §4)"
+      fi
+
+# 공통 확인 3) 지금 떠 있는 이미지 태그 · ID 기록 (검증 기록용)
+.print_images:
+  script:
+    - |
+      echo "실행 중 이미지 ($(date -u +%Y-%m-%dT%H:%MZ)):"
+      for svc in backend screening web; do
+        img=$(docker inspect -f '{{.Config.Image}} {{.Image}}' "terre-service-$svc-1" 2>/dev/null | sed -E 's/sha256:([0-9a-f]{12}).*/\1/')
+        echo "  $svc  $img"
+      done
+
 .deploy:
   stage: deploy
   tags: [deploy]
@@ -125,17 +169,10 @@ screening-test:
   script:
     # 1) 서버에서 빌드하고 바뀐 컨테이너만 교체
     - $COMPOSE up -d --build --remove-orphans
-    # 2) 준비될 때까지 기다린 뒤 상태 확인 (web 200, backend health UP)
-    - |
-      for i in $(seq 1 40); do
-        if curl -sf -o /dev/null http://localhost:8088/ && \
-           $COMPOSE exec -T screening python -c "import urllib.request,sys; r=urllib.request.urlopen('http://backend:8080/actuator/health',timeout=5); sys.exit(0 if b'\"UP\"' in r.read() else 1)" 2>/dev/null; then
-          echo "정상: web 200, backend UP (${i}회 시도)"; break
-        fi
-        [ "$i" -eq 40 ] && { echo "배포 후 상태 확인 실패"; $COMPOSE ps; $COMPOSE logs --tail=50 backend; exit 1; }
-        sleep 5
-      done
-    - $COMPOSE ps
+    # 2) 상태 확인 (web 200, backend UP) → 인증 API 확인 → 이미지 기록
+    - !reference [.health_check, script]
+    - !reference [.api_check, script]
+    - !reference [.print_images, script]
     # 3) 롤백용 태그 KEEP_IMAGES 개만 남기고 오래된 이미지 정리
     - |
       for svc in backend screening web; do
@@ -162,6 +199,9 @@ deploy-prod:
 
 # 롤백: Build → Pipelines → 해당 파이프라인의 rollback job 에서 ROLLBACK_TAG(이전 커밋 short sha)를 넣고 실행.
 # 남아 있는 태그는 서버에서 `docker images | grep s15p31c107` 로 확인.
+# 순서: 세 이미지 존재 확인 → DB 스키마 호환 확인 → 컨테이너 교체 → 상태 확인 → 인증 API 확인.
+#   앞의 두 확인에서 걸리면 아무것도 바꾸지 않고 실패한다 (실행 중인 컨테이너 유지).
+# 앱 이미지 롤백과 DB 복원은 별개다. DB 가 롤백 대상 코드보다 앞선 버전(flyway)이면 기동하지 않는다 (docs/05 §DB 호환 범위).
 rollback:
   stage: deploy
   tags: [deploy]
@@ -169,18 +209,45 @@ rollback:
   variables:
     GIT_STRATEGY: fetch
     ROLLBACK_TAG: ""
+    ROLLBACK_FORCE: "false"   # "true" 면 DB 스키마 호환 확인을 경고로만 남기고 계속 (복원 절차를 거친 뒤에만)
   script:
     - test -n "$ROLLBACK_TAG" || { echo "ROLLBACK_TAG(이전 커밋 short sha)를 지정해야 한다"; exit 1; }
-    # 이미지 이름은 compose 가 실제로 쓰는 값에서 읽는다. (이 GitLab 은 CI_REGISTRY_IMAGE 를 job 에 주지 않아
-    #  그 변수로 만들면 "/backend:태그" 가 되어 못 찾는다 — 10/23 job 704920 로 확인)
+    - test -f "$APP_DIR/.env" || { echo "$APP_DIR/.env 가 없다 (docs/07 §6)"; exit 1; }
     - IMAGE_TAG=$ROLLBACK_TAG; export IMAGE_TAG
-    - BACKEND_IMAGE=$($COMPOSE config --images 2>/dev/null | grep '/backend:' | head -1)
-    - test -n "$BACKEND_IMAGE" || { echo "compose 에서 backend 이미지 이름을 읽지 못했다"; exit 1; }
-    - docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 없다 ($BACKEND_IMAGE)"; docker images | grep "${BACKEND_IMAGE%/*}" || true; exit 1; }
+    # 1) backend · screening · web 세 이미지가 모두 서버에 있는지. 이미지 이름은 compose 가 실제로 쓰는 값에서 읽는다.
+    #    (이 GitLab 은 CI_REGISTRY_IMAGE 를 job 에 주지 않아 그 변수로 만들면 "/backend:태그" 가 되어 못 찾는다 — 10/23 job 704920)
+    - |
+      IMAGES=$($COMPOSE config --images 2>/dev/null | grep -E '/(backend|screening|web):' | sort -u)
+      [ "$(printf '%s\n' "$IMAGES" | grep -c .)" -eq 3 ] || { echo "compose 에서 이미지 이름 3개를 읽지 못했다:"; echo "$IMAGES"; exit 1; }
+      MISSING=0
+      for img in $IMAGES; do
+        if docker image inspect "$img" >/dev/null 2>&1; then
+          echo "있음  $img  $(docker image inspect -f '{{.Id}}' "$img" | sed -E 's/sha256:([0-9a-f]{12}).*/\1/')"
+        else
+          echo "없음  $img"; MISSING=1
+        fi
+      done
+      [ "$MISSING" -eq 0 ] || { echo "서버에 $ROLLBACK_TAG 태그 이미지가 모두 있지 않다. 남은 태그:"; docker images --format '{{.Repository}}:{{.Tag}}' | grep s15p31c107 | sort || true; exit 1; }
+    # 2) DB 스키마 호환: DB 에 적용된 flyway 최고 버전 vs 롤백 대상 커밋의 migration 파일 최고 버전
+    - |
+      DB_VER=$($COMPOSE exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select coalesce(max(version::int),0) from flyway_schema_history where success"' 2>/dev/null | tr -d '[:space:]')
+      git cat-file -e "$ROLLBACK_TAG^{commit}" 2>/dev/null || git fetch -q --depth=200 origin develop main || true
+      TAG_VER=$(git ls-tree --name-only "$ROLLBACK_TAG" backend/src/main/resources/db/migration/ 2>/dev/null | sed -nE 's/.*V([0-9]+)__.*/\1/p' | sort -n | tail -1)
+      echo "DB 스키마 V${DB_VER:-?} / 롤백 대상 코드 V${TAG_VER:-?}"
+      if [ -z "$DB_VER" ] || [ -z "$TAG_VER" ]; then
+        echo "경고: 버전을 읽지 못해 호환 여부를 판단할 수 없다"
+        [ "$ROLLBACK_FORCE" = "true" ] || { echo "ROLLBACK_FORCE=true 로 다시 실행하거나 서버에서 수동 확인 (docs/05)"; exit 1; }
+      elif [ "$DB_VER" -gt "$TAG_VER" ]; then
+        echo "DB 스키마(V$DB_VER)가 롤백 대상 코드(V$TAG_VER)보다 앞서 있다. 앱 이미지만 되돌리면 깨질 수 있다."
+        echo "docs/05 §DB 호환 범위 를 보고 DB 복원(-52)까지 할지 정한 뒤, 복원했으면 ROLLBACK_FORCE=true 로 실행"
+        [ "$ROLLBACK_FORCE" = "true" ] || exit 1
+      fi
+    # 3) 빌드 없이 이전 태그 이미지로 교체 → 4) 상태 확인 → 5) 인증 API 확인 → 기록
     - $COMPOSE up -d --no-build backend screening web
-    - sleep 20
-    - $COMPOSE ps
-    - curl -sf -o /dev/null http://localhost:8088/ && echo "롤백 완료 ($ROLLBACK_TAG)"
+    - !reference [.health_check, script]
+    - !reference [.api_check, script]
+    - !reference [.print_images, script]
+    - echo "롤백 완료 ($ROLLBACK_TAG)"
   rules:
     - if: $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main"
       when: manual
