@@ -77,6 +77,12 @@ class SiteRepositoryAdapter implements SiteRepository {
 		jpa.deleteById(id);
 	}
 
+	@Override
+	public List<Site> findAllByOrgId(long orgId) {
+		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 JPA 로 기업 번호의 사업장을 읽어 도메인 값으로 바꾼다)
+		throw new UnsupportedOperationException();
+	}
+
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),

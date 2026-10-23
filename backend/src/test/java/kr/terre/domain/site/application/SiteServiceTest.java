@@ -183,4 +183,38 @@ class SiteServiceTest {
 		// 검증(Then): 거절했으므로 저장소의 deleteById 는 한 번도 불리면 안 된다
 		verify(siteRepository, never()).deleteById(anyLong());
 	}
+
+	@Test
+	void 기업_담당자가_목록을_조회하면_자기_기업_사업장만_기업_이름과_업종_이름을_담아_돌려준다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 기업 3 소유 사업장 하나. 업종 코드 "24111" 이 있다
+		Site withIndustry = new Site(100L, 3L, "본사 공장", 37.5, 127.0, "24111", null,
+				null, null, null, null, null, null);
+		// 준비(Given): 기업 3 소유 사업장 또 하나. 업종 코드가 없다(null)
+		Site withoutIndustry = new Site(101L, 3L, "물류 창고", 37.6, 127.1, null, null,
+				null, null, null, null, null, null);
+		// 준비(Given): 저장소는 기업 3 으로 찾으면 위 두 사업장을 돌려준다 (다른 기업 사업장은 애초에 오지 않는다)
+		given(siteRepository.findAllByOrgId(3L)).willReturn(List.of(withIndustry, withoutIndustry));
+		// 준비(Given): 기업 이름 포트는 기업 3 의 이름으로 "테르전자" 를 돌려준다
+		given(organizations.nameOf(3L)).willReturn(Optional.of("테르전자"));
+		// 준비(Given): 업종 표는 코드 "24111" 의 이름으로 "1차 철강 제조업" 을 돌려준다
+		given(industries.nameOf("24111")).willReturn(Optional.of("1차 철강 제조업"));
+
+		// 실행(When): 7번 회원이 사업장 목록을 조회한다
+		List<SiteView> views = service.list(actor);
+
+		// 검증(Then): 저장소가 돌려준 사업장이 두 개이므로 결과도 두 개여야 한다
+		assertThat(views).hasSize(2);
+		// 검증(Then): 첫 번째(업종 코드 있음)는 저장소가 돌려준 사업장 그대로 담겨야 한다
+		assertThat(views.get(0).site()).isSameAs(withIndustry);
+		// 검증(Then): 두 번째(업종 코드 없음)도 저장소가 돌려준 사업장 그대로 담겨야 한다
+		assertThat(views.get(1).site()).isSameAs(withoutIndustry);
+		// 검증(Then): 화면이 기업 이름을 보여 주므로 모든 결과에 회원의 기업 이름 "테르전자" 가 담겨야 한다
+		assertThat(views).extracting(SiteView::orgName).containsOnly("테르전자");
+		// 검증(Then): 업종 코드 "24111" 이 있는 사업장은 업종 표에서 찾은 이름이 담겨야 한다
+		assertThat(views.get(0).industryName()).isEqualTo("1차 철강 제조업");
+		// 검증(Then): 업종 코드가 없는(null) 사업장은 업종 이름도 null 이어야 한다 (빈 문자열이나 0 이 아니다)
+		assertThat(views.get(1).industryName()).isNull();
+	}
 }

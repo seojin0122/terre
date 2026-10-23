@@ -1,6 +1,7 @@
 package kr.terre.domain.site.application;
 
 import java.math.BigDecimal;
+import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
@@ -44,6 +45,14 @@ public class SiteService {
 		String orgName = orgNameOf(actor);
 		// 5) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
 		return new SiteView(saved, orgName, industryName);
+	}
+
+	/** 내 기업의 사업장 목록을 조회한다. 기업 담당자(CORP)이면서 소속 기업이 있어야 한다(AOP 가 확인). */
+	@RequireRole(MemberRole.CORP)
+	@RequireOrg
+	public List<SiteView> list(Actor actor) {
+		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 내 기업의 사업장마다 기업 이름 · 업종 이름을 묶어 돌려준다)
+		throw new UnsupportedOperationException();
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
