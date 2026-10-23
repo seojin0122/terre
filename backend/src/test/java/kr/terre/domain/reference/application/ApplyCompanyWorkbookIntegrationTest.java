@@ -37,6 +37,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -221,6 +224,63 @@ class ApplyCompanyWorkbookIntegrationTest {
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" \t "})
+    void 최초_적용에_05가_있어도_자동_발전원_연결이_비면_빈_DB를_유지한다(String energySource) throws Exception {
+        var validation = parsedWorkbook(1, energySource, "TEST_E02");
+        var before = snapshot();
+
+        assertMissingAutoEnergy(validation);
+        var result = service.apply(validation, hash(1));
+
+        assertThat(result.applied()).isFalse();
+        assertThat(result.versions()).isEmpty();
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" \t "})
+    void 기존_DB에_05가_있어도_자동_발전원_연결이_비면_기존_자료와_활성_버전을_보존한다(String energySource) throws Exception {
+        assertThat(service.apply(workbook(1), hash(1)).applied()).isTrue();
+        var validation = parsedWorkbook(2, energySource, "TEST_E02");
+        var before = snapshot();
+
+        assertMissingAutoEnergy(validation);
+        var result = service.apply(validation, hash(2));
+
+        assertThat(result.applied()).isFalse();
+        assertThat(result.versions()).isEmpty();
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void 기존_DB에_없는_자동_발전원도_05에_모든_압력이_있으면_새_버전으로_적용한다() throws Exception {
+        var previous = service.apply(workbook(1), hash(1));
+        assertThat(jdbc.queryForObject("select count(*) from energy_source where code = ?",
+                Integer.class, "TEST_E02")).isZero();
+        var validation = parsedWorkbook(2, "TEST_E02", "TEST_E02");
+        assertThat(validation.errors()).isEmpty();
+        assertThat(validation.ok()).isTrue();
+
+        var result = service.apply(validation, hash(2));
+
+        assertThat(result.applied()).isTrue();
+        assertThat(result.versions()).containsOnlyKeys("INDUSTRY_PRESSURE", "ISSUE_ACTIVITY", "FRAMEWORK_INDICATOR");
+        assertThat(count("table_version")).isEqualTo(6);
+        assertThat(jdbc.queryForObject("select count(*) from industry where energy_mode = ? and energy_source = ?",
+                Integer.class, "auto", "TEST_E02")).isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from energy_source_pressure where version_id = ? and source_code = ?",
+                Integer.class, result.versions().get("INDUSTRY_PRESSURE"), "TEST_E02")).isEqualTo(13);
+        for (var entry : previous.versions().entrySet()) {
+            assertThat(jdbc.queryForObject("select active from table_version where id = ?", Boolean.class,
+                    entry.getValue())).isFalse();
+            assertThat(jdbc.queryForObject("select active from table_version where id = ?", Boolean.class,
+                    result.versions().get(entry.getKey()))).isTrue();
+        }
     }
 
     @Test
@@ -468,7 +528,29 @@ class ApplyCompanyWorkbookIntegrationTest {
         return new Source(prefix + "_시험", 2, Map.of());
     }
 
+    private static void assertMissingAutoEnergy(WorkbookValidationResult validation) {
+        assertThat(validation.rowCounts()).containsEntry("05_시험", 1);
+        assertThat(validation.data().energySources()).singleElement().satisfies(energy ->
+                assertThat(energy.levels()).hasSize(13));
+        assertThat(validation.ok()).isFalse();
+        assertThat(validation.errors()).hasSize(2).allSatisfy(error -> {
+            assertThat(error.sheet()).isEqualTo("02_시험");
+            assertThat(error.column()).isEqualTo(5);
+            assertThat(error.columnName()).isEqualTo("energy_source_id_auto");
+            assertThat(error.code()).isEqualTo("REQUIRED_VALUE");
+        });
+    }
+
     private WorkbookValidationResult workbookWithoutEnergySheet(int revision, String energySource) throws IOException {
+        var validated = parsedWorkbook(revision, energySource, null);
+        assertThat(validated.errors()).isEmpty();
+        assertThat(validated.ok()).isTrue();
+        assertThat(validated.data().energySources()).isEmpty();
+        assertThat(validated.warnings()).anyMatch(warning -> warning.code().equals("MISSING_SHEET") && warning.sheet().equals("05_"));
+        return validated;
+    }
+
+    private WorkbookValidationResult parsedWorkbook(int revision, String autoEnergySource, String suppliedEnergySource) throws IOException {
         try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var codes = workbook.createSheet("01_시험");
             row(codes, 0, "압력ID", "압력유형(국문)", "ENCORE 원본 압력명", "5대 직접요인");
@@ -499,12 +581,24 @@ class ApplyCompanyWorkbookIntegrationTest {
             row(industries, 0, header.toArray(String[]::new));
             int industryRow = 1;
             for (String code : List.of("01110", "35119")) {
-                var values = new ArrayList<>(List.of(code, "시험 업종 " + revision, "1", "auto", energySource,
-                        "test-v" + revision, "2026-10-22"));
+                var values = new ArrayList<>(List.of(code, "시험 업종 " + revision, "1", "auto"));
+                values.add(autoEnergySource);
+                values.addAll(List.of("test-v" + revision, "2026-10-22"));
                 for (int i = 1; i <= 13; i++) {
                     values.add("보통");
                 }
                 row(industries, industryRow++, values.toArray(String[]::new));
+            }
+            if (suppliedEnergySource != null) {
+                var energy = workbook.createSheet("05_시험");
+                var energyHeader = new ArrayList<>(List.of("energy_source_id", "energy_source_ko", "encore_activity_en"));
+                var energyValues = new ArrayList<>(List.of(suppliedEnergySource, "시험 새 발전원", "Test new energy"));
+                for (int i = 1; i <= 13; i++) {
+                    energyHeader.add(String.format("P%02d", i));
+                    energyValues.add("낮음");
+                }
+                row(energy, 0, energyHeader.toArray(String[]::new));
+                row(energy, 1, energyValues.toArray(String[]::new));
             }
             var issues = workbook.createSheet("06_시험");
             row(issues, 0, "issue_id", "issue_name_ko", "linked_pressure_ids", "activity_id", "activity_name_ko");
@@ -513,19 +607,16 @@ class ApplyCompanyWorkbookIntegrationTest {
             row(indicators, 0, "framework", "indicator_id", "evidence_id", "evidence_name_ko", "evidence_class", "input_type");
             row(indicators, 1, "TNFD", "Strategy A", "TEST_EVID01", "시험 근거 " + revision, "기업입력", "text");
             workbook.write(output);
-            var validated = validator.validate(new ByteArrayInputStream(output.toByteArray()));
-            assertThat(validated.errors()).isEmpty();
-            assertThat(validated.ok()).isTrue();
-            assertThat(validated.data().energySources()).isEmpty();
-            assertThat(validated.warnings()).anyMatch(warning -> warning.code().equals("MISSING_SHEET") && warning.sheet().equals("05_"));
-            return validated;
+            return validator.validate(new ByteArrayInputStream(output.toByteArray()));
         }
     }
 
     private static void row(Sheet sheet, int index, String... values) {
         var row = sheet.createRow(index);
         for (int i = 0; i < values.length; i++) {
-            row.createCell(i).setCellValue(values[i]);
+            if (values[i] != null) {
+                row.createCell(i).setCellValue(values[i]);
+            }
         }
     }
 

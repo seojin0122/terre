@@ -2,7 +2,9 @@ package kr.terre.domain.reference.model;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Activity;
+import kr.terre.domain.reference.model.CompanyWorkbookData.EnergySource;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Industry;
 import kr.terre.domain.reference.model.CompanyWorkbookData.IndustryLink;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Isic;
@@ -11,6 +13,10 @@ import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -113,6 +119,46 @@ class CompanyWorkbookValidatorTest {
             assertThat(error.location()).isEqualTo("02_시험!D2 (energy_source_id_auto)");
         });
         assertThat(CompanyWorkbookValidator.validate(read).ok()).isTrue();
+    }
+
+    @ParameterizedTest
+    @MethodSource("blankAutoSources")
+    void 자동_발전원_코드는_발전원_시트_유무와_관계없이_필수다(String code, boolean provided) {
+        var result = CompanyWorkbookValidator.validate(energyInput("auto", code, provided));
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errors()).singleElement().satisfies(error -> {
+            assertThat(error.code()).isEqualTo("REQUIRED_VALUE");
+            assertThat(error.location()).isEqualTo("02_시험!D2 (energy_source_id_auto)");
+            assertThat(error.message()).isEqualTo("필수 값이 비어 있습니다");
+        });
+    }
+
+    static Stream<Arguments> blankAutoSources() {
+        return Stream.of(true, false).flatMap(provided -> Stream.of(null, "", " \t ")
+                .map(code -> Arguments.of(code, provided)));
+    }
+
+    @Test
+    void 제공한_발전원_목록의_정상_자동_코드는_허용한다() {
+        assertThat(CompanyWorkbookValidator.validate(energyInput("auto", "E01", true)).ok()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"select", "none"})
+    void 자동_방식이_아니면_자동_발전원_코드는_필수가_아니다(String mode) {
+        assertThat(CompanyWorkbookValidator.validate(energyInput(mode, null, true)).ok()).isTrue();
+    }
+
+    private WorkbookValidationResult energyInput(String mode, String code, boolean provided) {
+        var source = new Source("02_시험", 2, Map.of("energy_source_id_auto", 4));
+        var industry = new Industry("01110", "시험", null, mode, code, null, Map.of(), source);
+        var energies = provided
+                ? List.of(new EnergySource("E01", "시험 발전원", null, 0, Map.of(), source))
+                : List.<EnergySource>of();
+        var data = new CompanyWorkbookData(null, null, List.of(), List.of(industry), List.of(), List.of(), energies,
+                List.of(issue("시험 이슈", List.of("P01"))), List.of(), List.of(), Rules.empty());
+        return new WorkbookValidationResult(data, provided ? Map.of("05_시험", 1) : Map.of(), List.of(), List.of());
     }
 
     @Test

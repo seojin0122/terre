@@ -43,7 +43,10 @@ public final class CompanyWorkbookValidator {
         }
         boolean hasEnergyTable = sheetName(read, "05") != null || !data.energySources().isEmpty();
         for (var industry : data.industries()) {
-            if (hasEnergyTable && industry.energySource() != null && !energies.contains(industry.energySource())) {
+            if ("auto".equals(industry.energyMode())
+                    && (industry.energySource() == null || industry.energySource().isBlank())) {
+                required(industry.energySource(), industry.source(), "energy_source_id_auto", errors);
+            } else if (hasEnergyTable && industry.energySource() != null && !energies.contains(industry.energySource())) {
                 errors.add(industry.source().problem("energy_source_id_auto", "UNKNOWN_REFERENCE", "발전원 시트에 없는 코드입니다"));
             }
         }
