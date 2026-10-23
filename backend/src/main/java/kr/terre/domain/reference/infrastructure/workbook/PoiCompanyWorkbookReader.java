@@ -41,9 +41,10 @@ public class PoiCompanyWorkbookReader implements CompanyWorkbookReader {
             WorkbookTable indicators = table(workbook, "07", false, errors, warnings, rowCounts);
             var parsedCodes = new CodeRulesSheetParser().parse(codes);
             var parsedIssues = new IssueActivitySheetParser().parse(issues);
+            var parsedLinks = new IndustryLinkSheetParser().parse(links);
             var data = new CompanyWorkbookData(industry == null ? null : industry.firstValue("version"),
                     industry == null ? null : industry.firstDate("ref_date"), parsedCodes.pressures(),
-                    new IndustryPressureSheetParser().parse(industry), new IndustryLinkSheetParser().parse(links),
+                    new IndustryPressureSheetParser().parse(industry), parsedLinks.isics(), parsedLinks.links(),
                     new EnergySourceSheetParser().parse(energy), parsedIssues.issues(), parsedIssues.activities(),
                     new IndicatorSheetParser().parse(indicators), parsedCodes.rules());
             if (industry != null && rowCounts.get(industry.name()) == 0) {

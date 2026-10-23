@@ -4,22 +4,25 @@ import java.util.ArrayList;
 import java.util.List;
 import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
 import kr.terre.domain.reference.model.CompanyWorkbookData.IndustryLink;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Isic;
 
 public final class IndustryLinkSheetParser {
-    public List<IndustryLink> parse(WorkbookTable table) {
+    public record Result(List<Isic> isics, List<IndustryLink> links) {}
+
+    public Result parse(WorkbookTable table) {
         if (table == null || !table.require("ksic11_code", "isic4_code")) {
-            return List.of();
+            return new Result(List.of(), List.of());
         }
-        String flag = table.starting("review_flag");
-        List<IndustryLink> result = new ArrayList<>();
+        List<Isic> isics = new ArrayList<>();
+        List<IndustryLink> links = new ArrayList<>();
         for (var row : table.rows()) {
-            String review = table.get(row, flag);
-            if (!review.isEmpty() && !"Y".equalsIgnoreCase(review) && !"N".equalsIgnoreCase(review)) {
-                table.problem(row, flag, "INVALID_VALUE", "복수 업종 대응은 Y 또는 N으로 입력해 주세요");
-            }
-            result.add(new IndustryLink(table.digits(row, "ksic11_code", 5), table.digits(row, "isic4_code", 4),
-                    table.optional(row, "isic4_name_en"), "Y".equalsIgnoreCase(table.get(row, flag)), table.source(row)));
+            String isicCode = table.digits(row, "isic4_code", 4);
+            isics.add(new Isic(isicCode, table.optional(row, "isic4_name_ko"),
+                    table.optional(row, "isic4_name_en"), table.source(row)));
+            links.add(new IndustryLink(table.digits(row, "ksic11_code", 5), isicCode,
+                    table.optional(row, "encore_match"), table.optional(row, "encore_row_id"),
+                    table.optional(row, "version"), table.date(row, "ref_date"), table.source(row)));
         }
-        return result;
+        return new Result(List.copyOf(isics), List.copyOf(links));
     }
 }

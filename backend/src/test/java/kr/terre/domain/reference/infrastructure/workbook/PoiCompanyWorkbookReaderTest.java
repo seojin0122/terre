@@ -38,7 +38,8 @@ class PoiCompanyWorkbookReaderTest {
             assertThat(data.industries().get(0).code()).isEqualTo("01110");
             assertThat(data.industries().get(0).levels()).containsEntry("P01", "VH").containsEntry("P13", "NA");
             assertThat(data.industryLinks().get(0).isicCode()).isEqualTo("0111");
-            assertThat(data.industryLinks().get(0).multiIsic()).isTrue();
+            assertThat(data.isics()).extracting(isic -> isic.code()).containsExactly("0111", "0112");
+            assertThat(data.isics().get(0).nameEn()).isEqualTo("Test activity one");
             assertThat(data.pressures()).hasSize(13);
             assertThat(data.energySources()).hasSize(1);
             assertThat(data.issues()).hasSize(1);
@@ -94,6 +95,8 @@ class PoiCompanyWorkbookReaderTest {
             var result = validate(workbook);
             assertThat(result.ok()).isTrue();
             assertThat(result.warnings()).hasSize(4);
+            assertThat(result.data().isics()).isEmpty();
+            assertThat(result.data().industryLinks()).isEmpty();
             assertThat(result.data().industries().get(0).levels()).containsEntry("P02", "ND").containsEntry("P13", "NA");
         }
     }

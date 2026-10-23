@@ -219,10 +219,10 @@ class WorkbookStructureValidationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"location_trigger", "review_flag", "exec_available"})
+    @ValueSource(strings = {"location_trigger", "exec_available"})
     void 설명이_달라도_같은_의미의_열은_중복이다(String prefix) throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
-            var sheet = workbook.getSheet(prefix.equals("review_flag") ? "04_KSIC-ISIC연계" : "06_이슈-활동");
+            var sheet = workbook.getSheet("06_이슈-활동");
             int column = sheet.getRow(0).getLastCellNum();
             if (prefix.equals("exec_available")) {
                 sheet.getRow(0).createCell(column).setCellValue(prefix + "(첫번째)");
