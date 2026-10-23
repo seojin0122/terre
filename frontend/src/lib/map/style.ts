@@ -25,7 +25,7 @@ const tileUrl = (layer: string) => `${location.origin}/api/v1/tiles/${layer}/{z}
  */
 export function baseStyle(withTiles: boolean): StyleSpecification {
   const vector: StyleSpecification['sources'] = withTiles ? {
-    protected: { type: 'vector', tiles: [tileUrl('protected')], minzoom: 5, maxzoom: 14, attribution: '보호지역: 브이월드 · 국립공원공단' },
+    protected: { type: 'vector', tiles: [tileUrl('protected')], minzoom: 5, maxzoom: 14, attribution: '보호지역: 국토교통부(브이월드 제공) · 국립공원공단' },
     sgg: { type: 'vector', tiles: [tileUrl('sgg')], minzoom: 5, maxzoom: 14 },
     emd: { type: 'vector', tiles: [tileUrl('emd')], minzoom: 9, maxzoom: 14, attribution: '행정경계: 통계청 SGIS(공공누리 1유형)' },
   } : {};
