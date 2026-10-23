@@ -45,13 +45,8 @@ public class SiteService {
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
 	public SiteView update(Actor actor, long siteId, SiteCommand command) {
-		// 1) 사업장을 번호로 찾는다. 없으면 빈 Optional 이 오고, 그러면 SITE_NOT_FOUND 예외를 던진다
-		Site existing = siteRepository.findById(siteId)
-				.orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
-		// 2) 사업장의 기업이 요청한 사람의 기업과 다르면(남의 사업장) 없는 것처럼 똑같이 SITE_NOT_FOUND 로 거절한다
-		if (existing.orgId() != actor.orgId()) {
-			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
-		}
+		// 1~2) 내 기업의 사업장을 찾는다. 없거나 남의 사업장이면 SITE_NOT_FOUND 예외 (findOwnSite 참고)
+		Site existing = findOwnSite(actor, siteId);
 		// 3) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
 		// 4) 같은 번호 · 같은 기업으로 새 값을 담은 사업장을 만든다 (대표점 · 면적 계산 규칙은 등록과 같다)
@@ -66,8 +61,23 @@ public class SiteService {
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
 	public void delete(Actor actor, long siteId) {
-		// 뼈대: 실제 로직은 GREEN 에서 구현한다
-		throw new UnsupportedOperationException();
+		// 1) 내 기업의 사업장인지 확인한다. 없거나 남의 사업장이면 여기서 SITE_NOT_FOUND 예외가 나고 삭제하지 않는다
+		findOwnSite(actor, siteId);
+		// 2) 같은 기업의 사업장일 때만 이 줄까지 온다. 저장소에서 지운다
+		siteRepository.deleteById(siteId);
+	}
+
+	// 요청한 사람의 기업이 가진 사업장을 번호로 찾는다. 없는 번호와 남의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND
+	private Site findOwnSite(Actor actor, long siteId) {
+		// 1) 번호로 찾는다. 없으면 빈 Optional 이 오고, 그러면 SITE_NOT_FOUND 예외를 던진다
+		Site site = siteRepository.findById(siteId)
+				.orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
+		// 2) 사업장의 기업이 요청한 사람의 기업과 다르면(예: 사업장 기업 9, 요청자 기업 3) 없는 것처럼 SITE_NOT_FOUND 로 거절한다
+		if (site.orgId() != actor.orgId()) {
+			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+		}
+		// 3) 내 기업의 사업장이면 그대로 돌려준다
+		return site;
 	}
 
 	// 업종 코드가 있으면 업종 표에서 이름을 찾는다. 코드가 없으면(null) 이름도 null

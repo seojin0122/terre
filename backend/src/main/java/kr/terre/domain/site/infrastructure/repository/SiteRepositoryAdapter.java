@@ -73,8 +73,8 @@ class SiteRepositoryAdapter implements SiteRepository {
 
 	@Override
 	public void deleteById(long id) {
-		// 뼈대: 실제 삭제는 GREEN 에서 구현한다
-		throw new UnsupportedOperationException();
+		// 번호로 사업장 줄을 지운다. 이 사업장을 가리키는 다른 표(평가 · 근거 등)의 줄이 있으면 외래키 때문에 DB 가 삭제를 거절한다
+		jpa.deleteById(id);
 	}
 
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
