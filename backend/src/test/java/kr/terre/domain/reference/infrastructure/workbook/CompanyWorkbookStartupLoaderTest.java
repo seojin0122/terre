@@ -6,8 +6,14 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Map;
 import java.util.stream.Stream;
+import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
+import kr.terre.domain.reference.model.CompanyWorkbookApplyResult;
+import kr.terre.domain.reference.model.WorkbookValidationResult;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -20,19 +26,33 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 @ExtendWith(OutputCaptureExtension.class)
 class CompanyWorkbookStartupLoaderTest {
     @TempDir Path directory;
 
     private CompanyWorkbookStartupLoader loader(Path directory) {
-        return new CompanyWorkbookStartupLoader(new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader()), directory.toString());
+        return loader(directory, noopApply());
+    }
+
+    private CompanyWorkbookStartupLoader loader(Path directory, ApplyCompanyWorkbookService apply) {
+        return new CompanyWorkbookStartupLoader(new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader()),
+                apply, directory.toString());
+    }
+
+    private static ApplyCompanyWorkbookService noopApply() {
+        var apply = mock(ApplyCompanyWorkbookService.class);
+        when(apply.apply(any(), anyString())).thenAnswer(call -> new CompanyWorkbookApplyResult(false, Map.of(),
+                ((WorkbookValidationResult) call.getArgument(0)).rowCounts()));
+        return apply;
     }
 
     @Test
@@ -169,7 +189,43 @@ class CompanyWorkbookStartupLoaderTest {
         assertThat(output).contains("06_이슈-활동!D3").doesNotContain(description, "출력금지_다른위치설명");
     }
 
+    @Test
+    void 검증한_바이트의_지문으로_한번만_적용한다() throws Exception {
+        Path file = directory.resolve("시험대조표.xlsx");
+        WorkbookFixtures.write(file, "test-version");
+        String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+        var apply = noopApply();
+        loader(directory, apply).run(new DefaultApplicationArguments());
+        verify(apply, times(1)).apply(any(), eq(expected));
+    }
+
+    @Test
+    void 검증_실패는_적용하지_않는다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            var sheet = workbook.getSheet("02_업종-압력");
+            sheet.getRow(1).getCell(WorkbookFixtures.column(sheet, "P04")).setCellValue("틀린 수준");
+            Files.write(directory.resolve("시험대조표.xlsx"), WorkbookFixtures.bytes(workbook));
+        }
+        var apply = noopApply();
+        loader(directory, apply).run(new DefaultApplicationArguments());
+        verifyNoInteractions(apply);
+    }
+
+    @Test
+    void DB_실패의_원문을_노출하지_않고_시작을_유지한다(CapturedOutput output) throws Exception {
+        WorkbookFixtures.write(directory.resolve("시험대조표.xlsx"), "test-version");
+        var apply = noopApply();
+        doThrow(new IllegalStateException("출력금지_시험값_경로")).when(apply).apply(any(), anyString());
+        assertThatCode(() -> loader(directory, apply).run(new DefaultApplicationArguments())).doesNotThrowAnyException();
+        assertThat(output).contains("대조표 DB 적용 실패", "이전 유효 기준을 유지합니다").doesNotContain("출력금지_시험값_경로");
+    }
+
     @Configuration(proxyBeanMethods = false)
     @Import({CompanyWorkbookStartupLoader.class, ValidateCompanyWorkbookService.class, PoiCompanyWorkbookReader.class})
-    static class StartupConfiguration {}
+    static class StartupConfiguration {
+        @Bean
+        ApplyCompanyWorkbookService applyCompanyWorkbookService() {
+            return noopApply();
+        }
+    }
 }
