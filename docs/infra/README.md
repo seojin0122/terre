@@ -10,7 +10,7 @@
 
 | 파일 | 내용 | 기준 |
 |---|---|---|
-| [01-service-flow-analysis.md](01-service-flow-analysis.md) | 서비스 기능별 처리 흐름과 데이터 종류 · 용도 분석. 인프라 요구사항 정의의 입력 자료 | develop `e2861a5` (2026-10-23) |
+| [01-service-flow-analysis.md](01-service-flow-analysis.md) | 인프라 요구사항 정의 (Jira S15P31C107-89): 가용 자원 · 기능 흐름 · 데이터 규모 · 운영 · 보호 요구 · 요구사항 표 | 2026-10-23 |
 
 ## 파일 이름 규칙
 
