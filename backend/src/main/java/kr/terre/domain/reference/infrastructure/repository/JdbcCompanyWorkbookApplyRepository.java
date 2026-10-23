@@ -1,0 +1,262 @@
+package kr.terre.domain.reference.infrastructure.repository;
+
+import java.sql.Date;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
+import kr.terre.domain.reference.model.CompanyWorkbookData;
+import kr.terre.domain.reference.model.PriorityThresholds;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/** 대조표 전체를 한 트랜잭션에서 일괄 저장한다. 버전 활성화는 공시 지표까지 저장한 뒤 호출한다. */
+@Repository
+public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyRepository {
+    private static final String INDUSTRY_PRESSURE = "INDUSTRY_PRESSURE";
+    private static final String ISSUE_ACTIVITY = "ISSUE_ACTIVITY";
+    private static final String FRAMEWORK_INDICATOR = "FRAMEWORK_INDICATOR";
+    private static final String SOURCE = "회사 대조표(초안)";
+    private final JdbcTemplate db;
+
+    public JdbcCompanyWorkbookApplyRepository(JdbcTemplate db) {
+        this.db = db;
+    }
+
+    @Override
+    public void lock() {
+        // 같은 DB에서 동시에 기동해도 같은 파일이 두 번 적용되지 않게 트랜잭션 종료까지 기다린다.
+        db.queryForObject("SELECT pg_advisory_xact_lock(?)", Object.class, 8_045_107_080L);
+    }
+
+    @Override
+    public boolean isCurrent(String sha256, Set<String> kinds) {
+        Map<String, List<String>> active = new LinkedHashMap<>();
+        db.query("SELECT kind, file_sha256 FROM table_version WHERE active = ?", rs -> {
+            active.computeIfAbsent(rs.getString("kind"), key -> new ArrayList<>()).add(rs.getString("file_sha256"));
+        }, true);
+        return !kinds.isEmpty() && kinds.stream().allMatch(kind -> {
+            List<String> hashes = active.getOrDefault(kind, List.of());
+            return hashes.size() == 1 && sha256.equals(hashes.get(0));
+        });
+    }
+
+    @Override
+    public boolean hasActive(String kind) {
+        Long count = db.queryForObject("SELECT count(*) FROM table_version WHERE kind = ? AND active = ?",
+                Long.class, kind, true);
+        return count != null && count > 0;
+    }
+
+    @Override
+    public Map<String, Set<String>> activeEnergyPressureCodes() {
+        Map<String, Set<String>> codes = new LinkedHashMap<>();
+        db.query("""
+                SELECT e.code, p.pressure_code FROM energy_source e
+                JOIN energy_source_pressure p ON p.source_code = e.code
+                WHERE p.version_id = (SELECT id FROM table_version WHERE kind = ? AND active = ?
+                                      ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+                """, rs -> {
+            codes.computeIfAbsent(rs.getString("code"), key -> new HashSet<>()).add(rs.getString("pressure_code"));
+        }, INDUSTRY_PRESSURE, true);
+        return codes;
+    }
+
+    @Override
+    public Map<String, Long> save(CompanyWorkbookData data, String sha256, Set<String> presentSheets) {
+        saveRules(data.rules());
+        savePressures(data);
+        saveIndustries(data);
+        if (presentSheets.contains("04") && !data.industryLinks().isEmpty()) {
+            saveIndustryLinks(data);
+        }
+        Map<String, Long> versions = new LinkedHashMap<>();
+        long industryVersion = newVersion(INDUSTRY_PRESSURE, data, sha256);
+        versions.put(INDUSTRY_PRESSURE, industryVersion);
+        saveIndustryPressures(industryVersion, data);
+        if (presentSheets.contains("05") && !data.energySources().isEmpty()) {
+            saveEnergySources(industryVersion, data);
+        } else {
+            // 선택 시트가 빠져도 새 버전에 기존 발전원 압력을 이어서 쓴다.
+            db.update("""
+                    INSERT INTO energy_source_pressure (version_id, source_code, pressure_code, level)
+                    SELECT ?, source_code, pressure_code, level FROM energy_source_pressure
+                    WHERE version_id = (SELECT id FROM table_version WHERE kind = ? AND active = ?
+                                        ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+                    """, industryVersion, INDUSTRY_PRESSURE, true);
+        }
+        long issueVersion = newVersion(ISSUE_ACTIVITY, data, sha256);
+        versions.put(ISSUE_ACTIVITY, issueVersion);
+        saveIssuesAndActivities(issueVersion, data);
+        if (!data.indicators().isEmpty()) {
+            versions.put(FRAMEWORK_INDICATOR, newVersion(FRAMEWORK_INDICATOR, data, sha256));
+        }
+        return Map.copyOf(versions);
+    }
+
+    @Override
+    public void activate(Map<String, Long> versions) {
+        versions.forEach((kind, id) -> {
+            // 활성 종류의 유일 제약이 행 갱신 순서에 영향을 받지 않도록 기존 버전을 먼저 내린다.
+            db.update("UPDATE table_version SET active = ? WHERE kind = ? AND active = ?", false, kind, true);
+            if (db.update("UPDATE table_version SET active = ? WHERE id = ? AND kind = ?", true, id, kind) != 1) {
+                throw new IllegalStateException("활성화할 대조표 버전이 없습니다");
+            }
+        });
+    }
+
+    private long newVersion(String kind, CompanyWorkbookData data, String sha256) {
+        return Objects.requireNonNull(db.queryForObject("""
+                INSERT INTO table_version (kind, label, active, data_version, ref_date, file_sha256)
+                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
+                """, Long.class, kind, "회사 대조표 초안", false, data.dataVersion(),
+                data.refDate() == null ? null : Date.valueOf(data.refDate()), sha256));
+    }
+
+    private void saveRules(CompanyWorkbookData.Rules rules) {
+        rules.levelScores().forEach((code, score) ->
+                db.update("UPDATE pressure_level SET score = ? WHERE code = ?", score, code));
+        rules.locationScores().forEach((code, score) ->
+                db.update("UPDATE location_level SET score = ? WHERE code = ?", score, code));
+        if (!rules.matrix().isEmpty()) {
+            db.update("DELETE FROM priority_matrix");
+            List<Object[]> rows = new ArrayList<>();
+            rules.matrix().forEach((pressure, locations) -> locations.forEach((location, group) ->
+                    rows.add(new Object[]{pressure, location, group})));
+            db.batchUpdate("INSERT INTO priority_matrix (pressure_level, location_level, group_code) VALUES (?, ?, ?)", rows);
+        }
+        PriorityThresholds.of(rules).forEach((key, value) -> db.update("""
+                INSERT INTO app_setting (key, value) VALUES (?, ?)
+                ON CONFLICT (key) DO UPDATE SET value = excluded.value
+                """, key, value.toString()));
+    }
+
+    private void savePressures(CompanyWorkbookData data) {
+        List<Object[]> rows = new ArrayList<>();
+        int sort = 0;
+        for (var pressure : data.pressures()) {
+            rows.add(new Object[]{pressure.code(), pressure.name(), blankToNull(pressure.encoreName()),
+                    blankToNull(pressure.driver()), ++sort, "ENCORE"});
+        }
+        db.batchUpdate("""
+                INSERT INTO pressure_type (code, name, encore_name, driver, sort, scheme) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name = excluded.name,
+                    encore_name = coalesce(excluded.encore_name, pressure_type.encore_name),
+                    driver = coalesce(excluded.driver, pressure_type.driver), sort = excluded.sort, scheme = excluded.scheme
+                """, rows);
+    }
+
+    private void saveIndustries(CompanyWorkbookData data) {
+        List<Object[]> rows = new ArrayList<>();
+        for (var industry : data.industries()) {
+            rows.add(new Object[]{industry.code(), industry.name(), "KSIC 11차", "KSIC11", industry.encoreRows(),
+                    industry.energyMode(), industry.energySource(), industry.aggNote()});
+        }
+        db.batchUpdate("""
+                INSERT INTO industry (code, name, source, scheme, encore_rows, energy_mode, energy_source, agg_note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name = excluded.name, source = excluded.source, scheme = excluded.scheme,
+                    encore_rows = excluded.encore_rows, energy_mode = excluded.energy_mode,
+                    energy_source = excluded.energy_source, agg_note = excluded.agg_note
+                """, rows);
+    }
+
+    private void saveIndustryLinks(CompanyWorkbookData data) {
+        List<Object[]> names = new ArrayList<>();
+        for (var isic : data.isics()) {
+            names.add(new Object[]{isic.code(), blankToNull(isic.nameKo()), blankToNull(isic.nameEn())});
+        }
+        db.batchUpdate("""
+                INSERT INTO isic (code, name_ko, name_en) VALUES (?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name_ko = coalesce(excluded.name_ko, isic.name_ko),
+                    name_en = coalesce(excluded.name_en, isic.name_en)
+                """, names);
+        // 업종 행은 사업장의 외래키로 쓰이므로 지우지 않고 이번 파일 범위의 연결만 바꾼다.
+        db.batchUpdate("DELETE FROM industry_isic WHERE industry_code = ?",
+                data.industries().stream().map(industry -> new Object[]{industry.code()}).toList());
+        List<Object[]> links = new ArrayList<>();
+        for (var link : data.industryLinks()) {
+            links.add(new Object[]{link.ksicCode(), link.isicCode(), link.encoreMatch(), link.encoreRowId(), link.version(),
+                    link.refDate() == null ? null : Date.valueOf(link.refDate())});
+        }
+        db.batchUpdate("""
+                INSERT INTO industry_isic (industry_code, isic_code, encore_match, encore_row_id, version, ref_date)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, links);
+    }
+
+    private void saveIndustryPressures(long version, CompanyWorkbookData data) {
+        Map<String, Integer> scores = new LinkedHashMap<>();
+        db.query("SELECT code, score FROM pressure_level", rs -> {
+            scores.put(rs.getString("code"), rs.getInt("score"));
+        });
+        List<Object[]> rows = new ArrayList<>();
+        for (var industry : data.industries()) {
+            industry.levels().forEach((pressure, level) ->
+                    rows.add(new Object[]{version, industry.code(), pressure, level,
+                            "ND".equals(level) ? null : scores.get(level), SOURCE}));
+        }
+        db.batchUpdate("""
+                INSERT INTO industry_pressure (version_id, industry_code, pressure_code, level, score, source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, rows);
+    }
+
+    private void saveEnergySources(long version, CompanyWorkbookData data) {
+        List<Object[]> sources = new ArrayList<>();
+        List<Object[]> levels = new ArrayList<>();
+        for (var source : data.energySources()) {
+            sources.add(new Object[]{source.code(), source.name(), source.encoreActivity(), source.sort()});
+            source.levels().forEach((pressure, level) -> levels.add(new Object[]{version, source.code(), pressure, level}));
+        }
+        db.batchUpdate("""
+                INSERT INTO energy_source (code, name, encore_activity, sort) VALUES (?, ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name = excluded.name, encore_activity = excluded.encore_activity,
+                    sort = excluded.sort
+                """, sources);
+        db.batchUpdate("""
+                INSERT INTO energy_source_pressure (version_id, source_code, pressure_code, level) VALUES (?, ?, ?, ?)
+                """, levels);
+    }
+
+    private void saveIssuesAndActivities(long version, CompanyWorkbookData data) {
+        List<Object[]> issues = new ArrayList<>();
+        for (var issue : data.issues()) {
+            issues.add(new Object[]{issue.code(), issue.name(), "{" + String.join(",", issue.pressureCodes()) + "}",
+                    "ENCORE", issue.locationNote(), issue.sort()});
+        }
+        db.batchUpdate("""
+                INSERT INTO issue_type (code, name, pressure_codes, scheme, location_note, sort)
+                VALUES (?, ?, ?::varchar[], ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name = excluded.name, pressure_codes = excluded.pressure_codes,
+                    scheme = excluded.scheme, location_note = excluded.location_note, sort = excluded.sort
+                """, issues);
+        List<Object[]> activities = new ArrayList<>();
+        List<Object[]> links = new ArrayList<>();
+        for (var activity : data.activities()) {
+            activities.add(new Object[]{activity.code(), activity.name(), activity.groupName(), activity.groupName(), "ENCORE",
+                    activity.mitigationStep(), activity.ecosystem(), activity.description(), activity.difficulty(),
+                    activity.expectedEffect(), activity.execAvailable(), activity.basis()});
+            links.add(new Object[]{version, activity.issueCode(), activity.code(), 1, SOURCE});
+        }
+        db.batchUpdate("""
+                INSERT INTO activity_type (code, name, group_code, group_name, scheme, mitigation_step, ecosystem,
+                    description, difficulty, expected_effect, exec_available, basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET name = excluded.name, group_code = excluded.group_code,
+                    group_name = excluded.group_name, scheme = excluded.scheme, mitigation_step = excluded.mitigation_step,
+                    ecosystem = excluded.ecosystem, description = excluded.description, difficulty = excluded.difficulty,
+                    expected_effect = excluded.expected_effect, exec_available = excluded.exec_available, basis = excluded.basis
+                """, activities);
+        db.batchUpdate("""
+                INSERT INTO issue_activity (version_id, issue_code, activity_code, fit_score, source) VALUES (?, ?, ?, ?, ?)
+                """, links);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+}
