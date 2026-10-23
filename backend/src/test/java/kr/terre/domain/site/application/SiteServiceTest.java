@@ -14,6 +14,7 @@ import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.OrganizationNames;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteBoundary;
@@ -43,6 +44,10 @@ class SiteServiceTest {
 	// 업종 표 포트를 가짜로 대체한다.
 	@Mock
 	IndustryCatalog industries;
+
+	// 기업 이름 포트를 가짜로 대체한다. 따로 정하지 않으면 nameOf 는 빈 Optional 을 돌려준다.
+	@Mock
+	OrganizationNames organizations;
 
 	// 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
 	@InjectMocks
@@ -88,6 +93,34 @@ class SiteServiceTest {
 		assertThat(saved.getValue().boundary()).isEqualTo(boundary);
 		// 검증(Then): 호출한 쪽에는 저장소가 돌려준 저장 결과(번호 100)가 담겨야 한다
 		assertThat(view.site()).isSameAs(stored);
+	}
+
+	@Test
+	void 기업_담당자가_사업장을_등록하면_결과에_자기_기업의_이름이_담긴다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 요청에 담길 직사각형 영역(닫힌 고리: 처음 점과 끝 점이 같다)
+		SiteBoundary boundary = new SiteBoundary(List.of(List.of(List.of(
+				new Position(126.0, 37.0), new Position(127.0, 37.0), new Position(127.0, 38.0),
+				new Position(126.0, 38.0), new Position(126.0, 37.0)))));
+		// 준비(Given): 계산기는 이 영역에 대해 면적 12.34ha, 대표점(위도 37.5667, 경도 126.9790)을 돌려준다
+		given(geometryCalculator.measure(boundary))
+				.willReturn(new GeometryMetrics(new BigDecimal("12.34"), 37.5667, 126.9790));
+		// 준비(Given): 저장소는 번호 100, 기업 3 인 저장 결과를 돌려준다
+		Site stored = new Site(100L, 3L, "본사 공장", 37.5667, 126.9790, null, new BigDecimal("12.34"),
+				boundary, null, null, null, null, null);
+		given(siteRepository.save(any(Site.class))).willReturn(stored);
+		// 준비(Given): 기업 이름 포트는 기업 3 의 이름으로 "테르전자" 를 돌려준다
+		given(organizations.nameOf(3L)).willReturn(Optional.of("테르전자"));
+		// 준비(Given): 요청은 위도·경도를 0.0 으로 보내고 면적(areaHa)은 비워 둔다
+		SiteCommand command = new SiteCommand("본사 공장", 0.0, 0.0, null, null, boundary,
+				null, null, null, null, null);
+
+		// 실행(When): 7번 회원이 사업장을 등록한다
+		SiteView view = service.register(actor, command);
+
+		// 검증(Then): 화면은 응답의 기업 이름(orgName)을 보여 주므로, 회원의 기업 3 의 이름 "테르전자" 가 담겨야 한다
+		assertThat(view.orgName()).isEqualTo("테르전자");
 	}
 
 	@Test

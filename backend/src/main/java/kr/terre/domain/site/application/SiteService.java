@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.OrganizationNames;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
@@ -26,6 +27,8 @@ public class SiteService {
 	private final SiteRepository siteRepository;
 	// 업종 코드가 업종 표에 있는지 확인하는 포트.
 	private final IndustryCatalog industries;
+	// 기업 번호로 기업 이름을 찾는 포트 (아직 쓰지 않음, GREEN 에서 쓴다).
+	private final OrganizationNames organizations;
 
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
 	@RequireRole(MemberRole.CORP)
@@ -37,8 +40,8 @@ public class SiteService {
 		Site site = buildSite(null, actor.orgId(), command);
 		// 3) 저장하면 번호가 붙은 저장 결과가 돌아온다
 		Site saved = siteRepository.save(site);
-		// 4) 저장 결과와 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, industryName);
+		// 4) 저장 결과와 업종 이름을 묶어 돌려준다 (기업 이름은 아직 조회하지 않아 null)
+		return new SiteView(saved, null, industryName);
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -53,8 +56,8 @@ public class SiteService {
 		Site site = buildSite(existing.id(), existing.orgId(), command);
 		// 5) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
 		Site saved = siteRepository.save(site);
-		// 6) 저장 결과와 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, industryName);
+		// 6) 저장 결과와 업종 이름을 묶어 돌려준다 (기업 이름은 아직 조회하지 않아 null)
+		return new SiteView(saved, null, industryName);
 	}
 
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
