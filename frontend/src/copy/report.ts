@@ -2,7 +2,7 @@
 // 보고서 화면 문구. 화면은 이 데이터를 그리기만 한다(legal.ts 와 같은 방식).
 // 말투: 문장은 ~합니다, 요청은 ~해 주세요. 버튼 · 이름표는 짧은 명사형
 
-import type { EvidenceClass, EvidenceSource, ExplanationKind, ItemStatus } from '../lib/api';
+import type { EvidenceClass, EvidenceSource, EvidenceVerification, ExplanationKind, ItemStatus } from '../lib/api';
 
 const REPORT_TEXT_UNMET = '미충족';
 
@@ -57,6 +57,41 @@ export const REPORT_TEXT = {
   source: '출처',
   plan: '개선 계획',
   stateLine: { met: '근거 입력 완료', explained: '못 채운 이유 적음', unmet: '근거 필요' } as Record<ItemStatus, string>,
+  verification: '신뢰도',
+  attachedFile: '첨부 파일',
+
+  // 펼친 항목 아래 버튼(#82)
+  actionEvidence: '근거 입력',
+  cancel: '취소',
+  save: '저장',
+  saving: '저장 중…',
+  saveError: '저장하지 못했습니다.',
+  optional: '선택',
+
+  // 근거 입력 창(화면명세서 S-17)
+  evidenceTitle: '근거 입력',
+  evidenceGuide: '입력 안내',
+  noGuide: '이 근거항목에는 아직 입력 안내가 없습니다.',
+  evidenceText: '근거 내용',
+  evidenceTextPlaceholder: '근거가 되는 사실이나 값을 적어 주세요.',
+  evidenceNumber: '값',
+  evidenceUnit: '단위',
+  evidenceUnitPlaceholder: '예: ㎥, ha, 톤',
+  evidenceFile: '근거 파일',
+  fileHint: 'CSV · XLSX · PDF · Word, 30 MB 이하',
+  fileCurrent: '지금 첨부',
+  fileRemove: '첨부 빼기',
+  fileNotice: '파일 내용은 자동으로 읽지 않습니다. 첨부한 근거는 검증 전이므로 Potential로 표시합니다.',
+  evidenceEmpty: '근거 내용을 적거나 파일을 첨부해 주세요.',
+  numberInvalid: '숫자로 적어 주세요.',
+  fileType: 'CSV · XLSX · PDF · Word 파일만 첨부할 수 있습니다.',
+  fileSize: '30 MB 이하 파일만 첨부할 수 있습니다.',
+};
+
+/** 근거 신뢰도(evidence.verification). 서버가 정한 값을 그대로 보여 준다 */
+export const VERIFICATION_NAME: Record<EvidenceVerification, string> = {
+  POTENTIAL: 'Potential · 검증 전',
+  VERIFIED: 'Verified · 검증 완료',
 };
 
 /** 근거항목 상태. 이 순서대로 거르기 버튼을 그린다. 이름은 위쪽 요약(충족 · 설명 완료 · 미충족)과 같다 */

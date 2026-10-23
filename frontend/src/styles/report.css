@@ -442,3 +442,78 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.item-action .btn {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+/* 근거 신뢰도: 서버가 정한 값(Potential 검증 전 · Verified 검증 완료) */
+.item-verify {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.item-verify.vf-POTENTIAL {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.item-verify.vf-VERIFIED {
+  background: var(--nature-soft);
+  color: var(--nature);
+}
+
+/* ── 근거 입력 · 못 채운 이유 적기 창(#82) ─────────── */
+.report-modal {
+  overflow-y: auto;
+}
+.report-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.report-form-item {
+  margin: 0;
+  font-size: 14px;
+}
+.report-form-item small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.report-guide {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.report-guide p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+.report-num {
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  gap: 8px;
+}
+.report-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.report-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.report-form .field.invalid .inp {
+  border-color: var(--crit);
+}
