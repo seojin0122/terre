@@ -10,7 +10,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-/** 업종 표(industry)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
+/** 업종 표(industry)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. 국제 업종(ISIC) 대응은 industry_isic 표가 맡아요(V12). */
 @Entity
 @Table(name = "industry")
 @Getter
@@ -41,21 +41,9 @@ public class IndustryEntity {
 	@Builder.Default
 	private String scheme = "BASIC";
 
-	/** 국제 업종 코드(ISIC) */
-	@Column(name = "isic_codes", length = 400)
-	private String isicCodes;
-
-	/** 국제 업종 이름 */
-	@Column(name = "isic_names")
-	private String isicNames;
-
 	/** 기준 활동 수 — 2개 이상이면 가장 큰 압력을 써요 */
 	@Column(name = "encore_rows")
 	private Integer encoreRows;
-
-	/** 국제 업종 여러 개 */
-	@Column(name = "multi_isic", nullable = false)
-	private boolean multiIsic;
 
 	/** 발전원 고르기 — 발전업일 때 auto · select · none */
 	@Column(name = "energy_mode", length = 10)
@@ -68,8 +56,4 @@ public class IndustryEntity {
 	/** 합친 방법 메모 */
 	@Column(name = "agg_note", length = 200)
 	private String aggNote;
-
-	/** 국제 업종 영문 이름 — 영문 검색용 */
-	@Column(name = "isic_names_en", length = 2000)
-	private String isicNamesEn;
 }
