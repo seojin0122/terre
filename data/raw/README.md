@@ -13,7 +13,8 @@
 | `gbif/*.json` | GBIF API 응답(종마다 `ktsn.json`, 2026-10-10 받음). `scripts/load_gbif.py` 는 **받지 않고** 이 파일만 읽어요 | 데이터셋마다 CC0·CC BY·CC BY-NC. 서비스에는 CC0 · CC BY 만 쓰고(출처 표시), 정확한 좌표가 있어 밖으로 내보내지 않아요 |
 | `wikimedia/*.json` | `scripts/load_photos.py` 가 위키데이터·위키미디어 공용 API 응답을 저장 | 사진마다 라이선스 다름(CC0·CC BY·CC BY-SA·공공누리 1유형만 사용) |
 | `copernicus_dem30/*.tif` | `scripts/build_dem_tiles.py` 가 AWS 공개 버킷(copernicus-dem-30m)에서 받음. `build_region_elevation.py` 도 이걸 읽어요 | Copernicus DEM 라이선스(출처 표시하면 가공·배포 가능) |
-| `wiki_대한민국의_습지보호지역.txt` | 위키백과 문서 원문(습지 이름 대조용, V10 `wetland_name` 만들 때 씀) | CC BY-SA 4.0 |
+| `wiki_대한민국의_습지보호지역.txt` | 위키백과 문서 원문(습지 이름 대조용, V4 `wetland_name` 만들 때 씀) | CC BY-SA 4.0 |
 
 브이월드 보호지역은 파일이 아니라 API로 받아요(`.env` 의 `VWORLD_API_KEY`).
+보호지역 이용 조건은 데이터 주인인 국토교통부가 공공데이터포털에 공개한 조건을 따라요. 습지보호지역 · 야생동식물보호 · 상수원보호 · 해양보호구역은 이용 제한 없음, 국립 · 도립 · 군립자연공원 · 습지보호구역(WGISARWET) · 산림보호 · 백두대간보호지역은 공공누리 1유형(출처 표시)이에요. 화면과 보고서에는 "국토교통부(브이월드 제공)"으로 출처를 표시해요.
 만든 고도 타일은 `data/tiles/dem/`(깃 제외)에 생기고, Docker 실행 때 백엔드에 읽기 전용으로 붙어요.
