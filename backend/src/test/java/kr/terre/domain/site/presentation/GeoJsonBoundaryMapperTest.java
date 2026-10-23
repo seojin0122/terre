@@ -1,0 +1,40 @@
+package kr.terre.domain.site.presentation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import kr.terre.domain.site.model.Position;
+import kr.terre.domain.site.model.SiteBoundary;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+class GeoJsonBoundaryMapperTest {
+
+	// JSON 글자를 JsonNode(나무 구조)로 읽어 주는 Jackson 도구. Spring 없이 직접 만든다.
+	private final ObjectMapper objectMapper = new ObjectMapper();
+
+	@Test
+	void Polygon_을_받으면_폴리곤_하나짜리_영역으로_바꾸고_좌표는_경도_위도_순서로_넣는다() {
+		// 준비(Given): 프론트가 보내는 모양의 GeoJSON Polygon. 고리 1개, 점 5개(처음과 끝이 같아 닫힘), 좌표는 [경도, 위도].
+		String json = """
+				{"type":"Polygon","coordinates":[[[126.978,37.566],[126.980,37.566],[126.980,37.5675],[126.978,37.5675],[126.978,37.566]]]}
+				""";
+		// 준비(Given): 글자를 JsonNode 로 읽는다. geometry 에는 "type" 과 "coordinates" 두 칸이 담긴다.
+		JsonNode geometry = objectMapper.readTree(json);
+
+		// 실행(When): GeoJSON 을 도메인 값 SiteBoundary 로 바꾼다.
+		SiteBoundary boundary = GeoJsonBoundaryMapper.toBoundary(geometry);
+
+		// 검증(Then): Polygon 은 폴리곤 하나이므로 polygons 크기는 1 이어야 한다.
+		assertThat(boundary.polygons()).hasSize(1);
+		// 검증(Then): 첫 폴리곤의 고리 목록을 꺼낸다(구멍이 없으니 바깥 경계 하나뿐).
+		List<List<Position>> rings = boundary.polygons().get(0);
+		// 검증(Then): 입력에 고리가 1개였으므로 1 이어야 한다.
+		assertThat(rings).hasSize(1);
+		// 검증(Then): 입력 고리의 점이 5개였으므로 하나도 빠지지 않고 5개여야 한다.
+		assertThat(rings.get(0)).hasSize(5);
+		// 검증(Then): [126.978, 37.566] 은 [경도, 위도] 이므로 Position(lng=126.978, lat=37.566) 이어야 한다(순서가 뒤집히면 안 된다).
+		assertThat(rings.get(0).get(0)).isEqualTo(new Position(126.978, 37.566));
+	}
+}
