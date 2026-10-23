@@ -1,94 +1,111 @@
 # [INFRA] 현재 구조 · 의존성 분석
 
 - 작성: 김주형 · 기준일: 2026-10-23 · Jira: S15P31C107-90
-- 근거: `docker-compose.yml`, `frontend/nginx.conf`, `docker/nginx/default.conf`, `.gitlab-ci.yml`, `docs/02` · `05` · `07`, `docs/data-load.md`, 백엔드 설정(`application.yml`), 2026-10-23 서버 조회 결과(`01-service-flow-analysis.md` 1-1)
-- 표기: **미확인** = 문서·설정에 없거나 서버에서 직접 보지 않음. **가정** = 설계에 쓰기 위해 둔 값. 현재 구성은 설계의 출발점이지 최종 배치가 아니다.
+- 두 기준을 나눠 적는다. **완성 구조** = 완성본(v1.0)의 Compose · 설정 · 코드가 정한 구조로, 인프라 설계가 맞춰야 할 목표 상태다. **현재** = 팀 저장소 develop `c96d071`(2026-10-23)과 서버 조회 결과(`01-service-flow-analysis.md` 1-1). 둘이 다른 곳은 "현재" 열에 적는다.
+- 표기: **미확인** = 문서 · 설정에 없거나 직접 보지 않음. **가정** = 설계에 쓰려고 둔 값. 저장소 배치 · 백업 방식 같은 결정은 여기서 하지 않는다.
 
-## 1. 구성도 (현재)
+## 1. 구성도 (완성 구조. ※ 는 현재와 다른 점)
 
 ```
-[브라우저] ──HTTP 8088──▶ EC2 1대 (k15c107.p.ssafy.io, Ubuntu 24.04, 4 vCPU · 15 GiB · 309 GB, UFW 22·80·443·8088)
-    │                      docker compose (프로젝트 terre-service)
-    │                        web(nginx:80) ──/api/──▶ backend(8080) ──▶ db(PostGIS 5432)      volume dbdata
-    │                                                    ├──────────▶ redis(6379, AOF)       volume redisdata
-    │                                                    ├──────────▶ screening(8000)        volume files(/data) ← backend 와 공유
-    │                                                    └── /tiles:ro ← 호스트 ${TILES_DIR}
-    │                      GitLab Runner 2개 (docker executor: test / shell executor: deploy, 같은 서버에서 compose --build)
-    │                      호스트 nginx HTTPS(80·443): 미설정
-    └──HTTPS──▶ tile.openstreetmap.org (바탕 지도, 서버 경유 없음)
+[브라우저] ──HTTP :8088──▶ 서버 1대 (Ubuntu 24.04, 4 vCPU · 15 GiB · 309 GB, UFW 22·80·443·8088)
+    │   (도메인 연결 뒤 호스트 nginx + Let's Encrypt 를 앞에 두고 COOKIE_SECURE=true. 현재 미설정)
+    │                  docker compose (프로젝트 terre-service)
+    │                    web(nginx:80) ──/api/──▶ backend(8080) ──SQL──▶ db(PostGIS 5432, 호스트 127.0.0.1:5440)  volume dbdata
+    │                                              ├──HTTP /species──▶ screening(8000, 비공개)
+    │                                              ├── volume files(/data/uploads · /data/exports) ← screening 과 같은 경로로 공유
+    │                                              └── 호스트 data/tiles → /tiles:ro (DEM PNG 파일)
+    │                    ※ 현재: redis(6379, AOF) 추가 — 로그인 토큰 저장소. GitLab Runner 2개가 같은 서버에서 test · deploy
+    └──HTTPS──▶ tile.openstreetmap.org (바탕 지도. 서버 경유 없음)
 
-[개발 PC] 적재 스크립트(Python · GDAL) ──▶ 개발 DB(127.0.0.1:5440) · 브이월드 API · 공공데이터포털 · Copernicus 공개 버킷
-[GitLab lab.ssafy.com] ──▶ Runner 가 폴링. Container Registry(5050)는 접속 불가 → 서버에서 직접 빌드
+[개발 PC] 적재 스크립트(Python · GDAL) ──▶ 개발 DB(127.0.0.1:5440) ──pg_dump──▶ 서버 DB(pg_restore, 완성 구조의 권장 경로)
+[GitLab]  ※ 현재: Runner 가 폴링해 test(docker executor) · deploy(shell executor, 서버에서 compose --build). 완성본에는 CI 없음(수동 git pull)
 ```
 
 ## 2. 실행 위치
 
-| 구성요소 | 실행 위치 | 런타임 · 이미지 | 포트 (내부 → 공개) | 근거 · 상태 |
-|---|---|---|---|---|
-| web | EC2 · 컨테이너 | nginx:1.27-alpine + React 빌드 산출물 | 80 → **0.0.0.0:8088** | compose `web`, `frontend/nginx.conf`. 외부에 열린 유일한 서비스 포트 |
-| backend | EC2 · 컨테이너 | eclipse-temurin:17-jre, Spring Boot, JVM 메모리 상한 60% | 8080 → 공개 안 함 | compose `backend`, `backend/Dockerfile:15`. 유휴 약 475 MB(docs/07 §6) |
-| db | EC2 · 컨테이너 | postgis/postgis:17-3.5 | 5432 → **127.0.0.1:5440**(호스트 안에서만) | compose `db`. 볼륨 `dbdata` |
-| redis | EC2 · 컨테이너 | redis:7-alpine, AOF everysec | 6379 → **127.0.0.1:6379** | compose `redis`. 로그인 토큰 저장소(허용 목록 · 리프레시) |
-| screening | EC2 · 컨테이너 | python:3.12-slim, FastAPI | 8000 → 공개 안 함 | compose `screening`. 현재 `/health` 만 구현 |
-| 호스트 nginx(HTTPS) | EC2 · 호스트 | nginx + certbot (예시 설정 `docker/nginx/default.conf`) | 80 · 443 | **미설정**. UFW 는 열려 있으나 대기 프로세스 없음(서버 조회) |
-| GitLab Runner | EC2 · 호스트 서비스(`ubuntu` 계정) | gitlab-runner, concurrent 2 | — | docs/02. README 는 10/22 등록 완료로 표시, **서버에서 실행 여부 미확인** |
-| 적재 스크립트 | **개발 PC** (Windows venv) | Python 3.12 + GDAL | — | docs/data-load.md. DB 기본 접속 `localhost:5440` |
-| 바탕 지도 타일 | 외부(OSM) | — | 443 | `style.ts:36`. 서버 자원 사용 없음 |
+| 구성요소 | 완성 구조 | 현재 (develop c96d071 · 서버) | 근거 |
+|---|---|---|---|
+| web | 컨테이너, nginx:1.27-alpine + React 빌드 산출물. 80 → **0.0.0.0:8088**. 외부에 열린 유일한 서비스 포트 | 같음 | `docker-compose.yml`, `frontend/nginx.conf` |
+| backend | 컨테이너, eclipse-temurin:17-jre, Spring Boot, JVM 메모리 상한 60%. 8080 비공개. 첫 관리자는 기동 시 `.env` 의 `ADMIN_EMAIL` · `ADMIN_PASSWORD` 로 자동 생성 | 같음. 단 관리자 자동 생성은 **미구현**(값만 읽음). 유휴 약 475 MB | `backend/Dockerfile:11,15`, docs/07 §6 |
+| db | 컨테이너, postgis/postgis:17-3.5. 5432 → **127.0.0.1:5440**(호스트 안에서만). 볼륨 `dbdata` | 같음 | `docker-compose.yml` db |
+| redis | **없음**. 로그인은 JWT 쿠키(12시간)만 쓰고 서버 쪽 토큰 저장소가 없다 | **있음**. redis:7-alpine, AOF 1초, 127.0.0.1:6379. 접속 토큰 허용 목록(30분) · 리프레시(14일) 저장. 유실 시 전원 재로그인 | `docker-compose.yml:29-44`, `application.yml:42-44` |
+| screening | 컨테이너, python:3.12-slim FastAPI. 8000 비공개. `/health` · `/species`(문서에서 멸종위기종 이름 찾기, 규칙) · `/screen`(표 · 문서 근거 후보, 규칙 또는 AI API). PDF · DOCX · XLSX 파서 포함 | `/health` 만. 파서 · 분석 없음 | `screening/app/main.py`, docs/screening.md |
+| 호스트 nginx(HTTPS) | 도메인 연결 뒤 앞단에 두는 선택 구성. 예시 설정 `docker/nginx/default.conf` | **미설정**. 80 · 443 은 UFW 만 열림 | docs/05, 서버 조회 |
+| GitLab Runner | **없음**. 배포는 서버에서 `git pull` 후 `compose up -d --build` 수동 | **2개, 같은 서버**. ec2-docker(docker executor, test) · ec2-shell-deploy(shell executor, `ubuntu`, Protected, deploy · rollback). 10/23 실제 job 실행 확인(§5) | docs/02, §5 |
+| 적재 스크립트 | 개발 PC(Python venv + GDAL)에서 개발 DB 에 넣고 **pg_dump 로 서버 DB 에 이전**(권장). 서버에서 직접 실행도 가능하나 그 경로로는 대조표가 들어가지 않음 | 개발 PC 실행. 서버 DB 이전은 **미정 · 기록 없음** | docs/data-load.md, 완성본 배포 문서 |
+| 바탕 지도 타일 | 브라우저가 OSM 을 직접 호출. 서버 자원 사용 없음 | 같음 | `style.ts:36` |
 
 ## 3. 통신
 
-| 호출자 → 대상 | 경로 · 방식 | 용도 | 상태 · 근거 |
+| 호출자 → 대상 | 완성 구조 | 현재 | 근거 |
 |---|---|---|---|
-| 브라우저 → web | HTTP :8088 | 화면 파일, SPA | 동작. `nginx.conf:33-35` |
-| web → backend | `/api/` 프록시, 읽기 대기 300 s, 본문 32 MB | 모든 API. 같은 출처라 쿠키 그대로 전달 | 동작. `nginx.conf:11-17` |
-| 브라우저 → backend(web 경유) | `/api/v1/tiles/{sgg,emd,protected}/…mvt`, `/api/v1/tiles/dem/…png` | 행정경계 · 보호지역 벡터 타일, 고도 타일 | **미구현**(프론트만 기대). 서빙 주체 미정 |
-| backend → db | JDBC :5432 | 업무 · 공간 데이터 | 동작. `application.yml:5` |
-| backend → redis | :6379, 연결 1 s · 응답 2 s 제한 | 토큰 허용 목록 · 리프레시 | 동작. `application.yml:9-14`. 인증 요청마다 조회 |
-| backend → db(member) | 인증마다 회원 1건 조회 | 상태 · 현재 역할 확인 | 동작. `MemberJwtAuthenticationConverter.java:32-38` |
-| backend → screening | HTTP `/health`, 연결 · 응답 각 2 s | 상태 점검(`/actuator/health` 에 포함) | 동작. 업무 호출(문서 분석)은 **미구현** |
-| screening → LLM API | HTTPS(미정) | 문서 종명 추출 | **미정**. 현재 `rules` · `fixture` 만 허용, `api` 는 시작 거부 |
-| backend → 외부 | — | — | 없음. `VWORLD_API_KEY` 가 주입되지만 백엔드 코드에 사용처 없음 |
-| 적재 스크립트 → 외부 | 브이월드 API, 공공데이터포털, 위키미디어 API, Copernicus 공개 버킷 | 기준 데이터 수집 | 개발 PC 에서 실행. 키는 `.env` |
-| 적재 스크립트 → 서버 DB | — | 서버 DB 적재 | **미확인**. 5440 이 서버 localhost 전용이라 외부 PC 에서 직접 접속 불가. SSH 터널 또는 덤프 복원 필요(가정) |
-| GitLab → Runner | Runner 가 lab.ssafy.com 을 폴링 | CI job 배정 | docs/02. 서버로 들어오는 포트 불필요 |
-| deploy job → compose | 같은 호스트에서 `docker compose up -d --build` | 배포 · 롤백 | `.gitlab-ci.yml:113-142`. 상태 확인은 screening 컨테이너에서 `backend:8080/actuator/health` 호출 |
+| 브라우저 → web | HTTP :8088, 정적 파일 · SPA | 같음 | `nginx.conf:33-35` |
+| web → backend | `/api/` 프록시, 읽기 대기 300 s, 본문 32 MB. 같은 출처라 쿠키 그대로 | 같음 | `nginx.conf:11-17` |
+| 브라우저 → backend: **행정경계 · 보호지역 MVT** | `GET /api/v1/tiles/{sgg,emd,protected}/{z}/{x}/{y}.mvt`. backend 가 PostGIS `ST_AsMVT` 로 요청마다 생성(파일 없음). 보호지역은 공개 뷰 `active_protected_area` 만 | **구현 · develop 반영 완료**(-35, `c96d071`). 로그인 없이 공개. 행정경계 `max-age=3600`, 보호지역 · 레이어 목록 `no-store`, 목록 `revision` 으로 타일 URL 갱신. 배포 데이터 준비 · 지도 통합 검증은 -112 · -113 에 남음 | `TileController.java:21-27`, docs/map-tiles.md |
+| 브라우저 → backend: **고도(DEM) PNG** | `GET /api/v1/tiles/dem/{z}/{x}/{y}.png`. backend 가 `/tiles/dem/{z}/{x}/{y}.png` **파일**을 그대로 내보내고, 없는 칸은 평평한 타일 | **미구현**(-49). `DEM_DIR` 설정과 `/tiles:ro` 마운트만 있음 | 완성본 `DemTileService`, `docker-compose.yml:67,72` |
+| 브라우저 → backend: 공개 레이어 목록 | `GET /api/v1/layers`(공개 보호지역 종류 · 색 · 기본 켜기) | 구현 완료(-35). 로그인 없이 공개 | `MapLayerController.java`, docs/map-tiles.md |
+| 브라우저 → backend: 사업장 육각 지도 | `GET/POST /api/v1/sites/{id}/hex`. h3 칸마다 민감지역 거리 · 종 기록 격자를 PostGIS 로 계산(칸 1,000개 1초 안) | 없음 | 완성본 `HexMapService` |
+| backend → db | JDBC :5432. 공간 계산(거리 · 면적 · 합집합)은 DB 에서 | 같음 | `application.yml:5` |
+| backend → db(member) | 요청마다 회원 상태 · 역할을 DB 에서 확인(토큰의 역할을 믿지 않음). 로그인 실패 15분 5회 제한 | 같음 + Redis 허용 목록 확인 1회 | `MemberJwtAuthenticationConverter.java:32-38` |
+| backend → redis | 없음 | :6379, 연결 1 s · 응답 2 s 제한. 인증 요청마다 | `application.yml:9-14` |
+| backend → screening | `POST /species`(연결 5 s, 응답 **120 s**). 컨설턴트가 고객 프로젝트에 문서를 올릴 때만. 기업 근거 첨부(`POST /api/v1/uploads`)는 저장만 하고 `/screen` 은 부르지 않음 | `GET /health` 만(각 2 s). 업무 호출 미구현 | 완성본 `ScreeningClient`, `ScreeningHealthIndicator.java` |
+| screening → LLM API | `LLM_PROVIDER=rules`(기본) 또는 `api`(승인된 키). `cli` 는 운영에서 차단 | `rules` · `fixture` 만 허용 | `.env.example:23-32`, `screening/app/config.py` |
+| backend → 외부 | 없음(`VWORLD_API_KEY` 는 주입되나 코드에 사용처 없음) | 같음 | compose 63행 |
+| 적재 스크립트 → 외부 | 브이월드 API · 공공데이터포털 · 위키미디어 API · Copernicus 공개 버킷 | 같음(개발 PC) | docs/data-load.md |
+| GitLab → Runner | 없음 | Runner 가 lab.ssafy.com 을 폴링. deploy job 은 같은 호스트에서 `compose up -d --build --remove-orphans` 후 screening 컨테이너에서 `backend:8080/actuator/health` 확인 | `.gitlab-ci.yml:113-142` |
 
-외부에 열린 포트: **22**(SSH), **8088**(web). 80 · 443 은 방화벽만 열림. 5440 · 6379 는 호스트 안에서만. 8080 · 8000 은 공개 안 함.
+외부에 열린 포트: **22**(SSH) · **8088**(web). 80 · 443 은 방화벽만 열림. 5440 · 6379 는 호스트 안에서만. 8080 · 8000 은 비공개. `/actuator/health` 는 DB 와 screening 상태를 함께 본다.
 
 ## 4. 데이터 저장 · 공유
 
-| 데이터 | 위치 | 공유 | 백업 | 근거 · 상태 |
+| 데이터 | 위치 | 공유 | 백업 (완성본 지침 / 현재) | 비고 |
 |---|---|---|---|---|
-| DB(업무 · 공간 · 기준표) | 볼륨 `dbdata` | db 만 | `scripts/backup-db.sh` 로 일 1회 덤프 → `~/app/backups`, 7일 보관. **cron 등록 미완료** | docs/05 §DB 백업, README 56행 |
-| 로그인 토큰 | 볼륨 `redisdata`(AOF 1 s) | redis 만 | 없음(유실 시 전원 재로그인) | compose 30-33행 |
-| 업로드 원본 · 보고서 파일 | 볼륨 `files` → `/data/uploads`, `/data/exports` | **backend · screening 공유**(같은 절대경로) | 없음 | compose 65 · 70 · 85 · 92행, `backend/Dockerfile:11` |
-| 고도(DEM) 타일 | 호스트 `${TILES_DIR}` → backend `/tiles:ro` | backend 만(읽기) | 없음. 개발 PC 에서 생성해 복사 | compose 71-72행, docs/05 §EC2 디렉토리 |
-| 회사 대조표 엑셀 | backend `terre.company-dir`(기본 `./data/company`) | — | — | **compose 에 마운트 없음** → 컨테이너에서는 빈 폴더 |
-| `.env`(비밀값) | 호스트 `~/app/.env`(600) | compose 가 읽음 | 없음 | docs/05 |
-| 소스 · 빌드 작업 폴더 | `~/app/repo`(최초 기동), `/home/ubuntu/gitlab-runner/builds/…`(CI) | — | — | docs/05, docs/02 §3 |
-| Docker 이미지 | 호스트 Docker, 태그 = 커밋 해시, 최근 5개 보존 | 롤백용 | — | `.gitlab-ci.yml:21, 138-142` |
-| 원본 공공 데이터 · 가공물 | **개발 PC** `data/raw`, `data/processed`, `data/tiles` (Git 제외) | — | 없음 | docs/data-load.md |
-| 로그 | 컨테이너 stdout(`docker compose logs`) | — | 없음. 보관 정책 미정 | docs/05 §로그 확인 |
+| DB(업무 · 공간 · 기준표 · 대조표) | 볼륨 `dbdata` | db 만 | `pg_dump` 권장 / `scripts/backup-db.sh` 일 1회 · 7일 보관이 있으나 **cron 미등록** | 현재 47표(V12), 완성본 56표 |
+| 로그인 토큰 | (완성본 없음) / 볼륨 `redisdata` | redis 만 | 없음 | 현재만 |
+| 업로드 원본 | 볼륨 `files` → `/data/uploads`. 기업 근거 첨부(저장만) · 컨설턴트 문서 · CSV | **backend · screening 공유**(screening 이 같은 절대경로를 읽음) | `files` 볼륨 복사 권장 / 없음 | `backend/Dockerfile:11` |
+| 보고서 파일 | `/data/exports/{기업 id}/{번호}.pdf · .xlsx`. 요청 시 JSON 스냅샷 고정 → **단일 스레드 백그라운드**로 PDF(나눔고딕) · Excel 생성 → 상태 조회 후 다운로드 | backend 만 | 위와 같음 / 없음 | 현재 미구현. `report_snapshot` 표만 |
+| 고도(DEM) 타일 | 호스트 `data/tiles/dem`(수십 MB) → backend `/tiles:ro`. 개발 PC 에서 복사하거나 서버에서 `build_dem_tiles.py` | backend 만(읽기) | 재생성 가능 / 없음 | 없으면 지형만 평평 |
+| 회사 대조표 엑셀 | 완성본: 기동 시 `data/company` 의 최신 엑셀을 읽어 새 버전으로 DB 적재. **컨테이너는 이 폴더를 보지 않으므로** 운영 DB 에는 개발 PC DB 덤프로 이전하거나 관리자 화면 업로드 | — | DB 에 포함 | 현재: 검증만, 미마운트 |
+| `.env`(비밀값) | 호스트 `~/app/.env`(600) | compose 가 읽음 | 없음 | |
+| 소스 · 빌드 작업 폴더 | `~/app/repo`(최초 기동) · `/home/ubuntu/gitlab-runner/builds/…`(CI) | — | — | 현재만 |
+| Docker 이미지 | 호스트, 태그 = 커밋 해시, 최근 5개 보존(롤백) | — | — | 현재만. `.gitlab-ci.yml:21` |
+| 원본 · 가공 공공 데이터 | 개발 PC `data/raw` · `processed` · `samples` · `tiles`(Git 제외) | — | 없음 | |
+| 로그 | 컨테이너 stdout(`docker compose logs`) | — | 보관 정책 미정 | |
 
-## 5. 빌드 · Runner 실행 위치
+## 5. 빌드 · Runner · 배포 실행 위치
 
-| 작업 | 어디서 | 무엇으로 | 비고 |
-|---|---|---|---|
-| 테스트(backend · frontend · screening) | EC2, docker executor Runner(태그 `docker`) | 언어별 컨테이너(temurin 17, node 22, python 3.12) | 바뀐 영역만. gradle · npm · pip 캐시 사용 |
-| 이미지 빌드 | **EC2 호스트**, shell executor Runner(태그 `deploy`, `ubuntu`, Protected) | `docker compose up -d --build` (backend Gradle, frontend npm, screening pip 멀티스테이지) | Registry 접속 불가가 이유. 빌드 약 2분 30초, 추가 메모리 1~2 GB(docs/07 §5), **스왑 없음** |
-| 배포 · 롤백 | 같은 Runner, `resource_group: server` 로 직렬화 | develop 머지 → 자동(deploy-dev), main → 수동(deploy-prod), rollback 수동 | 파이프라인은 `CI_RUNNER_READY=true` 변수가 있어야 생성. **설정 여부 미확인**(README 55행 미완료). 지금까지 서버 기동은 `~/app/repo` 에서 수동(docs/07 §6) |
-| 데이터 적재 · 타일 생성 | **개발 PC** | Python venv + GDAL | 서버에는 Python · GDAL 환경 없음(가정) |
+| 작업 | 완성 구조 | 현재 |
+|---|---|---|
+| 테스트 | 개발 PC: `gradlew test`, `npm run typecheck · build`, `pytest`, `scripts/smoke_test.py`(전체 흐름) | CI docker executor Runner(같은 서버)의 언어별 컨테이너. 바뀐 영역만 |
+| 이미지 빌드 | 서버에서 수동 `git pull` → `compose up -d --build`(Gradle · npm · pip 멀티스테이지) | deploy-dev job 이 같은 서버에서 `compose up -d --build`. **`IMAGE_TAG=커밋 short SHA`** 라 빌드 결과가 같아도 이미지 참조가 바뀌어 컨테이너가 재생성될 수 있다(문서만 바꾼 머지도 배포 대상). 추가 메모리 1~2 GB, 스왑 없음 |
+| 배포 · 롤백 | 수동 | develop 머지 → deploy-dev 자동, main → 수동, rollback 수동. `resource_group: server` 로 한 번에 하나 |
+| 배포 상태 기록 | — | 10/22 최초 기동 수동(docs/07 §6). **10/23 자동 배포 확인**: 파이프라인 [238872](https://lab.ssafy.com/s15-final/S15P31C107/-/pipelines/238872)(develop `01c0a06`: backend-test job 707026 ec2-docker 성공, deploy-dev ec2-shell-deploy 성공 16:23 KST), [238943](https://lab.ssafy.com/s15-final/S15P31C107/-/pipelines/238943)(develop `c96d071`: job 707314 성공, deploy-dev 성공 16:47 KST). 따라서 `CI_RUNNER_READY` 와 Runner 2개는 **동작 중**. 리뷰어 조회(2026-10-23) 기준 |
+| 중단 시간 | — | 최초 수동 빌드 · 기동 총시간 약 2분 30초(docs/07 §6)는 중단 시간이 아니다. 실제 요청 실패 구간 · 중단 시간은 **미측정** |
+| 데이터 적재 · 타일 생성 | 개발 PC. 서버 DB 는 pg_dump → pg_restore 로 이전(대조표 포함) | 개발 PC. 서버 이전 경로 미정 |
+| 운영 점검 | 서버에서 `TERRE_BASE=http://localhost:8088 scripts/smoke_test.py` · `seed_sample.py` | `smoke_test.py` · `seed_sample.py` 없음 |
 
-## 6. 미확인 · 가정 요약
+## 6. 미확인 · 가정
 
-- Runner 2개의 서버 실제 설치 · 실행 상태, `CI_RUNNER_READY` 설정 여부 (문서는 완료 · 미완료가 엇갈림: README 52 · 55행, 인프라 구성 현황 26-27행)
-- 서버 DB 에 기준 데이터를 넣는 경로(원격 적재 · 덤프 복원) 와 현재 서버 DB 에 데이터가 들어 있는지
+- 서버 DB 에 기준 데이터 · 대조표가 들어 있는지와 이전 경로(pg_restore 권장은 완성본 지침이며 팀 결정은 아직 없음)
+- 상시 서비스 상태 · 지도 데이터 정상 표시 · 실제 중단 시간. 배포 job 성공만으로는 보장되지 않음
 - 호스트 nginx · 도메인 · 인증서 일정(-51 · -77)
-- 적재 스크립트 실행 환경은 개발 PC 로 가정. 서버에서 돌리려면 Python · GDAL 설치 필요
+- Redis 를 유지할지(완성본에는 없고 현재 구현에만 있음) — 팀 결정 확인 필요
+- 적재 스크립트는 개발 PC 실행으로 가정. 서버에서 돌리려면 Python · GDAL 필요
 
-## 7. 발견한 제약 (짧게)
+## 7. 완성 구조 대비 현재 차이 (설계에서 다룰 것)
 
-- 서비스 5개 · 빌드 · 테스트 · Runner 가 **한 서버**에 있다. 빌드 중 CPU · 메모리(1~2 GB)를 서비스와 나눠 쓰고 스왑이 없다.
-- 현재 CI 설정은 develop 배포 시 같은 서버에서 이미지를 빌드한 뒤 바뀐 컨테이너만 갈아 끼운다(`up -d --build`, `down` 없음). 최초 수동 빌드 · 기동에 약 2분 30초가 기록됐지만(docs/07 §6) 이는 빌드 · 기동 총시간이고, 실제 요청 실패 구간은 컨테이너 교체 시점에 한정되며 **측정한 적 없다**. 문서만 바꾼 머지도 배포 job 대상이지만, 빌드 컨텍스트 밖이라 이미지가 그대로면 컨테이너가 교체되지 않을 것으로 본다(가정). 배포 실행 여부는 CI 활성화 · Runner 상태 확인이 먼저다.
-- 백업은 DB 덤프뿐이다. 업로드 · 보고서 파일(`files`) · 토큰 · 타일은 백업 대상이 아니고, DB 덤프 cron 도 아직 등록되지 않았다.
-- 프론트가 기대하는 타일 경로(`/api/v1/tiles/*`)의 서빙 주체가 없고, 대조표 폴더가 컨테이너에 마운트되지 않았다.
+| 항목 | 완성 구조 | 현재 |
+|---|---|---|
+| 토큰 저장소 | 없음(JWT 12 h) | Redis 컨테이너 · 볼륨 추가 |
+| CI · Runner | 없음(수동 배포) | Runner 2개가 서비스와 같은 서버. 커밋별 이미지 태그 · 롤백 5개 |
+| DEM 타일 | backend 가 파일 서빙 | 미구현(-49). 마운트만 |
+| screening 업무 호출 | `/species` 120 s | `/health` 만 |
+| 보고서 파일 | `/data/exports/{기업}/` 백그라운드 생성 | 미구현 |
+| 대조표 운영 경로 | DB 덤프 이전 또는 관리자 업로드 | 검증만, 폴더 미마운트 |
+| 운영 점검 스크립트 | smoke_test · seed_sample | 없음 |
+
+## 8. 제약 (짧게)
+
+- 서비스 · 빌드 · 테스트 · Runner 가 **한 서버**에 있고 스왑이 없다. 빌드 중 CPU · 메모리(1~2 GB)를 서비스와 나눠 쓴다.
+- 백업은 DB 덤프 스크립트뿐이고 cron 도 아직 없다. `files`(업로드 · 보고서) · 토큰 · 타일은 백업 대상이 아니다. 완성본 지침은 `pg_dump` + `files` 볼륨 복사다.
+- 서버 DB 로 기준 데이터 · 대조표를 옮기는 경로가 정해지지 않았다(5440 은 호스트 전용).
