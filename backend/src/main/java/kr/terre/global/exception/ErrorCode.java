@@ -17,6 +17,7 @@ public enum ErrorCode {
 	MAP_TILE_NOT_FOUND(HttpStatus.NOT_FOUND, "없는 타일입니다."),
 	COMPANY_WORKBOOK_UNREADABLE(HttpStatus.BAD_REQUEST, "대조표 엑셀(.xlsx)을 읽지 못했습니다."),
 	COMPANY_WORKBOOK_ACCESS_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "대조표 파일에 접근하지 못했습니다."),
+	SITE_NOT_FOUND(HttpStatus.NOT_FOUND, "사업장을 찾을 수 없습니다."),
 	FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
 	EMAIL_TAKEN(HttpStatus.CONFLICT, "이미 가입된 이메일입니다."),
 	ALREADY_ONBOARDED(HttpStatus.CONFLICT, "이미 첫 설정을 마쳤습니다."),

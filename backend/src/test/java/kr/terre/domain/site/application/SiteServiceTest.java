@@ -114,4 +114,26 @@ class SiteServiceTest {
 		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
 		verify(siteRepository, never()).save(any(Site.class));
 	}
+
+	@Test
+	void 다른_기업의_사업장을_수정하면_SITE_NOT_FOUND_로_거절하고_저장하지_않는다() {
+		// 준비(Given): 7번 회원은 기업 3("테르전자") 소속 기업 담당자(CORP)
+		given(actorLookup.find(7L)).willReturn(Optional.of(new SiteActor(7L, "CORP", 3L, "테르전자")));
+		// 준비(Given): 50번 사업장은 기업 9 소유다 (회원의 기업 3 과 다르다)
+		Site otherOrgSite = new Site(50L, 9L, "남의 공장", 37.5, 127.0, null, null,
+				null, null, null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(otherOrgSite));
+		// 준비(Given): 수정 요청 내용 (영역은 없음)
+		SiteCommand command = new SiteCommand("바꾼 이름", 37.5, 127.0, null, null, null,
+				null, null, null, null, null);
+
+		// 실행(When): 7번 회원이 50번 사업장을 수정한다
+		// 검증(Then): 다른 기업 것은 존재하지 않는 것처럼 SITE_NOT_FOUND(404) 예외가 나야 한다
+		assertThatThrownBy(() -> service.update(7L, 50L, command))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(siteRepository, never()).save(any(Site.class));
+	}
 }

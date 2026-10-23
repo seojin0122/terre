@@ -68,4 +68,10 @@ public class SiteService {
 		// 8) 저장 결과, 기업 이름, 업종 이름을 묶어 돌려준다
 		return new SiteView(saved, actor.orgName(), industryName);
 	}
+
+	/** 사업장을 수정한다. */
+	public SiteView update(long memberId, long siteId, SiteCommand command) {
+		// 뼈대: 구현은 GREEN 단계에서 한다
+		throw new UnsupportedOperationException();
+	}
 }

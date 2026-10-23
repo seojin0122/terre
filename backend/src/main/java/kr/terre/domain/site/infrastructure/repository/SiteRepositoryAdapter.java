@@ -2,6 +2,7 @@ package kr.terre.domain.site.infrastructure.repository;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import kr.terre.domain.site.infrastructure.entity.SiteEntity;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
@@ -49,6 +50,12 @@ class SiteRepositoryAdapter implements SiteRepository {
 		return new Site(saved.getId(), site.orgId(), site.name(), site.lat(), site.lng(), site.industryCode(),
 				site.areaHa(), site.boundary(), site.energySource(), site.activityNote(), site.processText(),
 				site.scaleText(), site.materialText());
+	}
+
+	@Override
+	public Optional<Site> findById(long id) {
+		// 뼈대: 구현은 GREEN 단계에서 한다
+		throw new UnsupportedOperationException();
 	}
 
 	// 폴리곤 목록을 JTS MultiPolygon 으로 바꾼다
