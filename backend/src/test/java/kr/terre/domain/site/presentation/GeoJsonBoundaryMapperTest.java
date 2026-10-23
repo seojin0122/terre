@@ -1,6 +1,7 @@
 package kr.terre.domain.site.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import kr.terre.domain.site.model.Position;
@@ -57,5 +58,44 @@ class GeoJsonBoundaryMapperTest {
 		assertThat(boundary.polygons()).hasSize(2);
 		// 검증(Then): 순서가 지켜졌다면 두 번째 폴리곤의 바깥 고리 첫 점은 둘째 구역의 첫 점 Position(127.078, 37.566) 이어야 한다.
 		assertThat(boundary.polygons().get(1).get(0).get(0)).isEqualTo(new Position(127.078, 37.566));
+	}
+
+	// 아래 3개는 RED 없이 통과하는 보강 테스트다. 모양이 틀린 입력이 NullPointerException 이 아니라
+	// 쉬운 메시지의 IllegalArgumentException 이 되는지 확인한다(컨트롤러가 이를 400 으로 바꾼다).
+
+	@Test
+	void coordinates_칸이_없으면_IllegalArgumentException_으로_거절한다() {
+		// 준비(Given): type 만 있고 coordinates 칸이 없는 Polygon.
+		JsonNode geometry = objectMapper.readTree("""
+				{"type":"Polygon"}
+				""");
+
+		// 실행(When) + 검증(Then): 칸이 없으면 NullPointerException 이 아니라 IllegalArgumentException 이어야 한다.
+		assertThatThrownBy(() -> GeoJsonBoundaryMapper.toBoundary(geometry))
+				.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	void 점에_숫자가_하나뿐이면_IllegalArgumentException_으로_거절한다() {
+		// 준비(Given): 점 하나가 [경도] 한 칸뿐인 Polygon. 위도 칸이 없다.
+		JsonNode geometry = objectMapper.readTree("""
+				{"type":"Polygon","coordinates":[[[126.978],[126.980,37.566],[126.980,37.5675],[126.978,37.566]]]}
+				""");
+
+		// 실행(When) + 검증(Then): 두 번째 칸을 읽다가 NullPointerException 이 나지 않고 IllegalArgumentException 이어야 한다.
+		assertThatThrownBy(() -> GeoJsonBoundaryMapper.toBoundary(geometry))
+				.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	void 점의_값이_숫자가_아니면_IllegalArgumentException_으로_거절한다() {
+		// 준비(Given): 첫 점이 글자 ["a","b"] 인 Polygon. 글자는 숫자로 보지 않는다.
+		JsonNode geometry = objectMapper.readTree("""
+				{"type":"Polygon","coordinates":[[["a","b"],[126.980,37.566],[126.980,37.5675],[126.978,37.566]]]}
+				""");
+
+		// 실행(When) + 검증(Then): 글자가 조용히 0.0 이 되지 않고 IllegalArgumentException 이어야 한다.
+		assertThatThrownBy(() -> GeoJsonBoundaryMapper.toBoundary(geometry))
+				.isInstanceOf(IllegalArgumentException.class);
 	}
 }
