@@ -36,6 +36,14 @@ GitLab Runners 화면에 둘 다 초록불이면 완료. 서비스는 `ubuntu` �
 | Key | 값 | 비고 |
 |---|---|---|
 | `CI_RUNNER_READY` | `true` | 이 변수가 없으면 파이프라인이 생성되지 않는다 (.gitlab-ci.yml 의 게이트) |
+| `SMOKE_EMAIL` | 확인용 계정 이메일 | **Protected**. 배포·롤백 job 이 끝에 이 계정으로 로그인(200) → `/api/v1/me`(200) 를 확인한다. 없으면 경고만 남기고 건너뜀 |
+| `SMOKE_PASSWORD` | 확인용 계정 비밀번호 | **Protected · Masked**. 8자 이상 영숫자. 채팅·문서에 적지 않는다 |
+
+확인용 계정은 개발 서버에서 한 번 가입시켜 만든다 (비밀번호는 만든 사람만 알고 바로 변수에 넣는다):
+```bash
+curl -s -o /dev/null -w '%{http_code}
+' -H 'Content-Type: application/json'   -d '{"email":"ci-smoke@terre.local","password":"<비밀번호>","name":"CI Smoke","orgName":"CI","agreedTerms":true}'   http://localhost:8088/api/v1/auth/signup      # 201 이면 완료 (서버 안에서 실행)
+```
 
 서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다. 배포·롤백 job 은 `resource_group: server` 로 묶여 서버에서 한 번에 하나만 돈다.
 **Settings → Merge requests → "Pipelines must succeed"** 는 팀장과 정해서 켠다.
