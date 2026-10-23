@@ -442,7 +442,8 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.item-action .btn {
+/* 바로 아래 버튼만. 대화상자도 이 안에 그려지므로 창 안 버튼에는 닿지 않게 한다 */
+.item-action > .btn {
   padding: 7px 12px;
   font-size: 13px;
 }

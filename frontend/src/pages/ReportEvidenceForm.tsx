@@ -31,6 +31,8 @@ export function EvidenceModal({ item, scope, onClose, onSaved }: {
 }
 
 type FieldErrors = { value?: string; file?: string };
+/** 쉼표를 뺀 숫자 글: 부호 · 소수점만 */
+const NUMBER_RE = /^-?(\d+(\.\d*)?|\.\d+)$/;
 
 /** 파일 형식 · 크기를 먼저 본다. 괜찮으면 null */
 function fileProblem(f: File): string | null {
@@ -81,10 +83,12 @@ function EvidenceForm({ item, scope, onCancel, onSaved }: {
     e.preventDefault();
     if (busy) return;
     const numText = num.trim().replace(/,/g, '');
-    const valueNum = numeric && numText ? Number(numText) : null;
+    // 보통 숫자만 받는다(0x10 · 1e5 같은 표기는 다른 값으로 읽혀서 막는다)
+    const numOk = NUMBER_RE.test(numText);
+    const valueNum = numeric && numText && numOk ? Number(numText) : null;
     const hasValue = numeric ? !!numText : !!text.trim();
     const next: FieldErrors = {};
-    if (valueNum != null && !Number.isFinite(valueNum)) next.value = T.numberInvalid;
+    if (numeric && numText && !numOk) next.value = T.numberInvalid;
     else if (!hasValue && !file && !current) next.value = T.evidenceEmpty;
     if (file && fileProblem(file)) next.file = fileProblem(file)!;
     setErrors(next);
