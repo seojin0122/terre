@@ -154,7 +154,7 @@ public class SiteService {
 		// 2) 영역이 있으면 계산기로 면적과 대표점을 구한다
 		if (command.boundary() != null) {
 			// 2-1) 예: 직사각형 영역이면 면적 12.34ha, 대표점(37.5667, 126.9790) 이 돌아온다
-			GeometryMetrics metrics = geometryCalculator.measure(command.boundary());
+			GeometryMetrics metrics = geometryCalculator.measure(command.boundary()).orElseThrow();
 			// 2-2) 위도 · 경도는 요청값 대신 계산한 대표점을 쓴다
 			lat = metrics.lat();
 			lng = metrics.lng();

@@ -5,12 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.SiteBoundary;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Polygon;
@@ -56,7 +61,7 @@ class PostgisSiteGeometryCalculatorIntegrationTest {
 		SiteBoundary boundary = new SiteBoundary(List.of(cityHallRectangle()));
 
 		// 실행(When): 면적과 대표점을 계산한다
-		GeometryMetrics metrics = calculator.measure(boundary);
+		GeometryMetrics metrics = calculator.measure(boundary).orElseThrow();
 
 		// 검증(Then): 위도 37.57 에서 경도 1° ≈ 88.4km, 위도 1° ≈ 111.2km 이므로
 		// 약 176.8m x 166.8m ≈ 2.95ha. 근사 오차를 감안해 2.95 ± 0.03 안이어야 한다
@@ -88,7 +93,7 @@ class PostgisSiteGeometryCalculatorIntegrationTest {
 		SiteBoundary boundary = new SiteBoundary(List.of(List.of(lShape)));
 
 		// 실행(When): 대표점을 계산한다
-		GeometryMetrics metrics = calculator.measure(boundary);
+		GeometryMetrics metrics = calculator.measure(boundary).orElseThrow();
 
 		// 준비(Given): 같은 ㄴ자를 JTS 로 만든다(좌표는 경도, 위도 순서)
 		GeometryFactory factory = new GeometryFactory();
@@ -99,6 +104,33 @@ class PostgisSiteGeometryCalculatorIntegrationTest {
 		// 검증(Then): 대표점이 폴리곤 안(경계 포함)에 있어야 한다
 		assertThat(expected.covers(factory.createPoint(new Coordinate(metrics.lng(), metrics.lat()))))
 				.as("대표점이 ㄴ자 폴리곤 안에 있는가").isTrue();
+	}
+
+	// 모양 검사(고리 닫힘 · 점 4개 이상 · 좌표 범위)는 통과하지만 도형으로 성립하지 않는 영역들
+	static Stream<Arguments> invalidBoundaries() {
+		// 1) 나비 모양: 선이 가운데(126.979, 37.567)에서 스스로 엇갈린다 (리뷰 재현값)
+		SiteBoundary bowtie = new SiteBoundary(List.of(List.of(ring(126.978, 37.566, 126.980, 37.568,
+				126.978, 37.568, 126.980, 37.566, 126.978, 37.566))));
+		// 2) 구멍이 바깥 경계 밖: 시청 직사각형의 구멍(두 번째 고리)이 경도 +0.1 떨어진 곳에 있다
+		SiteBoundary holeOutside = new SiteBoundary(List.of(List.of(cityHallRectangle().get(0),
+				ring(127.0785, 37.5665, 127.0795, 37.5665, 127.0795, 37.5670, 127.0785, 37.5670, 127.0785, 37.5665))));
+		// 3) 겹치는 두 구역: 시청 직사각형과, 그것을 경도로 반쯤 옮긴 직사각형을 한 MultiPolygon 에 넣는다
+		SiteBoundary overlapping = new SiteBoundary(List.of(cityHallRectangle(),
+				List.of(ring(126.9790, 37.5660, 126.9810, 37.5660, 126.9810, 37.5675, 126.9790, 37.5675, 126.9790, 37.5660))));
+		return Stream.of(
+				Arguments.of("스스로 엇갈리는 나비 모양", bowtie),
+				Arguments.of("바깥 경계 밖에 있는 구멍", holeOutside),
+				Arguments.of("서로 겹치는 두 구역", overlapping));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("invalidBoundaries")
+	void 도형으로_성립하지_않는_영역은_계산하지_않고_빈_결과를_돌려준다(String description, SiteBoundary boundary) {
+		// 실행(When): 면적과 대표점을 계산한다
+		Optional<GeometryMetrics> metrics = calculator.measure(boundary);
+
+		// 검증(Then): PostGIS 가 유효하지 않다고 보는 도형이므로 계산 결과가 없어야 한다 (서비스가 400 으로 바꾼다)
+		assertThat(metrics).as(description).isEmpty();
 	}
 
 	@Test
@@ -121,9 +153,9 @@ class PostgisSiteGeometryCalculatorIntegrationTest {
 		SiteBoundary both = new SiteBoundary(List.of(cityHallRectangle(), far));
 
 		// 실행(When): 각각 따로, 그리고 합쳐서(MULTIPOLYGON) 면적을 계산한다
-		BigDecimal firstArea = calculator.measure(first).areaHa();
-		BigDecimal secondArea = calculator.measure(second).areaHa();
-		BigDecimal bothArea = calculator.measure(both).areaHa();
+		BigDecimal firstArea = calculator.measure(first).orElseThrow().areaHa();
+		BigDecimal secondArea = calculator.measure(second).orElseThrow().areaHa();
+		BigDecimal bothArea = calculator.measure(both).orElseThrow().areaHa();
 
 		// 검증(Then): 합친 면적 = 각 면적의 합. 소수 둘째 자리 반올림 오차 0.02 이내
 		assertThat(bothArea).isCloseTo(firstArea.add(secondArea), org.assertj.core.data.Offset.offset(new BigDecimal("0.02")));

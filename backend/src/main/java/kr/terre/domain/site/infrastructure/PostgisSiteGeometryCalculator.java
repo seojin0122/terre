@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.Position;
@@ -47,7 +48,7 @@ public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 	private final EntityManager entityManager;
 
 	@Override
-	public GeometryMetrics measure(SiteBoundary boundary) {
+	public Optional<GeometryMetrics> measure(SiteBoundary boundary) {
 		// 1) 영역을 WKT(문자로 쓴 도형 표기) MULTIPOLYGON 문자열 하나로 바꾼다
 		String wkt = toWkt(boundary);
 		// 2) 질의를 실행한다. 한 행에 [면적(ha), 위도, 경도] 세 값이 들어 있다
@@ -57,7 +58,7 @@ public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 		// 3) 면적은 DB 가 준 숫자를 BigDecimal 로 바꾸고 소수 둘째 자리까지 반올림한다(site.area_ha NUMERIC(10,2))
 		BigDecimal areaHa = new BigDecimal(row[0].toString()).setScale(2, RoundingMode.HALF_UP);
 		// 4) 위도, 경도는 double 로 꺼내 결과로 돌려준다
-		return new GeometryMetrics(areaHa, ((Number) row[1]).doubleValue(), ((Number) row[2]).doubleValue());
+		return Optional.of(new GeometryMetrics(areaHa, ((Number) row[1]).doubleValue(), ((Number) row[2]).doubleValue()));
 	}
 
 	// 폴리곤 -> 고리 -> 점 순으로 괄호를 겹쳐 "MULTIPOLYGON (((경도 위도, ...)), ...)" 모양을 만든다

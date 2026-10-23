@@ -63,7 +63,7 @@ class SiteServiceTest {
 				new Position(126.0, 38.0), new Position(126.0, 37.0)))));
 		// 준비(Given): 계산기는 이 영역에 대해 면적 12.34ha, 대표점(위도 37.5667, 경도 126.9790)을 돌려준다
 		given(geometryCalculator.measure(boundary))
-				.willReturn(new GeometryMetrics(new BigDecimal("12.34"), 37.5667, 126.9790));
+				.willReturn(Optional.of(new GeometryMetrics(new BigDecimal("12.34"), 37.5667, 126.9790)));
 		// 준비(Given): 저장소는 번호 100이 붙은 저장 결과를 돌려준다
 		Site stored = new Site(100L, 3L, "본사 공장", 37.5667, 126.9790, null, new BigDecimal("12.34"),
 				boundary, null, null, null, null, null);
@@ -105,7 +105,7 @@ class SiteServiceTest {
 				new Position(126.0, 38.0), new Position(126.0, 37.0)))));
 		// 준비(Given): 계산기는 이 영역에 대해 면적 12.34ha, 대표점(위도 37.5667, 경도 126.9790)을 돌려준다
 		given(geometryCalculator.measure(boundary))
-				.willReturn(new GeometryMetrics(new BigDecimal("12.34"), 37.5667, 126.9790));
+				.willReturn(Optional.of(new GeometryMetrics(new BigDecimal("12.34"), 37.5667, 126.9790)));
 		// 준비(Given): 저장소는 번호 100, 기업 3 인 저장 결과를 돌려준다
 		Site stored = new Site(100L, 3L, "본사 공장", 37.5667, 126.9790, null, new BigDecimal("12.34"),
 				boundary, null, null, null, null, null);
@@ -121,6 +121,30 @@ class SiteServiceTest {
 
 		// 검증(Then): 화면은 응답의 기업 이름(orgName)을 보여 주므로, 회원의 기업 3 의 이름 "테르전자" 가 담겨야 한다
 		assertThat(view.orgName()).isEqualTo("테르전자");
+	}
+
+	@Test
+	void 도형으로_성립하지_않는_영역이면_INVALID_REQUEST_로_거절하고_저장하지_않는다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 선이 가운데서 엇갈리는 나비 모양 영역 (고리는 닫혀 있고 점도 5개라 모양 검사는 통과한다)
+		SiteBoundary bowtie = new SiteBoundary(List.of(List.of(List.of(
+				new Position(126.978, 37.566), new Position(126.980, 37.568), new Position(126.978, 37.568),
+				new Position(126.980, 37.566), new Position(126.978, 37.566)))));
+		// 준비(Given): 계산기는 도형으로 성립하지 않는 영역이라 계산 결과 없이 빈 Optional 을 돌려준다
+		given(geometryCalculator.measure(bowtie)).willReturn(Optional.empty());
+		// 준비(Given): 영역만 보낸 요청
+		SiteCommand command = new SiteCommand("본사 공장", null, null, null, null, bowtie,
+				null, null, null, null, null);
+
+		// 실행(When): 7번 회원이 사업장을 등록한다
+		// 검증(Then): 사용자가 그린 영역이 잘못됐으므로 INVALID_REQUEST(400) 예외가 나야 한다
+		assertThatThrownBy(() -> service.register(actor, command))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(siteRepository, never()).save(any(Site.class));
 	}
 
 	@Test
