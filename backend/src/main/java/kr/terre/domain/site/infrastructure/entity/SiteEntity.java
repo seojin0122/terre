@@ -16,13 +16,21 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.SoftDelete;
+import org.hibernate.annotations.SoftDeleteType;
 import org.hibernate.generator.EventType;
 import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 
-/** 사업장 표(site)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
+/**
+ * 사업장 표(site)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요.
+ *
+ * <p>소프트 삭제: 지우면 행을 남기고 deleted_at 에 지운 시각만 적어요(V13). Hibernate 가 JPA 조회(findById 등)에서
+ * 지운 행을 자동으로 빼요. 네이티브 SQL 로 site 를 읽을 때는 {@code deleted_at IS NULL} 을 직접 붙여야 해요.
+ */
 @Entity
+@SoftDelete(strategy = SoftDeleteType.TIMESTAMP, columnName = "deleted_at")
 @Table(name = "site")
 @DynamicUpdate
 @Getter
