@@ -61,6 +61,14 @@ public class SiteService {
 				.toList();
 	}
 
+	/** 내 기업의 사업장 하나를 상세 조회한다(영역 포함). 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
+	@RequireRole(MemberRole.CORP)
+	@RequireOrg
+	public SiteView get(Actor actor, long siteId) {
+		// 아직 구현하지 않았다 (GREEN 단계에서 채운다)
+		throw new UnsupportedOperationException();
+	}
+
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg

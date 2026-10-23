@@ -217,4 +217,29 @@ class SiteServiceTest {
 		// 검증(Then): 업종 코드가 없는(null) 사업장은 업종 이름도 null 이어야 한다 (빈 문자열이나 0 이 아니다)
 		assertThat(views.get(1).industryName()).isNull();
 	}
+
+	@Test
+	void 기업_담당자가_자기_기업_사업장의_상세를_조회하면_사업장과_기업_이름과_업종_이름을_담아_돌려준다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 50번 사업장은 기업 3 소유이고 업종 코드 "24111" 이 있다
+		Site ownSite = new Site(50L, 3L, "본사 공장", 37.5, 127.0, "24111", null,
+				null, null, null, null, null, null);
+		// 준비(Given): 저장소는 50번으로 찾으면 위 사업장을 돌려준다
+		given(siteRepository.findById(50L)).willReturn(Optional.of(ownSite));
+		// 준비(Given): 기업 이름 포트는 기업 3 의 이름으로 "테르전자" 를 돌려준다
+		given(organizations.nameOf(3L)).willReturn(Optional.of("테르전자"));
+		// 준비(Given): 업종 표는 코드 "24111" 의 이름으로 "1차 철강 제조업" 을 돌려준다
+		given(industries.nameOf("24111")).willReturn(Optional.of("1차 철강 제조업"));
+
+		// 실행(When): 7번 회원이 50번 사업장의 상세를 조회한다
+		SiteView view = service.get(actor, 50L);
+
+		// 검증(Then): 결과의 사업장은 저장소가 돌려준 사업장 그대로여야 한다
+		assertThat(view.site()).isSameAs(ownSite);
+		// 검증(Then): 화면이 기업 이름을 보여 주므로 회원의 기업 3 의 이름 "테르전자" 가 담겨야 한다
+		assertThat(view.orgName()).isEqualTo("테르전자");
+		// 검증(Then): 업종 코드 "24111" 에 해당하는 업종 이름이 담겨야 한다
+		assertThat(view.industryName()).isEqualTo("1차 철강 제조업");
+	}
 }
