@@ -8,12 +8,13 @@ import java.util.Map;
 /** 엑셀에서 읽은 값. DB 적용 전에는 WorkbookValidationResult.ok()를 확인해야 한다. */
 public record CompanyWorkbookData(
         String dataVersion, LocalDate refDate, List<Pressure> pressures, List<Industry> industries,
-        List<IndustryLink> industryLinks, List<EnergySource> energySources, List<Issue> issues,
+        List<Isic> isics, List<IndustryLink> industryLinks, List<EnergySource> energySources, List<Issue> issues,
         List<Activity> activities, List<Indicator> indicators, Rules rules) {
 
     public CompanyWorkbookData {
         pressures = List.copyOf(pressures);
         industries = List.copyOf(industries);
+        isics = List.copyOf(isics);
         industryLinks = List.copyOf(industryLinks);
         energySources = List.copyOf(energySources);
         issues = List.copyOf(issues);
@@ -34,7 +35,7 @@ public record CompanyWorkbookData(
 
     public record Pressure(String code, String name, String encoreName, String driver, Source source) {}
 
-    public record Industry(String code, String name, String isicCodes, String isicNames, Integer encoreRows,
+    public record Industry(String code, String name, Integer encoreRows,
                            String energyMode, String energySource, String aggNote, Map<String, String> levels,
                            Source source) {
         public Industry {
@@ -42,7 +43,10 @@ public record CompanyWorkbookData(
         }
     }
 
-    public record IndustryLink(String ksicCode, String isicCode, String englishName, boolean multiIsic, Source source) {}
+    public record Isic(String code, String nameKo, String nameEn, Source source) {}
+
+    public record IndustryLink(String ksicCode, String isicCode, String encoreMatch, String encoreRowId,
+                               String version, LocalDate refDate, Source source) {}
 
     public record EnergySource(String code, String name, String encoreActivity, int sort, Map<String, String> levels,
                                Source source) {

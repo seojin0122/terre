@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import kr.terre.domain.reference.model.CompanyWorkbookData.Isic;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
 
 /** 셀을 읽는 방법과 분리한 대조표 업무 규칙. 원본 값은 오류 문구에 넣지 않는다. */
@@ -24,7 +25,7 @@ public final class CompanyWorkbookValidator {
         for (var industry : data.industries()) {
             required(industry.code(), industry.source(), "ksic11_code", errors);
             required(industry.name(), industry.source(), "ksic11_name_ko", errors);
-            if (!industry.code().matches("\\d{5}")) {
+            if (industry.code() == null || !industry.code().matches("\\d{5}")) {
                 errors.add(industry.source().problem("ksic11_code", "INVALID_VALUE", "업종 코드는 다섯 자리 숫자여야 합니다"));
             }
             unique(industry.code(), industries, industry.source(), "ksic11_code", errors);
@@ -60,17 +61,36 @@ public final class CompanyWorkbookValidator {
             errors.add(new WorkbookValidationError(pressureSheet, 0, 0, "압력ID", "INCOMPLETE_PRESSURES",
                     "압력표에 P01부터 P13까지 모두 있어야 합니다"));
         }
+        Map<String, Isic> isics = new LinkedHashMap<>();
+        for (var isic : data.isics()) {
+            required(isic.code(), isic.source(), "isic4_code", errors);
+            isicCode(isic.code(), isic.source(), errors);
+            maxLength(isic.nameKo(), 300, isic.source(), "isic4_name_ko", errors);
+            maxLength(isic.nameEn(), 500, isic.source(), "isic4_name_en", errors);
+            var previous = isics.putIfAbsent(isic.code(), isic);
+            if (previous != null) {
+                String nameKo = mergeIsicName(previous.nameKo(), isic.nameKo(), isic.source(), "isic4_name_ko", errors);
+                String nameEn = mergeIsicName(previous.nameEn(), isic.nameEn(), isic.source(), "isic4_name_en", errors);
+                isics.put(isic.code(), new Isic(isic.code(), nameKo, nameEn, previous.source()));
+            }
+        }
         Set<List<String>> links = new HashSet<>();
         for (var link : data.industryLinks()) {
+            required(link.ksicCode(), link.source(), "ksic11_code", errors);
+            required(link.isicCode(), link.source(), "isic4_code", errors);
             if (!industries.contains(link.ksicCode())) {
                 errors.add(link.source().problem("ksic11_code", "UNKNOWN_REFERENCE", "업종 시트에 없는 코드입니다"));
             }
-            if (!link.isicCode().matches("\\d{4}")) {
-                errors.add(link.source().problem("isic4_code", "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+            isicCode(link.isicCode(), link.source(), errors);
+            if (!isics.containsKey(link.isicCode())) {
+                errors.add(link.source().problem("isic4_code", "UNKNOWN_REFERENCE", "국제 업종 목록에 없는 코드입니다"));
             }
-            if (!links.add(List.of(link.ksicCode(), link.isicCode()))) {
+            if (!links.add(List.of(Objects.toString(link.ksicCode(), ""), Objects.toString(link.isicCode(), "")))) {
                 errors.add(link.source().problem("isic4_code", "DUPLICATE_VALUE", "같은 업종·국제 업종 연결이 두 번 나옵니다"));
             }
+            maxLength(link.encoreMatch(), 20, link.source(), "encore_match", errors);
+            maxLength(link.encoreRowId(), 40, link.source(), "encore_row_id", errors);
+            maxLength(link.version(), 40, link.source(), "version", errors);
         }
         Set<String> issueCodes = new HashSet<>();
         Map<String, CompanyWorkbookData.Issue> issues = new LinkedHashMap<>();
@@ -115,8 +135,9 @@ public final class CompanyWorkbookValidator {
             }
         }
         var normalized = new CompanyWorkbookData(data.dataVersion(), data.refDate(), data.pressures(), data.industries(),
-                data.industryLinks(), data.energySources(), List.copyOf(issues.values()), data.activities(), data.indicators(), data.rules());
-        return new WorkbookValidationResult(normalized, read.rowCounts(), errors, read.warnings());
+                List.copyOf(isics.values()), data.industryLinks(), data.energySources(), List.copyOf(issues.values()),
+                data.activities(), data.indicators(), data.rules());
+        return new WorkbookValidationResult(normalized, read.rowCounts(), errors.stream().distinct().toList(), read.warnings());
     }
 
     private static String sheetName(WorkbookValidationResult read, String prefix) {
@@ -133,6 +154,30 @@ public final class CompanyWorkbookValidator {
                                List<WorkbookValidationError> errors) {
         if (!seen.add(value)) {
             errors.add(source.problem(column, "DUPLICATE_VALUE", "같은 코드가 두 번 나옵니다"));
+        }
+    }
+
+    private static void isicCode(String code, Source source, List<WorkbookValidationError> errors) {
+        if (code == null || !code.matches("\\d{4}")) {
+            errors.add(source.problem("isic4_code", "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+        }
+    }
+
+    private static String mergeIsicName(String previous, String current, Source source, String column,
+                                        List<WorkbookValidationError> errors) {
+        if (previous == null || previous.isBlank()) {
+            return current;
+        }
+        if (current != null && !current.isBlank() && !previous.equals(current)) {
+            errors.add(source.problem(column, "INCONSISTENT_ISIC", "같은 국제 업종 코드의 이름이 서로 다릅니다"));
+        }
+        return previous;
+    }
+
+    private static void maxLength(String value, int maximum, Source source, String column,
+                                  List<WorkbookValidationError> errors) {
+        if (value != null && value.codePointCount(0, value.length()) > maximum) {
+            errors.add(source.problem(column, "INVALID_VALUE", "입력할 수 있는 최대 글자 수를 넘었습니다"));
         }
     }
 

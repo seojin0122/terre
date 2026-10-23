@@ -29,7 +29,6 @@ public final class IndustryPressureSheetParser {
                 }
             }
             result.add(new Industry(table.digits(row, "ksic11_code", 5), table.get(row, "ksic11_name_ko"),
-                    table.optional(row, "isic4_codes"), table.optional(row, "isic4_names_ko"),
                     table.integer(row, "n_encore_rows"), energyMode, table.optional(row, "energy_source_id_auto"),
                     table.optional(row, "agg_note"), table.levels(row, columns), table.source(row)));
         }

@@ -236,7 +236,7 @@ public final class WorkbookTable {
         return first;
     }
 
-    private LocalDate date(Row row, String column) {
+    public LocalDate date(Row row, String column) {
         Integer index = columns.get(column);
         Cell cell = index == null ? null : row.getCell(index - 1);
         if (cell == null) {

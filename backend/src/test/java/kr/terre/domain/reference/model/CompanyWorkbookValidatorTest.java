@@ -5,6 +5,7 @@ import java.util.Map;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Activity;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Industry;
 import kr.terre.domain.reference.model.CompanyWorkbookData.IndustryLink;
+import kr.terre.domain.reference.model.CompanyWorkbookData.Isic;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Issue;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Pressure;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Rules;
@@ -20,7 +21,7 @@ class CompanyWorkbookValidatorTest {
     private static final Source ACTIVITY = new Source("06_시험", 2, Map.of("issue_id", 1, "activity_id", 5, "activity_name_ko", 7));
 
     private Industry industry(String name, Map<String, String> levels) {
-        return new Industry("01110", name, null, null, null, null, null, null, levels, INDUSTRY);
+        return new Industry("01110", name, null, null, null, null, levels, INDUSTRY);
     }
 
     private Issue issue(String name, List<String> pressures) {
@@ -32,7 +33,7 @@ class CompanyWorkbookValidatorTest {
     }
 
     private WorkbookValidationResult read(List<Industry> industries, List<Issue> issues, List<Activity> activities) {
-        var data = new CompanyWorkbookData(null, null, List.of(), industries, List.of(), List.of(), issues,
+        var data = new CompanyWorkbookData(null, null, List.of(), industries, List.of(), List.of(), List.of(), issues,
                 activities, List.of(), Rules.empty());
         return new WorkbookValidationResult(data, Map.of("06_시험", activities.size()), List.of(), List.of());
     }
@@ -89,7 +90,7 @@ class CompanyWorkbookValidatorTest {
     void 압력표가_있으면_전체_정의와_실제_참조_대상을_검사한다() {
         var source = new Source("01_시험", 3, Map.of("압력ID", 1, "압력유형(국문)", 2));
         var data = new CompanyWorkbookData(null, null, List.of(new Pressure("P01", "시험 압력", null, null, source)),
-                List.of(industry("시험", Map.of())), List.of(), List.of(),
+                List.of(industry("시험", Map.of())), List.of(), List.of(), List.of(),
                 List.of(issue("시험", List.of("P02"))), List.of(activity("I01")), List.of(), Rules.empty());
         var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(data,
                 Map.of("01_시험", 1), List.of(), List.of()));
@@ -102,7 +103,7 @@ class CompanyWorkbookValidatorTest {
     @Test
     void 발전원_표가_존재하면_빈_대상_목록도_참조_오류다() {
         var source = new Source("02_시험", 2, Map.of("energy_source_id_auto", 4));
-        var industry = new Industry("01110", "시험", null, null, null, "auto", "E01", null, Map.of(), source);
+        var industry = new Industry("01110", "시험", null, "auto", "E01", null, Map.of(), source);
         var read = read(List.of(industry), List.of(issue("시험", List.of("P01"))), List.of(activity("I01")));
         var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(read.data(),
                 Map.of("05_시험", 0), List.of(), List.of()));
@@ -117,11 +118,12 @@ class CompanyWorkbookValidatorTest {
     @Test
     void 업종별_복수_국제업종은_허용하되_동일한_연결쌍은_중복이다() {
         var source = new Source("04_시험", 4, Map.of("isic4_code", 2));
-        var links = List.of(new IndustryLink("01110", "0111", null, true, source),
-                new IndustryLink("01110", "0112", null, true, source),
-                new IndustryLink("01110", "0111", null, true, source));
+        var links = List.of(new IndustryLink("01110", "0111", null, null, null, null, source),
+                new IndustryLink("01110", "0112", null, null, null, null, source),
+                new IndustryLink("01110", "0111", null, null, null, null, source));
         var data = new CompanyWorkbookData(null, null, List.of(), List.of(industry("시험", Map.of())),
-                links, List.of(), List.of(issue("시험", List.of("P01"))), List.of(activity("I01")), List.of(), Rules.empty());
+                List.of(new Isic("0111", null, null, source), new Isic("0112", null, null, source)), links,
+                List.of(), List.of(issue("시험", List.of("P01"))), List.of(activity("I01")), List.of(), Rules.empty());
         var result = CompanyWorkbookValidator.validate(new WorkbookValidationResult(data, Map.of(), List.of(), List.of()));
         assertThat(result.errors()).singleElement().satisfies(error -> {
             assertThat(error.code()).isEqualTo("DUPLICATE_VALUE");

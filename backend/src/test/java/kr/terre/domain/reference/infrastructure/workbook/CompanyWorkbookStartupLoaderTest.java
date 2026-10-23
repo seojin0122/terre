@@ -155,18 +155,18 @@ class CompanyWorkbookStartupLoaderTest {
     void 접두어로_찾은_열의_원본_설명도_시작로그에_남기지_않는다(CapturedOutput output) throws Exception {
         String description = "출력금지_시험용_헤더설명";
         try (var workbook = WorkbookFixtures.workbook()) {
-            var sheet = workbook.getSheet("04_KSIC-ISIC연계");
-            sheet.getRow(0).getCell(3).setCellValue("review_flag(" + description + ")");
-            sheet.getRow(1).getCell(3).setCellValue("INVALID");
+            var sheet = workbook.getSheet("06_이슈-활동");
+            sheet.getRow(0).getCell(3).setCellValue("location_trigger(" + description + ")");
+            sheet.getRow(2).getCell(3).setCellValue("출력금지_다른위치설명");
             Files.write(directory.resolve("시험대조표.xlsx"), WorkbookFixtures.bytes(workbook));
             var result = loader(directory).validateNewest().orElseThrow();
             assertThat(result.errors()).anySatisfy(error -> {
-                assertThat(error.columnName()).isEqualTo("review_flag");
-                assertThat(error.location()).isEqualTo("04_KSIC-ISIC연계!D2 (review_flag)");
+                assertThat(error.columnName()).isEqualTo("location_trigger");
+                assertThat(error.location()).isEqualTo("06_이슈-활동!D3 (location_trigger)");
             });
         }
         loader(directory).run(new DefaultApplicationArguments());
-        assertThat(output).contains("04_KSIC-ISIC연계!D2").doesNotContain(description);
+        assertThat(output).contains("06_이슈-활동!D3").doesNotContain(description, "출력금지_다른위치설명");
     }
 
     @Configuration(proxyBeanMethods = false)
