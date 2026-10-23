@@ -62,6 +62,14 @@ public class SiteService {
 		return new SiteView(saved, industryName);
 	}
 
+	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
+	@RequireRole(MemberRole.CORP)
+	@RequireOrg
+	public void delete(Actor actor, long siteId) {
+		// 뼈대: 실제 로직은 GREEN 에서 구현한다
+		throw new UnsupportedOperationException();
+	}
+
 	// 업종 코드가 있으면 업종 표에서 이름을 찾는다. 코드가 없으면(null) 이름도 null
 	private String industryNameOf(SiteCommand command) {
 		// 코드가 없으면 확인할 것이 없으므로 null

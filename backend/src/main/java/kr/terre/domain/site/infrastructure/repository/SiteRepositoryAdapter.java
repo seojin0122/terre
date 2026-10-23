@@ -71,6 +71,12 @@ class SiteRepositoryAdapter implements SiteRepository {
 		return jpa.findById(id).map(SiteRepositoryAdapter::toDomain);
 	}
 
+	@Override
+	public void deleteById(long id) {
+		// 뼈대: 실제 삭제는 GREEN 에서 구현한다
+		throw new UnsupportedOperationException();
+	}
+
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),

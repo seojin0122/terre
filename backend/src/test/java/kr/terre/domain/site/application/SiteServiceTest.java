@@ -3,6 +3,7 @@ package kr.terre.domain.site.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -129,5 +130,24 @@ class SiteServiceTest {
 
 		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
 		verify(siteRepository, never()).save(any(Site.class));
+	}
+
+	@Test
+	void 다른_기업의_사업장을_삭제하면_SITE_NOT_FOUND_로_거절하고_삭제하지_않는다() {
+		// 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		// 준비(Given): 50번 사업장은 기업 9 소유다 (회원의 기업 3 과 다르다)
+		Site otherOrgSite = new Site(50L, 9L, "남의 공장", 37.5, 127.0, null, null,
+				null, null, null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(otherOrgSite));
+
+		// 실행(When): 7번 회원이 50번 사업장을 삭제한다
+		// 검증(Then): 다른 기업 것은 존재하지 않는 것처럼 SITE_NOT_FOUND(404) 예외가 나야 한다
+		assertThatThrownBy(() -> service.delete(actor, 50L))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
+
+		// 검증(Then): 거절했으므로 저장소의 deleteById 는 한 번도 불리면 안 된다
+		verify(siteRepository, never()).deleteById(anyLong());
 	}
 }
