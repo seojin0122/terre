@@ -37,11 +37,16 @@ public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 	//      영역 '안'에 반드시 놓이는 점 하나(대표점). 무게중심(ST_Centroid)은 ㄴ자 · 초승달 모양에서 영역 밖에 놓일 수 있어서 쓰지 않는다.
 	//  - ST_X(점) / ST_Y(점)  https://postgis.net/docs/ST_X.html , https://postgis.net/docs/ST_Y.html
 	//      점의 X 값(경도)과 Y 값(위도)을 숫자로 꺼낸다. 좌표는 (경도, 위도) 순서이므로 X = 경도, Y = 위도다.
+	//  - ST_IsValid(g)  https://postgis.net/docs/ST_IsValid.html
+	//      도형으로 성립하는지(OGC 규칙) 확인한다. 선이 스스로 엇갈리는 나비 모양, 바깥 경계 밖의 구멍, 서로 겹치는 구역은 false 다.
+	//      이런 도형은 면적이 0 처럼 엉뚱하게 나오므로 계산하지 않는다. 고쳐서(ST_MakeValid) 계산하지 않는 이유: 사용자가 그린 영역을 서버가 임의로 바꾸게 된다.
 	//
-	// 바깥의 'from (select ... as g) t' 는 도형 g 를 한 번만 만들어 두고 위의 세 함수가 같은 g 를 쓰게 하려는 임시 표(서브쿼리)다.
+	// 바깥의 'from (select ... as g) t' 는 도형 g 를 한 번만 만들어 두고 위의 함수들이 같은 g 를 쓰게 하려는 임시 표(서브쿼리)다.
+	// 'where ST_IsValid(g)' 때문에 유효하지 않은 도형이면 결과 행이 하나도 없고, 면적 · 대표점 계산도 하지 않는다.
 	private static final String QUERY = """
 			select ST_Area(g::geography) / 10000.0, ST_Y(ST_PointOnSurface(g)), ST_X(ST_PointOnSurface(g))
 			from (select ST_SetSRID(ST_GeomFromText(?1), 4326) as g) t
+			where ST_IsValid(g)
 			""";
 
 	// 데이터베이스에 질의를 보내는 JPA 도구 (생성자는 Lombok 이 만든다)
@@ -51,13 +56,19 @@ public class PostgisSiteGeometryCalculator implements SiteGeometryCalculator {
 	public Optional<GeometryMetrics> measure(SiteBoundary boundary) {
 		// 1) 영역을 WKT(문자로 쓴 도형 표기) MULTIPOLYGON 문자열 하나로 바꾼다
 		String wkt = toWkt(boundary);
-		// 2) 질의를 실행한다. 한 행에 [면적(ha), 위도, 경도] 세 값이 들어 있다
-		Object[] row = (Object[]) entityManager.createNativeQuery(QUERY)
+		// 2) 질의를 실행한다. 유효한 도형이면 한 행 [면적(ha), 위도, 경도], 유효하지 않으면 빈 목록이다
+		List<?> rows = entityManager.createNativeQuery(QUERY)
 				.setParameter(1, wkt)
-				.getSingleResult();
-		// 3) 면적은 DB 가 준 숫자를 BigDecimal 로 바꾸고 소수 둘째 자리까지 반올림한다(site.area_ha NUMERIC(10,2))
+				.getResultList();
+		// 3) 행이 없으면 도형으로 성립하지 않는 영역이므로 계산 결과 없이 빈 Optional 을 돌려준다 (400 으로 바꾸는 판단은 서비스가 한다)
+		if (rows.isEmpty()) {
+			return Optional.empty();
+		}
+		// 4) 첫 행을 꺼낸다 (도형 하나를 계산했으므로 행도 하나다)
+		Object[] row = (Object[]) rows.get(0);
+		// 5) 면적은 DB 가 준 숫자를 BigDecimal 로 바꾸고 소수 둘째 자리까지 반올림한다(site.area_ha NUMERIC(10,2))
 		BigDecimal areaHa = new BigDecimal(row[0].toString()).setScale(2, RoundingMode.HALF_UP);
-		// 4) 위도, 경도는 double 로 꺼내 결과로 돌려준다
+		// 6) 위도, 경도는 double 로 꺼내 결과로 돌려준다
 		return Optional.of(new GeometryMetrics(areaHa, ((Number) row[1]).doubleValue(), ((Number) row[2]).doubleValue()));
 	}
 

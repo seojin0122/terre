@@ -154,7 +154,10 @@ public class SiteService {
 		// 2) 영역이 있으면 계산기로 면적과 대표점을 구한다
 		if (command.boundary() != null) {
 			// 2-1) 예: 직사각형 영역이면 면적 12.34ha, 대표점(37.5667, 126.9790) 이 돌아온다
-			GeometryMetrics metrics = geometryCalculator.measure(command.boundary()).orElseThrow();
+			//      선이 스스로 엇갈리거나 구역이 겹치는 등 도형으로 성립하지 않으면 계산 결과가 없고(빈 Optional), 사용자의 입력 잘못이므로 400 으로 거절한다
+			GeometryMetrics metrics = geometryCalculator.measure(command.boundary())
+					.orElseThrow(() -> new CustomException(ErrorCode.INVALID_REQUEST,
+							"영역의 선이 서로 엇갈리거나 겹칩니다. 영역을 다시 그려 주세요."));
 			// 2-2) 위도 · 경도는 요청값 대신 계산한 대표점을 쓴다
 			lat = metrics.lat();
 			lng = metrics.lng();
