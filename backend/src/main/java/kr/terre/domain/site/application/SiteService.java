@@ -51,8 +51,14 @@ public class SiteService {
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg
 	public List<SiteView> list(Actor actor) {
-		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 내 기업의 사업장마다 기업 이름 · 업종 이름을 묶어 돌려준다)
-		throw new UnsupportedOperationException();
+		// 1) 내 기업의 사업장을 모두 읽는다 (없으면 빈 목록)
+		List<Site> sites = siteRepository.findAllByOrgId(actor.orgId());
+		// 2) 기업 이름은 모든 사업장이 같으므로 한 번만 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null)
+		String orgName = orgNameOf(actor);
+		// 3) 사업장마다 업종 이름을 찾아 (사업장, 기업 이름, 업종 이름) 으로 묶는다
+		return sites.stream()
+				.map(site -> new SiteView(site, orgName, lookupIndustryName(site.industryCode())))
+				.toList();
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -111,6 +117,16 @@ public class SiteService {
 		// 예: code = "XX" 가 표에 없으면 빈 Optional 이 오고, 그러면 잘못된 요청(INVALID_REQUEST) 예외
 		return industries.nameOf(command.industryCode())
 				.orElseThrow(() -> new CustomException(ErrorCode.INVALID_REQUEST));
+	}
+
+	// 목록용 업종 이름 찾기. 코드가 없으면 업종 표를 보지 않고 null, 표에 없는 코드여도 조회라서 막지 않고 null
+	private String lookupIndustryName(String industryCode) {
+		// 코드가 없으면 찾을 것이 없으므로 null (업종 표를 조회하지 않는다)
+		if (industryCode == null) {
+			return null;
+		}
+		// 예: code = "XX" 가 표에 없으면 빈 Optional → null (등록 · 수정과 달리 예외를 던지지 않는다)
+		return industries.nameOf(industryCode).orElse(null);
 	}
 
 	// 요청 값으로 사업장을 만든다. 영역이 있으면 계산한 대표점을 쓰고, 면적은 요청에 없을 때만 계산값을 쓴다

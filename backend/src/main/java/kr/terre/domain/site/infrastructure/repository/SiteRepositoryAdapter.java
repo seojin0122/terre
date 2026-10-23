@@ -79,8 +79,11 @@ class SiteRepositoryAdapter implements SiteRepository {
 
 	@Override
 	public List<Site> findAllByOrgId(long orgId) {
-		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 JPA 로 기업 번호의 사업장을 읽어 도메인 값으로 바꾼다)
-		throw new UnsupportedOperationException();
+		// 1) 기업 번호의 사업장 엔티티를 번호 오름차순으로 읽는다 (없으면 빈 목록)
+		// 2) 엔티티를 하나씩 도메인 사업장으로 바꿔(findById 와 같은 변환) 목록으로 돌려준다
+		return jpa.findAllByOrgIdOrderByIdAsc(orgId).stream()
+				.map(SiteRepositoryAdapter::toDomain)
+				.toList();
 	}
 
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
