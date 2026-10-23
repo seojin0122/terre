@@ -37,4 +37,25 @@ class GeoJsonBoundaryMapperTest {
 		// 검증(Then): [126.978, 37.566] 은 [경도, 위도] 이므로 Position(lng=126.978, lat=37.566) 이어야 한다(순서가 뒤집히면 안 된다).
 		assertThat(rings.get(0).get(0)).isEqualTo(new Position(126.978, 37.566));
 	}
+
+	@Test
+	void MultiPolygon_을_받으면_구역마다_폴리곤_하나씩_순서대로_넣는다() {
+		// 준비(Given): 떨어진 두 구역. 첫째는 서울 시청 근처 사각형, 둘째는 같은 크기를 경도 +0.1 옮긴 사각형. 좌표는 [경도, 위도].
+		String json = """
+				{"type":"MultiPolygon","coordinates":[
+				  [[[126.978,37.566],[126.980,37.566],[126.980,37.5675],[126.978,37.5675],[126.978,37.566]]],
+				  [[[127.078,37.566],[127.080,37.566],[127.080,37.5675],[127.078,37.5675],[127.078,37.566]]]
+				]}
+				""";
+		// 준비(Given): 글자를 JsonNode 로 읽는다. coordinates 에는 폴리곤 2개가 담긴다.
+		JsonNode geometry = objectMapper.readTree(json);
+
+		// 실행(When): GeoJSON 을 도메인 값 SiteBoundary 로 바꾼다.
+		SiteBoundary boundary = GeoJsonBoundaryMapper.toBoundary(geometry);
+
+		// 검증(Then): 입력에 구역이 2개였으므로 polygons 크기도 2 여야 한다.
+		assertThat(boundary.polygons()).hasSize(2);
+		// 검증(Then): 순서가 지켜졌다면 두 번째 폴리곤의 바깥 고리 첫 점은 둘째 구역의 첫 점 Position(127.078, 37.566) 이어야 한다.
+		assertThat(boundary.polygons().get(1).get(0).get(0)).isEqualTo(new Position(127.078, 37.566));
+	}
 }
