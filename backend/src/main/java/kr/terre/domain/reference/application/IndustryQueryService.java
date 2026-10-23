@@ -16,4 +16,9 @@ public class IndustryQueryService {
 	public Optional<String> nameOf(String code) {
 		return industries.findNameByCode(code);
 	}
+
+	/** 업종의 발전원 처리 방식(auto · select · none). 지정되지 않았으면 빈 Optional. */
+	public Optional<String> energyModeOf(String code) {
+		return industries.findEnergyModeByCode(code);
+	}
 }

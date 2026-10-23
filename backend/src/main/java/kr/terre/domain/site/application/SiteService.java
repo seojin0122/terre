@@ -3,6 +3,7 @@ package kr.terre.domain.site.application;
 import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
@@ -40,8 +41,7 @@ public class SiteService {
 	public SiteView register(Actor actor, SiteCommand command) {
 		// 1) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
-		// 2) 발전원 코드를 확인한다 (코드가 있는데 표에 없으면 잘못된 요청 예외 — 저장하지 않는다)
-		verifyEnergySource(command);
+		// 2) 발전원은 buildSite 에서 업종의 처리 방식에 맞춰 정리하고 검증한다
 		// 3) 기업은 요청이 아니라 요청한 사람의 소속 기업으로 정해 사업장을 만든다 (아직 저장 전이라 번호는 null)
 		Site site = buildSite(null, actor.orgId(), command);
 		// 4) 저장하면 번호가 붙은 저장 결과가 돌아온다
@@ -88,8 +88,7 @@ public class SiteService {
 		Site existing = findOwnSite(actor, siteId);
 		// 3) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
-		// 4) 발전원 코드를 확인한다 (코드가 있는데 표에 없으면 잘못된 요청 예외 — 저장하지 않는다)
-		verifyEnergySource(command);
+		// 4) 발전원은 buildSite 에서 업종의 처리 방식에 맞춰 정리하고 검증한다
 		// 5) 같은 번호 · 같은 기업으로 새 값을 담은 사업장을 만든다 (대표점 · 면적 계산 규칙은 등록과 같다)
 		Site site = buildSite(existing.id(), existing.orgId(), command);
 		// 6) 번호가 이미 있으므로 저장은 덮어쓰기(수정)가 된다
@@ -140,16 +139,15 @@ public class SiteService {
 				.orElseThrow(() -> new CustomException(ErrorCode.INVALID_REQUEST));
 	}
 
-	// 발전원 코드가 있으면 발전원 표에 있는지 확인한다. 코드가 없으면(null) 확인할 것이 없다
-	private void verifyEnergySource(SiteCommand command) {
-		// 1) 코드가 없으면 발전원 표를 보지 않고 그대로 끝낸다
-		if (command.energySource() == null) {
-			return;
-		}
-		// 2) 예: code = "ZZZ" 가 표에 없으면 exists 가 false 이고, 그러면 잘못된 요청(INVALID_REQUEST) 예외
-		if (!energySources.exists(command.energySource())) {
+	// 선택형 업종만 사용자 발전원을 저장하며, 저장할 코드가 기준표에 없으면 저장 전에 거절한다
+	private String energySourceOf(SiteCommand command) {
+		EnergyMode mode = command.industryCode() == null ? EnergyMode.NONE
+				: industries.energyModeOf(command.industryCode());
+		String energySource = mode.selectedEnergySource(command.energySource());
+		if (energySource != null && !energySources.exists(energySource)) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, "발전원 코드가 올바르지 않습니다.");
 		}
+		return energySource;
 	}
 
 	// 목록용 업종 이름 찾기. 코드가 없으면 업종 표를 보지 않고 null, 표에 없는 코드여도 조회라서 막지 않고 null
@@ -164,6 +162,7 @@ public class SiteService {
 
 	// 요청 값으로 사업장을 만든다. 영역이 있으면 계산한 대표점을 쓰고, 면적은 요청에 없을 때만 계산값을 쓴다
 	private Site buildSite(Long id, long orgId, SiteCommand command) {
+		String energySource = energySourceOf(command);
 		// 1) 요청의 위도 · 경도 · 면적을 기본값으로 둔다 (영역이 없으면 이 값을 그대로 쓴다)
 		//    Double 로 둔다: 영역이 있는 요청은 위도 · 경도가 비어(null) 올 수 있어, 여기서 double 로 풀면 NullPointerException 이 난다
 		//    영역이 없으면 요청 변환(SiteRequest.toCommand)이 위도 · 경도가 있는지 이미 확인했다
@@ -187,7 +186,7 @@ public class SiteService {
 		}
 		// 3) 값을 묶어 사업장을 만든다
 		return new Site(id, orgId, command.name(), lat, lng, command.industryCode(), areaHa,
-				command.boundary(), command.energySource(), command.activityNote(), command.processText(),
+				command.boundary(), energySource, command.activityNote(), command.processText(),
 				command.scaleText(), command.materialText());
 	}
 }

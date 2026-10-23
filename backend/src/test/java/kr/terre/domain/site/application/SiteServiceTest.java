@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -12,6 +13,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
@@ -25,6 +27,8 @@ import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -178,8 +182,10 @@ class SiteServiceTest {
 		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
 		// 준비(Given): 발전원 표에는 "ZZZ" 가 없다. 없으면 exists 가 false 를 돌려준다
 		given(energySources.exists("ZZZ")).willReturn(false);
-		// 준비(Given): 요청은 표에 없는 발전원 코드 "ZZZ" 를 담는다 (업종 · 영역은 없음)
-		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, null, null, null,
+		given(industries.nameOf("SELECT")).willReturn(Optional.of("선택형 업종"));
+		given(industries.energyModeOf("SELECT")).willReturn(EnergyMode.SELECT);
+		// 준비(Given): 선택형 업종에 표에 없는 발전원 코드 "ZZZ" 를 보낸다
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, "SELECT", null, null,
 				"ZZZ", null, null, null, null);
 
 		// 실행(When): 7번 회원이 사업장을 등록한다
@@ -190,6 +196,65 @@ class SiteServiceTest {
 
 		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
 		verify(siteRepository, never()).save(any(Site.class));
+	}
+
+	@ParameterizedTest
+	@EnumSource(EnergyMode.class)
+	void 등록과_수정은_업종의_처리_방식에_맞는_발전원만_저장한다(EnergyMode mode) {
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		given(industries.nameOf("IND")).willReturn(Optional.of("시험 업종"));
+		given(industries.energyModeOf("IND")).willReturn(mode);
+		if (mode == EnergyMode.SELECT) {
+			given(energySources.exists("SOLAR")).willReturn(true);
+		}
+		Site existing = new Site(50L, 3L, "기존 공장", 37.5, 127.0, "IND", null,
+				null, "SOLAR", null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(existing));
+		given(siteRepository.save(any(Site.class))).willAnswer(invocation -> invocation.getArgument(0));
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, "IND", null, null,
+				"SOLAR", null, null, null, null);
+
+		Site registered = service.register(actor, command).site();
+		Site updated = service.update(actor, 50L, command).site();
+
+		String expected = mode == EnergyMode.SELECT ? "SOLAR" : null;
+		assertThat(registered.energySource()).isEqualTo(expected);
+		assertThat(updated.energySource()).isEqualTo(expected);
+		if (mode != EnergyMode.SELECT) {
+			verify(energySources, never()).exists(anyString());
+		}
+	}
+
+	@Test
+	void 선택형_수정에서_없는_발전원은_저장_전에_거절한다() {
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		given(industries.nameOf("SELECT")).willReturn(Optional.of("선택형 업종"));
+		given(industries.energyModeOf("SELECT")).willReturn(EnergyMode.SELECT);
+		Site existing = new Site(50L, 3L, "기존 공장", 37.5, 127.0, "SELECT", null,
+				null, "SOLAR", null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(existing));
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, "SELECT", null, null,
+				"ZZZ", null, null, null, null);
+
+		assertThatThrownBy(() -> service.update(actor, 50L, command))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST);
+		verify(siteRepository, never()).save(any(Site.class));
+	}
+
+	@Test
+	void 업종을_선택하지_않으면_등록과_수정에서_발전원을_비운다() {
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		Site existing = new Site(50L, 3L, "기존 공장", 37.5, 127.0, "SELECT", null,
+				null, "SOLAR", null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(existing));
+		given(siteRepository.save(any(Site.class))).willAnswer(invocation -> invocation.getArgument(0));
+		SiteCommand command = new SiteCommand("본사 공장", 37.5, 127.0, null, null, null,
+				"ZZZ", null, null, null, null);
+
+		assertThat(service.register(actor, command).site().energySource()).isNull();
+		assertThat(service.update(actor, 50L, command).site().energySource()).isNull();
+		verify(energySources, never()).exists(anyString());
 	}
 
 	@Test

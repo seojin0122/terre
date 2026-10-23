@@ -2,6 +2,7 @@ package kr.terre.domain.site.infrastructure;
 
 import java.util.Optional;
 import kr.terre.domain.reference.application.IndustryQueryService;
+import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.IndustryCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -20,5 +21,10 @@ class ReferenceIndustryCatalog implements IndustryCatalog {
 	@Override
 	public Optional<String> nameOf(String code) {
 		return industries.nameOf(code);
+	}
+
+	@Override
+	public EnergyMode energyModeOf(String code) {
+		return EnergyMode.fromCode(industries.energyModeOf(code).orElse(null));
 	}
 }

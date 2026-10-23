@@ -18,4 +18,9 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 		// 코드가 기본키라 findById 로 찾는다. 있으면 엔티티에서 이름만 꺼낸다
 		return jpa.findById(code).map(IndustryEntity::getName);
 	}
+
+	@Override
+	public Optional<String> findEnergyModeByCode(String code) {
+		return jpa.findById(code).map(IndustryEntity::getEnergyMode);
+	}
 }

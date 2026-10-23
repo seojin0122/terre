@@ -7,4 +7,7 @@ public interface IndustryCatalog {
 
 	/** 업종 코드로 업종 이름을 찾는다. 코드가 표에 없으면 빈 Optional. */
 	Optional<String> nameOf(String code);
+
+	/** 업종의 발전원 처리 방식. 기준표에 처리 방식이 없으면 NONE. */
+	EnergyMode energyModeOf(String code);
 }
