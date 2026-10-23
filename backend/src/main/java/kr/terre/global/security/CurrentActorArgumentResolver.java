@@ -17,8 +17,12 @@ public class CurrentActorArgumentResolver implements HandlerMethodArgumentResolv
 
 	@Override
 	public boolean supportsParameter(MethodParameter parameter) {
-		// 뼈대: 구현은 GREEN 에서 한다.
-		throw new UnsupportedOperationException();
+		// 1) 인자에 @CurrentActor 표시가 붙었는지 확인한다. (없으면 null 이 돌아온다)
+		boolean hasMarker = parameter.hasParameterAnnotation(CurrentActor.class);
+		// 2) 인자 타입이 Actor 인지 확인한다. (예: Actor 이면 true, String 이면 false)
+		boolean isActorType = Actor.class.equals(parameter.getParameterType());
+		// 3) 표시와 타입이 모두 맞을 때만 이 변환기를 쓴다. 하나라도 틀리면 false 라 다른 변환기에 맡긴다.
+		return hasMarker && isActorType;
 	}
 
 	@Override
