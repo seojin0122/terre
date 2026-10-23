@@ -68,8 +68,8 @@ class SiteServiceTest {
 		Site stored = new Site(100L, 3L, "본사 공장", 37.5667, 126.9790, null, new BigDecimal("12.34"),
 				boundary, null, null, null, null, null);
 		given(siteRepository.save(any(Site.class))).willReturn(stored);
-		// 준비(Given): 요청은 위도·경도를 0.0 으로 보내고 면적(areaHa)은 비워 둔다
-		SiteCommand command = new SiteCommand("본사 공장", 0.0, 0.0, null, null, boundary,
+		// 준비(Given): 요청은 영역만 보내고 위도·경도·면적(areaHa)은 비워(null) 둔다
+		SiteCommand command = new SiteCommand("본사 공장", null, null, null, null, boundary,
 				null, null, null, null, null);
 
 		// 실행(When): 7번 회원이 사업장을 등록한다
@@ -85,7 +85,7 @@ class SiteServiceTest {
 		assertThat(saved.getValue().name()).isEqualTo("본사 공장");
 		// 검증(Then): 면적을 비웠으므로 계산한 면적 12.34 를 써야 한다
 		assertThat(saved.getValue().areaHa()).isEqualByComparingTo("12.34");
-		// 검증(Then): 영역이 있으므로 요청의 위도 0.0 이 아니라 계산한 대표점 위도여야 한다
+		// 검증(Then): 영역이 있으므로 비어 있던 위도 대신 계산한 대표점 위도여야 한다
 		assertThat(saved.getValue().lat()).isEqualTo(37.5667);
 		// 검증(Then): 경도도 계산한 대표점 경도여야 한다
 		assertThat(saved.getValue().lng()).isEqualTo(126.9790);
