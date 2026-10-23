@@ -1,6 +1,7 @@
 package kr.terre.domain.site.application;
 
 import java.math.BigDecimal;
+import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.ActorLookup;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
@@ -10,6 +11,7 @@ import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.RequireRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -27,10 +29,11 @@ public class SiteService {
 	// 업종 코드가 업종 표에 있는지 확인하는 포트.
 	private final IndustryCatalog industries;
 
-	/** 사업장을 등록한다. */
+	/** 사업장을 등록한다. 기업 담당자(CORP)만 부를 수 있다(권한은 AOP 가 확인한다). */
+	@RequireRole(MemberRole.CORP)
 	public SiteView register(long memberId, SiteCommand command) {
 		// 1) 회원을 확인한다 (기업 담당자가 아니면 권한 없음 예외)
-		SiteActor actor = requireCorpActor(memberId);
+		SiteActor actor = requireOrgActor(memberId);
 		// 2) 업종 코드를 확인하고 업종 이름을 얻는다 (표에 없으면 잘못된 요청 예외)
 		String industryName = industryNameOf(command);
 		// 3) 기업은 요청이 아니라 회원의 소속 기업으로 정해 사업장을 만든다 (아직 저장 전이라 번호는 null)
@@ -42,9 +45,10 @@ public class SiteService {
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. */
+	@RequireRole(MemberRole.CORP)
 	public SiteView update(long memberId, long siteId, SiteCommand command) {
 		// 1) 회원을 확인한다 (기업 담당자가 아니면 권한 없음 예외)
-		SiteActor actor = requireCorpActor(memberId);
+		SiteActor actor = requireOrgActor(memberId);
 		// 2) 사업장을 번호로 찾는다. 없으면 빈 Optional 이 오고, 그러면 SITE_NOT_FOUND 예외를 던진다
 		Site existing = siteRepository.findById(siteId)
 				.orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
@@ -62,13 +66,13 @@ public class SiteService {
 		return new SiteView(saved, actor.orgName(), industryName);
 	}
 
-	// 회원을 찾아 "기업 담당자 + 소속 기업 있음" 인지 확인한다. 아니면 권한 없음(FORBIDDEN) 예외
-	private SiteActor requireCorpActor(long memberId) {
+	// 회원을 찾아 "소속 기업이 있음" 인지 확인한다. 기업 담당자(CORP)인지는 AOP(@RequireRole)가 이미 확인했다. 아니면 권한 없음(FORBIDDEN) 예외
+	private SiteActor requireOrgActor(long memberId) {
 		// 회원이 없으면 빈 Optional 이 오고, 그러면 FORBIDDEN
 		SiteActor actor = actorLookup.find(memberId)
 				.orElseThrow(() -> new CustomException(ErrorCode.FORBIDDEN));
-		// 기업 담당자("CORP")가 아니거나 소속 기업이 없으면 FORBIDDEN
-		if (!"CORP".equals(actor.role()) || actor.orgId() == null) {
+		// 소속 기업이 없으면 FORBIDDEN
+		if (actor.orgId() == null) {
 			throw new CustomException(ErrorCode.FORBIDDEN);
 		}
 		// 통과하면 회원을 돌려준다
