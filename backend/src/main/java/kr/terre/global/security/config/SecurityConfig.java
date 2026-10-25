@@ -1,4 +1,4 @@
-package kr.terre.global.security;
+package kr.terre.global.security.config;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;

@@ -1,0 +1,13 @@
+package kr.terre.domain.reference.model;
+
+import java.util.Optional;
+
+/** 업종 저장소 포트. 구현은 infrastructure 에 둔다. */
+public interface IndustryRepository {
+
+	/** 업종 코드(KSIC)로 이름을 찾는다. 없으면 빈 Optional. */
+	Optional<String> findNameByCode(String code);
+
+	/** 업종 코드로 발전원 처리 방식을 찾는다. 코드나 처리 방식이 없으면 빈 Optional. */
+	Optional<String> findEnergyModeByCode(String code);
+}

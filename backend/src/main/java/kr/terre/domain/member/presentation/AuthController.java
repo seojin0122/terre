@@ -14,7 +14,7 @@ import kr.terre.domain.member.model.Member;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.exception.ErrorResponse;
-import kr.terre.global.security.SecurityConfig;
+import kr.terre.global.security.config.SecurityConfig;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;

@@ -14,8 +14,8 @@ import kr.terre.domain.member.model.RefreshLookup;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
-import kr.terre.global.security.AccessTokenIssuer;
-import kr.terre.global.security.IssuedAccessToken;
+import kr.terre.global.security.token.AccessTokenIssuer;
+import kr.terre.global.security.token.IssuedAccessToken;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

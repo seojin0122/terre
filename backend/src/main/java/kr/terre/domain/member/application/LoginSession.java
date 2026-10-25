@@ -1,6 +1,6 @@
 package kr.terre.domain.member.application;
 
-import kr.terre.global.security.IssuedAccessToken;
+import kr.terre.global.security.token.IssuedAccessToken;
 
 /**
  * 새로 발급한 로그인 세션.

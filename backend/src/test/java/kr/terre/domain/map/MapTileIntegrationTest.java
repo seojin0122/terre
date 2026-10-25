@@ -26,7 +26,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import kr.terre.TerreProperties;
 import kr.terre.domain.member.model.TokenStore;
-import kr.terre.global.security.SecurityConfig;
+import kr.terre.global.security.config.SecurityConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;

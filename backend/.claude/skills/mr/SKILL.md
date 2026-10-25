@@ -12,7 +12,7 @@ description: 백엔드 작업 브랜치의 GitLab MR 제목과 설명을 팀 템
 1. **위치 확인**: 팀 저장소의 자기 작업 브랜치(`<type>/S15P31C107-<번호>-...`)에서만 해요. `main`·`develop` 이면 멈춰요. 대상은 항상 `develop`.
 2. **이슈 키**: 브랜치 이름에서 `S15P31C107-<번호>` 를 찾아요. 없으면 사용자에게 물어요. Jira 작업 1개 = 브랜치 1개 = MR 1개.
 3. **정리 확인**:
-   - `git fetch origin` 후 `git log origin/develop..HEAD --oneline` 로 커밋이 2~5개, 의미 단위인지 봐요. "수정"·"wip" 같은 커밋이 있으면 정리(또는 머지 때 Squash)를 제안해요.
+   - `git fetch origin` 후 `git log origin/develop..HEAD --oneline` 로 커밋이 의미 단위로 나뉘어 있는지 봐요. 커밋 개수는 제한하지 않아요. "수정"·"wip" 같은 메시지가 있으면 알려요.
    - `git merge-base --is-ancestor origin/develop HEAD` 로 최신 develop 위인지 확인해요. 아니면 `git pull --rebase origin develop` 후 `git push --force-with-lease` 가 필요하다고 알려요(merge 금지).
    - 남의 담당 폴더 변경이 섞여 있으면 알려요.
 4. **테스트**: `cd backend && ./gradlew test` (DB 가 켜져 있으면 `integrationTest` 도). 돌리지 못한 건 "못 돌림"이라고 사실대로 적어요.

@@ -10,6 +10,8 @@ import kr.terre.domain.member.model.Member;
 import kr.terre.domain.member.model.MemberRepository;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -50,6 +52,23 @@ class MemberJwtAuthenticationConverterTest {
 
 		// 검증(Then): 권한은 DB 기준 ROLE_CORP 하나뿐이어야 한다(토큰 값을 믿으면 권한 상승이 된다)
 		assertThat(auth.getAuthorities()).extracting("authority").containsExactly("ROLE_CORP");
+	}
+
+	@Test
+	void 로그인할_수_있는_회원이면_회원_번호_역할_기업_번호를_담은_ActorAuthenticationToken_을_돌려준다() {
+		// 준비(Given): 7번 CORP 회원이고 소속 기업 번호는 3 이다
+		Member corp = new Member(7L, 3L, "corp@example.com", "hash", "기업", MemberRole.CORP, MemberStatus.ACTIVE, true,
+				null, null);
+		// 준비(Given): 7번으로 조회하면 위 회원이 나오게 가짜 저장소를 맞춘다
+		given(memberRepository.findById(7L)).willReturn(Optional.of(corp));
+
+		// 실행(When): subject "7" 인 토큰을 인증 객체로 바꾼다
+		AbstractAuthenticationToken auth = converter.convert(jwt("7", "CORP"));
+
+		// 검증(Then): 컨트롤러 인자 변환기가 Actor 를 꺼내 쓰려면 결과가 ActorAuthenticationToken 이어야 한다
+		assertThat(auth).isInstanceOf(ActorAuthenticationToken.class);
+		// 검증(Then): actor() 에 회원 번호 7, 역할 CORP, 기업 번호 3 이 그대로 담겨 있어야 한다
+		assertThat(((ActorAuthenticationToken) auth).actor()).isEqualTo(new Actor(7L, MemberRole.CORP, 3L));
 	}
 
 	@Test

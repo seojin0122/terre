@@ -16,13 +16,21 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.SoftDelete;
+import org.hibernate.annotations.SoftDeleteType;
 import org.hibernate.generator.EventType;
 import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 
-/** 사업장 표(site)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
+/**
+ * 사업장 표(site)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요.
+ *
+ * <p>소프트 삭제: 지우면 행을 남기고 deleted_at 에 지운 시각만 적어요(V14). Hibernate 가 JPA 조회(findById 등)에서
+ * 지운 행을 자동으로 빼요. 네이티브 SQL 로 site 를 읽을 때는 {@code deleted_at IS NULL} 을 직접 붙여야 해요.
+ */
 @Entity
+@SoftDelete(strategy = SoftDeleteType.TIMESTAMP, columnName = "deleted_at")
 @Table(name = "site")
 @DynamicUpdate
 @Getter
@@ -130,4 +138,22 @@ public class SiteEntity extends BaseTimeEntity {
 	@Generated(event = {EventType.INSERT, EventType.UPDATE})
 	@Column(name = "input_revision", nullable = false, insertable = false, updatable = false)
 	private long inputRevision;
+
+	/**
+	 * 수정할 때 바뀌는 칸만 덮어쓴다. 읍면동 코드, 위치 민감도, 이슈 수 같은 칸은 건드리지 않는다.
+	 * (필드 대입만 하는 단순 메서드이고, 번호 · 기업 · 만든 시각은 바꾸지 않는다)
+	 */
+	public void apply(String name, Point geom, String industryCode, BigDecimal areaHa, MultiPolygon boundary,
+			String energySource, String activityNote, String processText, String scaleText, String materialText) {
+		this.name = name;
+		this.geom = geom;
+		this.industryCode = industryCode;
+		this.areaHa = areaHa;
+		this.boundary = boundary;
+		this.energySource = energySource;
+		this.activityNote = activityNote;
+		this.processText = processText;
+		this.scaleText = scaleText;
+		this.materialText = materialText;
+	}
 }

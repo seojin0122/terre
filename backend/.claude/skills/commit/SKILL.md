@@ -18,7 +18,7 @@ description: 백엔드 변경을 팀 커밋 규칙(Conventional Commits + Jira �
    - `.env`, 키·비밀번호가 든 파일, `data/company`, `data/raw`, `data/tiles`, `uploads`, `exports`
    - 이미 적용된 `db/migration/V*.sql` 수정 (새 파일은 괜찮아요)
    - 남의 담당 폴더(`frontend`, `screening`, `infra` 등) 변경
-5. **쪼개기**: 한 커밋은 한 가지 변경만. 파일을 지정해 `git add` (`-A` 금지). MR 하나에 커밋은 2~5개, 의미 단위로.
+5. **쪼개기**: 한 커밋은 한 가지 변경만. 파일을 지정해 `git add` (`-A` 금지). 커밋 개수는 제한하지 않아요(의미 단위로 나눠요).
 6. **메시지**:
    ```
    <type>(<scope>): <subject> (S15P31C107-<번호>)
