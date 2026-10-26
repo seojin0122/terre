@@ -1,4 +1,6 @@
 import importlib
+from datetime import datetime
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -146,6 +148,123 @@ def test_partial_rebuild_preserves_other_sources_in_same_xyz_tile(tmp_path):
     dem.build([], (126, 34, 128, 35), (5, 5), out)
     for path, original in before.items():
         np.testing.assert_array_equal(dem._read_png(path)[original == 300], original[original == 300])
+
+
+def test_clean_builds_reproduce_identical_png_hashes(tmp_path):
+    original = write_dem(tmp_path / "raw", [[-10.25, -9999], [100.5, 300]], nodata=-9999)
+    results = []
+    for folder in (tmp_path / "first", tmp_path / "second"):
+        written = dem.build([original], (126, 34, 127, 35), (8, 8), folder)
+        assert type(written) is int
+        hashes = {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in folder.glob("8/*/*.png")}
+        assert written == len(hashes) > 0
+        results.append(hashes)
+    assert results[0] == results[1]
+
+
+@pytest.mark.parametrize("downloaded_at", [None, "2026-10-21T12:34:56+09:00"])
+def test_main_manifest_records_only_completed_run_and_public_inputs(tmp_path, monkeypatch, downloaded_at):
+    raw, out = tmp_path / "raw", tmp_path / "tiles"
+    original = write_dem(raw / "copernicus_dem30", [[10, 20], [30, 40]])
+    if downloaded_at is not None:
+        original.with_suffix(".json").write_text(json.dumps({
+            "downloaded_at": downloaded_at, "url": "private-value", "path": str(tmp_path),
+        }), encoding="utf-8")
+    missing = raw / "copernicus_dem30" / (dem.tile_name(34, 127) + ".none")
+    missing.write_text("fixture", encoding="utf-8")
+    unrelated = out / "12/1/1.png"
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_bytes(b"preserve")
+    def unexpected_download(*args, **kwargs):
+        raise AssertionError("캐시가 있는데 다운로드를 요청했습니다")
+    monkeypatch.setattr(dem.urllib.request, "urlopen", unexpected_download)
+
+    assert dem.main(["--raw-dir", str(raw), "--out-dir", str(out),
+                     "--bounds", "126", "34", "128", "35", "--zoom", "8", "8"]) == 0
+    manifest_text = (out / "latest-build.json").read_text(encoding="utf-8")
+    manifest = json.loads(manifest_text)
+    assert manifest["scope"] == "this_completed_run_only"
+    assert manifest["source_version"] == dem.SOURCE_VERSION
+    assert manifest["attribution"] == dem.ATTRIBUTION
+    assert manifest["encoding"] == "terrarium" and manifest["tile_size"] == 256
+    assert manifest["bounds"] == [126, 34, 128, 35]
+    assert manifest["zoom"] == {"min": 8, "max": 8}
+    assert datetime.fromisoformat(manifest["generated_at"]).utcoffset().total_seconds() == 0
+    assert manifest["sources"] == [{
+        "filename": original.name, "sha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+        "url": dem.URL.format(n=original.stem),
+        "downloaded_at": "2026-10-21T03:34:56+00:00" if downloaded_at else None,
+    }]
+    assert manifest["missing_cells"] == [{"lat": 34, "lon": 127, "filename": missing.name}]
+    x0, x1, y0, y1 = dem.tile_range((126, 34, 128, 35), 8)
+    written = len(list(out.glob("8/*/*.png")))
+    assert manifest["tile_counts"] == {"png": written, "ocean_skipped": (x1-x0+1)*(y1-y0+1)-written}
+    assert str(tmp_path) not in manifest_text and "private-value" not in manifest_text
+    assert unrelated.read_bytes() == b"preserve"
+    assert not list(out.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("failure", ["inputs", "build", "publish"])
+def test_failed_main_preserves_previous_completion_manifest(tmp_path, monkeypatch, failure):
+    raw, out = tmp_path / "raw", tmp_path / "tiles"
+    original = write_dem(raw / "copernicus_dem30", [[10, 20], [30, 40]])
+    out.mkdir()
+    completion = out / "latest-build.json"
+    completion.write_bytes(b"previous completion")
+    build_calls = []
+    if failure == "inputs":
+        original.with_suffix(".json").write_text("invalid json", encoding="utf-8")
+        def unexpected_build(*args, **kwargs):
+            build_calls.append(1)
+            raise AssertionError("입력 명세 확인 전에 생성을 시작했습니다")
+        monkeypatch.setattr(dem, "build", unexpected_build)
+    elif failure == "build":
+        def failed_build(*args, **kwargs):
+            raise dem.LoadError("fixture failure")
+        monkeypatch.setattr(dem, "build", failed_build)
+    else:
+        original_replace = Path.replace
+        def failed_publish(path, target):
+            if Path(target) == completion:
+                raise OSError("fixture failure")
+            return original_replace(path, target)
+        monkeypatch.setattr(Path, "replace", failed_publish)
+
+    assert dem.main(["--raw-dir", str(raw), "--out-dir", str(out),
+                     "--bounds", "126", "34", "127", "35", "--zoom", "8", "8"]) == 1
+    assert completion.read_bytes() == b"previous completion"
+    assert not list(out.glob("*.tmp"))
+    assert not build_calls
+
+
+def test_download_only_does_not_publish_tile_completion(tmp_path, monkeypatch):
+    raw, out = tmp_path / "raw", tmp_path / "tiles"
+    write_dem(raw / "copernicus_dem30", [[10, 20], [30, 40]])
+    out.mkdir()
+    completion = out / "latest-build.json"
+    completion.write_bytes(b"previous completion")
+    def unexpected_build(*args, **kwargs):
+        raise AssertionError("원본 준비만 요청했는데 타일 생성을 시작했습니다")
+    monkeypatch.setattr(dem, "_source_manifest", unexpected_build)
+    monkeypatch.setattr(dem, "build", unexpected_build)
+    assert dem.main(["--raw-dir", str(raw), "--out-dir", str(out),
+                     "--bounds", "126", "34", "127", "35", "--download-only"]) == 0
+    assert completion.read_bytes() == b"previous completion"
+
+
+def test_main_records_ocean_skips_when_no_png_is_written(tmp_path):
+    raw, out = tmp_path / "raw", tmp_path / "tiles"
+    cache = raw / "copernicus_dem30"
+    cache.mkdir(parents=True)
+    (cache / (dem.tile_name(34, 126) + ".none")).write_text("fixture", encoding="utf-8")
+    assert dem.main(["--raw-dir", str(raw), "--out-dir", str(out),
+                     "--bounds", "126", "34", "127", "35", "--zoom", "8", "8"]) == 0
+    manifest = json.loads((out / "latest-build.json").read_text(encoding="utf-8"))
+    x0, x1, y0, y1 = dem.tile_range((126, 34, 127, 35), 8)
+    assert manifest["sources"] == []
+    assert manifest["tile_counts"] == {"png": 0, "ocean_skipped": (x1-x0+1)*(y1-y0+1)}
+    assert not list(out.glob("*/*/*.png"))
 
 
 def test_statistics_ignore_zero_nodata_but_keep_negative_land(tmp_path):

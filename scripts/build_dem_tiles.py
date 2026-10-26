@@ -10,6 +10,7 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -117,6 +118,22 @@ def tile_range(bounds, zoom):
             max(0, math.floor(y(north))), min(count - 1, math.ceil(y(south)) - 1))
 
 
+def _source_manifest(paths):
+    sources = []
+    for path in paths:
+        metadata_path = path.with_suffix(".json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        downloaded_at = metadata.get("downloaded_at")
+        if downloaded_at is not None:
+            timestamp = datetime.fromisoformat(downloaded_at)
+            downloaded_at = timestamp.astimezone(timezone.utc).isoformat() if timestamp.tzinfo else None
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        sources.append({"filename": path.name, "sha256": digest,
+                        "url": URL.format(n=path.stem), "downloaded_at": downloaded_at})
+    return sources
+
+
 def terrarium(heights):
     values = np.clip(np.nan_to_num(heights, nan=0.0), -32768, 32767.99609375) + 32768.0
     whole = np.floor(values)
@@ -204,14 +221,30 @@ def main(argv=None):
         cells = source_cells(args.bounds)
         x0, x1, y0, y1 = tile_range(args.bounds, args.zoom[1])
         log(f"DEM 원본 최대 {len(cells)}개, 최고 확대 단계 {(x1 - x0 + 1) * (y1 - y0 + 1)}칸 처리")
-        paths = []
+        paths, missing_cells = [], []
         for index, (lat, lon) in enumerate(cells, 1):
             path = fetch(lat, lon, args.raw_dir / "copernicus_dem30", args.refresh)
             if path:
                 paths.append(path)
+            else:
+                missing_cells.append({"lat": lat, "lon": lon, "filename": tile_name(lat, lon) + ".none"})
             log(f"DEM 원본 {index}/{len(cells)} 확인")
         if not args.download_only:
-            build(paths, args.bounds, args.zoom, args.out_dir)
+            manifest = {
+                "scope": "this_completed_run_only", "source_version": SOURCE_VERSION,
+                "attribution": ATTRIBUTION, "encoding": "terrarium", "tile_size": 256,
+                "bounds": list(args.bounds), "zoom": {"min": args.zoom[0], "max": args.zoom[1]},
+                "sources": _source_manifest(paths), "missing_cells": missing_cells,
+            }
+            candidates = 0
+            for zoom in range(args.zoom[0], args.zoom[1] + 1):
+                x0, x1, y0, y1 = tile_range(args.bounds, zoom)
+                candidates += (x1 - x0 + 1) * (y1 - y0 + 1)
+            written = build(paths, args.bounds, args.zoom, args.out_dir)
+            manifest["generated_at"] = datetime.now(timezone.utc).isoformat()
+            manifest["tile_counts"] = {"png": written, "ocean_skipped": candidates - written}
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_text(args.out_dir / "latest-build.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0
     except LoadError as exc:
         print(f"DEM 처리 실패: {exc}", file=sys.stderr)
