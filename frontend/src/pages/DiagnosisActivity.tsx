@@ -86,7 +86,6 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
         {field('processText', T.process, T.processPh, 500)}
         <DiagnosisScale value={scale} onChange={setScale} disabled={busy} />
         {field('materialText', T.material, T.materialPh, 500)}
-        <p className="hint">{T.recordOnly}</p>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-btns">
           <button type="submit" className="btn primary" disabled={busy || !ind}>{busy ? T.running : hasResult ? T.rerun : T.run}</button>
