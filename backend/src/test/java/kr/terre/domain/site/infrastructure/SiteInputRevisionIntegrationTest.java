@@ -87,7 +87,7 @@ class SiteInputRevisionIntegrationTest {
 		}
 		// 준비(Given): 번호 없는 사업장을 저장소로 저장한다 -> 등록(INSERT). 모든 진단 입력 칸에 값을 채운다
 		registered = siteRepository.save(new Site(null, orgId, "시험 사업장", 37.5665, 126.9790, INDUSTRY_A,
-				new BigDecimal("12.50"), cityHall(), ENERGY_A, "활동 내용", "공정", new BigDecimal("100.00"), "원료"));
+				new BigDecimal("12.50"), cityHall(), ENERGY_A, "활동 내용", "공정", "규모", "원료"));
 		// 준비(Given): INSERT 를 DB 로 내보내고, 다음 읽기는 DB 에서 새로 읽도록 1차 캐시를 비운다
 		em.flush();
 		em.clear();
@@ -146,7 +146,7 @@ class SiteInputRevisionIntegrationTest {
 		// 준비(Given): 이름만 다른 사업장
 		Site renamed = new Site(registered.id(), registered.orgId(), "바뀐 이름", registered.lat(), registered.lng(),
 				registered.industryCode(), registered.areaHa(), registered.boundary(), registered.energySource(),
-				registered.activityNote(), registered.processText(), registered.scaleM2(), registered.materialText());
+				registered.activityNote(), registered.processText(), registered.scaleText(), registered.materialText());
 
 		// 실행(When): 저장한다
 		long revision = revisionAfterSaving(renamed);
@@ -164,7 +164,7 @@ class SiteInputRevisionIntegrationTest {
 		Site sameBoundary = new Site(registered.id(), registered.orgId(), registered.name(), registered.lat(),
 				registered.lng(), registered.industryCode(), registered.areaHa(), cityHall(),
 				registered.energySource(), registered.activityNote(), registered.processText(),
-				registered.scaleM2(), registered.materialText());
+				registered.scaleText(), registered.materialText());
 
 		// 실행(When): 저장한다
 		long revision = revisionAfterSaving(sameBoundary);
@@ -178,37 +178,37 @@ class SiteInputRevisionIntegrationTest {
 		return Stream.of(
 				Arguments.of("면적", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), new BigDecimal("13.00"), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("활동 내용", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), "바뀐 활동 내용",
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("공정", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						"바뀐 공정", s.scaleM2(), s.materialText())),
+						"바뀐 공정", s.scaleText(), s.materialText())),
 				Arguments.of("규모", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), new BigDecimal("500.00"), s.materialText())),
+						s.processText(), "바뀐 규모", s.materialText())),
 				Arguments.of("원료", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), "바뀐 원료")),
+						s.processText(), s.scaleText(), "바뀐 원료")),
 				Arguments.of("위치(위도)", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), 37.5666, s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("위치(경도)", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), 126.9791,
 						s.industryCode(), s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("영역 모양", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), movedRectangle(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("영역 제거", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), null, s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("업종", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						INDUSTRY_B, s.areaHa(), s.boundary(), s.energySource(), s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())),
+						s.processText(), s.scaleText(), s.materialText())),
 				Arguments.of("발전원", (UnaryOperator<Site>) s -> new Site(s.id(), s.orgId(), s.name(), s.lat(), s.lng(),
 						s.industryCode(), s.areaHa(), s.boundary(), ENERGY_B, s.activityNote(),
-						s.processText(), s.scaleM2(), s.materialText())));
+						s.processText(), s.scaleText(), s.materialText())));
 	}
 
 	@ParameterizedTest(name = "{0} 을(를) 바꾸면 입력 변경 번호가 1 올라간다")
@@ -230,13 +230,13 @@ class SiteInputRevisionIntegrationTest {
 		Site areaChanged = new Site(registered.id(), registered.orgId(), registered.name(), registered.lat(),
 				registered.lng(), registered.industryCode(), new BigDecimal("13.00"), registered.boundary(),
 				registered.energySource(), registered.activityNote(), registered.processText(),
-				registered.scaleM2(), registered.materialText());
+				registered.scaleText(), registered.materialText());
 		long afterArea = revisionAfterSaving(areaChanged);
 		long afterSame = revisionAfterSaving(areaChanged);
 		Site renamed = new Site(areaChanged.id(), areaChanged.orgId(), "또 바뀐 이름", areaChanged.lat(),
 				areaChanged.lng(), areaChanged.industryCode(), areaChanged.areaHa(), areaChanged.boundary(),
 				areaChanged.energySource(), areaChanged.activityNote(), areaChanged.processText(),
-				areaChanged.scaleM2(), areaChanged.materialText());
+				areaChanged.scaleText(), areaChanged.materialText());
 		long afterRename = revisionAfterSaving(renamed);
 
 		// 검증(Then): 면적 변경 1회만 센다. 같은 값 재저장과 이름 변경은 1 그대로

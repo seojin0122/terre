@@ -144,42 +144,6 @@ class SiteInputValidationIntegrationTest {
 		assertAreaEverywhere(updated, area);
 	}
 
-	@Test
-	void 규모는_제곱미터_숫자로_받아_반올림한_값을_응답과_DB에서_쓰고_범위를_벗어나면_400이다() throws Exception {
-		// 등록: 셋째 자리까지 보낸 규모는 둘째 자리로 반올림돼 응답에 나온다
-		MvcResult created = mvc.perform(post("/api/v1/sites").with(authentication(token))
-				.contentType(MediaType.APPLICATION_JSON).content(bodyWithScale("1250.555")))
-				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.scaleM2").value(1250.56)).andReturn();
-		long siteId = idOf(created);
-		em.flush();
-		em.clear();
-
-		// 재조회와 DB: 같은 값이다. 도형 면적(areaHa)과는 다른 값으로 다뤄진다
-		mvc.perform(get("/api/v1/sites/{id}", siteId).with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.scaleM2").value(1250.56))
-				.andExpect(jsonPath("$.areaHa").doesNotExist());
-		assertThat(jdbc.queryForObject("select scale_m2 from site where id = ?", BigDecimal.class, siteId))
-				.isEqualByComparingTo("1250.56");
-
-		// 범위 밖(음수, 상한 초과)은 등록도 수정도 400 이다
-		for (String invalid : List.of("-1", "1000000000000")) {
-			mvc.perform(post("/api/v1/sites").with(authentication(token))
-					.contentType(MediaType.APPLICATION_JSON).content(bodyWithScale(invalid)))
-					.andExpect(status().isBadRequest())
-					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-			mvc.perform(put("/api/v1/sites/{id}", siteId).with(authentication(token))
-					.contentType(MediaType.APPLICATION_JSON).content(bodyWithScale(invalid)))
-					.andExpect(status().isBadRequest())
-					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-		}
-	}
-
-	private String bodyWithScale(String scaleM2) {
-		return "{\"name\":\"합성 사업장\",\"lat\":37.5,\"lng\":127.0,\"scaleM2\":" + scaleM2 + "}";
-	}
-
 	private void assertRejectedRequests(BigDecimal area, String boundary) throws Exception {
 		mvc.perform(post("/api/v1/sites").with(authentication(token))
 				.contentType(MediaType.APPLICATION_JSON).content(body("저장되면 안 되는 사업장", area, boundary)))
@@ -241,7 +205,7 @@ class SiteInputValidationIntegrationTest {
 	private Map<String, Object> siteRow(long siteId) {
 		return jdbc.queryForMap("""
 				select name, org_id, industry_code, energy_source, area_ha, ST_AsEWKT(geom) as geom,
-				       ST_AsEWKT(boundary) as boundary, activity_note, process_text, scale_m2,
+				       ST_AsEWKT(boundary) as boundary, activity_note, process_text, scale_text,
 				       material_text, input_revision, deleted_at
 				from site where id = ?
 				""", siteId);

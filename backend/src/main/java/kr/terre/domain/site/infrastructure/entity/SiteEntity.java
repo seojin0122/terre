@@ -126,9 +126,9 @@ public class SiteEntity extends BaseTimeEntity {
 	@Column(name = "process_text", length = 500)
 	private String processText;
 
-	/** 사업 활동 규모(㎡). 도형 면적(areaHa, ha)과는 다른 값이다 */
-	@Column(name = "scale_m2", precision = 14, scale = 2)
-	private BigDecimal scaleM2;
+	/** 규모 */
+	@Column(name = "scale_text", length = 200)
+	private String scaleText;
 
 	/** 원재료 · 자원 */
 	@Column(name = "material_text", length = 500)
@@ -144,7 +144,7 @@ public class SiteEntity extends BaseTimeEntity {
 	 * (필드 대입만 하는 단순 메서드이고, 번호 · 기업 · 만든 시각은 바꾸지 않는다)
 	 */
 	public void apply(String name, Point geom, String industryCode, BigDecimal areaHa, MultiPolygon boundary,
-			String energySource, String activityNote, String processText, BigDecimal scaleM2, String materialText) {
+			String energySource, String activityNote, String processText, String scaleText, String materialText) {
 		this.name = name;
 		this.geom = geom;
 		this.industryCode = industryCode;
@@ -153,7 +153,7 @@ public class SiteEntity extends BaseTimeEntity {
 		this.energySource = energySource;
 		this.activityNote = activityNote;
 		this.processText = processText;
-		this.scaleM2 = scaleM2;
+		this.scaleText = scaleText;
 		this.materialText = materialText;
 	}
 }

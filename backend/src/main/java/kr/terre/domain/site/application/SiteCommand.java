@@ -10,5 +10,5 @@ import kr.terre.domain.site.model.SiteBoundary;
  */
 public record SiteCommand(String name, Double lat, Double lng, String industryCode, BigDecimal areaHa,
 		SiteBoundary boundary, String energySource, String activityNote, String processText,
-		BigDecimal scaleM2, String materialText) {
+		String scaleText, String materialText) {
 }

@@ -234,7 +234,7 @@ class SiteEnergySourceIntegrationTest {
 	private Map<String, Object> siteRow(long siteId) {
 		return jdbc.queryForMap("""
 				select name, industry_code, energy_source, ST_AsEWKT(geom) as geom, area_ha,
-				       activity_note, process_text, scale_m2, material_text, input_revision
+				       activity_note, process_text, scale_text, material_text, input_revision
 				from site where id = ?
 				""", siteId);
 	}
