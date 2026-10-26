@@ -40,8 +40,8 @@ public record SiteRequest(
 		String activityNote,
 		@Size(max = 500, message = "공정 설명은 500자 이하여야 합니다.")
 		String processText,
-		@Size(max = 200, message = "규모 설명은 200자 이하여야 합니다.")
-		String scaleText,
+		@PositiveOrZero(message = "규모는 0 이상이어야 합니다.")
+		BigDecimal scaleM2,
 		@Size(max = 500, message = "원료 설명은 500자 이하여야 합니다.")
 		String materialText,
 		// 받기만 하고 쓰지 않는다. 이번 범위는 기업 담당자(CORP)만이라 기업은 요청이 아니라 로그인한 사람의 소속 기업으로 정한다.
@@ -69,6 +69,6 @@ public record SiteRequest(
 		}
 		// 4) 명령을 만든다. lat · lng 는 Double 그대로 넘겨 비어 있음(null)을 서비스가 알 수 있게 한다
 		return new SiteCommand(name, lat, lng, industryCode, areaHa, siteBoundary, energySource, activityNote,
-				processText, scaleText, materialText);
+				processText, scaleM2, materialText);
 	}
 }

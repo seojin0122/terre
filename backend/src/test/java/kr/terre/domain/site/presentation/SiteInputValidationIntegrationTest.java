@@ -205,7 +205,7 @@ class SiteInputValidationIntegrationTest {
 	private Map<String, Object> siteRow(long siteId) {
 		return jdbc.queryForMap("""
 				select name, org_id, industry_code, energy_source, area_ha, ST_AsEWKT(geom) as geom,
-				       ST_AsEWKT(boundary) as boundary, activity_note, process_text, scale_text,
+				       ST_AsEWKT(boundary) as boundary, activity_note, process_text, scale_m2,
 				       material_text, input_revision, deleted_at
 				from site where id = ?
 				""", siteId);

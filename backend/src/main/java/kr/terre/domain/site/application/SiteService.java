@@ -208,7 +208,7 @@ public class SiteService {
 		try {
 			return new Site(id, orgId, command.name(), lat, lng, command.industryCode(), areaHa,
 					command.boundary(), energySource, command.activityNote(), command.processText(),
-					command.scaleText(), command.materialText());
+					command.scaleM2(), command.materialText());
 		} catch (IllegalArgumentException e) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, e.getMessage());
 		}

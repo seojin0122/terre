@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ class SiteWriteAtomicityIntegrationTest {
 	private static final String REQUEST = """
 			{"name":"변경된 합성 사업장","lat":37.6,"lng":127.1,"areaHa":12.34,
 			 "activityNote":"변경된 활동","processText":"변경된 공정",
-			 "scaleText":"변경된 규모","materialText":"변경된 원료"}
+			 "scaleM2":500.50,"materialText":"변경된 원료"}
 			""";
 
 	@Autowired MockMvc mvc;
@@ -89,11 +90,11 @@ class SiteWriteAtomicityIntegrationTest {
 	@Test
 	void 수정_응답의_기업명_조회가_실패하면_기존_DB행과_입력_버전을_보존한다() throws Exception {
 		long siteId = jdbc.queryForObject("""
-				insert into site (org_id, name, geom, area_ha, activity_note, process_text, scale_text, material_text,
+				insert into site (org_id, name, geom, area_ha, activity_note, process_text, scale_m2, material_text,
 				                  location_level, priority_first, priority_check, priority_ref)
 				values (?, ?, ST_SetSRID(ST_MakePoint(127.0, 37.5), 4326), 1.23, ?, ?, ?, ?, 'L1', 1, 2, 3)
 				returning id
-				""", Long.class, orgId, "기존 합성 사업장", "기존 활동", "기존 공정", "기존 규모", "기존 원료");
+				""", Long.class, orgId, "기존 합성 사업장", "기존 활동", "기존 공정", new BigDecimal("100.00"), "기존 원료");
 		Map<String, Object> before = siteRow(siteId);
 
 		mvc.perform(put("/api/v1/sites/{id}", siteId).with(authentication(token))
@@ -108,7 +109,7 @@ class SiteWriteAtomicityIntegrationTest {
 	private Map<String, Object> siteRow(long siteId) {
 		return jdbc.queryForMap("""
 				select org_id, name, ST_AsEWKT(geom) as geom, ST_AsEWKT(boundary) as boundary,
-				       industry_code, energy_source, area_ha, activity_note, process_text, scale_text, material_text,
+				       industry_code, energy_source, area_ha, activity_note, process_text, scale_m2, material_text,
 				       input_revision, location_level, priority_first, priority_check, priority_ref, created_at, deleted_at
 				from site where id = ?
 				""", siteId);
