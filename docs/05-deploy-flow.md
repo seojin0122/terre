@@ -31,13 +31,38 @@ GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤�
 7. develop 에 머지 → 파이프라인 test → deploy-dev 확인
 
 ## 롤백
+앱 이미지(backend · screening · web)만 이전 커밋 태그로 되돌린다. DB 는 건드리지 않는다 (아래 §DB 호환 범위).
+
 1. GitLab **Build → Pipelines** → develop 의 최근 파이프라인 → `rollback` job → 변수 `ROLLBACK_TAG` 에 이전 커밋 short sha → 실행
-2. 수동으로 할 때 (서버에서):
+2. job 이 하는 일 (순서대로, 앞 두 단계에서 걸리면 아무것도 바꾸지 않고 실패)
+   1. 세 이미지(backend · screening · web)가 서버에 모두 있는지 확인. 이미지 ID 를 로그에 남김
+   2. DB 에 적용된 flyway 최고 버전과 롤백 대상 커밋의 migration 파일 최고 버전을 비교. DB 가 앞서면 중단
+   3. `compose up -d --no-build` 로 컨테이너 교체
+   4. 상태 확인: web 200 + backend `/actuator/health` UP (5초 × 40회, 못 넘기면 실패)
+   5. 인증 API 확인: `SMOKE_EMAIL` 계정 로그인 200 → `/api/v1/me` 200 (변수 없으면 경고 후 건너뜀, docs/02 §4)
+   6. 실행 중 이미지 태그 · ID · 시각을 로그에 남김
+3. `ROLLBACK_FORCE=true` 는 2-ii 를 경고로만 남기고 계속한다. DB 복원(§DB 호환 범위)을 마친 뒤에만 쓴다.
+4. 수동으로 할 때 (서버에서):
 ```bash
 cd ~/gitlab-runner/builds/*/0/s15-final/S15P31C107 2>/dev/null || cd ~/app/repo
 docker images | grep s15p31c107          # 남아 있는 태그 확인 (최근 5개)
 IMAGE_TAG=<이전 커밋 short sha> docker compose --env-file ~/app/.env --profile app up -d --no-build backend screening web
 ```
+
+## DB 호환 범위 (앱 롤백 vs DB)
+backend 는 기동할 때 flyway 로 `backend/src/main/resources/db/migration/V<n>__*.sql` 을 DB 에 적용한다. 앱을 이전 태그로 되돌려도 **DB 는 이미 새 버전**이므로, 되돌린 코드가 그 스키마에서 도는지가 기준이다.
+
+| 상황 | 판단 | 처리 |
+|---|---|---|
+| 롤백 대상 코드의 최고 V 번호 = DB 의 최고 V 번호 | 호환 | rollback job 그대로 |
+| DB 가 앞서지만 그 사이 migration 이 **추가만** 함 (표 · 칸 · 제약 추가, 예 V10 · V11) | 대체로 동작 | job 은 일단 막는다. 사이 migration 을 읽고 추가만이면 `ROLLBACK_FORCE=true` 로 실행 |
+| 사이 migration 에 **칸 삭제 · 이름 변경 · 표 분리** 가 있음 (예 V12 `split_industry_isic` 이 `isic_*` 칸 삭제) | 비호환 | 앱만 되돌리지 않는다. DB 복원(-52 절차) 후 `ROLLBACK_FORCE=true`. 복원 시점 이후 데이터는 사라지므로 팀장과 정한다 |
+
+- 현재 서버 DB: V12. 보관 태그 중 c7fbb25 는 V9 코드라 **비호환**(job 이 막음), 5e81a39d 이후는 V12 라 호환
+- **DB 복원 절차는 아직 검증되지 않음 (S15P31C107-52 에서 검증 후 확정)**. 그 전까지 아래는 확정 절차가 아니라 방향이다.
+  - 하지 말 것: 덤프를 **이미 표가 있는 운영 DB(`terre`)에 그대로 주입**하는 것. `pg_dump --no-owner` 평문 덤프는 기존 표와 충돌해 SQL 오류가 나도 `psql` 종료 코드가 0 이고, 바뀐 칸·데이터·새 flyway 이력이 섞여 남는다 (리뷰에서 격리 DB 로 재현됨)
+  - 방향: ① 빈 복구 DB(예 `terre_restore`)를 새로 만들어 거기에 복원 → ② 스키마 · 핵심 표 행 수 · 참조 무결성 · `flyway_schema_history` 최고 버전이 덤프 시점과 맞는지 확인 → ③ backend · screening 을 멈추고 DB 이름을 바꿔 전환(또는 `.env` 의 `POSTGRES_DB` 변경) → ④ 되돌린 코드로 기동. 복원 명령은 `psql -v ON_ERROR_STOP=1` 과 `set -o pipefail` 로 압축 해제 · SQL 오류를 전파시킨다
+  - 위 ①~④ 의 실제 명령과 검증 결과는 -52 에서 기록한다. 그때까지 DB 비호환 롤백(위 표 3행)은 수행하지 않고 팀장과 상의한다
 
 ## 로그 확인
 ```bash
@@ -53,7 +78,40 @@ docker compose --env-file ~/app/.env logs -f web
 crontab -e
 0 4 * * * /home/ubuntu/app/scripts/backup-db.sh >> /home/ubuntu/app/backups/backup.log 2>&1
 ```
-복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose --env-file .env exec -T db psql -U terre -d terre`
+복원: 운영 DB 에 덤프를 바로 주입하지 않는다. 검증된 절차는 -52 에서 확정하며, 그 전까지는 §DB 호환 범위 의 방향(빈 복구 DB 에 복원 → 검증 → 전환)을 따른다.
+
+## 배포 검증 기록 (2026-10-23, S15P31C107-72)
+
+| # | 종류 | 방법 | 결과 |
+|---|---|---|---|
+| 1 | 환경 준비 | 배포 Runner 의 터미널 없는 로그인 셸 종료 코드 | exit 0 (`.bash_logout` 가드 적용 후) |
+| 2 | 테스트 단계 | MR 파이프라인 (Draft MR !53) | backend · frontend · screening 3개 success, ec2-docker |
+| 3 | 재배포 | develop deploy-dev 재실행 (job 704993, 7ba73857) | success, "web 200, backend UP" |
+| 4 | 동시 배포 방지 | deploy-dev 실행 1초 뒤 rollback 실행 (job 705047 / 704299) | rollback 이 `waiting_for_resource` 로 대기 후 실행. resource_group 정상 |
+| 5 | 롤백 | rollback ROLLBACK_TAG=c7fbb25 (job 704920) | **실패** → 원인: 이 GitLab 은 job 에 `CI_REGISTRY_IMAGE` 를 주지 않아 이미지 이름이 깨짐. compose config 로 읽도록 수정 (이 MR). 수정판 사전 검사는 서버에서 수동 확인(아래 표), CI 재검증은 머지 후 |
+| 6 | 없는 태그 롤백 | ROLLBACK_TAG=deadbee1 (job 704570) | 실패 메시지 "태그 이미지가 없다", 서버 변경 없음 |
+| 7 | 최신 복귀 | deploy-dev 재실행 (job 705024) | success, 7ba73857 |
+| 8 | 배포 Runner 보호 | 보호 안 된 MR 에 `deploy` 태그 job (Draft MR !53, pipeline 238320) | 어떤 Runner 도 받지 않아 pending. 테스트 job 은 docker Runner 가 정상 실행 |
+
+재배포는 캐시 덕에 약 15초, 첫 빌드는 약 2분 30초. 롤백 job 은 이미지가 있으면 빌드 없이 수십 초.
+
+수정판 rollback 사전 검사(이미지 3개 · DB 호환) 서버 수동 실행 결과 (2026-10-23 14시경 KST, 서버 DB V12, 실행 중 7775adbd):
+
+| ROLLBACK_TAG | 이미지 3개 | DB 호환 | 결과 |
+|---|---|---|---|
+| deadbee1 (없는 태그) | 없음 | - | 중단 (rc=1), 컨테이너 유지 |
+| c7fbb25 (V9 코드) | 있음 3d84d079c260 · eeaf7ab18425 · f43436cd5f21 | DB V12 > 코드 V9 | 중단 (rc=1), 컨테이너 유지 |
+| 1292ce5b (V12 코드) | 있음 d3e113e9c0e9 · 1d0f26480cfc · 82c0afc95c19 | 같음 | 통과 (rc=0) |
+
+### 머지 후 CI 재검증 (예정, 담당 박한수)
+이 MR 이 develop 에 들어간 뒤 develop 파이프라인의 rollback job 으로 아래를 돌리고 결과를 채운다. Jira -72 는 그때까지 진행 중.
+
+| # | 실행 | 대상 커밋 | 기대 | 파이프라인 / job | 실행 시각 | 이미지 태그 · ID | health / API |
+|---|---|---|---|---|---|---|---|
+| R1 | rollback ROLLBACK_TAG=<직전 develop 커밋> | V12 태그 | success | | | | |
+| R2 | rollback ROLLBACK_TAG=deadbee1 | 없는 태그 | failed, 변경 전 중단, 컨테이너 유지 | | | | |
+| R3 | rollback ROLLBACK_TAG=c7fbb25 | V9 태그 | failed, DB 호환에서 중단, 컨테이너 유지 | | | | |
+| R4 | deploy-dev 재실행 | develop 최신 | success, 최신 복귀 | | | | |
 
 ## 인증서 갱신 (3개월마다)
 ```bash

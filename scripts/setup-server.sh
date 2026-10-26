@@ -17,6 +17,17 @@ echo "[3/5] 앱 디렉토리 생성"
 mkdir -p ~/app/scripts ~/app/data/tiles ~/app/backups
 [ -f ~/app/.env ] || echo "# .env.example 참고해서 채우세요" > ~/app/.env
 
+echo "[3-1/5] 로그인 셸 정리 (GitLab Runner shell executor 대비)"
+# Ubuntu 기본 ~/.bash_logout 은 로그인 셸 종료 때 clear_console 을 부르는데, 터미널이 없는 Runner job 에서는
+# 이 명령이 실패해 "Preparing environment: exit status 1" 로 배포 job 이 바로 죽는다. 터미널이 있을 때만 실행하게 바꾼다.
+cat > ~/.bash_logout <<'EOF'
+# ~/.bash_logout: executed by bash(1) when login shell exits.
+# 터미널이 있을 때만 화면을 지운다. GitLab Runner(shell executor)처럼 터미널 없는 로그인 셸에서는 건너뛴다.
+if [ "$SHLVL" = 1 ] && [ -t 0 ]; then
+    [ -x /usr/bin/clear_console ] && /usr/bin/clear_console -q
+fi
+EOF
+
 echo "[4/5] 방화벽"
 sudo ufw allow OpenSSH
 sudo ufw allow 80/tcp

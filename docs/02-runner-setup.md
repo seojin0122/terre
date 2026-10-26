@@ -36,6 +36,14 @@ GitLab Runners 화면에 둘 다 초록불이면 완료. 서비스는 `ubuntu` �
 | Key | 값 | 비고 |
 |---|---|---|
 | `CI_RUNNER_READY` | `true` | 이 변수가 없으면 파이프라인이 생성되지 않는다 (.gitlab-ci.yml 의 게이트) |
+| `SMOKE_EMAIL` | 확인용 계정 이메일 | **Protected**. 배포·롤백 job 이 끝에 이 계정으로 로그인(200) → `/api/v1/me`(200) 를 확인한다. 없으면 경고만 남기고 건너뜀 |
+| `SMOKE_PASSWORD` | 확인용 계정 비밀번호 | **Protected · Masked**. 8자 이상 영숫자. 채팅·문서에 적지 않는다 |
+
+확인용 계정은 개발 서버에서 한 번 가입시켜 만든다 (비밀번호는 만든 사람만 알고 바로 변수에 넣는다):
+```bash
+curl -s -o /dev/null -w '%{http_code}
+' -H 'Content-Type: application/json'   -d '{"email":"ci-smoke@terre.local","password":"<비밀번호>","name":"CI Smoke","orgName":"CI","agreedTerms":true}'   http://localhost:8088/api/v1/auth/signup      # 201 이면 완료 (서버 안에서 실행)
+```
 
 서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다. 배포·롤백 job 은 `resource_group: server` 로 묶여 서버에서 한 번에 하나만 돈다.
 **Settings → Merge requests → "Pipelines must succeed"** 는 팀장과 정해서 켠다.
@@ -48,6 +56,7 @@ deploy-dev 로그에 "정상: web 200, backend UP" 이 찍히면 성공. 화면�
 | 증상 | 원인 / 해결 |
 |---|---|
 | job 이 pending 에서 안 움직임 | Runner 서비스가 죽어 있음. `sudo systemctl status gitlab-runner`, `sudo journalctl -u gitlab-runner -n 20`. 작업 폴더 `/home/ubuntu/gitlab-runner` 가 없으면 `chdir … no such file` 로 바로 죽는다 → `mkdir -p` 후 `sudo systemctl restart gitlab-runner` |
+| deploy job 이 **Preparing environment: exit status 1** 로 1초 만에 실패 | ubuntu 의 `~/.bash_logout` 이 `clear_console` 을 호출하는데 터미널 없는 Runner 셸에서 실패한다. `setup-server.sh` 가 `[ -t 0 ]` 가드를 넣은 파일로 바꿔 둔다. 이미 세팅한 서버는 그 블록만 복사해 `~/.bash_logout` 을 고친 뒤 job 재시도 (10/23 job 704569 → 704755 로 확인) |
 | deploy job 에서 `permission denied` (docker) | Runner 가 ubuntu 가 아닌 계정으로 돎. `sudo gitlab-runner install --user ubuntu ...` 다시 |
 | `.env 가 없다` | `~/app/.env` 누락. docs/07 §6 대로 작성 |
 | 빌드가 Killed | 메모리 부족. `free -h` 확인, 스왑 추가 (`fallocate -l 4G /swapfile ...`) |
