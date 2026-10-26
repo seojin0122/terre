@@ -272,7 +272,7 @@ function mockPressures(industryCode: string, energySource: string | null): Press
 
 const ASSESS_KEY = 'terre.mock.assessments';
 /** 진단 한 번: 결과와, 그때의 사업장 정보(바뀌었는지 비교용) */
-type MockAssessment = Assessment & { siteId: number; snapshot: string };
+type MockAssessment = Assessment & { siteId: number; snapshot: string; invalidated?: boolean };
 
 function loadAssessments(): MockAssessment[] {
   try {
@@ -290,12 +290,15 @@ function saveAssessments(rows: MockAssessment[]) {
   }
 }
 
-/** 진단에 쓰는 사업장 정보. 이 값이 바뀌면 예전 진단이 된다(공정 · 규모 · 원료는 아직 계산에 쓰지 않아 뺀다) */
-const snapshotOf = (s: SiteDetail) => JSON.stringify([s.industryCode, s.energySource, s.lat, s.lng, s.boundary]);
+/** V9 입력 버전 트리거의 비교 필드. 계산식 사용 여부와 무관하게 입력이 바뀌면 과거 진단이다. */
+const snapshotOf = (s: SiteDetail) => JSON.stringify([
+  s.orgId, s.industryCode, s.energySource, s.areaHa, s.activityNote, s.processText, s.scaleText, s.materialText,
+  s.lat, s.lng, s.boundary,
+]);
 
 /** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale) */
 function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
-  const stale = a.snapshot !== snapshotOf(site);
+  const stale = !!a.invalidated || a.snapshot !== snapshotOf(site);
   return structuredClone({
     id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
@@ -843,6 +846,10 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const site = toSite((body ?? {}) as Partial<SiteBody>, found);
     if (typeof site === 'string') return fail(400, site);
     saveSites(sites.map(x => (x.id === found.id ? site : x)));
+    // 실제 DB의 입력 버전은 되돌아가지 않는다. A→B→A로 바꿔도 과거 진단은 계속 과거다.
+    if (snapshotOf(found) !== snapshotOf(site)) {
+      saveAssessments(loadAssessments().map(a => a.siteId === found.id ? { ...a, invalidated: true } : a));
+    }
     return ok(structuredClone(site));
   }
   if (found && method === 'DELETE') {

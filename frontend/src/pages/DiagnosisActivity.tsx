@@ -5,6 +5,8 @@ import { useState, type FormEvent } from 'react';
 import { DIAGNOSIS_TEXT as T } from '../copy/diagnosis';
 import { api, ApiError, diagnosisApi, industryOf, siteBody, type IndustryHit, type SiteDetail } from '../lib/api';
 import { IndustryPicker } from '../analysis/site/IndustryPicker';
+import { createScaleDraft, scaleStorage } from '../lib/activityScale';
+import { DiagnosisScale } from './DiagnosisScale';
 
 const reason = (e: unknown) => (e instanceof ApiError ? e.message : '');
 
@@ -20,7 +22,8 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
 }) {
   const [ind, setInd] = useState<IndustryHit | null>(industryOf(site));
   const [energy, setEnergy] = useState<string | null>(site.energySource);
-  const [f, setF] = useState({ processText: site.processText ?? '', scaleText: site.scaleText ?? '', materialText: site.materialText ?? '' });
+  const [f, setF] = useState({ processText: site.processText ?? '', materialText: site.materialText ?? '' });
+  const [scale, setScale] = useState(() => createScaleDraft(site.scaleText));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,13 +31,17 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
     e.preventDefault();
     if (!ind) return setError(T.needIndustry);
     if (ind.energyMode === 'select' && !energy) return setError(T.needEnergy);
+    if (scale.error) {
+      setError(null); // 규모 입력 바로 아래에 원인을 표시한다.
+      return;
+    }
     setBusy(true);
     setError(null);
     onStart();
     try {
       await api.put(`/sites/${site.id}`, siteBody(site, {
         industryCode: ind.code, energySource: ind.energyMode === 'select' ? energy : null,
-        processText: f.processText.trim() || null, scaleText: f.scaleText.trim() || null, materialText: f.materialText.trim() || null,
+        processText: f.processText.trim() || null, scaleText: scaleStorage(scale), materialText: f.materialText.trim() || null,
       }));
     } catch (err) {
       setError(`${T.saveFailed} ${reason(err)}`);
@@ -54,7 +61,7 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
   const field = (k: keyof typeof f, label: string, ph: string, max: number) => (
     <div className="field">
       <label htmlFor={`dg-${k}`}>{label} <small>선택</small></label>
-      <input className="inp" id={`dg-${k}`} maxLength={max} placeholder={ph} value={f[k]} onChange={e => setF(x => ({ ...x, [k]: e.target.value }))} />
+      <input className="inp" id={`dg-${k}`} maxLength={max} placeholder={ph} value={f[k]} disabled={busy} onChange={e => setF(x => ({ ...x, [k]: e.target.value }))} />
     </div>
   );
 
@@ -77,10 +84,8 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
             if (v?.code !== ind?.code) setEnergy(null);
           }} />
         {field('processText', T.process, T.processPh, 500)}
-        <div className="dg-row2">
-          {field('scaleText', T.scale, T.scalePh, 200)}
-          {field('materialText', T.material, T.materialPh, 500)}
-        </div>
+        <DiagnosisScale value={scale} onChange={setScale} disabled={busy} />
+        {field('materialText', T.material, T.materialPh, 500)}
         <p className="hint">{T.recordOnly}</p>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-btns">

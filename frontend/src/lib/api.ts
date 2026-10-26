@@ -298,6 +298,7 @@ export interface Site {
   hasBoundary: boolean;
   activityNote: string | null;
   processText: string | null;
+  /** 규모 원문. 진단 화면의 새 면적 값은 "숫자 ㎡" 문자열. areaHa와 별도이며 과거 자유 입력도 올 수 있다. */
   scaleText: string | null;
   materialText: string | null;
 }
@@ -319,6 +320,7 @@ export interface SiteBody {
   energySource: string | null;
   activityNote: string | null;
   processText: string | null;
+  /** 기존 String|null 계약 유지. 같은 규모는 기존 문자열을 유지해 불필요한 입력 버전 증가를 막는다. */
   scaleText: string | null;
   materialText: string | null;
   orgId?: number;
