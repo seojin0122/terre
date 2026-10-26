@@ -77,6 +77,11 @@
   grid-template-columns: minmax(0, 1fr) 80px;
   gap: 8px;
 }
+.dg-scale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .dg-scale .notebox p {
   margin: 0 0 8px;
 }

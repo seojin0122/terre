@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { changeScaleUnit, createScaleDraft, editScale, scaleStorage } from '../src/lib/activityScale.ts';
+import { cancelScaleChange, changeScaleUnit, createScaleDraft, deleteLegacyScale, editScale, replaceLegacyScale, scaleStorage } from '../src/lib/activityScale.ts';
 
 let server;
 let api;
@@ -100,4 +100,51 @@ test('사업장 저장 성공 후 진단 실패해도 입력은 남는다(mock)'
   await api.put(`/sites/${site.id}`, siteBody(site, { industryCode: '35119', energySource: null, scaleText: '2 ㎡' }));
   await assert.rejects(() => diagnosisApi.run(site.id), /발전원을/);
   assert.equal((await api.get(`/sites/${site.id}`)).scaleText, '2 ㎡');
+});
+
+test('기존 기록 유지·삭제 취소·숫자 교체·명시 삭제 후 재조회와 다른 입력 보존', async () => {
+  const original = '  연산 120만 톤  ';
+  const site = await api.post('/sites', body(original));
+  const draft = createScaleDraft(original);
+  await diagnosisApi.run(site.id);
+  await api.put(`/sites/${site.id}`, siteBody(site, { scaleText: scaleStorage(draft) }));
+  assert.equal((await diagnosisApi.latest(site.id)).stale, false);
+  const pending = deleteLegacyScale(draft);
+  assert.equal((await api.get(`/sites/${site.id}`)).scaleText, original, '삭제 예약은 아직 저장하지 않는다');
+  const inputs = { processText: '작성 중인 공정', materialText: '작성 중인 원료' };
+  const cancelled = cancelScaleChange(pending);
+  await api.put(`/sites/${site.id}`, siteBody(site, { ...inputs, scaleText: scaleStorage(cancelled) }));
+  let reloaded = await api.get(`/sites/${site.id}`);
+  assert.equal(reloaded.scaleText, original);
+  assert.equal(reloaded.processText, inputs.processText);
+  assert.equal(reloaded.materialText, inputs.materialText);
+
+  const replacing = editScale(changeScaleUnit(replaceLegacyScale(cancelled), 'pyeong'), '10');
+  await api.put(`/sites/${site.id}`, siteBody(reloaded, { scaleText: scaleStorage(replacing) }));
+  assert.equal((await api.get(`/sites/${site.id}`)).scaleText, '33.058 ㎡');
+  // 기존 원문으로 되돌려도 이미 지난 진단은 최신이 되지 않는다.
+  await api.put(`/sites/${site.id}`, siteBody(reloaded));
+  assert.equal((await diagnosisApi.latest(site.id)).stale, true);
+  await diagnosisApi.run(site.id);
+  await api.put(`/sites/${site.id}`, siteBody(reloaded, { scaleText: scaleStorage(pending) }));
+  reloaded = await api.get(`/sites/${site.id}`);
+  assert.equal(reloaded.scaleText, null);
+  assert.equal(createScaleDraft(reloaded.scaleText).text, '');
+  assert.equal((await diagnosisApi.latest(site.id)).stale, true);
+  for (const [key, expected] of Object.entries(inputs)) assert.equal(reloaded[key], expected);
+  assert.equal(reloaded.areaHa, 12.34);
+  assert.deepEqual(reloaded.boundary, boundary);
+  assert.equal(reloaded.industryCode, site.industryCode);
+  assert.equal(reloaded.energySource, site.energySource);
+  await diagnosisApi.run(site.id);
+  assert.equal((await diagnosisApi.latest(site.id)).stale, false);
+});
+
+test('사업장 저장 실패는 기존 원문과 진단을 변경하지 않는다(mock)', async () => {
+  const site = await api.post('/sites', body('  연산 120만 톤  '));
+  await diagnosisApi.run(site.id);
+  const deleting = deleteLegacyScale(createScaleDraft(site.scaleText));
+  await assert.rejects(() => api.put(`/sites/${site.id}`, siteBody(site, { name: '', scaleText: scaleStorage(deleting) })));
+  assert.equal((await api.get(`/sites/${site.id}`)).scaleText, site.scaleText);
+  assert.equal((await diagnosisApi.latest(site.id)).stale, false);
 });

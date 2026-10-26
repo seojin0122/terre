@@ -6,6 +6,7 @@ export interface ScaleDraft {
   baseline: bigint | null;
   legacy: boolean;
   replacing: boolean;
+  deleting: boolean;
   unit: ScaleUnit;
   text: string;
   /** 0.0001㎡ 단위 정수. 표시 단위를 바꿔도 이 값은 재계산하지 않는다. */
@@ -53,12 +54,13 @@ export function createScaleDraft(original: string | null): ScaleDraft {
   // 과거 고정밀 수치를 읽는 것만으로 반올림하지 않는다. 명시적으로 교체해야 한다.
   const baseline = parsed?.error == null && parsed?.exact ? parsed.value : null;
   return {
-    original, baseline, legacy: !!text && baseline == null, replacing: false,
+    original, baseline, legacy: !!text && baseline == null, replacing: false, deleting: false,
     unit: 'm2', text: baseline == null ? '' : decimal(baseline, 4), squareMetres: baseline, error: null,
   };
 }
 
 export function editScale(draft: ScaleDraft, text: string): ScaleDraft {
+  if (draft.deleting) return draft;
   const parsed = parse(text, draft.unit);
   return {
     ...draft, text, squareMetres: parsed.value,
@@ -67,7 +69,7 @@ export function editScale(draft: ScaleDraft, text: string): ScaleDraft {
 }
 
 export function changeScaleUnit(draft: ScaleDraft, unit: ScaleUnit): ScaleDraft {
-  if ((draft.error && draft.error !== 'replacementRequired') || unit === draft.unit || (draft.legacy && !draft.replacing)) return draft;
+  if (draft.deleting || (draft.error && draft.error !== 'replacementRequired') || unit === draft.unit || (draft.legacy && !draft.replacing)) return draft;
   const text = draft.squareMetres == null ? '' : unit === 'm2'
     ? decimal(draft.squareMetres, 4)
     : decimal(round(draft.squareMetres * 100000000n, PYEONG_TICKS), 8);
@@ -75,11 +77,22 @@ export function changeScaleUnit(draft: ScaleDraft, unit: ScaleUnit): ScaleDraft 
 }
 
 export function replaceLegacyScale(draft: ScaleDraft): ScaleDraft {
-  return { ...draft, replacing: true, unit: 'm2', text: '', squareMetres: null, error: 'replacementRequired' };
+  return { ...draft, replacing: true, deleting: false, unit: 'm2', text: '', squareMetres: null, error: 'replacementRequired' };
+}
+
+/** 명시적인 삭제 예약. 실제 저장은 제출할 때만 하며 취소를 위해 원문을 남긴다. */
+export function deleteLegacyScale(draft: ScaleDraft): ScaleDraft {
+  if (!draft.legacy) return draft;
+  return { ...draft, replacing: false, deleting: true, text: '', squareMetres: null, error: null };
+}
+
+export function cancelScaleChange(draft: ScaleDraft): ScaleDraft {
+  return createScaleDraft(draft.original);
 }
 
 export function scaleStorage(draft: ScaleDraft): string | null {
   if (draft.error) throw new Error(`Invalid activity scale: ${draft.error}`);
+  if (draft.deleting) return null;
   if (draft.legacy && !draft.replacing) return draft.original;
   // DB는 문자열 차이로 입력 버전을 올린다. 단위 전환·같은 값 재입력은 원문을 유지한다.
   if (!draft.legacy && draft.squareMetres === draft.baseline) return draft.original;

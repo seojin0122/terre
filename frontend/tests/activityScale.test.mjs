@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changeScaleUnit, createScaleDraft, editScale, replaceLegacyScale, scaleSquareMetres, scaleStorage } from '../src/lib/activityScale.ts';
+import { cancelScaleChange, changeScaleUnit, createScaleDraft, deleteLegacyScale, editScale, replaceLegacyScale, scaleSquareMetres, scaleStorage } from '../src/lib/activityScale.ts';
 
 const fresh = (text, unit = 'm2') => editScale(changeScaleUnit(createScaleDraft(null), unit), text);
 
@@ -104,4 +104,37 @@ test('기존 고정밀 면적은 읽기에서 반올림하지 않고 명시 교�
   assert.equal(scaleStorage(draft), '1.000049 ㎡');
   assert.equal(scaleStorage(editScale(replaceLegacyScale(draft), '1')), '1 ㎡');
   assert.equal(createScaleDraft('1.0000000 ㎡').legacy, false);
+});
+
+test('기존 기록 명시 삭제만 null을 만들고 취소는 공백까지 원문을 복원한다', () => {
+  for (const original of ['  연산 120만 톤  ', '0', '100', '1.000049 ㎡']) {
+    const kept = createScaleDraft(original);
+    const pending = deleteLegacyScale(kept);
+    assert.equal(kept.deleting, false, '원래 상태를 직접 변경하지 않는다');
+    assert.equal(pending.original, original);
+    assert.equal(pending.deleting, true);
+    assert.equal(pending.replacing, false);
+    assert.equal(pending.error, null);
+    assert.equal(scaleStorage(pending), null);
+    assert.deepEqual(changeScaleUnit(pending, 'pyeong'), pending);
+    assert.deepEqual(editScale(pending, '0'), pending, '삭제 예약과 숫자 교체는 구분한다');
+    assert.deepEqual(cancelScaleChange(pending), kept);
+    assert.equal(scaleStorage(cancelScaleChange(pending)), original);
+    const reloaded = createScaleDraft(scaleStorage(pending));
+    assert.equal(reloaded.legacy, false);
+    assert.equal(reloaded.text, '');
+    assert.equal(scaleStorage(reloaded), null);
+  }
+});
+
+test('숫자 교체 중 삭제를 선택해도 취소하면 원문, 명시적 0 교체는 숫자 0이다', () => {
+  const original = ' 연산 120만 톤 ';
+  const replacing = replaceLegacyScale(createScaleDraft(original));
+  assert.throws(() => scaleStorage(editScale(replacing, '')));
+  const deleting = deleteLegacyScale(editScale(replacing, '50'));
+  assert.equal(scaleStorage(deleting), null);
+  assert.equal(scaleStorage(cancelScaleChange(deleting)), original);
+  const zero = editScale(replaceLegacyScale(cancelScaleChange(deleting)), '0');
+  assert.equal(scaleStorage(zero), '0 ㎡');
+  assert.equal(zero.deleting, false);
 });

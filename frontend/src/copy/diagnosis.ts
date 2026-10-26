@@ -36,6 +36,9 @@ export const DIAGNOSIS_TEXT = {
   scaleLegacyHint: '단위 또는 소수 정밀도를 현재 면적 입력 형식으로 옮길 수 없어 원문을 유지합니다. 값을 확인한 경우에만 변경해 주세요.',
   scaleReplace: '면적 규모로 변경',
   scaleKeep: '기존 기록 유지',
+  scaleDelete: '기존 기록 지우기',
+  scaleDeleteCancel: '삭제 취소',
+  scaleDeletePending: '삭제 예정입니다. “저장하고 진단”을 누르면 규모 기록만 지워집니다. 저장 전에는 취소할 수 있습니다.',
   scaleErrors: {
     number: '규모는 0 이상의 숫자로 입력해 주세요. 소수점은 사용할 수 있습니다.',
     tooSmall: '반올림하면 0㎡가 되는 값입니다. 0.0001㎡ 이상의 규모를 입력해 주세요.',
