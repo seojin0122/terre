@@ -1,4 +1,4 @@
-// 사업장 위치 · 영역 고르기(기능명세 9행): "점으로 지정"은 지도를 한 번 눌러 위치를, "영역 그리기"는 꼭짓점을 찍고 "완료"로 다각형을 닫는다.
+// 사업장 위치 · 영역 고르기(기능명세 9행): "점으로 지정"은 지도를 한 번 눌러 위치를, "영역 그리기"는 꼭짓점을 찍고 첫 점을 다시 누르거나 "완료"로 다각형을 닫는다.
 // "원 그리기"는 가운데와 둘레를 한 번씩 눌러 원을 만들고, 저장할 때는 다각형(폴리곤)으로 보낸다.
 
 import type { Polygon } from 'geojson';
@@ -19,6 +19,12 @@ export interface Focus {
 
 const MODES: [Mode, string][] = [['point', '점으로 지정'], ['area', '영역 그리기'], ['circle', '원 그리기']];
 const km = (v: number) => (v < 1 ? `${Math.round(v * 1000)} m` : `${v.toFixed(2)} km`);
+
+/** 꼭짓점으로 닫은 영역(첫 좌표를 끝에 한 번 더)과 그 가운데(꼭짓점 평균) */
+const closeRing = (vs: LngLat[]): [Area, LngLat] => [
+  { type: 'Polygon', coordinates: [[...vs, vs[0]]] },
+  [vs.reduce((a, v) => a + v[0], 0) / vs.length, vs.reduce((a, v) => a + v[1], 0) / vs.length],
+];
 
 export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
   /** 지금 위치 [경도, 위도] */
@@ -61,7 +67,14 @@ export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
       } else if (area) {
         // 이미 그린 영역이 있으면 '지우기' 전까지 새로 찍지 않는다
       } else if (mode === 'area') {
-        setVerts(v => [...v, p]);
+        // 첫 점을 다시 누르면(3개 이상일 때) 영역을 닫는다. 다른 꼭짓점 위를 누르면 점을 더하지 않는다(같은 자리 꼭짓점 · 선이 겹치는 영역을 막는다)
+        const hit = verts.findIndex(v => ctl.near(p, v));
+        if (hit === 0 && verts.length >= 3) {
+          onArea(...closeRing(verts));
+          setVerts([]);
+        } else if (hit < 0) {
+          setVerts([...verts, p]);
+        }
       } else if (!center) {
         setCenter(p);
         setRadius(0);
@@ -75,11 +88,11 @@ export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
     };
     const onMove = mode === 'circle' && center ? (p: LngLat) => setRadius(distKm(center, p)) : undefined;
     ctl.setHandlers({ onClick, onMove });
-  }, [ctl, mode, area, center, onPoint, onArea]);
+  }, [ctl, mode, area, verts, center, onPoint, onArea]);
 
   useEffect(() => {
     const preview: Polygon | null = center && radius > 0 ? { type: 'Polygon', coordinates: [circle(center, radius)] } : null;
-    ctl?.draw({ point, vertices: mode === 'area' ? verts : center ? [center] : [], area, preview });
+    ctl?.draw({ point, vertices: mode === 'area' ? verts : center ? [center] : [], area, preview, closable: mode === 'area' && verts.length >= 3 });
   }, [ctl, point, verts, area, mode, center, radius]);
 
   useEffect(() => {
@@ -88,8 +101,7 @@ export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
 
   const finish = () => {
     if (verts.length < 3) return;
-    const c: LngLat = [verts.reduce((a, v) => a + v[0], 0) / verts.length, verts.reduce((a, v) => a + v[1], 0) / verts.length];
-    onArea({ type: 'Polygon', coordinates: [[...verts, verts[0]]] }, c);
+    onArea(...closeRing(verts));
     setVerts([]);
   };
   const reset = () => {
@@ -111,7 +123,7 @@ export function SiteMapPicker({ point, area, focus, onPoint, onArea }: {
       ? '지도를 누르면 그 자리가 위치가 되고, 그린 영역은 지워집니다.'
       : '영역을 그렸습니다. 다시 그리려면 "지우기"를 눌러 주세요.'
     : mode === 'area'
-      ? `지도를 눌러 꼭짓점을 찍고, 3개 이상 찍으면 "완료"를 눌러 주세요. 선이 서로 겹치지 않게 그려 주세요. (찍은 점 ${verts.length}개)`
+      ? `지도를 눌러 꼭짓점을 찍고, 3개 이상 찍으면 첫 점을 다시 누르거나 "완료"를 눌러 주세요. 선이 서로 겹치지 않게 그려 주세요. (찍은 점 ${verts.length}개)`
       : mode === 'circle'
         ? center
           ? `반지름 ${km(radius)} · 원 둘레가 될 곳을 눌러 주세요.`
