@@ -1,6 +1,6 @@
 // 보고서(04 단계). 지도 오른쪽 패널 안에 열린다. 위에서부터
 //   공시 기준 탭 · 근거 준비 수준(#54) → 공시 항목별 근거 목록 · 상태 필터(#55) · 근거 입력 · 못 채운 이유 적기(#82)
-//   → TNFD LEAP 요약 · 내보내기(#66) → 이해상충 고지(#40)
+//   → TNFD LEAP 요약(#66) → 이해상충 고지(#40). 내보내기(#66)는 공시 기준 탭 바로 위
 // 고른 공시 기준은 주소 ?framework= 에 둔다. 새로 고쳐도 남고, 아래 구역(#55)도 같은 값을 쓴다.
 // 탭은 첫 설정에서 고른 공시 기준. 고른 게 없으면 전체 공시 기준을 보여 준다(기능명세 20행: 보고서에서 대상 프레임워크를 고른다).
 
@@ -14,6 +14,8 @@ import { LoadError } from '../components/LoadError';
 import { REPORT_TEXT as T } from '../copy/report';
 import { ReportEvidenceList } from './ReportEvidenceList';
 import { ReportItemAction } from './ReportItemAction';
+import { ReportExport } from './ReportExport';
+import { ReportLeap } from './ReportLeap';
 import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
@@ -55,12 +57,16 @@ export function Report() {
       ) : (
         <>
           {list.data?.all && <p className="report-meta">{T.allFrameworks}</p>}
+          {/* #66 내보내기(S-16 ①): 보고서 위쪽. 고른 공시 기준 · 범위가 바뀌면 진행을 새로 시작한다 */}
+          {/* 기업이 바뀔 때만 새로 그린다. 공시 기준 탭을 바꿔도 진행 중인 내보내기 번호는 기준 · 범위 · 형식별로 남는다 */}
+          <ReportExport key={`export:${org}`} framework={current} org={org} />
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
             <ReportReadiness framework={current.code} org={org} rev={rev} />
             <ReportEvidenceList framework={current.code} org={org} rev={rev}
               renderAction={canInput ? it => <ReportItemAction item={it} scope={{ org }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
-            {/* #66 TNFD LEAP 요약 · 내보내기 자리 */}
+            {/* #66 TNFD LEAP 요약(S-20): 보고서 하단, 이해상충 고지 바로 위 */}
+            <ReportLeap org={org} rev={rev} />
           </div>
         </>
       )}

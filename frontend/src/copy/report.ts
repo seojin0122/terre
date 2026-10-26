@@ -2,7 +2,7 @@
 // 보고서 화면 문구. 화면은 이 데이터를 그리기만 한다(legal.ts 와 같은 방식).
 // 말투: 문장은 ~합니다, 요청은 ~해 주세요. 버튼 · 이름표는 짧은 명사형
 
-import type { EvidenceClass, EvidenceSource, EvidenceVerification, ExplanationKind, ItemStatus } from '../lib/api';
+import type { EvidenceClass, EvidenceSource, EvidenceVerification, ExplanationKind, ItemStatus, ReportFormat } from '../lib/api';
 
 const REPORT_TEXT_UNMET = '미충족';
 
@@ -95,7 +95,60 @@ export const REPORT_TEXT = {
   estimateNotice: '추정값은 검증 전이므로 Potential로 표시합니다.',
   kindRequired: '못 채운 이유의 종류를 골라 주세요.',
   emptyFields: (names: string[]) => `빈 칸이 있습니다: ${names.join(', ')}. 채운 뒤 저장해 주세요.`,
+
+  // TNFD LEAP 요약(기능명세 F-20 · 화면명세서 S-20). 제목은 늘 보인다(다른 기준과 1:1 대응으로 오해하지 않게)
+  leapTitle: 'TNFD 권고안 기준 요약',
+  leapNote: 'TNFD의 4단계로 묶어 본 요약이라 다른 공시 기준의 항목과 딱 맞지는 않습니다.',
+  leapLoading: 'LEAP 요약을 불러오는 중…',
+  leapDisclosures: 'TNFD 공시 항목',
+  leapReadiness: '준비 상태',
+  leapValues: '확인된 값',
+  leapNoDisclosure: '관련 공시 항목이 없습니다.',
+  leapNoValue: '데이터 없음',
+  leapMet: (met: number, total: number) => `${met} / ${total}개 충족`,
+  leapExplained: (n: number) => `설명 완료 ${n}개는 따로 셉니다`,
+  leapMore: (n: number) => `외 ${n}개`,
+
+  // 보고서 내보내기(기능명세 F-24 · 화면명세서 S-16 ①). 전체 무료라 결제 · 잠금 문구는 없다
+  exportTitle: '내보내기',
+  exportScope: '내보낼 범위',
+  exportAll: '기업 전체',
+  exportFramework: (name: string) => `${name} 기준으로 만듭니다.`,
+  exportSitesLoading: '사업장 목록을 불러오는 중…',
+  exportSitesError: '사업장 목록을 불러오지 못했습니다.',
+  exportSitesFallback: '지금은 기업 전체로만 내보낼 수 있습니다.',
+  exportNoSites: '등록된 사업장이 없어 기업 전체로 만듭니다.',
+  exportBusyButton: (f: string) => `${f} 만드는 중…`,
+  exportRecheckButton: (f: string) => `${f} 상태 다시 확인`,
+  exportRequesting: (f: string) => `${f} 만들기를 요청하는 중입니다.`,
+  exportQueued: (f: string) => `${f} · 차례를 기다리는 중입니다.`,
+  exportRunning: (f: string) => `${f} · 만드는 중입니다.`,
+  exportDone: (f: string) => `${f}가 준비되었습니다.`,
+  exportDownload: '내려받기',
+  // F-24: 내보내는 시점의 값을 고정한다. 그림에는 없지만 다시 받아도 같은 내용인 이유를 알려 준다
+  exportFixed: (time: string) => `${time} 기준 값으로 고정한 파일입니다. 다시 내려받아도 같은 내용입니다.`,
+  exportFailed: (f: string) => `${f}를 만들지 못했습니다.`,
+  exportFailedDefault: '알 수 없는 이유로 만들지 못했습니다.',
+  exportRequestError: '내보내기를 요청하지 못했습니다.',
+  exportCheckError: '만드는 상태를 확인하지 못했습니다.',
+  exportNoLink: '파일 주소를 받지 못했습니다. 다시 만들어 주세요.',
+  exportRetry: '다시 만들기',
+  exportRecheck: '다시 확인',
 };
+
+/** 내보내기 파일 형식(report_snapshot.format). 이 순서대로 버튼을 그린다 */
+export const EXPORT_FORMAT_NAME: Record<ReportFormat, string> = {
+  PDF: 'PDF 보고서',
+  XLSX: 'Excel 근거표',
+};
+
+/** TNFD LEAP 단계(indicator.leap_stage). 이 순서대로 그린다 */
+export const LEAP_STAGES: { key: string; en: string; name: string }[] = [
+  { key: 'L', en: 'Locate', name: '위치 파악' },
+  { key: 'E', en: 'Evaluate', name: '의존 · 영향 진단' },
+  { key: 'A', en: 'Assess', name: '리스크 · 기회 평가' },
+  { key: 'P', en: 'Prepare', name: '대응 · 공시 준비' },
+];
 
 /** 못 채운 이유 종류별 설명. 종류 고르기에 같이 보여 준다 */
 export const EXPLANATION_KIND_DESC: Record<ExplanationKind, string> = {

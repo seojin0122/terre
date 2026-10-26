@@ -19,6 +19,7 @@ import {
   REPORT_TEXT as T,
   VERIFICATION_NAME,
 } from '../copy/report';
+import { evidenceValue } from './reportValue';
 
 /** 이 구역의 id. 요약의 "미충족 N개 바로 보기"가 여기로 내려온다 */
 export const ITEMS_SECTION_ID = 'report-items';
@@ -27,12 +28,6 @@ const STATUS_NAME = Object.fromEntries(ITEM_STATUSES.map(s => [s.key, s.name])) 
 const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name])) as Record<EvidenceClass, string>;
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { dateStyle: 'medium' });
 
-/** 근거 값 글. 글 값이 비었으면 숫자를 쓰고, 숫자는 받은 자릿수 그대로 둔다(기본 세 자리 반올림이면 0.0004 ha 가 0 ha 로 보인다) */
-function evidenceValue(text: string | null, num: number | null, unit: string | null): string | null {
-  if (text?.trim()) return text;
-  if (num == null || !Number.isFinite(num)) return null;
-  return `${num.toLocaleString('ko-KR', { maximumFractionDigits: 20 })}${unit ? ` ${unit}` : ''}`;
-}
 
 export function ReportEvidenceList({
   framework,
