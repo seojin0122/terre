@@ -192,6 +192,7 @@ frontend-test:
     - npm run lint --if-present
     - npm run test:scale
     - npm run test:isic
+    - npm run test:diagnosis
     - npm run build
   rules:
     - changes:
