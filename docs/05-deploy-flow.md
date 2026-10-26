@@ -59,12 +59,10 @@ backend 는 기동할 때 flyway 로 `backend/src/main/resources/db/migration/V<
 | 사이 migration 에 **칸 삭제 · 이름 변경 · 표 분리** 가 있음 (예 V12 `split_industry_isic` 이 `isic_*` 칸 삭제) | 비호환 | 앱만 되돌리지 않는다. DB 복원(-52 절차) 후 `ROLLBACK_FORCE=true`. 복원 시점 이후 데이터는 사라지므로 팀장과 정한다 |
 
 - 현재 서버 DB: V12. 보관 태그 중 c7fbb25 는 V9 코드라 **비호환**(job 이 막음), 5e81a39d 이후는 V12 라 호환
-- DB 복원: `scripts/backup-db.sh` 의 덤프를 아래로 되돌린다 (자세한 절차와 S3 보관은 -52 에서 정리)
-```bash
-cd ~/app && docker compose --env-file .env --profile app stop backend screening
-gunzip -c backups/terre_<날짜>.sql.gz | docker compose --env-file .env exec -T db psql -U terre -d terre
-```
-- 복원 뒤에는 `flyway_schema_history` 도 덤프 시점으로 돌아가므로, 되돌린 코드로 기동하면 그 코드의 migration 까지만 적용된 상태가 된다
+- **DB 복원 절차는 아직 검증되지 않음 (S15P31C107-52 에서 검증 후 확정)**. 그 전까지 아래는 확정 절차가 아니라 방향이다.
+  - 하지 말 것: 덤프를 **이미 표가 있는 운영 DB(`terre`)에 그대로 주입**하는 것. `pg_dump --no-owner` 평문 덤프는 기존 표와 충돌해 SQL 오류가 나도 `psql` 종료 코드가 0 이고, 바뀐 칸·데이터·새 flyway 이력이 섞여 남는다 (리뷰에서 격리 DB 로 재현됨)
+  - 방향: ① 빈 복구 DB(예 `terre_restore`)를 새로 만들어 거기에 복원 → ② 스키마 · 핵심 표 행 수 · 참조 무결성 · `flyway_schema_history` 최고 버전이 덤프 시점과 맞는지 확인 → ③ backend · screening 을 멈추고 DB 이름을 바꿔 전환(또는 `.env` 의 `POSTGRES_DB` 변경) → ④ 되돌린 코드로 기동. 복원 명령은 `psql -v ON_ERROR_STOP=1` 과 `set -o pipefail` 로 압축 해제 · SQL 오류를 전파시킨다
+  - 위 ①~④ 의 실제 명령과 검증 결과는 -52 에서 기록한다. 그때까지 DB 비호환 롤백(위 표 3행)은 수행하지 않고 팀장과 상의한다
 
 ## 로그 확인
 ```bash
@@ -80,7 +78,7 @@ docker compose --env-file ~/app/.env logs -f web
 crontab -e
 0 4 * * * /home/ubuntu/app/scripts/backup-db.sh >> /home/ubuntu/app/backups/backup.log 2>&1
 ```
-복원: `gunzip -c backups/terre_2026-10-20.sql.gz | docker compose --env-file .env exec -T db psql -U terre -d terre`
+복원: 운영 DB 에 덤프를 바로 주입하지 않는다. 검증된 절차는 -52 에서 확정하며, 그 전까지는 §DB 호환 범위 의 방향(빈 복구 DB 에 복원 → 검증 → 전환)을 따른다.
 
 ## 배포 검증 기록 (2026-10-23, S15P31C107-72)
 
