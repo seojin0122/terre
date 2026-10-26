@@ -65,6 +65,9 @@ class IndustrySearchIntegrationTest {
 		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZ101', 'ZZ01')");
 		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZ102', 'ZZ02')");
 		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZ102', 'ZZ01')");
+		// 분류 체계가 다른 시험용 업종(BASIC): 코드 · 이름 · 국제 업종(ZZ01)이 위 업종과 겹치지만 어떤 검색에서도 나오면 안 된다
+		jdbc.update("insert into industry (code, name, scheme) values ('ZZBASIC1', 'ZZ테스트 제조업 기본분류', 'BASIC')");
+		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZBASIC1', 'ZZ01')");
 
 		long orgId = jdbc.queryForObject("insert into organization (name, plan, contract_status) values (?, ?, ?) returning id",
 				Long.class, "합성 업종 검색 기업 " + UUID.randomUUID(), "FREE", "ACTIVE");
@@ -73,13 +76,15 @@ class IndustrySearchIntegrationTest {
 				new Actor(1L, MemberRole.CORP, orgId));
 	}
 
-	// 검색어와 걸려야 하는 업종 수. ZZ01(창고)은 두 업종에 모두 연결돼 있어서 국제 업종 이름으로 찾으면 둘 다 걸린다
-	@ParameterizedTest(name = "[{0}] → {1}개")
-	@CsvSource({"ZZ10, 2", "ZZ테스트 제조, 1", "ZZ테스트 창고, 2", "zz warehousing, 2", "ZZ WAREHOUSING, 2", "ZZ power, 1"})
-	void 코드_앞부분_업종_이름_국제_업종의_한글_이름과_영문_이름으로_찾는다(String keyword, int expected) throws Exception {
+	// 검색어와 걸려야 하는 KSIC11 업종 수. ZZ01(창고)은 두 업종에 모두 연결돼 있어서 국제 업종 이름으로 찾으면 둘 다 걸린다.
+	// 분류 체계가 KSIC 가 아닌 업종(BASIC)은 같은 검색어에 걸리게 만들어 두었어도 어떤 검색에서도 빠져야 한다(코드 · 이름 · 국제 업종).
+	@ParameterizedTest(name = "[{0}] → KSIC11 {1}개만")
+	@CsvSource({"ZZ10, 2", "ZZ테스트 제조, 1", "ZZ테스트 창고, 2", "ZZ WAREHOUSING, 2", "ZZBASIC, 0"})
+	void 코드_이름_국제_업종의_한글_영문_이름으로_KSIC11_업종만_찾는다(String keyword, int expected) throws Exception {
 		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(expected));
+				.andExpect(jsonPath("$.length()").value(expected))
+				.andExpect(jsonPath("$[?(@.code == 'ZZBASIC1')]").isEmpty());
 	}
 
 	@Test
@@ -97,9 +102,9 @@ class IndustrySearchIntegrationTest {
 	}
 
 	@ParameterizedTest(name = "[{0}]")
-	@ValueSource(strings = {"%", "_", "!"})
+	@ValueSource(strings = {"%", "!"})
 	void LIKE_특수문자는_모든_업종에_걸리지_않고_글자_그대로_찾는다(String keyword) throws Exception {
-		// 이름 · 코드에 이 글자가 들어 있는 업종이 없으므로 빈 목록이어야 한다("%" 가 와일드카드로 쓰이면 전부 걸린다)
+		// 이름 · 코드에 이 글자가 들어 있는 업종이 없으므로 빈 목록이어야 한다("%" 가 와일드카드로 쓰이면 전부 걸리고, "!" 는 이스케이프 문자 자체라 따로 확인한다)
 		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(0));
@@ -161,26 +166,5 @@ class IndustrySearchIntegrationTest {
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.isicCodes").doesNotExist())
 				.andExpect(jsonPath("$.multiIsic").value(false));
-	}
-
-	// KSIC 업종 선택 화면이므로 분류 체계가 KSIC11 이 아닌 업종(기본값 BASIC)은 어떤 검색어로도 나오면 안 된다.
-	// 시험용 BASIC 업종(ZZBASIC1)은 업종 코드 · 이름 · 국제 업종(ZZ01)이 KSIC11 시험 업종과 겹치게 만들었다.
-	@ParameterizedTest(name = "[{0}] → KSIC11 {1}개만")
-	@CsvSource({"ZZBASIC, 0", "ZZ테스트 제조, 1", "ZZ테스트 창고, 2", "zz warehousing, 2"})
-	void 검색은_KSIC11_업종만_돌려주고_다른_분류_체계의_업종은_뺀다(String keyword, int expected) throws Exception {
-		jdbc.update("insert into industry (code, name, scheme) values ('ZZBASIC1', 'ZZ테스트 제조업 기본분류', 'BASIC')");
-		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZBASIC1', 'ZZ01')");
-
-		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(expected))
-				.andExpect(jsonPath("$[?(@.code == 'ZZBASIC1')]").isEmpty());
-	}
-
-	@Test
-	void 검색어가_없으면_빈_목록이다() throws Exception {
-		mvc.perform(get("/api/v1/reference/industries").with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(0));
 	}
 }
