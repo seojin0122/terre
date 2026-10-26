@@ -7,7 +7,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 사업장 상세 응답. frontend/src/lib/api.ts 의 SiteDetail(= Site + boundary)과 JSON 이름이 같다.
- * SiteResponse 의 모든 칸에 영역(boundary, GeoJSON)을 더했다. 영역이 없으면 boundary 는 null 로 내려간다.
+ * SiteDetails 의 모든 칸에 영역(boundary, GeoJSON)을 더했다. 영역이 없으면 boundary 는 null 로 내려간다.
  * energyMode 는 업종 기준표의 처리 방식이다. regionCode · regionName 은 후속 작업에서 채우며 지금은 null 이다.
  */
 public record SiteDetailResponse(long id, long orgId, String orgName, String name, double lat, double lng,
