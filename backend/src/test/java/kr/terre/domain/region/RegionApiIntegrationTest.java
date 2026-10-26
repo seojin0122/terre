@@ -151,6 +151,21 @@ class RegionApiIntegrationTest {
     }
 
     @Test
+    void 여러_검색어는_순서와_공백에_관계없이_모두_매칭하고_와일드카드를_허용하지_않는다() throws Exception {
+        jdbc.update("update admin_region set name='돌산읍',full_name='전라남도 여수시 돌산읍' where code=?", A);
+        jdbc.update("update admin_region set name='화양면',full_name='전라남도 여수시 화양면' where code=?", B);
+        for (String query : List.of("여수 돌산", "돌산 여수", "  여수   돌산  ", "여수\t돌산", "전라남도 여수 돌산")) {
+            mvc.perform(as(CORP, "/api/v1/regions").queryParam("q", query))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].code").value(A));
+        }
+        for (String query : List.of("여수 없는지역", "여수 %", "여수 _", "여수 !")) {
+            mvc.perform(as(CORP, "/api/v1/regions").queryParam("q", query))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        }
+    }
+
+    @Test
     void 단일상세와_중복제거한_단일요약은_같고_영_고도를_유지한다() throws Exception {
         String detail = body(CORP, "/api/v1/regions/" + A);
         assertThat(body(CORP, "/api/v1/regions/summary?codes=" + A + "," + A)).isEqualTo(detail);
@@ -184,6 +199,22 @@ class RegionApiIntegrationTest {
         jdbc.update("update protected_kind set is_public=false");
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.protectedLayer").value(false)).andExpect(jsonPath("$.protectedTotal").isEmpty())
+                .andExpect(jsonPath("$.dataStatus.protectedAreas").value("NO_DATA"));
+    }
+
+    @Test
+    void 공원_참고버퍼만_남으면_자료없음이고_실제자료의_미교차는_영건이다() throws Exception {
+        mvc.perform(as(CORP, "/api/v1/regions/" + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.protectedLayer").value(true))
+                .andExpect(jsonPath("$.protectedAreas.length()").value(0))
+                .andExpect(jsonPath("$.protectedTotal.designations").value(0))
+                .andExpect(jsonPath("$.protectedTotal.overlapKm2").value(0))
+                .andExpect(jsonPath("$.dataStatus.protectedAreas").value("AVAILABLE"));
+        jdbc.update("update protected_kind set is_public=false where code='TEST_PUBLIC'");
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.protectedLayer").value(false))
+                .andExpect(jsonPath("$.protectedAreas.length()").value(0))
+                .andExpect(jsonPath("$.protectedTotal").isEmpty())
                 .andExpect(jsonPath("$.dataStatus.protectedAreas").value("NO_DATA"));
     }
 
@@ -263,6 +294,21 @@ class RegionApiIntegrationTest {
         jdbc.update("delete from species_observation");
         mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0)).andExpect(header().string("X-Terre-Observation-Status", "NO_DATA"));
+    }
+
+    @Test
+    void 고도_행이_있어도_유효셀이_전부_없으면_NO_DATA이고_일부만_있으면_PARTIAL이다() throws Exception {
+        jdbc.update("insert into region_elevation(region_code,min_m,max_m,mean_m,cells,source) values (?,null,null,null,0,'가상 DEM')", EMPTY);
+        mvc.perform(as(CORP, "/api/v1/regions/" + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.elevation").isEmpty())
+                .andExpect(jsonPath("$.dataStatus.elevation").value("NO_DATA"));
+        mvc.perform(as(CORP, "/api/v1/regions/summary?codes=" + A + "," + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.elevation").isEmpty())
+                .andExpect(jsonPath("$.dataStatus.elevation").value("PARTIAL"));
+        jdbc.update("update region_elevation set cells=0 where region_code=?", B);
+        mvc.perform(as(CORP, "/api/v1/regions/summary?codes=" + B + "," + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.elevation").isEmpty())
+                .andExpect(jsonPath("$.dataStatus.elevation").value("NO_DATA"));
     }
 
     @Test

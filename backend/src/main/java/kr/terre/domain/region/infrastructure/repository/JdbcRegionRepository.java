@@ -2,6 +2,7 @@ package kr.terre.domain.region.infrastructure.repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import kr.terre.domain.region.model.*;
 import lombok.RequiredArgsConstructor;
@@ -28,10 +29,17 @@ public class JdbcRegionRepository implements RegionRepository {
             )
             """;
 
-    @Override public List<Region> search(String query) {
-        return db.query("SELECT " + COLUMNS + " FROM admin_region WHERE level IN ('SGG','EMD') "
-                + "AND (name ILIKE ? ESCAPE '!' OR full_name ILIKE ? ESCAPE '!') ORDER BY name,code LIMIT 30",
-                this::region, like(query), like(query));
+    @Override public List<Region> search(List<String> words) {
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM admin_region WHERE level IN ('SGG','EMD')");
+        List<Object> args = new ArrayList<>();
+        for (String word : words) {
+            sql.append(" AND (name ILIKE ? ESCAPE '!' OR full_name ILIKE ? ESCAPE '!')");
+            String pattern = like(word);
+            args.add(pattern);
+            args.add(pattern);
+        }
+        sql.append(" ORDER BY name,code LIMIT 30");
+        return db.query(sql.toString(), this::region, args.toArray());
     }
     private String like(String query) { return "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"; }
 
@@ -57,7 +65,8 @@ public class JdbcRegionRepository implements RegionRepository {
     }
     @Override public ProtectedSummary protectedAreas(List<String> codes) {
         String joined = String.join(",",codes);
-        boolean available = Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM active_protected_area)",Boolean.class));
+        boolean available = Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM active_protected_area WHERE kind<>?)",Boolean.class,"NATIONAL_PARK_3KM"));
         if (!available) return new ProtectedSummary(false,List.of(),null);
         List<ProtectedSummary.Overlap> areas = db.query(OVERLAPS + """
                 SELECT o.*,ST_Area(o.geom::geography)/1000000 area,

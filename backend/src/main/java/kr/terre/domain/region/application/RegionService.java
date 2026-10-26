@@ -23,7 +23,7 @@ public class RegionService {
     public List<Region> search(String query) {
         String text=query==null ? "" : query.trim();
         if(text.length()>100) throw new CustomException(ErrorCode.INVALID_REQUEST);
-        return text.isEmpty() ? List.of() : repository.search(text);
+        return text.isEmpty() ? List.of() : repository.search(List.of(text.split("\\s+")));
     }
     public List<Region> children(String parent) {
         if(parent==null) return repository.children(null);
@@ -37,8 +37,7 @@ public class RegionService {
         var geometry=repository.geometry(codes);
         var elevationRows=elevations.findByRegionCodes(codes);
         var elevation=ElevationSummary.combine(elevationRows,rows.size(),geometry.overlapping());
-        return new RegionSummary(rows,geometry,elevation,elevation!=null ? ElevationSummary.Status.AVAILABLE
-                : elevationRows.isEmpty() ? ElevationSummary.Status.NO_DATA : ElevationSummary.Status.PARTIAL,
+        return new RegionSummary(rows,geometry,elevation,ElevationSummary.status(elevationRows,rows.size(),geometry.overlapping()),
                 repository.protectedAreas(codes),species.get(actor,codes));
     }
     public RegionSpeciesView species(Actor actor,String text) {

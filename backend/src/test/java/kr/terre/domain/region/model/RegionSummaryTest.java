@@ -53,6 +53,29 @@ class RegionSummaryTest {
         assertThat(ElevationSummary.combine(rows, 2, false).meanM()).isEqualByComparingTo("5");
     }
 
+    @Test
+    void 유효한_고도_자료가_하나도_없으면_행이_있어도_NO_DATA다() {
+        var empty = new RegionElevation("11", null, null, null, 0, "가상 DEM");
+        var noCells = elevation("12", 0, 10, 5, 0);
+        var missingValue = new RegionElevation("13", BigDecimal.ZERO, BigDecimal.TEN, null, 1, "가상 DEM");
+        assertThat(ElevationSummary.status(List.of(), 1, false)).isEqualTo(ElevationSummary.Status.NO_DATA);
+        for (var row : List.of(empty, noCells, missingValue)) {
+            assertThat(ElevationSummary.status(List.of(row), 1, false)).isEqualTo(ElevationSummary.Status.NO_DATA);
+            assertThat(ElevationSummary.combine(List.of(row), 1, false)).isNull();
+        }
+        assertThat(ElevationSummary.status(List.of(empty, noCells), 2, true)).isEqualTo(ElevationSummary.Status.NO_DATA);
+    }
+
+    @Test
+    void 고도는_유효_자료의_완전성과_도형_중복을_함께_구분한다() {
+        var valid = elevation("11", -10, 10, 0, 1);
+        var empty = new RegionElevation("12", null, null, null, 0, "가상 DEM");
+        assertThat(ElevationSummary.status(List.of(valid), 1, false)).isEqualTo(ElevationSummary.Status.AVAILABLE);
+        assertThat(ElevationSummary.status(List.of(valid), 2, false)).isEqualTo(ElevationSummary.Status.PARTIAL);
+        assertThat(ElevationSummary.status(List.of(valid, empty), 2, false)).isEqualTo(ElevationSummary.Status.PARTIAL);
+        assertThat(ElevationSummary.status(List.of(valid), 1, true)).isEqualTo(ElevationSummary.Status.PARTIAL);
+    }
+
     private RegionElevation elevation(String code, int min, int max, int mean, int cells) {
         return new RegionElevation(code, BigDecimal.valueOf(min), BigDecimal.valueOf(max),
                 BigDecimal.valueOf(mean), cells, "가상 DEM");
