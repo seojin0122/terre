@@ -10,7 +10,7 @@ export const DIAGNOSIS_TEXT = {
   loadError: '불러오지 못했습니다.',
   retry: '다시 시도',
 
-  consultantLater: '컨설턴트는 고객사를 고르면 그 기업의 사업장을 진단할 수 있습니다. 고객사 고르기는 아직 준비 중입니다.',
+  consultantLater: '컨설턴트 계정에서는 현재 고객사 진단을 이용할 수 없습니다.',
   pickSite: '진단할 사업장을 골라 주세요.',
   noSites: '아직 등록한 사업장이 없습니다. 지도에서 사업장을 먼저 등록해 주세요.',
   toMap: '지도에서 사업장 등록',
