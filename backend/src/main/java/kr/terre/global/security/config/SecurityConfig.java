@@ -51,6 +51,7 @@ public class SecurityConfig {
      */
     private static final Set<String> TOKEN_OPTIONAL_PATHS = Set.of("/api/v1/auth/logout", "/api/v1/auth/refresh");
     private static final Pattern VECTOR_TILE_PATH = Pattern.compile("/api/v1/tiles/[^/]+/[^/]+/[^/]+/[^/]+\\.mvt");
+    private static final Pattern DEM_TILE_PATH = Pattern.compile("/api/v1/tiles/dem/[^/]+/[^/]+/[^/]+\\.png");
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, BearerTokenResolver cookieTokenResolver,
@@ -116,7 +117,8 @@ public class SecurityConfig {
     private static boolean isPublicMapGet(HttpServletRequest request) {
         return HttpMethod.GET.matches(request.getMethod())
                 && ("/api/v1/layers".equals(request.getRequestURI())
-                || VECTOR_TILE_PATH.matcher(request.getRequestURI()).matches());
+                || VECTOR_TILE_PATH.matcher(request.getRequestURI()).matches()
+                || DEM_TILE_PATH.matcher(request.getRequestURI()).matches());
     }
 
     /**
