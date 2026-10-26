@@ -174,3 +174,29 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 확인 우선 그룹: 그룹 안의 순위나 점수는 표시하지 않는다. */
+.dg-issues h2 { margin: 0; font-size: 15px; }
+.dg-issue-group { min-width: 0; }
+.dg-issue-group h3 {
+  display: flex; align-items: baseline; gap: 8px;
+  margin: 0; padding: 9px 12px; border-radius: 8px 8px 0 0;
+  background: var(--soft); font-size: 13px;
+}
+.dg-issue-group h3 span { font-size: 12px; font-weight: 400; }
+.dg-group-first h3 { background: var(--warn-soft); color: #8a4d00; }
+.dg-group-check h3 { background: var(--blue-soft); color: var(--blue); }
+.dg-issue-list { list-style: none; margin: 0; padding: 0; }
+.dg-issue {
+  padding: 12px; border: 1px solid var(--line); border-top: 0;
+  display: grid; gap: 8px; overflow-wrap: anywhere;
+}
+.dg-issue:last-child { border-radius: 0 0 8px 8px; }
+.dg-issue-head, .dg-issue-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.dg-issue-head { justify-content: space-between; }
+.dg-issue-head h4 { margin: 0; font-size: 13px; }
+.dg-issue-meta { font-size: 12px; color: var(--ink-2); }
+.dg-confidence { padding: 3px 8px; border-radius: 6px; background: var(--soft); font-size: 11px; color: var(--ink-2); }
+.dg-confidence.verified { background: var(--blue-soft); color: var(--blue); }
+.dg-evidence-title { margin: 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.dg-evidence { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }

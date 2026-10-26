@@ -71,6 +71,25 @@ export const DIAGNOSIS_TEXT = {
   legendNa: '연관 없음: 이 업종과 관계가 없는 압력입니다. 낮음과 다릅니다.',
   legendNd: '데이터 없음: 대조표에 이 업종의 값이 아직 없는 압력입니다. 낮음이나 0 으로 보지 않습니다.',
   source: '출처',
+  issuesTitle: '확인 우선 그룹 · 이슈',
+  issuesHint: '그룹별로 확인할 이슈와 근거를 살펴보세요. 같은 그룹 안의 표시 순서는 위험도 순위가 아닙니다.',
+  issuesUnavailable: '이 진단의 이슈 결과를 확인할 수 없습니다. 잠재 압력 결과는 위에서 확인할 수 있습니다.',
+  issuesEmpty: '이 진단에서 확인할 이슈가 없습니다.',
+  issuesIncomplete: '일부 이슈 정보를 표시하지 못했습니다. 표시된 내용만으로 전체 결과를 판단하지 마세요.',
+  issuesCount: (n: number) => `${n}건`,
+  issuePressure: '압력 수준',
+  issueEvidence: '연결 압력 · 위치 근거',
+  issueEvidenceMissing: '제공된 근거가 없습니다.',
+  issueNoLocation: '위치 미반영',
+  issueLocationUnknown: '위치 반영 여부 정보 없음',
+  issueConfidenceUnknown: '신뢰도 정보 없음',
+  issuePressureUnknown: '수준 정보 없음',
+  issueRestricted: '이 이슈의 상세 내용을 확인할 권한이 없습니다.',
+  issueConfidenceHint: 'Potential은 잠재 가능성, Verified는 검증된 근거를 뜻합니다. 잠재 가능성은 사업장의 실제 영향을 확인한 결과와 다릅니다.',
+};
+
+export const ISSUE_GROUP_NAME = {
+  FIRST: '우선 확인', CHECK: '확인', REFERENCE: '참고', INCALCULABLE: '산정 불가', NOT_RELEVANT: '해당 없음', UNKNOWN: '분류 정보 없음',
 };
 
 /** 압력 수준 이름(서버가 이름을 주면 그 이름) */

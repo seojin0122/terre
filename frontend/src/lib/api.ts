@@ -698,7 +698,7 @@ export interface Pressure {
 
 /**
  * 진단 결과(GET /sites/{id}/assessments/latest · POST /sites/{id}/assessments) 중 압력까지의 부분.
- * 확인 우선 그룹 · 이슈 · 위치 민감도는 같은 응답에 더 붙는다
+ * #81의 이슈 HTTP 계약은 아직 미확정이다. issues는 #83 표시 어댑터에서 검증한다.
  */
 export interface Assessment {
   id: number;
@@ -722,5 +722,7 @@ export interface Assessment {
   };
   /** 압력 13개(대조표 순서). 서로 다른 압력끼리 순위를 매기지 않는다 */
   pressures: Pressure[];
+  /** TODO(#81 계약 확인): 완성본 참고 형태. 누락을 빈 이슈 목록으로 간주하지 않는다. */
+  issues?: unknown;
   tableVersions: { label: string }[];
 }

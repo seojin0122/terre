@@ -76,6 +76,7 @@ import {
   type SpeciesCard,
   type UploadedFile,
 } from './api';
+import { mockDiagnosisIssues } from './mockDiagnosisIssues';
 
 /** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
 export const MOCK_ACCOUNTS: Me[] = [
@@ -309,7 +310,7 @@ const snapshotOf = (s: SiteDetail) => JSON.stringify([
 function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
   const stale = !!a.invalidated || a.snapshot !== snapshotOf(site);
   return structuredClone({
-    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, tableVersions: a.tableVersions,
+    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, issues: a.issues, tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
   });
 }
@@ -331,6 +332,7 @@ function runAssessment(site: SiteDetail): MockAssessment | string {
       },
     },
     pressures: mockPressures(ind.code, ind.energyMode === 'select' ? site.energySource : null),
+    issues: mockDiagnosisIssues(),
     tableVersions: [{ label: '가짜 대조표' }],
   };
   saveAssessments([...all, a]);
