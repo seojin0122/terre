@@ -3,11 +3,11 @@ package kr.terre.domain.site.application;
 import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
-import kr.terre.domain.site.model.OrganizationNames;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
@@ -33,8 +33,8 @@ public class SiteService {
 	private final IndustryCatalog industries;
 	// 발전원 코드가 발전원 표에 있는지 확인하는 포트 (등록 · 수정에서 없는 코드를 거절하는 데 쓴다).
 	private final EnergySourceCatalog energySources;
-	// 기업 번호로 기업 이름을 찾는 포트 (등록 · 수정 결과의 기업 이름에 쓴다).
-	private final OrganizationNames organizations;
+	// 기업 도메인의 공개 서비스 (등록 · 수정 결과의 기업 이름을 기업 번호로 찾는 데 쓴다).
+	private final OrganizationService organizations;
 
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
 	@RequireRole(MemberRole.CORP)
