@@ -1,7 +1,8 @@
 /**
- * #81 응답 계약이 확정되기 전, 완성본을 참고한 #83 표시 전용 어댑터.
+ * #81 응답 계약이 확정되기 전, 참고 형태로 구성한 #83 표시 전용 어댑터.
  * HTTP DTO를 확정하거나 그룹·점수·신뢰도를 계산하지 않는다.
- * 계약 합의 시 이 경계에서 실제 응답을 검증하고 화면 형식으로 옮긴다.
+ * #81 MR 리뷰에서 실제 응답과 정책을 대조한 뒤 이 경계에서 화면 형식으로 옮긴다.
+ * 참고 출처와 검토 기준은 docs/진단-이슈-응답-연결.md에 기록한다.
  */
 export const ISSUE_GROUPS = ['FIRST', 'CHECK', 'REFERENCE', 'INCALCULABLE', 'NOT_RELEVANT', 'UNKNOWN'] as const;
 export type IssueGroup = typeof ISSUE_GROUPS[number];

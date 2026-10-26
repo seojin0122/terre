@@ -1,10 +1,17 @@
 // #81의 응답을 표시만 한다. 점수·우선순위·신뢰도를 프런트에서 추론하지 않는다.
-import { useId } from 'react';
+import { useId, useState } from 'react';
+import { Modal } from '../components/Modal';
 import { DIAGNOSIS_TEXT as T, ISSUE_GROUP_NAME, PRESSURE_LEVEL_NAME } from '../copy/diagnosis';
 import { readDiagnosisIssues, type IssueView } from '../lib/diagnosisIssues';
 
-function IssueCard({ issue }: { issue: IssueView }) {
-  if (issue.locked) return <li className="dg-issue"><p className="hint">{T.issueRestricted}</p></li>;
+function IssueCard({ issue, onInquiry }: { issue: IssueView; onInquiry: () => void }) {
+  if (issue.locked) return (
+    <li className="dg-issue dg-issue-locked">
+      <div className="dg-issue-head"><b><span aria-hidden="true">🔒 </span>{T.issueLocked}</b></div>
+      <p className="hint">{T.issueRestricted}</p>
+      <div><button type="button" className="mini primary" onClick={onInquiry}>{T.issueInquiry}</button></div>
+    </li>
+  );
   const level = issue.pressureLevel;
   const levelName = level && Object.hasOwn(PRESSURE_LEVEL_NAME, level)
     ? issue.pressureLevelLabel ?? PRESSURE_LEVEL_NAME[level as keyof typeof PRESSURE_LEVEL_NAME]
@@ -33,6 +40,7 @@ function IssueCard({ issue }: { issue: IssueView }) {
 
 export function DiagnosisIssues({ issues }: { issues: unknown }) {
   const headingId = useId();
+  const [inquiryOpen, setInquiryOpen] = useState(false);
   const result = readDiagnosisIssues(issues);
   return (
     <section className="dg-card dg-result dg-issues" aria-labelledby={headingId}>
@@ -45,11 +53,17 @@ export function DiagnosisIssues({ issues }: { issues: unknown }) {
             {result.groups.map(group => (
               <section key={group.code} className={`dg-issue-group dg-group-${group.code.toLowerCase()}`}>
                 <h3>{ISSUE_GROUP_NAME[group.code]} <span>{T.issuesCount(group.items.length)}</span></h3>
-                <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} />)}</ul>
+                <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} onInquiry={() => setInquiryOpen(true)} />)}</ul>
               </section>
             ))}
             {result.groups.length > 0 && <p className="hint">{T.issueConfidenceHint}</p>}
           </>}
+      {inquiryOpen && (
+        <Modal title={T.issueInquiry} onClose={() => setInquiryOpen(false)}>
+          <p>{T.issueInquiryUnavailable}</p>
+          <div><button type="button" className="mini" onClick={() => setInquiryOpen(false)}>{T.issueInquiryClose}</button></div>
+        </Modal>
+      )}
     </section>
   );
 }

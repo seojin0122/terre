@@ -84,7 +84,11 @@ export const DIAGNOSIS_TEXT = {
   issueLocationUnknown: '위치 반영 여부 정보 없음',
   issueConfidenceUnknown: '신뢰도 정보 없음',
   issuePressureUnknown: '수준 정보 없음',
-  issueRestricted: '이 이슈의 상세 내용을 확인할 권한이 없습니다.',
+  issueLocked: '세부 내용 잠김',
+  issueRestricted: '이 이슈의 상세 내용은 무료 열람 범위에 포함되지 않습니다.',
+  issueInquiry: '상담 문의',
+  issueInquiryUnavailable: '상담 문의 기능을 준비하고 있습니다. 현재 이 화면에서는 문의를 접수할 수 없습니다.',
+  issueInquiryClose: '닫기',
   issueConfidenceHint: 'Potential은 잠재 가능성, Verified는 검증된 근거를 뜻합니다. 잠재 가능성은 사업장의 실제 영향을 확인한 결과와 다릅니다.',
 };
 

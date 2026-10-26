@@ -45,6 +45,8 @@ test('이슈가 3건을 넘어도 모든 이름·근거·신뢰도가 표시된�
   for (let i = 0; i < 7; i++) assert.ok(html.includes(`근거 ${i}`));
   assert.ok(html.includes('<span>7건</span>'));
   assert.ok(!html.includes('권한이 없습니다'));
+  assert.ok(!html.includes('상담 문의'));
+  assert.ok(!html.includes('세부 내용 잠김'));
 });
 
 test('명시한 신뢰도만 표시하며 누락·알 수 없는 값은 Potential로 추정하지 않는다', () => {
@@ -85,7 +87,11 @@ test('결과 누락·null·잘못된 응답을 이슈 0건으로 표시하지 �
 test('잠금 항목에 상세 값이 섞여 와도 이름·근거·신뢰도·위치 메모를 DOM에 노출하지 않는다', () => {
   const html = render([row('비공개이름', { locked: true, verification: 'VERIFIED',
     evidence: ['비공개근거'], locationNote: '비공개위치', pressureLevelLabel: '비공개수준' })]);
-  assert.ok(html.includes('이 이슈의 상세 내용을 확인할 권한이 없습니다.'));
+  assert.ok(html.includes('세부 내용 잠김'));
+  assert.ok(html.includes('이 이슈의 상세 내용은 무료 열람 범위에 포함되지 않습니다.'));
+  assert.ok(html.includes('aria-hidden="true"'));
+  assert.ok(html.includes('<button type="button" class="mini primary">상담 문의</button>'));
+  assert.ok(!html.includes('권한이 없습니다'));
   for (const secret of ['비공개이름', '비공개근거', '비공개위치', '비공개수준']) assert.ok(!html.includes(secret));
   assert.equal(badges(html).length, 0);
   assert.equal(names(html).length, 0);

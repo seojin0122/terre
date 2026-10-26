@@ -722,7 +722,7 @@ export interface Assessment {
   };
   /** 압력 13개(대조표 순서). 서로 다른 압력끼리 순위를 매기지 않는다 */
   pressures: Pressure[];
-  /** TODO(#81 계약 확인): 완성본 참고 형태. 누락을 빈 이슈 목록으로 간주하지 않는다. */
+  /** TODO(#81 MR 리뷰): 참고 형태를 실제 DTO와 대조한다. 누락을 빈 이슈 목록으로 간주하지 않는다. */
   issues?: unknown;
   tableVersions: { label: string }[];
 }
