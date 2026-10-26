@@ -64,8 +64,16 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 
 	@Override
 	public List<Isic> findIsicsByCode(String code) {
-		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 연결 줄과 국제 업종 이름을 읽어 코드순으로 돌려준다)
-		throw new UnsupportedOperationException();
+		// 1) 업종 코드에 연결된 국제 업종 코드를 코드순으로 읽는다
+		List<String> isicCodes = isicLinks.findByIdIndustryCodeIn(List.of(code)).stream()
+				.map(l -> l.getId().getIsicCode()).sorted().toList();
+		if (isicCodes.isEmpty()) {
+			return List.of();
+		}
+		// 2) 국제 업종 이름을 한 번에 읽어, 코드순을 지키며 도메인 값으로 바꾼다
+		Map<String, IsicEntity> byCode = isics.findAllById(isicCodes).stream()
+				.collect(Collectors.toMap(IsicEntity::getCode, Function.identity()));
+		return isicCodes.stream().map(c -> toIsic(byCode.get(c), c)).toList();
 	}
 
 	/** 국제 업종 표의 줄을 도메인 값으로 바꾼다. 한글 이름이 없으면 영문 이름, 그것도 없으면 코드를 이름으로 쓴다. */

@@ -24,7 +24,8 @@ public record SiteDetailResponse(long id, long orgId, String orgName, String nam
 		//    업종의 처리 방식은 수정 화면의 발전원 선택을 유지하는 데 쓴다. 지역 정보는 후속 작업 전까지 null
 		return new SiteDetailResponse(site.id(), site.orgId(), view.orgName(), site.name(), site.lat(), site.lng(),
 				null, null, site.industryCode(), view.industryName(),
-				null, null, false, view.energyMode() == null ? null : view.energyMode().code(),
+				IsicText.codes(view.isics()), IsicText.names(view.isics()), IsicText.multi(view.isics()),
+				view.energyMode() == null ? null : view.energyMode().code(),
 				site.energySource(), site.areaHa(), site.boundary() != null, site.activityNote(),
 				site.processText(), site.scaleText(), site.materialText(),
 				GeoJsonBoundaryMapper.toGeoJson(site.boundary()));
