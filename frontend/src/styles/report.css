@@ -560,3 +560,57 @@
   color: var(--ink-2);
   font-size: 12.5px;
 }
+
+/* ── TNFD LEAP 요약(#66, S-20) ─────────── */
+.leap-list {
+  display: grid;
+  gap: 10px;
+}
+.leap-stage {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.leap-stage h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 800;
+}
+.leap-stage h3 small {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.leap-key {
+  color: var(--blue);
+}
+.leap-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.leap-rows div {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 8px;
+}
+.leap-rows dt {
+  color: var(--ink-3);
+  font-weight: 700;
+}
+.leap-rows dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.leap-rows small {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}

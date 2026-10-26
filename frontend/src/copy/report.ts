@@ -95,7 +95,28 @@ export const REPORT_TEXT = {
   estimateNotice: '추정값은 검증 전이므로 Potential로 표시합니다.',
   kindRequired: '못 채운 이유의 종류를 골라 주세요.',
   emptyFields: (names: string[]) => `빈 칸이 있습니다: ${names.join(', ')}. 채운 뒤 저장해 주세요.`,
+
+  // TNFD LEAP 요약(기능명세 F-20 · 화면명세서 S-20). 제목은 늘 보인다(다른 기준과 1:1 대응으로 오해하지 않게)
+  leapTitle: 'TNFD 권고안 기준 요약',
+  leapNote: 'TNFD의 4단계로 묶어 본 요약이라 다른 공시 기준의 항목과 딱 맞지는 않습니다.',
+  leapLoading: 'LEAP 요약을 불러오는 중…',
+  leapDisclosures: 'TNFD 공시 항목',
+  leapReadiness: '준비 상태',
+  leapValues: '확인된 값',
+  leapNoDisclosure: '관련 공시 항목이 없습니다.',
+  leapNoValue: '데이터 없음',
+  leapMet: (met: number, total: number) => `${met} / ${total}개 충족`,
+  leapExplained: (n: number) => `설명 완료 ${n}개는 따로 셉니다`,
+  leapMore: (n: number) => `외 ${n}개`,
 };
+
+/** TNFD LEAP 단계(indicator.leap_stage). 이 순서대로 그린다 */
+export const LEAP_STAGES: { key: string; en: string; name: string }[] = [
+  { key: 'L', en: 'Locate', name: '위치 파악' },
+  { key: 'E', en: 'Evaluate', name: '의존 · 영향 진단' },
+  { key: 'A', en: 'Assess', name: '리스크 · 기회 평가' },
+  { key: 'P', en: 'Prepare', name: '대응 · 공시 준비' },
+];
 
 /** 못 채운 이유 종류별 설명. 종류 고르기에 같이 보여 준다 */
 export const EXPLANATION_KIND_DESC: Record<ExplanationKind, string> = {

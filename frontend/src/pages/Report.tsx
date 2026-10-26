@@ -14,6 +14,7 @@ import { LoadError } from '../components/LoadError';
 import { REPORT_TEXT as T } from '../copy/report';
 import { ReportEvidenceList } from './ReportEvidenceList';
 import { ReportItemAction } from './ReportItemAction';
+import { ReportLeap } from './ReportLeap';
 import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
@@ -60,7 +61,8 @@ export function Report() {
             <ReportReadiness framework={current.code} org={org} rev={rev} />
             <ReportEvidenceList framework={current.code} org={org} rev={rev}
               renderAction={canInput ? it => <ReportItemAction item={it} scope={{ org }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
-            {/* #66 TNFD LEAP 요약 · 내보내기 자리 */}
+            {/* #66 TNFD LEAP 요약(S-20): 보고서 하단, 이해상충 고지 바로 위 */}
+            <ReportLeap org={org} rev={rev} />
           </div>
         </>
       )}
