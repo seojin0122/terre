@@ -13,7 +13,10 @@ const FORMATS = Object.keys(EXPORT_FORMAT_NAME) as ReportFormat[];
 const POLL_MS = 2000;
 const timeText = (iso: string) => new Date(iso).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-/** 형식 하나의 진행. requesting · waiting 이면 같은 형식을 다시 요청하지 않는다 */
+/**
+ * 형식 하나의 진행. requesting · waiting 이면 같은 형식을 다시 요청하지 않는다.
+ * checkError 는 만들기 실패가 아니라 상태 확인만 실패한 것이라, 끝났는지 모르는 기존 내보내기(exp)를 그대로 들고 있다
+ */
 type Job =
   | { phase: 'requesting' }
   | { phase: 'waiting'; exp: Snapshot }
@@ -24,6 +27,8 @@ type Job =
 type Jobs = Partial<Record<ReportFormat, Job>>;
 
 const busy = (j?: Job) => j?.phase === 'requesting' || j?.phase === 'waiting';
+/** 끝났는지 모르는 내보내기가 있음(진행 중이거나 상태 확인 실패). 범위를 바꾸면 그 번호를 잃으므로 막는다 */
+const unsettled = (j?: Job) => busy(j) || j?.phase === 'checkError';
 
 /** 서버가 준 상태 그대로 화면 상태로 옮긴다 */
 function fromServer(exp: Snapshot): Job {
@@ -42,7 +47,8 @@ function fromError(e: unknown, exp?: Snapshot): Job {
 /** 공시 기준 · 범위가 바뀌면 진행을 지우도록 key 로 다시 그린다(Report.tsx) */
 export function ReportExport({ framework, org }: { framework: Framework; org: number | null }) {
   // TODO(API 협의): 사업장별 내보내기. 화면명세 S-16 은 기업 전체만, Jira #66 은 사업장별 · 기업 전체. 기본은 기업 전체
-  const sites = useLoad(`export-sites:${org}`, () => api.get<Site[]>('/sites'), T.loadError);
+  // 사업장 목록을 못 받아도 기업 전체 내보내기는 그대로 쓸 수 있다. 다만 실패를 빈 목록처럼 숨기지 않고 오류와 다시 시도를 보인다
+  const sites = useLoad(`export-sites:${org}`, () => api.get<Site[]>('/sites'), T.exportSitesError);
   // 컨설턴트는 고른 고객사(?org=)의 사업장만
   const siteList = (sites.data ?? []).filter(s => org == null || s.orgId === org);
   const [siteId, setSiteId] = useState<number | null>(null);
@@ -56,7 +62,7 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
   }, []);
 
   const setJob = (f: ReportFormat, job: Job) => live.current && setJobs(j => ({ ...j, [f]: job }));
-  const anyBusy = FORMATS.some(f => busy(jobs[f]));
+  const anyUnsettled = FORMATS.some(f => unsettled(jobs[f]));
 
   // 대기 · 만드는 중인 형식은 POLL_MS 마다 상태를 묻는다. 그 사이 다른 내보내기로 바뀌었으면 늦은 응답은 버린다
   useEffect(() => {
@@ -82,7 +88,10 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
   }, [jobs, org]);
 
   const start = async (f: ReportFormat) => {
-    if (busy(jobs[f])) return;
+    const prev = jobs[f];
+    if (busy(prev)) return;
+    // 상태 확인만 실패했으면 새로 만들지 않고 기존 내보내기를 다시 확인한다(끝났는지 모르는 채로 같은 파일을 또 만들지 않게)
+    if (prev?.phase === 'checkError') return setJob(f, { phase: 'waiting', exp: prev.exp });
     setJob(f, { phase: 'requesting' });
     try {
       setJob(f, fromServer(await reportApi.createExport({ format: f, framework: framework.code, siteId }, { org })));
@@ -99,16 +108,26 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
         <div className="export-btns">
           {FORMATS.map(f => (
             <button key={f} type="button" className="btn" disabled={busy(jobs[f])} onClick={() => start(f)}>
-              {busy(jobs[f]) ? T.exportBusyButton(EXPORT_FORMAT_NAME[f]) : EXPORT_FORMAT_NAME[f]}
+              {busy(jobs[f]) ? T.exportBusyButton(EXPORT_FORMAT_NAME[f])
+                : jobs[f]?.phase === 'checkError' ? T.exportRecheckButton(EXPORT_FORMAT_NAME[f]) : EXPORT_FORMAT_NAME[f]}
             </button>
           ))}
         </div>
       </div>
-      {siteList.length > 0 && (
+      {sites.loading ? (
+        <p className="report-meta">{T.exportSitesLoading}</p>
+      ) : sites.error ? (
+        <div className="export-line error" role="alert">
+          <p>{sites.error} {T.exportSitesFallback}</p>
+          <button type="button" className="btn" onClick={sites.retry}>{T.retry}</button>
+        </div>
+      ) : siteList.length === 0 ? (
+        <p className="report-meta">{T.exportNoSites}</p>
+      ) : (
         <label className="export-scope">
           <span>{T.exportScope}</span>
-          {/* 만드는 동안 범위를 바꾸면 진행이 사라지므로 막는다 */}
-          <select className="inp" value={siteId ?? ''} disabled={anyBusy}
+          {/* 만드는 중이거나 상태 확인이 실패한 동안 범위를 바꾸면 그 내보내기 번호를 잃으므로 막는다 */}
+          <select className="inp" value={siteId ?? ''} disabled={anyUnsettled}
             onChange={e => {
               setSiteId(e.target.value ? Number(e.target.value) : null);
               setJobs({});
