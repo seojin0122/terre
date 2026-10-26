@@ -1,7 +1,9 @@
 package kr.terre.domain.reference.infrastructure.repository;
 
+import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.reference.infrastructure.entity.IndustryEntity;
+import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.IndustryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -22,5 +24,11 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 	@Override
 	public Optional<String> findEnergyModeByCode(String code) {
 		return jpa.findById(code).map(IndustryEntity::getEnergyMode);
+	}
+
+	@Override
+	public List<IndustryMatch> search(String keyword, int limit) {
+		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 코드 · 이름 · 국제 업종 이름으로 찾고 국제 업종을 묶어 돌려준다)
+		throw new UnsupportedOperationException();
 	}
 }

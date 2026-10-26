@@ -1,5 +1,6 @@
 package kr.terre.domain.reference.application;
 
+import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.reference.model.IndustryRepository;
 import lombok.RequiredArgsConstructor;
@@ -20,5 +21,11 @@ public class IndustryQueryService {
 	/** 업종의 발전원 처리 방식(auto · select · none). 지정되지 않았으면 빈 Optional. */
 	public Optional<String> energyModeOf(String code) {
 		return industries.findEnergyModeByCode(code);
+	}
+
+	/** 검색어에 맞는 업종을 찾는다(최대 30개). 검색어가 비어 있으면 찾지 않고 빈 목록을 돌려준다. */
+	public List<IndustryHit> search(String keyword) {
+		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 검색어를 다듬어 찾고 국제 업종을 ", " 로 이어 담는다)
+		throw new UnsupportedOperationException();
 	}
 }
