@@ -131,12 +131,14 @@ DB 접속은 `.env`의 `DB_HOST`(기본 `localhost`), `DB_PORT`(기본 `5440`), 
 
 ## 종 사진
 
+50번의 [사진별 출처·라이선스·자료 버전 및 44/118번 인계](species-photos-50.md)에 실제 적재 결과와 보고서 사용법을 정리했어요.
+
 ```powershell
 .\.venv\Scripts\python.exe scripts\load_photos.py --limit 5 --dry-run
 .\.venv\Scripts\python.exe scripts\load_photos.py --limit 5
 ```
 
-기본 대상은 학명이 있는 멸종위기종이에요. 학명으로 Wikidata 대표 이미지를 찾고 Commons에서 저작자·라이선스·원본 페이지를 조회해요. 사진 파일 대신 360px 썸네일 URL과 저작자·이용조건·원본 페이지를 `species.photo_*`에 저장해요. 응답은 `data/raw/wikimedia`에 캐시하며 `--refresh`로 갱신해요. API 오류나 사진 없음으로 기존 사진을 지우지 않아요.
+기본 대상은 학명이 있는 멸종위기종이에요. 학명으로 Wikidata 대표 이미지를 찾고 Commons에서 저작자·라이선스·원본 페이지를 조회해요. 사진 파일 대신 썸네일 URL과 저작자·이용조건·원본 페이지를 `species.photo_*`에 저장해요. 360px 크기를 요청하되 제공처가 반환한 실제 썸네일 주소를 사용해요. 응답은 `data/raw/wikimedia`에 캐시하며 `--refresh`로 갱신해요. API 오류나 사진 없음으로 기존 사진을 지우지 않아요.
 
 CC0·CC BY·CC BY-SA·공공영역·공공누리 1유형만 선별해요. 사진별 조건을 화면에 함께 표시해야 하며 CC BY-SA 등은 변경·재배포 시 추가 조건도 확인해야 해요. 수집 성공 여부와 무관하게 모든 종에 사진이 있는 것은 아니에요.
 
