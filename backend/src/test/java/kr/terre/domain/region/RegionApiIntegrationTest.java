@@ -298,6 +298,33 @@ class RegionApiIntegrationTest {
     }
 
     @Test
+    void 사진_없음과_잘못된_주소와_브라우저_불러오기_실패용_자료를_구분해_인계한다() throws Exception {
+        for (String url : List.of("http://images.example.test/a.jpg", "not-a-url",
+                "https://user:password@images.example.test/a.jpg")) {
+            jdbc.update("update species set photo_url=? where ktsn='101'", url);
+            mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].photoUrl").isEmpty())
+                    .andExpect(jsonPath("$[0].photoCredit").isEmpty())
+                    .andExpect(jsonPath("$[0].photoPage").isEmpty())
+                    .andExpect(header().string("X-Terre-Photo-Status", "NO_DATA"));
+        }
+        jdbc.update("update species set photo_url=null,photo_credit=null,photo_page=null where ktsn='101'");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoUrl").isEmpty())
+                .andExpect(header().string("X-Terre-Photo-Status", "NO_DATA"));
+        // 형식이 맞는 HTTPS 주소의 실제 로딩 실패는 118번에서 확인하며 API는 외부 사진을 조회하지 않는다.
+        jdbc.update("update species set photo_url=?,photo_credit=?,photo_page=? where ktsn='101'",
+                "https://photo-unavailable.invalid/example.jpg", "가상 작가 · CC BY 4.0 · 위키미디어 공용",
+                "https://commons.wikimedia.org/wiki/File:Fixture.jpg");
+        String response = mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoUrl").value("https://photo-unavailable.invalid/example.jpg"))
+                .andExpect(header().string("X-Terre-Photo-Status", "AVAILABLE"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(response).doesNotContain("geom", "latitude", "longitude", "coordinates");
+    }
+
+    @Test
     void 촬영자_없는_사진은_전체를_숨기며_정상출처와_필드숨김은_유지한다() throws Exception {
         for (String credit : List.of(" · CC BY 4.0 · 위키미디어 공용", "   · CC BY 4.0 · 출처",
                 "\t · CC BY 4.0 · 출처", "\u00a0 · CC BY 4.0 · 출처", "CC BY 4.0", "CC BY 4.0 · 위키미디어 공용",
