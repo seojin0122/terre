@@ -5,7 +5,7 @@ Runner 는 2개다. 테스트는 언어별 컨테이너 안에서 돌리고(dock
 
 | Runner | executor | 태그 | 하는 job | 실행 계정 |
 |---|---|---|---|---|
-| ec2-docker | docker | `docker` (untagged 허용) | backend-test · frontend-test · screening-test | 컨테이너 |
+| ec2-docker | docker | `docker` (untagged 허용) | backend-test · frontend-test · screening-test · backend-integration-test · scripts-test | 컨테이너 (통합 테스트는 job 안에 PostGIS·Redis 서비스 컨테이너를 함께 띄움) |
 | ec2-shell-deploy | shell | `deploy` | deploy-dev · deploy-prod · rollback | ubuntu (docker 그룹, `~/app/.env` 접근). **Protected** (보호 브랜치 develop · main 의 job 만 실행. 아무 MR 이 `deploy` 태그 job 을 넣어도 서버에서 돌지 않음) |
 
 GitLab Container Registry(lab.ssafy.com:5050)는 개인 PC · EC2 어디서도 접속되지 않는다. 그래서 build 단계가 없고, 배포 job 이 서버에서 `docker compose up -d --build` 로 이미지를 만든다 (docs/05).
@@ -47,6 +47,27 @@ curl -s -o /dev/null -w '%{http_code}
 
 서버 접속용 SSH 키 변수는 필요 없다. 배포 job 이 서버 안에서 돌기 때문이다. 배포·롤백 job 은 `resource_group: server` 로 묶여 서버에서 한 번에 하나만 돈다.
 **Settings → Merge requests → "Pipelines must succeed"** 는 팀장과 정해서 켠다.
+
+## 4-1. 통합 테스트 job (S15P31C107-119)
+실제 DB 가 필요한 테스트는 job 안에 격리된 서비스 컨테이너를 띄워 돈다. 운영 DB · 회사 원본 · 인증정보는 쓰지 않고, 비밀번호는 CI 전용 임시값이다.
+
+| job | 서비스 | 명령 | 실행 조건 | 성공 기준 |
+|---|---|---|---|---|
+| backend-integration-test | postgis/postgis:17-3.5 (DB `terre_tiles_test`) · redis:7-alpine | `./gradlew integrationTest` (`@Tag("integration")`) | backend/** 변경 | 실행 수 > 0, 실패 · 오류 0 |
+| scripts-test | postgis/postgis:17-3.5 (DB `terre_load_test`) | `pytest scripts/tests` (`DATA_LOAD_TEST_DSN` 지정) | scripts/** · migration 변경 | 실행 수 > 0, 실패 · 오류 · **skip 0** (DSN 이 없으면 DB 테스트가 skip 되므로 skip 을 성공으로 치지 않음) |
+
+- 테스트 DB 이름 `terre_tiles_test` 는 DemTile · MapTile · RegionApi 테스트가 요구하는 고정값이다.
+- 두 job 은 test 스테이지라 하나라도 실패하면 deploy 스테이지(deploy-dev · deploy-prod)로 넘어가지 않는다.
+- **CI 에서 돌지 않는 것**: screening 실제 FastAPI 연결 테스트(`ScreeningHealthIndicatorIntegrationTest` 의 `SCREENING_INTEGRATION_URL` 조건). CI 는 screening 이미지를 받을 레지스트리가 없어 서비스로 띄울 수 없다. 로컬에서 docs/07 대로 screening 을 띄우고 `SCREENING_INTEGRATION_URL=http://localhost:8000` 을 주면 돈다. DB 검증이 통과했다고 이 확인을 대신하지 않는다.
+- 로컬에서 같은 조건으로 돌리기:
+```bash
+docker run -d --name it-pg -e POSTGRES_DB=terre_tiles_test -e POSTGRES_USER=terre_test -e POSTGRES_PASSWORD=<임시값> -p 127.0.0.1:5499:5432 postgis/postgis:17-3.5
+docker run -d --name it-redis -p 127.0.0.1:6399:6379 redis:7-alpine
+docker exec it-pg psql -U terre_test -d terre_tiles_test -c "CREATE DATABASE terre_load_test"
+# backend: SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5499/terre_tiles_test SPRING_DATASOURCE_USERNAME=terre_test SPRING_DATASOURCE_PASSWORD=<임시값> REDIS_HOST=localhost REDIS_PORT=6399 ./gradlew integrationTest
+# scripts: DATA_LOAD_TEST_DSN=postgresql://terre_test:<임시값>@localhost:5499/terre_load_test python -m pytest scripts/tests -rs
+docker rm -f it-pg it-redis
+```
 
 ## 5. 동작 확인
 develop 에 머지(또는 푸시)하면 **Build → Pipelines** 에서 test → deploy-dev 순으로 돈다.
