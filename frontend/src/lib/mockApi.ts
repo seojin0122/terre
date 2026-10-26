@@ -31,6 +31,7 @@
 // | PUT  /report/items/{id}/evidence    | #60 이성훈 | 미협의 |
 // | PUT  /report/items/{id}/explanation | #60 이성훈 | 미협의 |
 // | POST /uploads           | #60 이성훈    | 미협의   |
+// | POST /report/exports, GET /report/exports/{id} | #71 · #85 이성훈 | 미협의 |
 
 import {
   PASSWORD_MIN_LENGTH,
@@ -60,6 +61,10 @@ import {
   type ItemEvidence,
   type ItemExplanation,
   type ItemStatus,
+  type ExportInput,
+  type ReportExport,
+  type ReportExportStatus,
+  type ReportFormat,
   type ReportItem,
   type ReportSummary,
   type SignupRequest,
@@ -510,6 +515,33 @@ function saveReportItem(id: number, value: SavedItem) {
   const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
   saved[id] = value;
   write(REPORT_SAVED_KEY, JSON.stringify(saved));
+}
+
+// [가짜 API] 보고서 내보내기(report_snapshot). { 번호: 요청 } 만 적어 두고, 상태는 요청한 뒤 지난 시간으로 흉내 낸다
+const EXPORTS_KEY = 'terre.mock.reportExports';
+type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
+/** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
+const EXPORT_QUEUED_MS = 1500;
+const EXPORT_DONE_MS = 4500;
+// [가짜 API] 실패 확인용: CDSB 탭에서 내보내면 늘 실패한다
+const EXPORT_FAIL_FRAMEWORK = 'CDSB';
+
+function exportState(x: MockExport): ReportExport {
+  const ms = Date.now() - Date.parse(x.createdAt);
+  const status: ReportExportStatus = ms < EXPORT_QUEUED_MS ? 'QUEUED' : ms < EXPORT_DONE_MS ? 'RUNNING'
+    : x.framework === EXPORT_FAIL_FRAMEWORK ? 'FAILED' : 'DONE';
+  const done = status === 'DONE';
+  const ext = x.format === 'PDF' ? 'pdf' : 'xlsx';
+  return {
+    id: x.id, format: x.format, framework: x.framework, siteId: x.siteId, status, createdAt: x.createdAt,
+    message: status === 'FAILED' ? '[가짜 API] 실패 확인용: 이 공시 기준은 파일을 만들지 못했습니다.' : null,
+    finishedAt: status === 'DONE' || status === 'FAILED' ? new Date(Date.parse(x.createdAt) + EXPORT_DONE_MS).toISOString() : null,
+    // 가짜 파일은 내용이 PDF · Excel 이 아니어서 .txt 로 내려받게 한다(실제 서버는 .pdf · .xlsx)
+    downloadUrl: done ? URL.createObjectURL(new Blob([
+      `[가짜 API] 내보내기 ${x.id}번 · ${x.framework} · ${x.siteId ? `사업장 ${x.siteId}` : '기업 전체'} · 실제 형식 ${ext}\n`,
+    ], { type: 'text/plain;charset=utf-8' })) : null,
+    fileName: done ? `terre-${x.framework}-${x.siteId ? `site${x.siteId}` : 'all'}-${x.id}.${ext}.txt` : null,
+  };
 }
 
 const blank = (v: unknown) => typeof v !== 'string' || !v.trim();
@@ -1003,6 +1035,38 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     };
     saveReportItem(item.id, { evidence: null, explanation, savedAt: new Date().toISOString() });
     return ok({ ...item, status: 'explained', evidence: null, explanation } satisfies ReportItem);
+  }
+
+  // [가짜 API] POST /report/exports?org=, GET /report/exports/{id}?org=
+  // 실제 담당: #71 · #85 이성훈 · 상태: 미협의
+  // 가정: 만들기 요청은 202 ReportExport(QUEUED). 상태는 QUEUED → RUNNING → DONE(downloadUrl · fileName) 또는 FAILED(message)
+  //       같은 범위 · 공시 기준 · 형식이 아직 만드는 중이면 409, 없는 공시 기준 · 사업장 · 내보내기면 404
+  //       기업 담당자는 자기 기업, 컨설턴트는 ?org= 의 기업. 관리자 · 모르는 기업(예: ?org=999)이면 403(접근 거절 확인용)
+  // TODO(API 협의): 컨설턴트가 내보낼 수 있는지, 담당 기업을 어떻게 가리는지
+  const exportPath = pathname.match(/^\/report\/exports(?:\/(\d+))?$/);
+  if (exportPath && (route === 'POST /report/exports' || (method === 'GET' && exportPath[1]))) {
+    const knownOrg = allAccounts().some(a => a.org?.id === reportOrg);
+    if (me.role === 'ADMIN' || !knownOrg) return fail(403, '이 기업의 보고서를 내보낼 권한이 없습니다.');
+    const saved = loadJson<Record<string, MockExport>>(EXPORTS_KEY, {});
+    if (method === 'GET') {
+      const x = saved[exportPath[1]];
+      if (!x) return fail(404, '찾는 내보내기가 없습니다.');
+      if (x.orgId !== reportOrg) return fail(403, '이 기업의 보고서를 내보낼 권한이 없습니다.');
+      return ok(exportState(x));
+    }
+    const req = (body ?? {}) as Partial<ExportInput>;
+    const formats: ReportFormat[] = ['PDF', 'XLSX'];
+    if (!req.format || !formats.includes(req.format)) return fail(400, '내보낼 파일 형식을 골라 주세요.');
+    if (!FRAMEWORKS.some(f => f.code === req.framework)) return fail(404, '찾는 공시 기준이 없습니다.');
+    const siteId = req.siteId ?? null;
+    if (siteId != null && !loadSites().some(s => s.id === siteId && s.orgId === reportOrg)) return fail(404, '찾는 사업장이 없습니다.');
+    const busy = Object.values(saved).some(x => x.orgId === reportOrg && x.format === req.format && x.framework === req.framework
+      && x.siteId === siteId && ['QUEUED', 'RUNNING'].includes(exportState(x).status));
+    if (busy) return fail(409, '같은 파일을 만들고 있습니다. 끝날 때까지 기다려 주세요.', 'EXPORT_IN_PROGRESS');
+    const id = Math.max(0, ...Object.keys(saved).map(Number)) + 1;
+    const x: MockExport = { id, orgId: reportOrg, format: req.format, framework: req.framework!, siteId, createdAt: new Date().toISOString() };
+    write(EXPORTS_KEY, JSON.stringify({ ...saved, [id]: x }));
+    return ok(exportState(x), 202);
   }
 
   return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);

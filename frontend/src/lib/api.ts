@@ -184,6 +184,14 @@ export const reportApi = {
   // TODO(API 협의): PUT /report/items/{id}/explanation → 200 ReportItem. 종류별 필수 칸이 비면 400. 저장하면 근거는 지우는지(가짜 API 는 지운다)
   saveExplanation: (id: number, body: ExplanationInput, scope: ReportScope = {}) =>
     api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org })}`, body),
+  // TODO(API 협의): POST /report/exports → 202 ReportExport(status QUEUED). report_snapshot 한 줄을 만든다(#71 · #85)
+  //                 같은 범위 · 공시 기준 · 형식이 아직 QUEUED · RUNNING 이면 409. 권한이 없으면 403, 없는 공시 기준 · 사업장이면 404
+  // TODO(API 협의): 컨설턴트도 내보낼 수 있는지(명세에 없음). 지금은 기업 담당자 · 컨설턴트(?org=) 둘 다 된다고 가정
+  createExport: (body: ExportInput, scope: ReportScope = {}) =>
+    api.post<ReportExport>(`/report/exports${query({ org: scope.org })}`, body),
+  // TODO(API 협의): GET /report/exports/{id} → ReportExport. 화면은 QUEUED · RUNNING 이면 몇 초마다 다시 묻는다. 남의 것이면 403
+  exportStatus: (id: number, scope: ReportScope = {}) =>
+    api.get<ReportExport>(`/report/exports/${id}${query({ org: scope.org })}`),
 };
 
 // TODO(API 협의): POST /uploads (multipart, 필드 이름 file) → 201 UploadedFile. 형식이 틀리면 400, 크기를 넘으면 413
@@ -490,6 +498,42 @@ export interface ExplanationInput {
   estimateValue: string | null;
   method: string | null;
   assumption: string | null;
+}
+
+/** 내보내기 파일 형식(report_snapshot.format) — PDF 보고서 · Excel 근거표 */
+export type ReportFormat = 'PDF' | 'XLSX';
+
+/** 내보내기 상태(report_snapshot.status) — 대기 · 만드는 중 · 완료 · 실패 */
+export type ReportExportStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
+
+// TODO(API 협의): 범위. 화면명세 S-16 은 기업 전체만, Jira #66 은 사업장별 · 기업 전체 둘 다. siteId null 이면 기업 전체(report_snapshot.site_id)
+/** POST /report/exports 의 요청 */
+export interface ExportInput {
+  format: ReportFormat;
+  /** 공시 기준 코드(report_snapshot.framework_code). 보고서 탭에서 고른 기준 */
+  framework: string;
+  /** 사업장 번호. null 이면 기업 전체 */
+  siteId: number | null;
+}
+
+// TODO(API 협의): 응답 필드 이름. 내보낸 시점의 값(report_snapshot.data)으로 고정한 파일이라 다시 내려받아도 같은 내용
+/** POST /report/exports · GET /report/exports/{id} 의 응답. report_snapshot 한 줄 */
+export interface ReportExport {
+  id: number;
+  format: ReportFormat;
+  framework: string;
+  siteId: number | null;
+  status: ReportExportStatus;
+  /** 실패 이유(report_snapshot.message). 실패가 아니면 null */
+  message: string | null;
+  createdAt: string;
+  /** 끝난 시각(DONE · FAILED). 아직이면 null */
+  finishedAt: string | null;
+  // TODO(API 협의): 내려받기 주소를 서버가 줄지(예: /api/v1/report/exports/{id}/file, 로그인 쿠키로 받는다). 화면은 받은 값을 링크로 그대로 쓴다
+  /** 내려받기 주소. DONE 일 때만 */
+  downloadUrl: string | null;
+  /** 내려받을 파일 이름. DONE 일 때만 */
+  fileName: string | null;
 }
 
 /** POST /uploads 의 응답 */
