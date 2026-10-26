@@ -18,7 +18,12 @@ export interface PickerDraw {
   area: Area | null;
   /** 그리는 중인 원(마우스를 따라 커진다) */
   preview: Polygon | null;
+  /** 첫 꼭짓점을 다시 눌러 영역을 닫을 수 있음(꼭짓점 3개 이상). 첫 점을 크게 그리고, 올리면 손가락 커서 */
+  closable?: boolean;
 }
+
+/** 꼭짓점을 눌렀다고 보는 화면 거리(px) */
+const HIT_PX = 10;
 
 const BLUE = '#1e80fd';
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -36,6 +41,8 @@ export class PickerCtl {
   private ready = false;
   private queue: (() => void)[] = [];
   private marker: Marker;
+  /** 누르면 영역이 닫히는 첫 꼭짓점 */
+  private closeAt: LngLat | null = null;
 
   /** withTiles 가 false 면(가짜 API 로 개발할 때) 행정경계 타일을 쓰지 않는다 */
   constructor(container: HTMLElement, private readonly withTiles: boolean) {
@@ -50,7 +57,11 @@ export class PickerCtl {
     this.marker = new Marker({ element: el });
     this.map.on('load', () => this.onLoad());
     this.map.on('click', e => this.handlers.onClick?.([e.lngLat.lng, e.lngLat.lat]));
-    this.map.on('mousemove', e => this.handlers.onMove?.([e.lngLat.lng, e.lngLat.lat]));
+    this.map.on('mousemove', e => {
+      const p: LngLat = [e.lngLat.lng, e.lngLat.lat];
+      this.map.getCanvas().style.cursor = this.closeAt && this.near(p, this.closeAt) ? 'pointer' : 'crosshair';
+      this.handlers.onMove?.(p);
+    });
     this.map.getCanvas().style.cursor = 'crosshair';
   }
 
@@ -77,8 +88,11 @@ export class PickerCtl {
     m.addLayer({ id: 'pick-line', type: 'line', source: 'pick', filter: is('area'), paint: { 'line-color': BLUE, 'line-width': 2.4 } });
     m.addLayer({ id: 'pick-draft', type: 'line', source: 'pick', filter: is('draft'),
       paint: { 'line-color': BLUE, 'line-width': 2, 'line-dasharray': [2, 1.5] } });
+    // 닫을 수 있는 첫 꼭짓점(first)은 크고 파랗게
+    const first: FilterSpecification = ['==', ['get', 'first'], true];
     m.addLayer({ id: 'pick-vx', type: 'circle', source: 'pick', filter: is('vertex'),
-      paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': BLUE, 'circle-stroke-width': 2.5 } });
+      paint: { 'circle-radius': ['case', first, 7, 5], 'circle-color': ['case', first, BLUE, '#fff'],
+        'circle-stroke-color': ['case', first, '#fff', BLUE], 'circle-stroke-width': 2.5 } });
     this.ready = true;
     this.queue.splice(0).forEach(f => f());
   }
@@ -92,15 +106,25 @@ export class PickerCtl {
     else this.queue.push(fn);
   }
 
+  /** 두 위치가 지금 화면에서 px 픽셀 안에 있는지 */
+  near(a: LngLat, b: LngLat, px = HIT_PX) {
+    const p = this.map.project(a);
+    const q = this.map.project(b);
+    return Math.hypot(p.x - q.x, p.y - q.y) <= px;
+  }
+
   /** 받은 점 · 꼭짓점 · 영역을 그린다 */
   draw(d: PickerDraw) {
+    this.closeAt = d.closable ? d.vertices[0] ?? null : null;
+    if (!this.closeAt) this.map.getCanvas().style.cursor = 'crosshair';
     this.whenReady(() => {
       const features: Feature[] = [];
-      const add = (k: string, geometry: Geometry) => features.push({ type: 'Feature', properties: { k }, geometry });
+      const add = (k: string, geometry: Geometry, first = false) =>
+        features.push({ type: 'Feature', properties: { k, first }, geometry });
       if (d.area) add('area', d.area);
       if (d.preview) add('preview', d.preview);
       if (d.vertices.length > 1) add('draft', { type: 'LineString', coordinates: d.vertices });
-      d.vertices.forEach(v => add('vertex', { type: 'Point', coordinates: v }));
+      d.vertices.forEach((v, i) => add('vertex', { type: 'Point', coordinates: v }, i === 0 && !!d.closable));
       (this.map.getSource('pick') as GeoJSONSource).setData({ type: 'FeatureCollection', features });
       if (d.point && !d.area && !d.vertices.length) this.marker.setLngLat(d.point).addTo(this.map);
       else this.marker.remove();
