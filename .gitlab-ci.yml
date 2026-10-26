@@ -129,19 +129,21 @@ screening-test:
 
 # 공통 확인 2) 인증 API 확인. CI 변수 SMOKE_EMAIL · SMOKE_PASSWORD(protected · masked, docs/02 §4)의 계정으로
 #   로그인(200) → 내 정보 조회 /api/v1/me(200). 변수가 없으면 건너뛰고 경고만 남긴다.
+#   서브셸 + EXIT trap 으로 정상 · HTTP 오류 · 통신 실패(curl 종료 코드 ≠ 0) 모두에서 쿠키 파일을 지운다.
+#   통신 실패도 job 실패로 본다 (성공으로 무시하지 않음).
 .api_check:
   script:
     - |
       if [ -n "$SMOKE_EMAIL" ] && [ -n "$SMOKE_PASSWORD" ]; then
-        CJ=$(mktemp)
-        code=$(curl -s -o /dev/null -w '%{http_code}' -c "$CJ" -H 'Content-Type: application/json' \
-               -d "{\"email\":\"$SMOKE_EMAIL\",\"password\":\"$SMOKE_PASSWORD\"}" http://localhost:8088/api/v1/auth/login)
-        [ "$code" = "200" ] || { echo "인증 API 실패: 로그인 $code"; rm -f "$CJ"; exit 1; }
-        code=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" http://localhost:8088/api/v1/me)
-        [ "$code" = "200" ] || { echo "인증 API 실패: /api/v1/me $code"; rm -f "$CJ"; exit 1; }
-        curl -s -o /dev/null -b "$CJ" -X POST http://localhost:8088/api/v1/auth/logout || true
-        rm -f "$CJ"
-        echo "인증 API 정상: login 200, /api/v1/me 200"
+        (
+          CJ=$(mktemp); trap 'rm -f "$CJ"' EXIT
+          code=$(curl -s -o /dev/null -w '%{http_code}' -c "$CJ" -H 'Content-Type: application/json'                  -d "{\"email\":\"$SMOKE_EMAIL\",\"password\":\"$SMOKE_PASSWORD\"}" http://localhost:8088/api/v1/auth/login)             || { rc=$?; echo "인증 API 통신 실패: 로그인 (curl 종료 코드 $rc)"; exit "$rc"; }
+          [ "$code" = "200" ] || { echo "인증 API 실패: 로그인 HTTP $code"; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' -b "$CJ" http://localhost:8088/api/v1/me)             || { rc=$?; echo "인증 API 통신 실패: /api/v1/me (curl 종료 코드 $rc)"; exit "$rc"; }
+          [ "$code" = "200" ] || { echo "인증 API 실패: /api/v1/me HTTP $code"; exit 1; }
+          curl -s -o /dev/null -b "$CJ" -X POST http://localhost:8088/api/v1/auth/logout || true
+          echo "인증 API 정상: login 200, /api/v1/me 200"
+        )
       else
         echo "경고: SMOKE_EMAIL · SMOKE_PASSWORD 변수가 없어 인증 API 확인을 건너뜀 (docs/02 §4)"
       fi
