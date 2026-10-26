@@ -1,5 +1,6 @@
 package kr.terre.domain.reference.presentation;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,6 +11,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.reference.application.IndustryQueryService;
+import kr.terre.domain.reference.model.IndustryMatch;
+import kr.terre.domain.reference.model.IndustryMatch.Isic;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,8 +35,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 업종 검색(GET /api/v1/reference/industries)을 실제 DB 로 확인한다: 검색어 종류별 결과, LIKE 특수문자,
- * 검색 → 선택 → 저장 → 재조회 왕복. 시험용 업종 · 국제 업종은 한 트랜잭션 안에서 넣고 끝나면 롤백해 DB 에 남지 않는다.
+ * 업종 검색을 실제 DB 로 확인한다. 검색 쿼리(검색어 종류별 결과, KSIC11 한정, LIKE 특수문자, 국제 업종 연결)는
+ * 서비스(IndustryQueryService)를 직접 불러 확인하고, 이슈 -31 의 "검색 → 선택 → 저장 → 재조회"와 사업장 응답의
+ * 국제 업종은 사업장 API(HTTP)로 확인한다. 시험용 업종 · 국제 업종은 한 트랜잭션 안에서 넣고 끝나면 롤백해 DB 에 남지 않는다.
  * 시험용 코드는 ZZ 로 시작하고 이름에 "ZZ테스트" 를 붙여 실제 기준표와 겹치지 않게 했다.
  */
 @Tag("integration")
@@ -44,6 +49,7 @@ class IndustrySearchIntegrationTest {
 	private static final Path COMPANY_DIR = Path.of("build", "industry-search-it-" + UUID.randomUUID(), "empty");
 
 	@Autowired MockMvc mvc;
+	@Autowired IndustryQueryService industries;
 	@Autowired JdbcTemplate jdbc;
 
 	private ActorAuthenticationToken token;
@@ -80,34 +86,21 @@ class IndustrySearchIntegrationTest {
 	// 분류 체계가 KSIC 가 아닌 업종(BASIC)은 같은 검색어에 걸리게 만들어 두었어도 어떤 검색에서도 빠져야 한다(코드 · 이름 · 국제 업종).
 	@ParameterizedTest(name = "[{0}] → KSIC11 {1}개만")
 	@CsvSource({"ZZ10, 2", "ZZ테스트 제조, 1", "ZZ테스트 창고, 2", "ZZ WAREHOUSING, 2", "ZZBASIC, 0"})
-	void 코드_이름_국제_업종의_한글_영문_이름으로_KSIC11_업종만_찾는다(String keyword, int expected) throws Exception {
-		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(expected))
-				.andExpect(jsonPath("$[?(@.code == 'ZZBASIC1')]").isEmpty());
+	void 코드_이름_국제_업종의_한글_영문_이름으로_KSIC11_업종만_찾는다(String keyword, int expected) {
+		assertThat(industries.search(keyword)).hasSize(expected).noneMatch(m -> m.code().equals("ZZBASIC1"));
 	}
 
 	@Test
-	void 국제_업종이_둘이면_코드순으로_이어지고_복수_업종이며_기준_활동_수와_처리_방식도_담긴다() throws Exception {
-		mvc.perform(get("/api/v1/reference/industries").param("q", "ZZ102").with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(1))
-				.andExpect(jsonPath("$[0].code").value("ZZ102"))
-				.andExpect(jsonPath("$[0].name").value("ZZ테스트 발전업"))
-				.andExpect(jsonPath("$[0].isicCodes").value("ZZ01, ZZ02"))
-				.andExpect(jsonPath("$[0].isicNames").value("ZZ테스트 창고, ZZ테스트 전력"))
-				.andExpect(jsonPath("$[0].multiIsic").value(true))
-				.andExpect(jsonPath("$[0].encoreRows").value(2))
-				.andExpect(jsonPath("$[0].energyMode").value("select"));
+	void 국제_업종이_둘이면_국제_업종_코드순으로_이름과_함께_묶이고_기준_활동_수와_처리_방식도_담긴다() {
+		assertThat(industries.search("ZZ102")).containsExactly(new IndustryMatch("ZZ102", "ZZ테스트 발전업",
+				List.of(new Isic("ZZ01", "ZZ테스트 창고"), new Isic("ZZ02", "ZZ테스트 전력")), 2, "select"));
 	}
 
 	@ParameterizedTest(name = "[{0}]")
 	@ValueSource(strings = {"%", "!"})
-	void LIKE_특수문자는_모든_업종에_걸리지_않고_글자_그대로_찾는다(String keyword) throws Exception {
+	void LIKE_특수문자는_모든_업종에_걸리지_않고_글자_그대로_찾는다(String keyword) {
 		// 이름 · 코드에 이 글자가 들어 있는 업종이 없으므로 빈 목록이어야 한다("%" 가 와일드카드로 쓰이면 전부 걸리고, "!" 는 이스케이프 문자 자체라 따로 확인한다)
-		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(0));
+		assertThat(industries.search(keyword)).isEmpty();
 	}
 
 	@Test
