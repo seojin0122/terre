@@ -16,7 +16,7 @@ public class JdbcRegionSpeciesRepository implements RegionSpeciesRepository {
                             WHERE code=ANY(string_to_array(?,','))),
             scoped AS NOT MATERIALIZED (SELECT o.* FROM species_observation o JOIN customer_project p ON p.id=o.project_id
                        WHERE (? OR p.org_id=? OR p.created_by=?)),
-            matching AS (SELECT o.* FROM scoped o CROSS JOIN region r
+            matching AS (SELECT o.* FROM scoped o JOIN species s ON s.ktsn=o.ktsn CROSS JOIN region r
                          WHERE o.geom && r.geom AND ST_Covers(r.geom,o.geom)),
             species_rows AS (
                 SELECT s.ktsn,s.korean_name,s.scientific_name,s.taxon_group,s.photo_url,s.photo_credit,s.photo_page,s.source,

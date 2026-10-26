@@ -36,8 +36,12 @@ public record SpeciesCardPolicy(Set<String> fields, boolean freeAccess, Status s
     }
     public boolean photosVisible() { return fields.containsAll(Set.of("photoUrl","photoCredit","photoPage")); }
     public static boolean usablePhoto(RegionSpecies.Card card) {
-        return https(card.photoUrl()) && https(card.photoPage()) && card.photoCredit()!=null
-                && LICENSE.matcher(card.photoCredit()).find();
+        if (!https(card.photoUrl()) || !https(card.photoPage()) || card.photoCredit() == null) return false;
+        var license = LICENSE.matcher(card.photoCredit());
+        if (!license.find()) return false;
+        // 로더의 '촬영자 · 라이선스 · 제공처'에서 촬영자 없이 라이선스만 있는 출처를 거른다.
+        String artist = card.photoCredit().substring(0, license.start());
+        return artist.codePoints().anyMatch(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c));
     }
     private static boolean https(String value) {
         if (value==null || value.isBlank()) return false;

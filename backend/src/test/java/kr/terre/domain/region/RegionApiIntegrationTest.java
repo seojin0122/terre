@@ -232,6 +232,48 @@ class RegionApiIntegrationTest {
     }
 
     @Test
+    void 미매칭_관측만_있으면_자료없음이며_영종이나_최근연도로_반영하지_않는다() throws Exception {
+        jdbc.update("delete from species_observation where project_id=100");
+        unmatchedObservation(2025, 127.005);
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.status").value("NO_RECORDS"))
+                .andExpect(jsonPath("$.dataStatus.observations").value("NO_RECORDS"))
+                .andExpect(jsonPath("$.species.endangeredCount").isEmpty())
+                .andExpect(jsonPath("$.species.grade1").isEmpty()).andExpect(jsonPath("$.species.grade2").isEmpty())
+                .andExpect(jsonPath("$.species.lastObservedYear").isEmpty());
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0))
+                .andExpect(header().string("X-Terre-Observation-Status", "NO_RECORDS"));
+    }
+
+    @Test
+    void 최근_미매칭_관측은_정상_매칭된_종의_최근연도를_바꾸지_않는다() throws Exception {
+        jdbc.update("update species_observation set observed_on='2024-01-01' where project_id=100");
+        unmatchedObservation(2026, 127.005);
+        for (String path : List.of("/api/v1/regions/" + A, "/api/v1/regions/summary?codes=" + A + "," + B)) {
+            mvc.perform(as(CORP, path)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.species.status").value("AVAILABLE"))
+                    .andExpect(jsonPath("$.species.endangeredCount").value(7))
+                    .andExpect(jsonPath("$.species.grade1").value(3)).andExpect(jsonPath("$.species.grade2").value(4))
+                    .andExpect(jsonPath("$.species.lastObservedYear").value(2024));
+        }
+    }
+
+    @Test
+    void 매칭된_일반종은_보호등급이_없어도_AVAILABLE과_영종을_유지한다() throws Exception {
+        jdbc.update("update species_observation set observed_on='2024-01-01' where project_id=100 and ktsn='900'");
+        unmatchedObservation(2026, 127.015);
+        mvc.perform(as(CORP, "/api/v1/regions/" + B)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.species.endangeredCount").value(0))
+                .andExpect(jsonPath("$.species.grade1").value(0)).andExpect(jsonPath("$.species.grade2").value(0))
+                .andExpect(jsonPath("$.species.lastObservedYear").value(2024));
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + B)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0))
+                .andExpect(header().string("X-Terre-Observation-Status", "AVAILABLE"));
+    }
+
+    @Test
     void 기업과_담당자_범위를_분리하고_관리자만_전체를_본다() throws Exception {
         mvc.perform(as(OTHER, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].ktsn").value("999"));
@@ -253,6 +295,30 @@ class RegionApiIntegrationTest {
         mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
                 .andExpect(header().string("X-Terre-Photo-Status", "NO_DATA"))
                 .andExpect(jsonPath("$[0].photoUrl").isEmpty());
+    }
+
+    @Test
+    void 촬영자_없는_사진은_전체를_숨기며_정상출처와_필드숨김은_유지한다() throws Exception {
+        for (String credit : List.of(" · CC BY 4.0 · 위키미디어 공용", "   · CC BY 4.0 · 출처",
+                "\t · CC BY 4.0 · 출처", "\u00a0 · CC BY 4.0 · 출처", "CC BY 4.0", "CC BY 4.0 · 위키미디어 공용",
+                "작가 · CC BY-NC 4.0 · 출처")) {
+            jdbc.update("update species set photo_credit=? where ktsn='101'", credit);
+            mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].photoUrl").isEmpty()).andExpect(jsonPath("$[0].photoCredit").isEmpty())
+                    .andExpect(jsonPath("$[0].photoPage").isEmpty())
+                    .andExpect(header().string("X-Terre-Photo-Status", "NO_DATA"));
+        }
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataStatus.photos").value("NO_DATA"));
+        jdbc.update("update species set photo_credit=? where ktsn='101'", "작가 A · 작가 B · CC BY 4.0 · 출처");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoUrl").value("https://images.example.test/101.jpg"))
+                .andExpect(header().string("X-Terre-Photo-Status", "AVAILABLE"));
+        setting("species.card_fields.CORP", "ktsn,photoUrl");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoUrl").isEmpty()).andExpect(jsonPath("$[0].photoCredit").doesNotExist())
+                .andExpect(jsonPath("$[0].photoPage").doesNotExist())
+                .andExpect(header().string("X-Terre-Photo-Status", "HIDDEN"));
     }
 
     @Test
@@ -359,6 +425,12 @@ class RegionApiIntegrationTest {
     private void species(int id, String grade) {
         jdbc.update("insert into species(ktsn,korean_name,scientific_name,taxon_group,endangered_grade,source) values (?,?,?,?,?,?)",
                 String.valueOf(id), "가상종" + id, "Test species " + id, "BIRD", grade, "가상 종 목록");
+    }
+    private void unmatchedObservation(int year, double lng) {
+        jdbc.update("""
+                insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,grade,observed_on,observed_precision,geom)
+                values (100,1,9900,'가상 미매칭종',null,null,?::date,'DAY',ST_SetSRID(ST_MakePoint(?,37.005),4326))
+                """, year + "-01-01", lng);
     }
     private void observation(long project, int species, double lng, double lat) {
         jdbc.update("""

@@ -16,6 +16,18 @@ class SpeciesCardPolicyTest {
     }
 
     @Test
+    void 촬영자가_비었거나_라이선스만_있으면_사진_출처_전체를_숨긴다() {
+        var policy = SpeciesCardPolicy.read(null, null);
+        for (String credit : new String[]{" · CC BY 4.0 · 위키미디어 공용", "   · CC BY 4.0 · 출처",
+                "\t · CC BY 4.0 · 출처", "\u00a0 · CC BY 4.0 · 출처", "CC BY 4.0", "CC BY 4.0 · 위키미디어 공용"}) {
+            assertThat(policy.display(card("https://images.example/a.jpg", credit, "https://example.org/source")).fields())
+                    .containsEntry("photoUrl", null).containsEntry("photoCredit", null).containsEntry("photoPage", null);
+        }
+        assertThat(policy.display(card("https://images.example/a.jpg", "작가 A · 작가 B · CC BY 4.0 · 출처",
+                "https://example.org/source")).fields()).containsEntry("photoUrl", "https://images.example/a.jpg");
+    }
+
+    @Test
     void 불완전한_주소나_출처를_숨긴_설정은_사진도_숨긴다() {
         for (String url : new String[]{null, "http://images.example/a.jpg", "javascript:alert(1)", "https://user:pass@example.org/a"}) {
             assertThat(SpeciesCardPolicy.read(null, null).display(card(url, "작가 · CC0 1.0", "https://example.org/source"))
