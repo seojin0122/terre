@@ -519,6 +519,8 @@ function saveReportItem(id: number, value: SavedItem) {
 
 // [가짜 API] 보고서 내보내기(report_snapshot). { 번호: 요청 } 만 적어 두고, 상태는 요청한 뒤 지난 시간으로 흉내 낸다
 const EXPORTS_KEY = 'terre.mock.reportExports';
+/** [가짜 API] 한 번만 실패시킬 요청(mockSend 의 failOnce) */
+const FAIL_ONCE_KEY = 'terre.mock.failOnce';
 type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
 /** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
 const EXPORT_QUEUED_MS = 1500;
@@ -780,6 +782,14 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   }
 
   if (!me || accessExpired()) return fail(401, '로그인이 필요합니다.');
+
+  // [가짜 API] 한 번만 실패시키기(오류 화면 확인용). 개발자 도구에서 sessionStorage['terre.mock.failOnce'] 에
+  // "GET /sites" 나 "GET /report/exports" 처럼 경로 앞부분을 넣으면, 처음 맞는 요청 하나만 503 을 주고 스위치를 지운다
+  const failOnce = read(FAIL_ONCE_KEY);
+  if (failOnce && route.startsWith(failOnce)) {
+    write(FAIL_ONCE_KEY, null);
+    return fail(503, '서버에 문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.');
+  }
 
   // [가짜 API] GET /me
   // 실제 담당: #30 이성훈 · 상태: 미협의
