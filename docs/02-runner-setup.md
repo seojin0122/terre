@@ -59,6 +59,16 @@ curl -s -o /dev/null -w '%{http_code}
 - 테스트 DB 이름 `terre_tiles_test` 는 DemTile · MapTile · RegionApi 테스트가 요구하는 고정값이다.
 - 두 job 은 test 스테이지라 하나라도 실패하면 deploy 스테이지(deploy-dev · deploy-prod)로 넘어가지 않는다.
 - **CI 에서 돌지 않는 것**: screening 실제 FastAPI 연결 테스트(`ScreeningHealthIndicatorIntegrationTest` 의 `SCREENING_INTEGRATION_URL` 조건). CI 는 screening 이미지를 받을 레지스트리가 없어 서비스로 띄울 수 없다. 로컬에서 docs/07 대로 screening 을 띄우고 `SCREENING_INTEGRATION_URL=http://localhost:8000` 을 주면 돈다. DB 검증이 통과했다고 이 확인을 대신하지 않는다.
+- 검증 기록 (2026-10-26, MR !71 파이프라인 242238, 커밋 d3446af):
+
+| job | 결과 | 실행 / 실패 / 오류 / skip | 소요 |
+|---|---|---|---|
+| backend-integration-test (job 718192) | success | 96 / 0 / 0 / 1 (skip 1 = screening 실제 연결 테스트, 조건 변수 없음) | 3분 29초 |
+| scripts-test (job 718193) | success | 182 / 0 / 0 / 0 | 59초 |
+| backend-test · frontend-test · screening-test | success | 기존 검증 유지 | |
+
+  1차 파이프라인(242187)에서 scripts-test 가 `libexpat.so.1` 없음으로 실패 → slim 이미지에 설치 추가 후 통과. 로컬(JDK 17 + 격리 컨테이너)에서도 backend 통합 테스트 96/0/0/1 동일.
+
 - 로컬에서 같은 조건으로 돌리기:
 ```bash
 docker run -d --name it-pg -e POSTGRES_DB=terre_tiles_test -e POSTGRES_USER=terre_test -e POSTGRES_PASSWORD=<임시값> -p 127.0.0.1:5499:5432 postgis/postgis:17-3.5
