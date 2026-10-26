@@ -163,6 +163,20 @@ class IndustrySearchIntegrationTest {
 				.andExpect(jsonPath("$.multiIsic").value(false));
 	}
 
+	// KSIC 업종 선택 화면이므로 분류 체계가 KSIC11 이 아닌 업종(기본값 BASIC)은 어떤 검색어로도 나오면 안 된다.
+	// 시험용 BASIC 업종(ZZBASIC1)은 업종 코드 · 이름 · 국제 업종(ZZ01)이 KSIC11 시험 업종과 겹치게 만들었다.
+	@ParameterizedTest(name = "[{0}] → KSIC11 {1}개만")
+	@CsvSource({"ZZBASIC, 0", "ZZ테스트 제조, 1", "ZZ테스트 창고, 2", "zz warehousing, 2"})
+	void 검색은_KSIC11_업종만_돌려주고_다른_분류_체계의_업종은_뺀다(String keyword, int expected) throws Exception {
+		jdbc.update("insert into industry (code, name, scheme) values ('ZZBASIC1', 'ZZ테스트 제조업 기본분류', 'BASIC')");
+		jdbc.update("insert into industry_isic (industry_code, isic_code) values ('ZZBASIC1', 'ZZ01')");
+
+		mvc.perform(get("/api/v1/reference/industries").param("q", keyword).with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(expected))
+				.andExpect(jsonPath("$[?(@.code == 'ZZBASIC1')]").isEmpty());
+	}
+
 	@Test
 	void 검색어가_없으면_빈_목록이다() throws Exception {
 		mvc.perform(get("/api/v1/reference/industries").with(authentication(token)))
