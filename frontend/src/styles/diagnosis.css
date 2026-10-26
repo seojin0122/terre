@@ -72,6 +72,29 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+.dg-scale-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+  gap: 8px;
+}
+.dg-scale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dg-scale .notebox p {
+  margin: 0 0 8px;
+}
+.dg-scale-legacy {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dg-scale .hint {
+  overflow-wrap: anywhere;
+}
+.dg-scale .inp[aria-invalid='true'] {
+  border-color: var(--warn);
+}
 .dg-result {
   display: grid;
   gap: 10px;

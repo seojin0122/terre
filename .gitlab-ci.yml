@@ -76,6 +76,7 @@ frontend-test:
     - npm ci --no-audit --no-fund
     - npm run typecheck --if-present
     - npm run lint --if-present
+    - npm run test:scale
     - npm run build
   rules:
     - changes:
