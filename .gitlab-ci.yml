@@ -60,6 +60,102 @@ backend-test:
         - backend/**/*
         - .gitlab-ci.yml
 
+# 통합 테스트: 격리된 PostGIS·Redis 서비스 컨테이너를 job 안에 띄워 실제 DB 로 돈다 (S15P31C107-119).
+#   - 테스트 DB 이름은 terre_tiles_test 여야 한다 (DemTile·MapTile·RegionApi 테스트가 이 이름을 요구)
+#   - 운영 DB·회사 원본·인증정보는 쓰지 않는다. 비밀번호는 CI 전용 임시값
+#   - screening 실제 FastAPI 연결 테스트(SCREENING_INTEGRATION_URL)는 CI 에서 screening 이미지를 받을 곳이 없어 돌지 않는다.
+#     그 테스트는 @EnabledIfEnvironmentVariable 로 자동 제외되며, 로컬에서 docs/07 대로 screening 을 띄우고 변수를 주면 돈다.
+backend-integration-test:
+  stage: test
+  tags: [docker]
+  image: eclipse-temurin:17-jdk
+  services:
+    - name: postgis/postgis:17-3.5
+      alias: postgres
+    - name: redis:7-alpine
+      alias: redis
+  variables:
+    GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
+    POSTGRES_DB: terre_tiles_test
+    POSTGRES_USER: terre_test
+    POSTGRES_PASSWORD: ci-only-terre-test
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/terre_tiles_test
+    SPRING_DATASOURCE_USERNAME: terre_test
+    SPRING_DATASOURCE_PASSWORD: ci-only-terre-test
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    JWT_SECRET: ci-only-secret-change-me-ci-only-secret-change-me
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    paths:
+      - backend/.gradle/
+    policy: pull
+  script:
+    - cd backend
+    - chmod +x gradlew
+    - ./gradlew --no-daemon integrationTest
+    # 실행 수·실패·skip 을 로그에 남기고, 통합 테스트가 하나도 안 돌았으면 실패로 본다
+    - |
+      T=0; F=0; E=0; S=0
+      for p in build/test-results/integrationTest/TEST-*.xml; do
+        [ -f "$p" ] || continue
+        n() { grep -o "$1=\"[0-9]*\"" "$p" | head -1 | grep -o '[0-9]*'; }
+        T=$((T+$(n tests))); F=$((F+$(n failures))); E=$((E+$(n errors))); S=$((S+$(n skipped)))
+      done
+      echo "integrationTest 실행 $T 실패 $F 오류 $E skip $S"
+      [ "$T" -gt 0 ] || { echo "통합 테스트가 하나도 실행되지 않았다"; exit 1; }
+      [ "$F" -eq 0 ] && [ "$E" -eq 0 ] || exit 1
+  artifacts:
+    when: always
+    reports:
+      junit: backend/build/test-results/integrationTest/**/TEST-*.xml
+    expire_in: 1 week
+  rules:
+    - changes:
+        - backend/**/*
+        - .gitlab-ci.yml
+
+# 적재기 회귀: scripts/tests 를 격리 PostGIS 에 연결해 돈다. DATA_LOAD_TEST_DSN 이 없으면 DB 테스트가 skip 되므로 skip 이 있으면 실패로 본다.
+scripts-test:
+  stage: test
+  tags: [docker]
+  image: python:3.12-slim
+  services:
+    - name: postgis/postgis:17-3.5
+      alias: postgres
+  variables:
+    POSTGRES_DB: terre_load_test
+    POSTGRES_USER: terre_test
+    POSTGRES_PASSWORD: ci-only-terre-test
+    DATA_LOAD_TEST_DSN: postgresql://terre_test:ci-only-terre-test@postgres:5432/terre_load_test
+    PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
+  cache:
+    key: pip-scripts-$CI_COMMIT_REF_SLUG
+    paths:
+      - .cache/pip
+  script:
+    - pip install -q -r scripts/requirements.txt pytest
+    - python -m pytest scripts/tests -q -rs --junitxml=scripts-junit.xml | tee scripts-pytest.log
+    - |
+      python - <<'PY'
+      import xml.etree.ElementTree as ET
+      r=ET.parse('scripts-junit.xml').getroot()
+      if r.tag=='testsuites': r=r[0]
+      t,f,e,s=(int(r.get(k,0)) for k in ('tests','failures','errors','skipped'))
+      print(f"scripts/tests 실행 {t} 실패 {f} 오류 {e} skip {s}")
+      raise SystemExit(0 if t>0 and f==0 and e==0 and s==0 else 1)
+      PY
+  artifacts:
+    when: always
+    reports:
+      junit: scripts-junit.xml
+    expire_in: 1 week
+  rules:
+    - changes:
+        - scripts/**/*
+        - backend/src/main/resources/db/migration/**/*
+        - .gitlab-ci.yml
+
 frontend-test:
   stage: test
   tags: [docker]
