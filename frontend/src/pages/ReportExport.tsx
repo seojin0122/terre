@@ -24,11 +24,11 @@ type Job =
   | { phase: 'failed'; message: string }
   | { phase: 'checkError'; message: string; exp: Snapshot }
   | { phase: 'denied'; message: string };
-type Jobs = Partial<Record<ReportFormat, Job>>;
+/** 공시 기준 · 범위 · 형식별 진행. 탭이나 범위를 바꿔도 지우지 않고, 돌아오면 같은 번호로 이어서 확인한다 */
+type Jobs = Partial<Record<string, Job>>;
+const jobKey = (framework: string, siteId: number | null, f: ReportFormat) => `${framework}:${siteId ?? 'all'}:${f}`;
 
 const busy = (j?: Job) => j?.phase === 'requesting' || j?.phase === 'waiting';
-/** 끝났는지 모르는 내보내기가 있음(진행 중이거나 상태 확인 실패). 범위를 바꾸면 그 번호를 잃으므로 막는다 */
-const unsettled = (j?: Job) => busy(j) || j?.phase === 'checkError';
 
 /** 서버가 준 상태 그대로 화면 상태로 옮긴다 */
 function fromServer(exp: Snapshot): Job {
@@ -44,7 +44,7 @@ function fromError(e: unknown, exp?: Snapshot): Job {
   return exp ? { phase: 'checkError', message, exp } : { phase: 'failed', message };
 }
 
-/** 공시 기준 · 범위가 바뀌면 진행을 지우도록 key 로 다시 그린다(Report.tsx) */
+/** 기업(org)이 바뀌면 key 로 다시 그려 다른 기업의 진행이 섞이지 않게 한다(Report.tsx) */
 export function ReportExport({ framework, org }: { framework: Framework; org: number | null }) {
   // TODO(API 협의): 사업장별 내보내기. 화면명세 S-16 은 기업 전체만, Jira #66 은 사업장별 · 기업 전체. 기본은 기업 전체
   // 사업장 목록을 못 받아도 기업 전체 내보내기는 그대로 쓸 수 있다. 다만 실패를 빈 목록처럼 숨기지 않고 오류와 다시 시도를 보인다
@@ -61,13 +61,19 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
     };
   }, []);
 
-  const setJob = (f: ReportFormat, job: Job) => live.current && setJobs(j => ({ ...j, [f]: job }));
-  const anyUnsettled = FORMATS.some(f => unsettled(jobs[f]));
+  /** 지금 보고 있는 공시 기준 · 범위의 형식별 진행 */
+  const keyOf = (f: ReportFormat) => jobKey(framework.code, siteId, f);
+  const cur = Object.fromEntries(FORMATS.map(f => [f, jobs[keyOf(f)]])) as Partial<Record<ReportFormat, Job>>;
+  /** 요청할 때의 기준 · 범위로 적는다(응답이 오기 전에 탭을 바꿔도 원래 자리에 남게) */
+  const setJob = (key: string, job: Job) => live.current && setJobs(j => ({ ...j, [key]: job }));
 
-  // 대기 · 만드는 중인 형식은 POLL_MS 마다 상태를 묻는다. 그 사이 다른 내보내기로 바뀌었으면 늦은 응답은 버린다
+  // 지금 보고 있는 기준 · 범위에서 대기 · 만드는 중인 형식은 POLL_MS 마다 상태를 묻는다.
+  // 다른 탭의 진행은 그동안 묻지 않고 그대로 두었다가, 돌아오면 같은 번호로 다시 묻는다. 그 사이 바뀐 진행이면 늦은 응답은 버린다
+  const waitingKeys = FORMATS.map(keyOf).filter(k => jobs[k]?.phase === 'waiting').join(',');
   useEffect(() => {
-    const timers = FORMATS.flatMap(f => {
-      const job = jobs[f];
+    if (!waitingKeys) return;
+    const timers = waitingKeys.split(',').flatMap(key => {
+      const job = jobs[key];
       if (job?.phase !== 'waiting') return [];
       const { exp } = job;
       return [setTimeout(async () => {
@@ -79,24 +85,25 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
         }
         if (!live.current) return;
         setJobs(j => {
-          const cur = j[f];
-          return cur?.phase === 'waiting' && cur.exp.id === exp.id ? { ...j, [f]: next } : j;
+          const now = j[key];
+          return now?.phase === 'waiting' && now.exp.id === exp.id ? { ...j, [key]: next } : j;
         });
       }, POLL_MS)];
     });
     return () => timers.forEach(clearTimeout);
-  }, [jobs, org]);
+  }, [jobs, waitingKeys, org]);
 
   const start = async (f: ReportFormat) => {
-    const prev = jobs[f];
+    const key = keyOf(f);
+    const prev = jobs[key];
     if (busy(prev)) return;
     // 상태 확인만 실패했으면 새로 만들지 않고 기존 내보내기를 다시 확인한다(끝났는지 모르는 채로 같은 파일을 또 만들지 않게)
-    if (prev?.phase === 'checkError') return setJob(f, { phase: 'waiting', exp: prev.exp });
-    setJob(f, { phase: 'requesting' });
+    if (prev?.phase === 'checkError') return setJob(key, { phase: 'waiting', exp: prev.exp });
+    setJob(key, { phase: 'requesting' });
     try {
-      setJob(f, fromServer(await reportApi.createExport({ format: f, framework: framework.code, siteId }, { org })));
+      setJob(key, fromServer(await reportApi.createExport({ format: f, framework: framework.code, siteId }, { org })));
     } catch (e) {
-      setJob(f, fromError(e));
+      setJob(key, fromError(e));
     }
   };
 
@@ -107,9 +114,9 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
         <h2 id="report-export-h" className="export-h">{T.exportTitle} · {scopeName}</h2>
         <div className="export-btns">
           {FORMATS.map(f => (
-            <button key={f} type="button" className="btn" disabled={busy(jobs[f])} onClick={() => start(f)}>
-              {busy(jobs[f]) ? T.exportBusyButton(EXPORT_FORMAT_NAME[f])
-                : jobs[f]?.phase === 'checkError' ? T.exportRecheckButton(EXPORT_FORMAT_NAME[f]) : EXPORT_FORMAT_NAME[f]}
+            <button key={f} type="button" className="btn" disabled={busy(cur[f])} onClick={() => start(f)}>
+              {busy(cur[f]) ? T.exportBusyButton(EXPORT_FORMAT_NAME[f])
+                : cur[f]?.phase === 'checkError' ? T.exportRecheckButton(EXPORT_FORMAT_NAME[f]) : EXPORT_FORMAT_NAME[f]}
             </button>
           ))}
         </div>
@@ -126,12 +133,8 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
       ) : (
         <label className="export-scope">
           <span>{T.exportScope}</span>
-          {/* 만드는 중이거나 상태 확인이 실패한 동안 범위를 바꾸면 그 내보내기 번호를 잃으므로 막는다 */}
-          <select className="inp" value={siteId ?? ''} disabled={anyUnsettled}
-            onChange={e => {
-              setSiteId(e.target.value ? Number(e.target.value) : null);
-              setJobs({});
-            }}>
+          {/* 범위를 바꿔도 진행은 범위별로 남아 있어, 돌아오면 같은 번호로 이어서 확인한다 */}
+          <select className="inp" value={siteId ?? ''} onChange={e => setSiteId(e.target.value ? Number(e.target.value) : null)}>
             <option value="">{T.exportAll}</option>
             {siteList.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -140,9 +143,9 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
       <p className="report-meta">{T.exportFramework(framework.name)}</p>
       <div className="export-status" aria-live="polite">
         {FORMATS.map(f => {
-          const job = jobs[f];
+          const job = cur[f];
           return job ? <JobLine key={f} name={EXPORT_FORMAT_NAME[f]} job={job} onRetry={() => start(f)}
-            onRecheck={exp => setJob(f, { phase: 'waiting', exp })} /> : null;
+            onRecheck={exp => setJob(keyOf(f), { phase: 'waiting', exp })} /> : null;
         })}
       </div>
     </section>

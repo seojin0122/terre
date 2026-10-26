@@ -58,7 +58,8 @@ export function Report() {
         <>
           {list.data?.all && <p className="report-meta">{T.allFrameworks}</p>}
           {/* #66 내보내기(S-16 ①): 보고서 위쪽. 고른 공시 기준 · 범위가 바뀌면 진행을 새로 시작한다 */}
-          <ReportExport key={`${current.code}:${org}`} framework={current} org={org} />
+          {/* 기업이 바뀔 때만 새로 그린다. 공시 기준 탭을 바꿔도 진행 중인 내보내기 번호는 기준 · 범위 · 형식별로 남는다 */}
+          <ReportExport key={`export:${org}`} framework={current} org={org} />
           <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
             <ReportReadiness framework={current.code} org={org} rev={rev} />
