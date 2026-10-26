@@ -20,11 +20,11 @@ public class IndustryController {
 
 	/** 검색. 200 과 최대 30개의 업종을 돌려준다. q 가 없거나 비어 있으면 빈 목록. */
 	@GetMapping
-	public ResponseEntity<List<IndustryResponse>> search(@RequestParam(name = "q", required = false) String q) {
+	public ResponseEntity<List<IndustryDetails>> search(@RequestParam(name = "q", required = false) String q) {
 		// 1) 서비스가 검색어를 다듬어 업종을 찾고 국제 업종을 묶어 준다
-		List<IndustryResponse> responses = industryQueryService.search(q).stream()
+		List<IndustryDetails> responses = industryQueryService.search(q).stream()
 				// 2) 결과마다 응답으로 바꾼다
-				.map(IndustryResponse::from)
+				.map(IndustryDetails::from)
 				.toList();
 		// 3) 200 OK 로 답한다
 		return ResponseEntity.ok(responses);

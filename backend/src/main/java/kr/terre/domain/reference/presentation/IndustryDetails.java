@@ -15,15 +15,15 @@ import kr.terre.domain.reference.model.IndustryMatch.Isic;
  * @param encoreRows 기준 활동 수. 없으면 null
  * @param energyMode 발전원 처리 방식(auto · select · none). 없으면 null
  */
-public record IndustryResponse(String code, String name, String isicCodes, String isicNames, boolean multiIsic,
+public record IndustryDetails(String code, String name, String isicCodes, String isicNames, boolean multiIsic,
 		Integer encoreRows, String energyMode) {
 
 	/** 검색에 걸린 업종을 응답으로 바꾼다. 국제 업종은 코드끼리 · 이름끼리 같은 순서로 ", " 로 잇고, 없으면 null. */
-	public static IndustryResponse from(IndustryMatch match) {
+	public static IndustryDetails from(IndustryMatch match) {
 		List<Isic> isics = match.isics();
 		String codes = isics.isEmpty() ? null : isics.stream().map(Isic::code).collect(Collectors.joining(", "));
 		String names = isics.isEmpty() ? null : isics.stream().map(Isic::name).collect(Collectors.joining(", "));
-		return new IndustryResponse(match.code(), match.name(), codes, names, isics.size() >= 2, match.encoreRows(),
+		return new IndustryDetails(match.code(), match.name(), codes, names, isics.size() >= 2, match.encoreRows(),
 				match.energyMode());
 	}
 }
