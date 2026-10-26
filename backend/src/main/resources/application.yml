@@ -24,6 +24,9 @@ spring:
     time-zone: Asia/Seoul
   flyway:
     enabled: true
+    # 브랜치마다 마이그레이션 번호를 먼저 쓰고 나중에 합쳐져, 이미 적용된 번호보다 낮은 번호가 뒤늦게 들어올 수 있다.
+    # 그런 마이그레이션도 빠뜨리지 않고 적용한다(꺼 두면 "Detected resolved migration not applied" 로 앱이 안 뜬다).
+    out-of-order: true
   servlet:
     multipart:
       max-file-size: 30MB
