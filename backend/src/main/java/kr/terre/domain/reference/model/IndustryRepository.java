@@ -17,4 +17,7 @@ public interface IndustryRepository {
 	 * 연결된 국제 업종 이름에 검색어가 들어 있으면 걸린다. 맞는 것이 없으면 빈 목록.
 	 */
 	List<IndustryMatch> search(String keyword, int limit);
+
+	/** 업종 코드에 연결된 국제 업종(ISIC)을 국제 업종 코드순으로 돌려준다. 연결이 없거나 없는 업종이면 빈 목록. */
+	List<IndustryMatch.Isic> findIsicsByCode(String code);
 }

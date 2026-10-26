@@ -52,7 +52,7 @@ public class SiteService {
 		// 5) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 6) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName, energyMode);
+		return new SiteView(saved, orgName, industryName, energyMode, List.of());
 	}
 
 	/** 내 기업의 사업장 목록을 조회한다. 기업 담당자(CORP)이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -66,7 +66,7 @@ public class SiteService {
 		// 3) 사업장마다 업종 이름을 찾아 (사업장, 기업 이름, 업종 이름) 으로 묶는다
 		return sites.stream()
 				.map(site -> new SiteView(site, orgName, lookupIndustryName(site.industryCode()),
-						lookupEnergyMode(site.industryCode())))
+						lookupEnergyMode(site.industryCode()), List.of()))
 				.toList();
 	}
 
@@ -81,7 +81,7 @@ public class SiteService {
 		// 4) 업종 이름을 찾는다 (코드가 없거나 표에 없으면 조회라서 막지 않고 null — lookupIndustryName 참고)
 		String industryName = lookupIndustryName(site.industryCode());
 		// 5) 사업장 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(site, orgName, industryName, lookupEnergyMode(site.industryCode()));
+		return new SiteView(site, orgName, industryName, lookupEnergyMode(site.industryCode()), List.of());
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -102,7 +102,7 @@ public class SiteService {
 		// 7) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 8) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName, energyMode);
+		return new SiteView(saved, orgName, industryName, energyMode, List.of());
 	}
 
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */

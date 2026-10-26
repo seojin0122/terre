@@ -17,6 +17,7 @@ import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.IndustryIsic;
 import kr.terre.domain.site.model.OrganizationNames;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
@@ -364,5 +365,26 @@ class SiteServiceTest {
 		// 검증(Then): 업종 코드 "24111" 에 해당하는 업종 이름이 담겨야 한다
 		assertThat(view.industryName()).isEqualTo("1차 철강 제조업");
 		assertThat(view.energyMode()).isEqualTo(EnergyMode.SELECT);
+	}
+
+	@Test
+	void 사업장_상세를_조회하면_업종에_연결된_국제_업종도_담아_돌려준다() {
+		// 준비(Given): 기업 3 소속 기업 담당자와, 업종 코드 "35112" 가 있는 기업 3 의 50번 사업장
+		Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+		Site ownSite = new Site(50L, 3L, "발전소", 37.5, 127.0, "35112", null,
+				null, null, null, null, null, null);
+		given(siteRepository.findById(50L)).willReturn(Optional.of(ownSite));
+		given(industries.nameOf("35112")).willReturn(Optional.of("기타 발전업"));
+		given(industries.energyModeOf("35112")).willReturn(EnergyMode.SELECT);
+		// 준비(Given): 업종 표는 이 업종에 국제 업종 두 개(3510, 3520)가 연결돼 있다고 답한다
+		List<IndustryIsic> isics = List.of(new IndustryIsic("3510", "전기 발전 · 송전 · 배전"),
+				new IndustryIsic("3520", "가스 제조 · 배관 공급"));
+		given(industries.isicsOf("35112")).willReturn(isics);
+
+		// 실행(When): 상세를 조회한다
+		SiteView view = service.get(actor, 50L);
+
+		// 검증(Then): 저장하지 않는 참고 정보라 조회할 때마다 업종 표에서 읽어 담는다
+		assertThat(view.isics()).isEqualTo(isics);
 	}
 }

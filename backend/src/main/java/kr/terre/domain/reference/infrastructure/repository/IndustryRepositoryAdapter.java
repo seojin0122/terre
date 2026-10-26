@@ -62,6 +62,12 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 				.toList();
 	}
 
+	@Override
+	public List<Isic> findIsicsByCode(String code) {
+		// 뼈대: 아직 구현하지 않았다 (GREEN 단계에서 연결 줄과 국제 업종 이름을 읽어 코드순으로 돌려준다)
+		throw new UnsupportedOperationException();
+	}
+
 	/** 국제 업종 표의 줄을 도메인 값으로 바꾼다. 한글 이름이 없으면 영문 이름, 그것도 없으면 코드를 이름으로 쓴다. */
 	private static Isic toIsic(IsicEntity entity, String code) {
 		if (entity == null) {

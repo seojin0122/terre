@@ -3,6 +3,7 @@ package kr.terre.domain.reference.application;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.reference.model.IndustryMatch;
+import kr.terre.domain.reference.model.IndustryMatch.Isic;
 import kr.terre.domain.reference.model.IndustryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -35,5 +36,10 @@ public class IndustryQueryService {
 		}
 		// 2) 앞뒤 공백을 지운 검색어로 최대 30개를 찾는다
 		return industries.search(keyword.trim(), SEARCH_LIMIT);
+	}
+
+	/** 업종 코드에 연결된 국제 업종(ISIC)을 코드순으로 돌려준다. 연결이 없거나 없는 업종이면 빈 목록. */
+	public List<Isic> isicsOf(String code) {
+		return industries.findIsicsByCode(code);
 	}
 }
