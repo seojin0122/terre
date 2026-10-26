@@ -783,11 +783,13 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
 
   if (!me || accessExpired()) return fail(401, '로그인이 필요합니다.');
 
-  // [가짜 API] 한 번만 실패시키기(오류 화면 확인용). 개발자 도구에서 sessionStorage['terre.mock.failOnce'] 에
-  // "GET /sites" 나 "GET /report/exports" 처럼 경로 앞부분을 넣으면, 처음 맞는 요청 하나만 503 을 주고 스위치를 지운다
-  const failOnce = read(FAIL_ONCE_KEY);
-  if (failOnce && route.startsWith(failOnce)) {
-    write(FAIL_ONCE_KEY, null);
+  // [가짜 API] 몇 번만 실패시키기(오류 화면 확인용). 개발자 도구에서 sessionStorage['terre.mock.failOnce'] 에
+  // "GET /sites" 나 "GET /report/exports" 처럼 경로 앞부분을 넣으면, 처음 맞는 요청 하나만 503 을 주고 스위치를 지운다.
+  // "GET /sites#2" 처럼 # 뒤에 횟수를 붙이면 그만큼 실패한다(같은 요청을 지도 · 보고서가 둘 다 보낼 때)
+  const [failRoute, failTimes = '1'] = (read(FAIL_ONCE_KEY) ?? '').split('#');
+  if (failRoute && route.startsWith(failRoute)) {
+    const left = (Number(failTimes) || 1) - 1;
+    write(FAIL_ONCE_KEY, left > 0 ? `${failRoute}#${left}` : null);
     return fail(503, '서버에 문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.');
   }
 
