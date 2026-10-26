@@ -160,3 +160,12 @@ Web·Backend·DB·Redis·Screening을 같은 서버의 Docker Compose로 실행�
 - Docker 공식 문서: [단일 서버 Compose 배포](https://docs.docker.com/compose/how-tos/production/), [볼륨의 수명·공유](https://docs.docker.com/engine/storage/volumes/), [컨테이너 재시작 정책](https://docs.docker.com/engine/containers/start-containers-automatically/)
 
 선행 문서의 10월 23일 상태와 최신 메인의 기능 구현을 섞어 현재 서버 상태로 단정하지 않는다. 회사 대조표는 최신 메인에서 **기동 시 검증하고 관리자가 명시적으로 적용**하며, 별도의 Screening 상태 검사와 미완료 보고서 자동 재개가 있는 것으로 가정하지 않는다. 기존 문서는 수정하지 않고 이번 시안의 판단 기준을 여기에 남긴다.
+
+## 9. 문서 완료 조건과 검토 범위
+
+| 완료 조건 | 문서 내 대응 |
+|---|---|
+| 시안 구성도 | 2절에 지급 서버 내 서비스·저장 공간·Runner와 외부 연결을 표시했다. |
+| 주요 구성 방향과 미결정 사항 | 3~6절에 배치·저장·배포·선정 이유·운영 한계를, 7절에 남은 확인 사항을 정리했다. |
+
+문서의 UTF-8 인코딩, 내부 상대 링크, Mermaid 코드 블록의 구분, Git 공백 오류를 확인했다. 구성의 논리와 요구 범위도 검토했다. 실제 서버 적용·빌드·시연 실행·성능 측정과 Mermaid 화면 렌더링은 이번 문서 검토에 포함하지 않았다.
