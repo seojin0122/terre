@@ -291,6 +291,10 @@ export interface Site {
   /** KSIC 5자리 업종 */
   industryCode: string | null;
   industryName: string | null;
+  /** 업종 기준표에서 조회한 참고 정보. 옛 응답에는 없을 수 있으며 저장 요청에는 보내지 않는다. */
+  isicCodes?: string | null;
+  isicNames?: string | null;
+  multiIsic?: boolean;
   energyMode: EnergyMode | null;
   energySource: string | null;
   /** 면적(ha). 비우고 영역을 그렸으면 서버가 영역 면적으로 채운다 */
@@ -615,10 +619,10 @@ export function siteBody(s: SiteDetail, patch: Partial<SiteBody> = {}): SiteBody
   };
 }
 
-/** 사업장에 저장된 업종을 업종 고르기 값으로(국제 업종 연결은 다시 찾을 때 채워진다) */
-export function industryOf(s: Pick<Site, 'industryCode' | 'industryName' | 'energyMode'> | null | undefined): IndustryHit | null {
+/** 사업장 응답의 업종과 국제 업종 참고 정보를 재검색 없이 업종 선택 값으로 옮긴다. */
+export function industryOf(s: Pick<Site, 'industryCode' | 'industryName' | 'energyMode' | 'isicCodes' | 'isicNames' | 'multiIsic'> | null | undefined): IndustryHit | null {
   return s?.industryCode
-    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: null, isicNames: null, multiIsic: false, encoreRows: null, energyMode: s.energyMode }
+    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: s.isicCodes ?? null, isicNames: s.isicNames ?? null, multiIsic: s.multiIsic ?? false, encoreRows: null, energyMode: s.energyMode }
     : null;
 }
 

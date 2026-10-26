@@ -123,6 +123,8 @@ const INDUSTRIES: IndustryHit[] = ([
   ['35119', '기타 발전업', '3510', '3510 발전, 송전, 배전업', false, 9, 'select'],
   ['35130', '전기 판매업', '3510', '3510 발전, 송전, 배전업', false, 9, 'none'],
   ['52102', '냉장 및 냉동 창고업', '5210', '5210 보관 및 창고업', false, 1, null],
+  // 미연결 응답 검사용 합성 업종. 실제 기준표의 업종/연계 정보가 아니다.
+  ['99999', '합성 검사용 미연결 업종', null, null, false, 0, null],
 ] as const).map(([code, name, isicCodes, isicNames, multiIsic, encoreRows, energyMode]) => ({
   code, name, isicCodes, isicNames, multiIsic, encoreRows, energyMode,
 }));
@@ -532,7 +534,9 @@ function write(key: string, value: string | null) {
 
 function loadSites(): SiteDetail[] {
   try {
-    return JSON.parse(sessionStorage.getItem(SITES_KEY) ?? '[]') as SiteDetail[];
+    const rows = JSON.parse(sessionStorage.getItem(SITES_KEY) ?? '[]') as SiteDetail[];
+    // 서버도 현재 업종 기준표에서 참고값을 조회한다. 옛 저장값을 진단 입력 변경으로 저장하지 않는다.
+    return rows.map(site => ({ ...site, ...mockSiteIsic(site.industryCode) }));
   } catch {
     return [];
   }
@@ -612,6 +616,12 @@ function areaHa(a: Area): number {
   return Math.round(m2 / 100) / 100;
 }
 
+/** 저장된 업종 코드로 현재 mock 기준표의 읽기용 국제 업종 정보를 조회한다. */
+function mockSiteIsic(industryCode: string | null | undefined) {
+  const ind = INDUSTRIES.find(row => row.code === industryCode);
+  return { isicCodes: ind?.isicCodes ?? null, isicNames: ind?.isicNames ?? null, multiIsic: ind?.multiIsic ?? false };
+}
+
 /** 사업장 등록 · 수정 요청을 저장할 모양으로 바꾼다. 잘못된 요청이면 오류 문구 */
 function toSite(b: Partial<SiteBody>, base: { id: number; orgId: number; orgName: string }): SiteDetail | string {
   const name = b.name?.trim();
@@ -629,6 +639,7 @@ function toSite(b: Partial<SiteBody>, base: { id: number; orgId: number; orgName
     ...base, name, lat, lng,
     regionCode: region?.code ?? null, regionName: region?.fullName ?? null,
     industryCode: ind?.code ?? null, industryName: ind?.name ?? null, energyMode: ind?.energyMode ?? null,
+    ...mockSiteIsic(ind?.code),
     energySource: ind?.energyMode === 'select' ? (b.energySource ?? null) : null,
     areaHa: b.areaHa ?? (boundary ? areaHa(boundary) : null), hasBoundary: !!boundary, boundary,
     activityNote: b.activityNote?.trim() || null, processText: b.processText ?? null,
