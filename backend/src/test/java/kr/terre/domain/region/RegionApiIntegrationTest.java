@@ -1,0 +1,327 @@
+package kr.terre.domain.region;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.jayway.jsonpath.JsonPath;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.member.model.TokenStore;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/** 전용 DB의 임시 스키마와 가상 도형으로 인증·공간 집계·공개 범위를 함께 검증한다. */
+@Tag("integration")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@AutoConfigureMockMvc
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class RegionApiIntegrationTest {
+    private static final String SCHEMA = "region_it_" + UUID.randomUUID().toString().replace("-", "");
+    private static final Path COMPANY_DIR = emptyDirectory();
+    private static final String A = "112001", B = "112002", C = "112003", EMPTY = "112004";
+    private static final Actor CORP = new Actor(100, MemberRole.CORP, 100L);
+    private static final Actor OTHER = new Actor(200, MemberRole.CORP, 200L);
+    private static final Actor CONSULTANT = new Actor(300, MemberRole.CONSULTANT, null);
+    private static final Actor ADMIN = new Actor(500, MemberRole.ADMIN, null);
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @MockitoBean TokenStore tokenStore;
+
+    @DynamicPropertySource
+    static void isolatedDatabase(DynamicPropertyRegistry registry) {
+        String url = System.getenv("SPRING_DATASOURCE_URL");
+        if (url == null || !url.matches("jdbc:postgresql://[^/]+/terre_(regions|tiles)_test(?:\\?.*)?")) {
+            throw new IllegalStateException("terre_regions_test 또는 terre_tiles_test 전용 PostGIS DB를 지정해 주세요");
+        }
+        registry.add("spring.datasource.url", () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA + ",public");
+        registry.add("spring.datasource.username", () -> System.getenv("SPRING_DATASOURCE_USERNAME"));
+        registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("SPRING_DATASOURCE_PASSWORD", ""));
+        registry.add("spring.flyway.schemas", () -> SCHEMA);
+        registry.add("spring.flyway.default-schema", () -> SCHEMA);
+        registry.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        registry.add("terre.company-dir", COMPANY_DIR::toString);
+        registry.add("terre.admin-password", () -> "");
+    }
+
+    @BeforeEach
+    void 가상자료를_준비한다() {
+        assertThat(jdbc.queryForObject("select current_schema()", String.class)).isEqualTo(SCHEMA);
+        jdbc.execute("truncate organization, member, admin_region, protected_area, protected_kind, species, app_setting cascade");
+        region("11", "가상도", "SIDO", null, 127, 127.02);
+        region("11200", "가상시", "SGG", "11", 127, 127.02);
+        region(A, "가상가동", "EMD", "11200", 127, 127.01);
+        region(B, "가상나동", "EMD", "11200", 127.01, 127.02);
+        region(C, "가상중복동", "EMD", "11200", 127.005, 127.015);
+        region(EMPTY, "가상빈동", "EMD", "11200", 128, 128.01);
+        jdbc.update("insert into organization(id,name,plan) values (100,'가상 기업 A','FREE'),(200,'가상 기업 B','PRO')");
+        jdbc.update("""
+                insert into member(id,org_id,email,password_hash,name,role,status) values
+                (100,100,'a@example.test','unused','가상 기업 A','CORP','ACTIVE'),
+                (200,200,'b@example.test','unused','가상 기업 B','CORP','ACTIVE'),
+                (300,null,'c@example.test','unused','가상 담당자 A','CONSULTANT','ACTIVE'),
+                (400,null,'d@example.test','unused','가상 담당자 B','CONSULTANT','ACTIVE')
+                """);
+        jdbc.update("""
+                insert into customer_project(id,org_id,region_code,start_month,created_by)
+                values (100,100,?,'2026-01',300),(200,200,?,'2026-01',400)
+                """, A, A);
+        for (int i = 101; i <= 107; i++) {
+            species(i, i <= 103 ? "I" : "II");
+            observation(100, i, 127.005, 37.005);
+        }
+        observation(100, 101, 127.006, 37.005);
+        species(999, "I");
+        observation(200, 999, 127.005, 37.005);
+        species(888, "I");
+        jdbc.update("""
+                insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,observed_on,observed_precision)
+                values (100,1,888,'좌표 없는 가상종','888','2026-01-01','YEAR')
+                """);
+        jdbc.update("""
+                insert into species_candidate(region_code,project_id,ktsn,species_name,source_kind,source_label)
+                values (?,100,'888','가상 후보','MANUAL','가상 후보 자료')
+                """, A);
+        species(900, null);
+        observation(100, 900, 127.015, 37.005);
+        jdbc.update("update species set photo_url=?,photo_credit=?,photo_page=? where ktsn='101'",
+                "https://images.example.test/101.jpg", "가상 작가 · CC BY-SA 4.0 · 위키미디어 공용", "https://example.test/photo101");
+        jdbc.update("update species set photo_url=?,photo_credit=?,photo_page=? where ktsn='102'",
+                "https://images.example.test/102.jpg", "가상 작가 · CC BY-NC 4.0", "https://example.test/photo102");
+        jdbc.update("""
+                insert into region_elevation(region_code,min_m,max_m,mean_m,cells,source)
+                values (?, -10,10,0,10,'가상 DEM'), (?,0,40,20,30,'가상 DEM'), (?,0,10,5,10,'가상 DEM')
+                """, A, B, C);
+        kind("TEST_PUBLIC", true);
+        kind("TEST_PRIVATE", false);
+        kind("NATIONAL_PARK_3KM", true);
+        area("TEST_PUBLIC", "가상 공개 1", 127, 127.01);
+        area("TEST_PUBLIC", "가상 공개 2", 127, 127.01);
+        area("TEST_PRIVATE", "가상 비공개", 127, 127.02);
+        area("NATIONAL_PARK_3KM", "가상 버퍼", 127, 127.02);
+    }
+
+    @AfterAll
+    void 임시자료를_정리한다() throws IOException {
+        jdbc.execute("drop schema " + SCHEMA + " cascade");
+        Files.deleteIfExists(COMPANY_DIR);
+    }
+
+    @Test
+    void 검색과_계층목록은_프론트_계약과_일치하고_와일드카드를_문자로_처리한다() throws Exception {
+        mvc.perform(as(CORP, "/api/v1/regions?q=가상가동"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].code").value(A))
+                .andExpect(jsonPath("$[0].level").value("EMD")).andExpect(jsonPath("$[0].bbox.length()").value(4));
+        for (String query : List.of("", "%", "_", "!", "없는지역")) {
+            mvc.perform(as(CORP, "/api/v1/regions").queryParam("q", query))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        }
+        mvc.perform(as(CORP, "/api/v1/regions/list")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("11")).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(as(CORP, "/api/v1/regions/list?parent=11")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("11200"));
+        mvc.perform(as(CORP, "/api/v1/regions/list?parent=11200")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4));
+        mvc.perform(as(CORP, "/api/v1/regions/list?parent=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void 단일상세와_중복제거한_단일요약은_같고_영_고도를_유지한다() throws Exception {
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        assertThat(body(CORP, "/api/v1/regions/summary?codes=" + A + "," + A)).isEqualTo(detail);
+        assertThat(number(detail, "$.elevation.meanM")).isZero();
+        assertThat(number(detail, "$.elevation.minM")).isEqualTo(-10);
+        assertThat(JsonPath.<String>read(detail, "$.dataStatus.elevation")).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    void 복수_지역은_면적과_종을_중복제거하고_고도는_셀수로_가중한다() throws Exception {
+        String merged = body(CORP, "/api/v1/regions/summary?codes=" + B + "," + A + "," + A);
+        assertThat(JsonPath.<List<String>>read(merged, "$.codes")).containsExactly(A, B);
+        assertThat(number(merged, "$.areaKm2")).isGreaterThan(number(body(CORP, "/api/v1/regions/" + A), "$.areaKm2"));
+        assertThat(number(merged, "$.elevation.meanM")).isEqualTo(15);
+        assertThat(number(merged, "$.species.endangeredCount")).isEqualTo(7);
+        String overlap = body(CORP, "/api/v1/regions/summary?codes=" + A + "," + C);
+        assertThat(JsonPath.<Object>read(overlap, "$.elevation")).isNull();
+        assertThat(JsonPath.<String>read(overlap, "$.dataStatus.elevation")).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void 보호지역은_공개자료만_집계하고_중복과_공원버퍼를_합계에서_제외한다() throws Exception {
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        assertThat(JsonPath.<List<?>>read(detail, "$.protectedAreas")).hasSize(3);
+        assertThat(detail).doesNotContain("TEST_PRIVATE", "가상 비공개");
+        assertThat(number(detail, "$.protectedTotal.designations")).isEqualTo(2);
+        assertThat(number(detail, "$.protectedTotal.shareOfRegion")).isCloseTo(1, within(0.00001));
+        assertThat(number(detail, "$.protectedTotal.overlapKm2")).isCloseTo(number(detail, "$.areaKm2"), within(0.00001));
+        String merged = body(CORP, "/api/v1/regions/summary?codes=" + A + "," + B);
+        assertThat(number(merged, "$.protectedTotal.shareOfRegion")).isCloseTo(0.5, within(0.0001));
+        jdbc.update("update protected_kind set is_public=false");
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.protectedLayer").value(false)).andExpect(jsonPath("$.protectedTotal").isEmpty())
+                .andExpect(jsonPath("$.dataStatus.protectedAreas").value("NO_DATA"));
+    }
+
+    @Test
+    void 보호종은_실제관측만_고유종으로_세고_등급순_다섯장만_반환한다() throws Exception {
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.endangeredCount").value(7)).andExpect(jsonPath("$.species.grade1").value(3))
+                .andExpect(jsonPath("$.species.grade2").value(4));
+        String cards = body(CORP, "/api/v1/regions/species?codes=" + A);
+        assertThat(JsonPath.<List<String>>read(cards, "$[*].ktsn")).containsExactly("101", "102", "103", "104", "105");
+        assertThat(cards).doesNotContain("888", "999", "geom", "coordinates", "distance", "observationCount", "127.005");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A + "," + A))
+                .andExpect(status().isOk()).andExpect(content().json(cards))
+                .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void 기업과_담당자_범위를_분리하고_관리자만_전체를_본다() throws Exception {
+        mvc.perform(as(OTHER, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].ktsn").value("999"));
+        assertThat(number(body(CONSULTANT, "/api/v1/regions/" + A), "$.species.endangeredCount")).isEqualTo(7);
+        assertThat(number(body(ADMIN, "/api/v1/regions/" + A), "$.species.endangeredCount")).isEqualTo(8);
+        mvc.perform(as(new Actor(100, MemberRole.CORP, null), "/api/v1/regions/" + A))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 사진의_주소_저작자_라이선스를_함께_검증한다() throws Exception {
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoUrl").value("https://images.example.test/101.jpg"))
+                .andExpect(jsonPath("$[0].photoCredit").value("가상 작가 · CC BY-SA 4.0 · 위키미디어 공용"))
+                .andExpect(jsonPath("$[0].photoPage").value("https://example.test/photo101"))
+                .andExpect(jsonPath("$[1].photoUrl").isEmpty()).andExpect(jsonPath("$[1].photoCredit").isEmpty())
+                .andExpect(header().string("X-Terre-Photo-Status", "AVAILABLE"));
+        jdbc.update("update species set photo_page=null where ktsn='101'");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(header().string("X-Terre-Photo-Status", "NO_DATA"))
+                .andExpect(jsonPath("$[0].photoUrl").isEmpty());
+    }
+
+    @Test
+    void 표시설정은_서버에서_즉시_반영하고_허용목록_밖_항목을_노출하지_않는다() throws Exception {
+        setting("species.card_fields.CORP", "ktsn,koreanName");
+        String cards = body(CORP, "/api/v1/regions/species?codes=" + A);
+        List<Map<String,Object>> list = JsonPath.read(cards, "$");
+        list.forEach(card -> assertThat(card).containsOnlyKeys("ktsn", "koreanName"));
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(header().string("X-Terre-Settings-Status", "CONFIGURED"))
+                .andExpect(header().string("X-Terre-Photo-Status", "HIDDEN"));
+        setting("species.card_fields.CORP", "ktsn,geom");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0)).andExpect(header().string("X-Terre-Settings-Status", "INVALID"));
+        assertThat(JsonPath.<List<?>>read(body(OTHER, "/api/v1/regions/species?codes=" + A), "$")).isEmpty();
+        assertThat(JsonPath.<List<?>>read(body(ADMIN, "/api/v1/regions/species?codes=" + A), "$")).hasSize(5);
+    }
+
+    @Test
+    void 무료잠금은_카드뿐_아니라_개수와_연도도_제거하고_유료는_유지한다() throws Exception {
+        setting("species.free_access", "false");
+        mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.status").value("LOCKED"))
+                .andExpect(jsonPath("$.species.endangeredCount").isEmpty()).andExpect(jsonPath("$.species.lastObservedYear").isEmpty());
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0)).andExpect(header().string("X-Terre-Observation-Status", "LOCKED"));
+        assertThat(JsonPath.<List<?>>read(body(OTHER, "/api/v1/regions/species?codes=" + A), "$")).hasSize(1);
+    }
+
+    @Test
+    void 관측_없음과_보호종_영과_고도_일부없음을_구분한다() throws Exception {
+        mvc.perform(as(CORP, "/api/v1/regions/" + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.status").value("NO_RECORDS"))
+                .andExpect(jsonPath("$.species.endangeredCount").isEmpty()).andExpect(jsonPath("$.elevation").isEmpty());
+        mvc.perform(as(CORP, "/api/v1/regions/" + B)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.species.status").value("AVAILABLE")).andExpect(jsonPath("$.species.endangeredCount").value(0));
+        mvc.perform(as(CORP, "/api/v1/regions/summary?codes=" + A + "," + EMPTY)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.elevation").isEmpty()).andExpect(jsonPath("$.dataStatus.elevation").value("PARTIAL"));
+        jdbc.update("delete from species_observation");
+        mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0)).andExpect(header().string("X-Terre-Observation-Status", "NO_DATA"));
+    }
+
+    @Test
+    void 잘못된_입력은_400_없는_지역은_404_로그인_없음은_401이다() throws Exception {
+        String tooMany = IntStream.range(100, 121).mapToObj(String::valueOf).collect(Collectors.joining(","));
+        for (String codes : List.of("", "abc", A + ",", tooMany, "11," + A, "11200," + A)) {
+            for (String route : List.of("summary", "species")) {
+                mvc.perform(as(CORP, "/api/v1/regions/" + route).queryParam("codes", codes))
+                        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+            }
+        }
+        mvc.perform(as(CORP, "/api/v1/regions/summary")).andExpect(status().isBadRequest());
+        mvc.perform(as(CORP, "/api/v1/regions/999999")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("REGION_NOT_FOUND"));
+        mvc.perform(as(CORP, "/api/v1/regions").queryParam("q", "가".repeat(101))).andExpect(status().isBadRequest());
+        for (String path : List.of("", "/list", "/" + A, "/summary?codes=" + A, "/species?codes=" + A)) {
+            mvc.perform(get("/api/v1/regions" + path)).andExpect(status().isUnauthorized());
+        }
+    }
+
+    private MockHttpServletRequestBuilder as(Actor actor, String path) {
+        var jwt = Jwt.withTokenValue("test-only").header("alg", "none").subject(String.valueOf(actor.memberId())).build();
+        var token = new ActorAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_" + actor.role())), actor);
+        return get(path).with(authentication(token));
+    }
+    private String body(Actor actor, String path) throws Exception {
+        return mvc.perform(as(actor, path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+    private double number(String body, String path) { return JsonPath.<Number>read(body, path).doubleValue(); }
+    private org.assertj.core.data.Offset<Double> within(double value) { return org.assertj.core.data.Offset.offset(value); }
+    private void setting(String key, String value) {
+        jdbc.update("insert into app_setting(key,value) values (?,?) on conflict(key) do update set value=excluded.value", key, value);
+    }
+    private String polygon(double west, double east) {
+        return "POLYGON((" + west + " 37," + east + " 37," + east + " 37.01," + west + " 37.01," + west + " 37))";
+    }
+    private void region(String code, String name, String level, String parent, double west, double east) {
+        jdbc.update("insert into admin_region(code,name,full_name,level,parent_code,geom,source) values (?,?,?,?,?,ST_Multi(ST_GeomFromText(?,4326)),?)",
+                code, name, "가상도 가상시 " + name, level, parent, polygon(west, east), "가상 경계");
+    }
+    private void kind(String code, boolean visible) {
+        jdbc.update("insert into protected_kind(code,name,is_public) values (?,?,?)", code, "가상 " + code, visible);
+    }
+    private void area(String kind, String name, double west, double east) {
+        jdbc.update("insert into protected_area(kind,name,geom,source,source_date) values (?,?,ST_Multi(ST_GeomFromText(?,4326)),?,'2026-01-01')",
+                kind, name, polygon(west, east), "가상 보호지역");
+    }
+    private void species(int id, String grade) {
+        jdbc.update("insert into species(ktsn,korean_name,scientific_name,taxon_group,endangered_grade,source) values (?,?,?,?,?,?)",
+                String.valueOf(id), "가상종" + id, "Test species " + id, "BIRD", grade, "가상 종 목록");
+    }
+    private void observation(long project, int species, double lng, double lat) {
+        jdbc.update("""
+                insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,observed_on,observed_precision,geom)
+                values (?,1,?,?,?,'2026-01-01','DAY',ST_SetSRID(ST_MakePoint(?,?),4326))
+                """, project, species, "가상종" + species, String.valueOf(species), lng, lat);
+    }
+    private static Path emptyDirectory() {
+        try { return Files.createTempDirectory("terre-region-test-"); }
+        catch (IOException e) { throw new IllegalStateException(e); }
+    }
+}
