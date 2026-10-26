@@ -3,11 +3,12 @@ package kr.terre.domain.site.application;
 import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
-import kr.terre.domain.site.model.OrganizationNames;
+import kr.terre.domain.site.model.IndustryIsic;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteGeometryCalculator;
 import kr.terre.domain.site.model.SiteRepository;
@@ -33,8 +34,8 @@ public class SiteService {
 	private final IndustryCatalog industries;
 	// 발전원 코드가 발전원 표에 있는지 확인하는 포트 (등록 · 수정에서 없는 코드를 거절하는 데 쓴다).
 	private final EnergySourceCatalog energySources;
-	// 기업 번호로 기업 이름을 찾는 포트 (등록 · 수정 결과의 기업 이름에 쓴다).
-	private final OrganizationNames organizations;
+	// 기업 도메인의 공개 서비스 (등록 · 수정 결과의 기업 이름을 기업 번호로 찾는 데 쓴다).
+	private final OrganizationService organizations;
 
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
 	@RequireRole(MemberRole.CORP)
@@ -52,7 +53,8 @@ public class SiteService {
 		// 5) 요청한 사람의 기업 이름을 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 6) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName, energyMode);
+		return new SiteView(saved, orgName, industryName, energyMode,
+				lookupIsics(command.industryCode()));
 	}
 
 	/** 내 기업의 사업장 목록을 조회한다. 기업 담당자(CORP)이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -66,7 +68,8 @@ public class SiteService {
 		// 3) 사업장마다 업종 이름을 찾아 (사업장, 기업 이름, 업종 이름) 으로 묶는다
 		return sites.stream()
 				.map(site -> new SiteView(site, orgName, lookupIndustryName(site.industryCode()),
-						lookupEnergyMode(site.industryCode())))
+						lookupEnergyMode(site.industryCode()),
+						lookupIsics(site.industryCode())))
 				.toList();
 	}
 
@@ -81,7 +84,8 @@ public class SiteService {
 		// 4) 업종 이름을 찾는다 (코드가 없거나 표에 없으면 조회라서 막지 않고 null — lookupIndustryName 참고)
 		String industryName = lookupIndustryName(site.industryCode());
 		// 5) 사업장 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(site, orgName, industryName, lookupEnergyMode(site.industryCode()));
+		return new SiteView(site, orgName, industryName, lookupEnergyMode(site.industryCode()),
+				lookupIsics(site.industryCode()));
 	}
 
 	/** 사업장을 수정한다. 없는 번호와 다른 기업의 사업장은 구분하지 않고 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -102,7 +106,8 @@ public class SiteService {
 		// 7) 요청한 사람의 기업 이름을 찾는다 (못 찾으면 null — orgNameOf 참고)
 		String orgName = orgNameOf(actor);
 		// 8) 저장 결과 · 기업 이름 · 업종 이름을 묶어 돌려준다
-		return new SiteView(saved, orgName, industryName, energyMode);
+		return new SiteView(saved, orgName, industryName, energyMode,
+				lookupIsics(command.industryCode()));
 	}
 
 	/** 사업장을 삭제한다. 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
@@ -163,6 +168,11 @@ public class SiteService {
 		}
 		// 예: code = "XX" 가 표에 없으면 빈 Optional → null (등록 · 수정과 달리 예외를 던지지 않는다)
 		return industries.nameOf(industryCode).orElse(null);
+	}
+
+	// 업종에 연결된 국제 업종(ISIC). 저장하지 않는 참고 정보라 응답을 만들 때마다 업종 표에서 읽는다. 업종 미선택이면 빈 목록
+	private List<IndustryIsic> lookupIsics(String industryCode) {
+		return industryCode == null ? List.of() : industries.isicsOf(industryCode);
 	}
 
 	// 저장과 응답에 같은 처리 방식을 쓴다. 업종 미선택이면 처리 방식도 없다.

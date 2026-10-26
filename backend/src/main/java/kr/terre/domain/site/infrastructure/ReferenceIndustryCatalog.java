@@ -1,9 +1,11 @@
 package kr.terre.domain.site.infrastructure;
 
+import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.IndustryIsic;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -26,5 +28,11 @@ class ReferenceIndustryCatalog implements IndustryCatalog {
 	@Override
 	public EnergyMode energyModeOf(String code) {
 		return EnergyMode.fromCode(industries.energyModeOf(code).orElse(null));
+	}
+
+	@Override
+	public List<IndustryIsic> isicsOf(String code) {
+		// reference 의 국제 업종 값을 사업장 도메인의 값으로 옮긴다
+		return industries.isicsOf(code).stream().map(i -> new IndustryIsic(i.code(), i.name())).toList();
 	}
 }

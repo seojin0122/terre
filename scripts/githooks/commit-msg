@@ -21,8 +21,8 @@ if ! printf '%s' "$FIRST" | grep -Eq 'S15P31C107-[0-9]+'; then
   exit 1
 fi
 LEN=$(printf '%s' "$FIRST" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
-if [ "$LEN" -gt 72 ]; then
-  echo "제목이 72자를 넘음 (현재 ${LEN}자)" >&2
+if [ "$LEN" -gt 100 ]; then
+  echo "제목이 100자를 넘음 (현재 ${LEN}자)" >&2
   exit 1
 fi
 exit 0

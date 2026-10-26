@@ -28,11 +28,11 @@ public class SiteController {
 
 	/** 목록. 200 과 내가 볼 수 있는 사업장 목록을 돌려준다. */
 	@GetMapping
-	public ResponseEntity<List<SiteResponse>> list(@CurrentActor Actor actor) {
+	public ResponseEntity<List<SiteDetails>> list(@CurrentActor Actor actor) {
 		// 1) 서비스가 로그인한 사람이 볼 수 있는 사업장만 골라 준다 (권한 판단은 서비스가 한다)
-		List<SiteResponse> responses = siteService.list(actor).stream()
+		List<SiteDetails> responses = siteService.list(actor).stream()
 				// 2) 사업장마다 응답으로 바꾼다 (영역 자체는 빼고 hasBoundary 만 알린다)
-				.map(SiteResponse::from)
+				.map(SiteDetails::from)
 				.toList();
 		// 3) 200 OK 로 답한다
 		return ResponseEntity.ok(responses);
@@ -49,19 +49,19 @@ public class SiteController {
 
 	/** 등록. 201 과 만들어진 사업장을 돌려준다. */
 	@PostMapping
-	public ResponseEntity<SiteResponse> register(@CurrentActor Actor actor, @Valid @RequestBody SiteRequest request) {
+	public ResponseEntity<SiteDetails> register(@CurrentActor Actor actor, @Valid @RequestBody SiteRequest request) {
 		// 1) 요청을 명령으로 바꿔 서비스에 맡기고, 결과를 응답으로 바꾼다 (영역 모양이 틀리면 toCommand 에서 400)
-		SiteResponse response = SiteResponse.from(siteService.register(actor, request.toCommand()));
+		SiteDetails response = SiteDetails.from(siteService.register(actor, request.toCommand()));
 		// 2) 새로 만들었으므로 201 Created 로 답한다
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}
 
 	/** 수정. 200 과 바뀐 사업장을 돌려준다. */
 	@PutMapping("/{id}")
-	public ResponseEntity<SiteResponse> update(@CurrentActor Actor actor, @PathVariable("id") long id,
+	public ResponseEntity<SiteDetails> update(@CurrentActor Actor actor, @PathVariable("id") long id,
 			@Valid @RequestBody SiteRequest request) {
 		// 1) 경로의 번호 id 의 사업장을 요청 값으로 바꾸고, 결과를 응답으로 바꾼다
-		SiteResponse response = SiteResponse.from(siteService.update(actor, id, request.toCommand()));
+		SiteDetails response = SiteDetails.from(siteService.update(actor, id, request.toCommand()));
 		// 2) 200 OK 로 답한다
 		return ResponseEntity.ok(response);
 	}

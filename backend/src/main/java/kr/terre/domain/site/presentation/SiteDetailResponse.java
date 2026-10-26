@@ -7,11 +7,12 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 사업장 상세 응답. frontend/src/lib/api.ts 의 SiteDetail(= Site + boundary)과 JSON 이름이 같다.
- * SiteResponse 의 모든 칸에 영역(boundary, GeoJSON)을 더했다. 영역이 없으면 boundary 는 null 로 내려간다.
+ * SiteDetails 의 모든 칸에 영역(boundary, GeoJSON)을 더했다. 영역이 없으면 boundary 는 null 로 내려간다.
  * energyMode 는 업종 기준표의 처리 방식이다. regionCode · regionName 은 후속 작업에서 채우며 지금은 null 이다.
  */
 public record SiteDetailResponse(long id, long orgId, String orgName, String name, double lat, double lng,
-		String regionCode, String regionName, String industryCode, String industryName, String energyMode,
+		String regionCode, String regionName, String industryCode, String industryName, String isicCodes, String isicNames,
+		boolean multiIsic, String energyMode,
 		String energySource, BigDecimal areaHa, boolean hasBoundary, String activityNote, String processText,
 		String scaleText, String materialText, JsonNode boundary) {
 
@@ -22,7 +23,9 @@ public record SiteDetailResponse(long id, long orgId, String orgName, String nam
 		// 2) 값을 JSON 이름에 맞춰 옮긴다. 영역은 GeoJSON 으로 바꿔 boundary 에 담는다 (영역이 없으면 toGeoJson 이 null 을 돌려준다)
 		//    업종의 처리 방식은 수정 화면의 발전원 선택을 유지하는 데 쓴다. 지역 정보는 후속 작업 전까지 null
 		return new SiteDetailResponse(site.id(), site.orgId(), view.orgName(), site.name(), site.lat(), site.lng(),
-				null, null, site.industryCode(), view.industryName(), view.energyMode() == null ? null : view.energyMode().code(),
+				null, null, site.industryCode(), view.industryName(),
+				IsicText.codes(view.isics()), IsicText.names(view.isics()), IsicText.multi(view.isics()),
+				view.energyMode() == null ? null : view.energyMode().code(),
 				site.energySource(), site.areaHa(), site.boundary() != null, site.activityNote(),
 				site.processText(), site.scaleText(), site.materialText(),
 				GeoJsonBoundaryMapper.toGeoJson(site.boundary()));
