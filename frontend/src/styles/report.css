@@ -614,3 +614,83 @@
   color: var(--ink-2);
   font-size: 12.5px;
 }
+
+/* ── 보고서 내보내기(#66, S-16 ①) ─────────── */
+.report-export {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--blue-soft);
+}
+.export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.export-h {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.export-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.export-btns .btn {
+  padding: 7px 12px;
+  background: #fff;
+  font-size: 13px;
+}
+.export-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.export-scope .inp {
+  flex: 1 1 160px;
+  max-width: 280px;
+  background: #fff;
+}
+.export-status {
+  display: grid;
+  gap: 6px;
+}
+.export-status:empty {
+  display: none;
+}
+.export-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.export-line p {
+  margin: 0;
+}
+.export-line small {
+  flex-basis: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.export-line .btn {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+.export-line.error {
+  color: var(--crit);
+}
