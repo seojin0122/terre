@@ -77,6 +77,7 @@ frontend-test:
     - npm run typecheck --if-present
     - npm run lint --if-present
     - npm run test:scale
+    - npm run test:isic
     - npm run build
   rules:
     - changes:
