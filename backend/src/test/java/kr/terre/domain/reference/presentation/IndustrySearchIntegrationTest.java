@@ -131,6 +131,39 @@ class IndustrySearchIntegrationTest {
 	}
 
 	@Test
+	void 저장한_사업장을_조회하면_업종에_연결된_국제_업종이_검색_결과와_같은_형식으로_나온다() throws Exception {
+		// 등록: 국제 업종이 둘인 업종(ZZ102)으로 사업장을 등록한다. 등록 응답에도 같은 값이 담긴다
+		String registered = mvc.perform(post("/api/v1/sites").with(authentication(token))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"합성 발전소\",\"lat\":37.5,\"lng\":127.0,\"industryCode\":\"ZZ102\"}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.isicCodes").value("ZZ01, ZZ02"))
+				.andReturn().getResponse().getContentAsString();
+		long siteId = Long.parseLong(registered.replaceAll(".*\"id\":(\\d+).*", "$1"));
+
+		// 상세 재조회: 코드순으로 이어진 코드와 이름, 복수 업종 표시가 나온다
+		mvc.perform(get("/api/v1/sites/{id}", siteId).with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.isicCodes").value("ZZ01, ZZ02"))
+				.andExpect(jsonPath("$.isicNames").value("ZZ테스트 창고, ZZ테스트 전력"))
+				.andExpect(jsonPath("$.multiIsic").value(true));
+
+		// 목록 재조회: 같은 값이 나온다
+		mvc.perform(get("/api/v1/sites").with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].isicCodes").value("ZZ01, ZZ02"))
+				.andExpect(jsonPath("$[0].multiIsic").value(true));
+
+		// 업종을 고르지 않은 사업장은 국제 업종이 null, 복수 업종이 아니다
+		mvc.perform(post("/api/v1/sites").with(authentication(token))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"업종 없는 사업장\",\"lat\":37.5,\"lng\":127.0}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.isicCodes").doesNotExist())
+				.andExpect(jsonPath("$.multiIsic").value(false));
+	}
+
+	@Test
 	void 검색어가_없으면_빈_목록이다() throws Exception {
 		mvc.perform(get("/api/v1/reference/industries").with(authentication(token)))
 				.andExpect(status().isOk())
