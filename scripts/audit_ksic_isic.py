@@ -62,7 +62,7 @@ def read_bytes(path):
 
 
 def validate_contract(contract):
-    if not isinstance(contract, dict) or set(contract) - {*FIELDS, "mapping_status_values"}:
+    if not isinstance(contract, dict) or set(contract) - {*FIELDS, "mapping_status_values", "approved_titles"}:
         raise AuditError("열 계약의 최상위 항목을 확인하세요")
     for role, fields in FIELDS.items():
         spec = contract.get(role)
@@ -89,6 +89,24 @@ def validate_contract(contract):
             or len({k.strip() for k in statuses}) != len(statuses)
             or ("mapping_status" in contract["master"]["columns"] and not statuses)):
         raise AuditError("원본 상태값과 내부 상태의 명시적인 대응이 필요합니다")
+    approval = contract.get("approved_titles")
+    if approval is not None:
+        if (not isinstance(approval, dict)
+                or set(approval) != {"official_sha256", "confirmation_reference", "titles"}
+                or not isinstance(approval["official_sha256"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", approval["official_sha256"])
+                or not isinstance(approval["confirmation_reference"], str)
+                or not 1 <= len(approval["confirmation_reference"].strip()) <= 500
+                or not isinstance(approval["titles"], dict) or not approval["titles"]):
+            raise AuditError("제목 보정에는 원본 지문·회사 확인 근거·코드별 승인 표기가 필요합니다")
+        for key, value in approval["titles"].items():
+            if (not isinstance(key, str) or not re.fullmatch(r"[0-9]{4}", key)
+                    or not isinstance(value, dict) or set(value) != {"source_titles", "approved_title"}
+                    or not isinstance(value["source_titles"], list) or not 1 <= len(value["source_titles"]) <= 10
+                    or any(not isinstance(v, str) or not 1 <= len(v.strip()) <= 500
+                           for v in [*value["source_titles"], value["approved_title"]])
+                    or len(set(value["source_titles"])) != len(value["source_titles"])):
+                raise AuditError("제목 보정의 코드·원문 허용 목록·승인 제목을 확인하세요")
 
 
 def issue(errors, role, row, field, code):
@@ -195,6 +213,29 @@ def count(value):
     if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
         return int(value.strip())
     return None
+
+
+def resolve_titles(rows, approval, errors):
+    if approval is None:
+        return rows, []
+    resolved, changes, seen = [], [], set()
+    for number, row in rows:
+        isic = code(row.get("isic5_code"), 4, [], "master", number, "isic5_code", optional=True)
+        rule = approval["titles"].get(isic)
+        if rule:
+            seen.add(isic)
+            original = text(row.get("isic5_title"))
+            if original not in rule["source_titles"]:
+                issue(errors, "master", number, "isic5_title", "UNAPPROVED_TITLE")
+            else:
+                row = row | {"isic5_title": rule["approved_title"].strip()}
+                if original != row["isic5_title"]:
+                    changes.append({"row": number, "isic5_code": isic,
+                                    "source_title": original, "approved_title": row["isic5_title"]})
+        resolved.append((number, row))
+    if approval["titles"].keys() - seen:
+        issue(errors, "master", 0, "isic5_title", "UNUSED_TITLE_APPROVAL")
+    return resolved, changes
 
 
 def master_groups(rows, contract, errors):
@@ -350,6 +391,9 @@ def read_baseline(content, errors):
 
 def audit(official_content, baseline_content, contract):
     validate_contract(contract)
+    approval = contract.get("approved_titles")
+    if approval is not None and approval["official_sha256"] != hashlib.sha256(official_content).hexdigest():
+        raise AuditError("회사 확인에 연결된 원본 지문이 일치하지 않습니다")
     errors = []
     official_book = workbook(official_content)
     try:
@@ -360,7 +404,8 @@ def audit(official_content, baseline_content, contract):
     for role in ("master", "summary", "baseline"):
         if not (old_rows if role == "baseline" else rows[role]):
             issue(errors, role, 0, "", "EMPTY_TABLE")
-    groups = master_groups(rows["master"], contract, errors)
+    resolved, title_changes = resolve_titles(rows["master"], approval, errors)
+    groups = master_groups(resolved, contract, errors)
     check_tabs(groups, rows["summary"], rows["review"], errors, "isic5_code" in contract["review"]["columns"])
     baseline = baseline_pairs(old_rows, errors)
     comparison = compare(groups, baseline, "isic4_code" in contract["master"]["columns"])
@@ -380,13 +425,14 @@ def audit(official_content, baseline_content, contract):
                "unmapped_ksic": sum(not g["candidates"] for g in groups),
                "baseline_rows": len(old_rows), "baseline_pair_count": len(baseline),
                "errors": len(errors), "company_confirmation": "PENDING", "ready_for_107": False}
-    return {"schema_version": 1, "ticket": "S15P31C107-104", "rules_version": "104-1",
+    return {"schema_version": 1, "ticket": "S15P31C107-104", "rules_version": "104-2",
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "input_sha256": {"official": hashlib.sha256(official_content).hexdigest(),
                              "baseline": hashlib.sha256(baseline_content).hexdigest(), "contract": digest(contract)},
             "mapping_sha256": digest(normalized), "summary": summary,
             "errors": errors, "groups": groups, "comparison": comparison,
-            "baseline_source": baseline_source, "baseline_evidence": list(baseline.values())}
+            "baseline_source": baseline_source, "baseline_evidence": list(baseline.values()),
+            "title_resolution": {"approval": approval, "changed_rows": title_changes}}
 
 
 def json_default(value):
@@ -419,7 +465,7 @@ def main(argv=None):
     parser = Parser(description=__doc__)
     parser.add_argument("--official", type=Path, required=True, help="공식 연결 자료 xlsx")
     parser.add_argument("--baseline", type=Path, required=True, help="기존 04 시트 xlsx 또는 읽기 전용 DB 연결 스냅샷 JSON")
-    parser.add_argument("--contract", type=Path, required=True, help="담당자가 확인한 열 이름·상태값 JSON")
+    parser.add_argument("--contract", type=Path, required=True, help="담당자가 확인한 열 이름·상태값·승인 제목 JSON")
     parser.add_argument("--report", type=Path, default=ROOT / "data/processed/ksic-isic-audit-104.json")
     try:
         args = parser.parse_args(argv)

@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
@@ -201,6 +202,106 @@ def test_same_isic5_title_punctuation_difference_across_ksic_needs_confirmation(
     assert "CONFLICTING_NAME" in codes(report)
     assert report["summary"]["ready_for_107"] is False
     assert report["comparison"]["status"] == "INVALID_INPUT"
+
+
+def approve_titles(contract, official, titles=None):
+    contract["approved_titles"] = {
+        "official_sha256": hashlib.sha256(official).hexdigest(),
+        "confirmation_reference": "synthetic-company-confirmation",
+        "titles": titles if titles is not None else {"0112": {
+            "source_titles": ["Example, title", "Example title"], "approved_title": "Example title"}},
+    }
+
+
+def test_explicit_title_approval_preserves_source_candidates_and_lineage(checker, contract):
+    official, baseline = fixtures(contract, master=[
+        [123, "시험 가", 111, 112, "Example, title", False],
+        [456, "시험 나", 211, 112, "Example title", True],
+        [456, "시험 나", 211, 213, "Other title", True]], summary=[[123, 1], [456, 2]], review=[[456]])
+    raw = checker.audit(official, baseline, contract)
+    approve_titles(contract, official)
+    resolved = checker.audit(official, baseline, contract)
+    assert resolved["summary"]["valid"] and resolved["comparison"]["status"] == "COMPLETE"
+    assert resolved["input_sha256"]["official"] == raw["input_sha256"]["official"]
+    assert resolved["baseline_evidence"] == raw["baseline_evidence"]
+    for before, after in zip(raw["groups"], resolved["groups"]):
+        assert before["rows"] == after["rows"]
+        assert before["auto_isic5_code"] == after["auto_isic5_code"]
+        assert before["mapping_status"] == after["mapping_status"]
+        assert [c["isic5_code"] for c in before["candidates"]] == [c["isic5_code"] for c in after["candidates"]]
+    assert resolved["groups"][1]["auto_isic5_code"] is None
+    assert resolved["title_resolution"]["changed_rows"] == [{
+        "row": 2, "isic5_code": "0112", "source_title": "Example, title", "approved_title": "Example title"}]
+    # 제목 보정 근거만으로 전체 자료의 회사 승인이나 실제 인계를 자동 완료하지 않는다.
+    assert resolved["summary"]["company_confirmation"] == "PENDING"
+    assert resolved["summary"]["ready_for_107"] is False
+
+
+def test_title_approval_rejects_source_outside_explicit_allowlist(checker, contract):
+    official, baseline = fixtures(contract, master=[[123, "시험", 111, 112, "Unexpected title", False]],
+                                  summary=[[123, 1]], review=[])
+    approve_titles(contract, official)
+    report = checker.audit(official, baseline, contract)
+    assert "UNAPPROVED_TITLE" in codes(report)
+    assert report["comparison"]["status"] == "INVALID_INPUT"
+    assert report["groups"][0]["candidates"][0]["isic5_title"] == "Unexpected title"
+    assert report["title_resolution"]["changed_rows"] == []
+
+
+def test_title_approval_cannot_be_reused_for_another_workbook(checker, contract):
+    official, baseline = fixtures(contract)
+    approve_titles(contract, b"other approved file")
+    with pytest.raises(checker.AuditError, match="원본 지문"):
+        checker.audit(official, baseline, contract)
+
+
+def test_title_approval_does_not_hide_conflicts_in_other_codes(checker, contract):
+    official, baseline = fixtures(contract, master=[
+        [123, "시험 가", 111, 112, "Example, title", False],
+        [456, "시험 나", 211, 213, "Other title", False],
+        [456, "시험 나", 211, 213, "Other, title", False]], summary=[[123, 1], [456, 1]], review=[])
+    approve_titles(contract, official)
+    assert "CONFLICTING_NAME" in codes(checker.audit(official, baseline, contract))
+
+
+def test_title_approval_for_missing_code_is_rejected(checker, contract):
+    official, baseline = fixtures(contract)
+    approve_titles(contract, official, {"9999": {"source_titles": ["Example"], "approved_title": "Example"}})
+    assert "UNUSED_TITLE_APPROVAL" in codes(checker.audit(official, baseline, contract))
+
+
+@pytest.mark.parametrize("mutation", ["missing_hash", "invalid_hash", "missing_reference", "empty_reference",
+                                      "empty_titles", "invalid_code", "empty_sources", "invalid_source",
+                                      "duplicate_sources", "empty_title", "unknown_field"])
+def test_title_approval_requires_bounded_explicit_evidence(checker, contract, mutation):
+    approve_titles(contract, b"synthetic")
+    approval = contract["approved_titles"]
+    title = approval["titles"]["0112"]
+    if mutation == "missing_hash":
+        approval.pop("official_sha256")
+    elif mutation == "invalid_hash":
+        approval["official_sha256"] = "PRIVATE_VALUE"
+    elif mutation == "missing_reference":
+        approval.pop("confirmation_reference")
+    elif mutation == "empty_reference":
+        approval["confirmation_reference"] = " "
+    elif mutation == "empty_titles":
+        approval["titles"] = {}
+    elif mutation == "invalid_code":
+        approval["titles"] = {"112": title}
+    elif mutation == "empty_sources":
+        title["source_titles"] = []
+    elif mutation == "invalid_source":
+        title["source_titles"] = [{}]
+    elif mutation == "duplicate_sources":
+        title["source_titles"] = ["Example", "Example"]
+    elif mutation == "empty_title":
+        title["approved_title"] = " "
+    else:
+        title["extra"] = "PRIVATE_VALUE"
+    with pytest.raises(checker.AuditError) as exc:
+        checker.validate_contract(contract)
+    assert "PRIVATE_VALUE" not in str(exc.value)
 
 
 def test_formula_and_error_cells_reject_without_values_in_diagnostics(checker, contract):
