@@ -1,0 +1,29 @@
+{
+  "master": {
+    "sheet": "KSIC11_ISIC5_MASTER",
+    "header_row": 1,
+    "columns": {
+      "ksic_code": "KSIC code",
+      "ksic_name": "KSIC name",
+      "isic4_code": "ISIC4 code",
+      "isic5_code": "ISIC5 code",
+      "isic5_title": "ISIC5 title",
+      "requires_activity_detail": "requires_activity_detail"
+    }
+  },
+  "summary": {
+    "sheet": "KSIC11_SUMMARY",
+    "header_row": 1,
+    "columns": {
+      "ksic_code": "KSIC code",
+      "candidate_count": "ISIC5 candidate count"
+    }
+  },
+  "review": {
+    "sheet": "REVIEW_REQUIRED",
+    "header_row": 1,
+    "columns": {
+      "ksic_code": "KSIC code"
+    }
+  }
+}
