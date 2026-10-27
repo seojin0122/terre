@@ -94,17 +94,33 @@ backend-integration-test:
     - cd backend
     - chmod +x gradlew
     - ./gradlew --no-daemon integrationTest
-    # 실행 수·실패·skip 을 로그에 남기고, 통합 테스트가 하나도 안 돌았으면 실패로 본다
+    # 판정: 전체 T, skip S, 실제 실행 T-S 를 구분한다. 실제 실행 0 · 실패 · 오류는 실패.
+    #   skip 은 testcase 단위로 확인해, SCREENING_INTEGRATION_URL 이 없을 때의
+    #   ScreeningHealthIndicatorIntegrationTest.설정한_실제_FastAPI로_연결한다 한 건만 허용하고 그 밖의 skip(필수 DB 테스트)은 실패.
     - |
+      DIR=build/test-results/integrationTest
+      ls "$DIR"/TEST-*.xml >/dev/null 2>&1 || { echo "통합 테스트 리포트가 없다 (실행 안 됨)"; exit 1; }
       T=0; F=0; E=0; S=0
-      for p in build/test-results/integrationTest/TEST-*.xml; do
-        [ -f "$p" ] || continue
+      for p in "$DIR"/TEST-*.xml; do
         n() { grep -o "$1=\"[0-9]*\"" "$p" | head -1 | grep -o '[0-9]*'; }
         T=$((T+$(n tests))); F=$((F+$(n failures))); E=$((E+$(n errors))); S=$((S+$(n skipped)))
       done
-      echo "integrationTest 실행 $T 실패 $F 오류 $E skip $S"
-      [ "$T" -gt 0 ] || { echo "통합 테스트가 하나도 실행되지 않았다"; exit 1; }
-      [ "$F" -eq 0 ] && [ "$E" -eq 0 ] || exit 1
+      echo "integrationTest 전체 $T · 실제 실행 $((T-S)) · 실패 $F · 오류 $E · skip $S"
+      ALLOW_CLASS=kr.terre.global.screening.ScreeningHealthIndicatorIntegrationTest
+      ALLOW_NAME=설정한_실제_FastAPI로_연결한다
+      awk '/<testcase/{ if (match($0,/ classname="[^"]*"/)) c=substr($0,RSTART+12,RLENGTH-13); if (match($0,/ name="[^"]*"/)) t=substr($0,RSTART+7,RLENGTH-8) } /<skipped/{ print c " " t }' "$DIR"/TEST-*.xml > "$DIR"/skipped.txt
+      BAD=0
+      while read -r c t; do
+        [ -n "$c" ] || continue
+        if [ "$c" = "$ALLOW_CLASS" ] && [ "${t#$ALLOW_NAME}" != "$t" ] && [ -z "$SCREENING_INTEGRATION_URL" ]; then
+          echo "허용된 skip: $c $t (SCREENING_INTEGRATION_URL 없음, docs/02 §4-1)"
+        else
+          echo "허용되지 않은 skip: $c $t"; BAD=1
+        fi
+      done < "$DIR"/skipped.txt
+      [ $((T-S)) -gt 0 ] || { echo "실제 실행된 통합 테스트가 0건"; exit 1; }
+      [ "$BAD" -eq 0 ] || { echo "필수 테스트가 skip 됐다"; exit 1; }
+      [ "$F" -eq 0 ] && [ "$E" -eq 0 ] || { echo "실패·오류 있음"; exit 1; }
   artifacts:
     when: always
     reports:

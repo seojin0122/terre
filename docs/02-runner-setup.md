@@ -53,7 +53,7 @@ curl -s -o /dev/null -w '%{http_code}
 
 | job | 서비스 | 명령 | 실행 조건 | 성공 기준 |
 |---|---|---|---|---|
-| backend-integration-test | postgis/postgis:17-3.5 (DB `terre_tiles_test`) · redis:7-alpine | `./gradlew integrationTest` (`@Tag("integration")`) | backend/** 변경 | 실행 수 > 0, 실패 · 오류 0 |
+| backend-integration-test | postgis/postgis:17-3.5 (DB `terre_tiles_test`) · redis:7-alpine | `./gradlew integrationTest` (`@Tag("integration")`) | backend/** 변경 | 실제 실행(전체 − skip) > 0, 실패 · 오류 0, skip 은 testcase 단위로 확인해 `ScreeningHealthIndicatorIntegrationTest.설정한_실제_FastAPI로_연결한다` 1건(`SCREENING_INTEGRATION_URL` 없을 때)만 허용. 그 밖의 skip 은 필수 DB 테스트 미실행으로 보고 실패 |
 | scripts-test | postgis/postgis:17-3.5 (DB `terre_load_test`) | `pytest scripts/tests` (`DATA_LOAD_TEST_DSN` 지정) | scripts/** · migration 변경 | 실행 수 > 0, 실패 · 오류 · **skip 0** (DSN 이 없으면 DB 테스트가 skip 되므로 skip 을 성공으로 치지 않음) |
 
 - 테스트 DB 이름 `terre_tiles_test` 는 DemTile · MapTile · RegionApi 테스트가 요구하는 고정값이다.
