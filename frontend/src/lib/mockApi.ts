@@ -523,6 +523,8 @@ function saveReportItem(id: number, value: SavedItem) {
 const EXPORTS_KEY = 'terre.mock.reportExports';
 /** [가짜 API] 한 번만 실패시킬 요청(mockSend 의 failOnce) */
 const FAIL_ONCE_KEY = 'terre.mock.failOnce';
+/** [가짜 API] 느리게 응답할 요청(mockSend 의 slow) */
+const SLOW_KEY = 'terre.mock.slow';
 type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
 /** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
 const EXPORT_QUEUED_MS = 1500;
@@ -714,11 +716,14 @@ const fail = (status: number, message: string, code?: string): RawResponse => ({
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function mockSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
-  await new Promise(r => setTimeout(r, 200));
-  const me = findAccount(read(SESSION_KEY));
   const [pathname, query = ''] = path.split('?');
   const params = new URLSearchParams(query);
   const route = `${method} ${pathname}`;
+  // [가짜 API] 느리게 응답하기(저장 중 화면 확인용). sessionStorage['terre.mock.slow'] 에 "PUT /me/frameworks#5000" 처럼
+  // 경로 앞부분과 # 뒤에 ms 를 넣으면, 맞는 요청은 그만큼 기다린 뒤 응답한다(# 이 없으면 3초). 지울 때까지 계속된다
+  const [slowRoute, slowMs = '3000'] = (read(SLOW_KEY) ?? '').split('#');
+  await new Promise(r => setTimeout(r, slowRoute && route.startsWith(slowRoute) ? Number(slowMs) || 3000 : 200));
+  const me = findAccount(read(SESSION_KEY));
 
   // [가짜 API] POST /auth/login
   // 실제 담당: #30 이성훈 · 상태: 미협의
