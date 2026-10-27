@@ -14,6 +14,7 @@
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
 // | GET  /frameworks        | 미정          | 미협의   |
 // | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
+// | PUT  /me/frameworks     | #101 이성훈   | 미협의   |
 // | GET  /regions           | #44 이성훈    | 미협의   |
 // | GET  /regions/list      | #44 이성훈    | 미협의   |
 // | GET  /regions/{code}    | #44 이성훈    | 미협의   |
@@ -41,6 +42,7 @@ import {
   type Assessment,
   type DiagnosisReference,
   type Framework,
+  type FrameworksRequest,
   type IndustryHit,
   type LoginRequest,
   type MapLayers,
@@ -936,6 +938,20 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const updated: Me = { ...me, onboarded: true };
     if (!MOCK_ACCOUNTS.some(a => a.email === me.email)) saveSignedUp(updated);
     return ok(updated);
+  }
+
+  // [가짜 API] PUT /me/frameworks
+  // 실제 담당: #101 이성훈 · 상태: 미협의
+  // 가정: 보고서에서 공시 기준 바꾸기. 기업 담당자(기업 있음)만, 아니면 403. 첫 설정과 같은 검증(하나 이상, 없는 코드면 400)
+  //       겹치는 코드는 한 번만 저장하고, 바뀐 목록을 framework.sort 순으로 200 [{ code, name }]
+  if (route === 'PUT /me/frameworks') {
+    if (me.role !== 'CORP' || !me.org) return fail(403, '기업 담당자만 공시 기준을 바꿀 수 있습니다.');
+    const req = (body ?? {}) as Partial<FrameworksRequest>;
+    const codes = Array.isArray(req.frameworkCodes) ? [...new Set(req.frameworkCodes)] : [];
+    if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
+    if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
+    saveOrgFrameworks(me.org.id, codes);
+    return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
   }
 
   // [가짜 API] GET /report/frameworks?org=
