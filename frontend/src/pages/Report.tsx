@@ -3,6 +3,7 @@
 //   → TNFD LEAP 요약(#66) → 이해상충 고지(#40). 내보내기(#66)는 공시 기준 탭 바로 위
 // 고른 공시 기준은 주소 ?framework= 에 둔다. 새로 고쳐도 남고, 아래 구역(#55)도 같은 값을 쓴다.
 // 탭은 첫 설정에서 고른 공시 기준. 고른 게 없으면 전체 공시 기준을 보여 준다(기능명세 20행: 보고서에서 대상 프레임워크를 고른다).
+// 기업 담당자는 탭 옆 "공시 기준 바꾸기"(#102)로 기준을 바꾼다. 컨설턴트는 보기만 한다.
 
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
@@ -15,6 +16,7 @@ import { REPORT_TEXT as T } from '../copy/report';
 import { ReportEvidenceList } from './ReportEvidenceList';
 import { ReportItemAction } from './ReportItemAction';
 import { ReportExport } from './ReportExport';
+import { FrameworkPickerModal } from './ReportFrameworkPicker';
 import { ReportLeap } from './ReportLeap';
 import { ReportReadiness } from './ReportReadiness';
 import { usePageTitle } from './usePageTitle';
@@ -31,8 +33,13 @@ export function Report() {
   const canInput = me?.role === 'CORP';
   // 저장할 때마다 늘린다. 요약 · 목록이 같은 범위(기업, 컨설턴트면 ?org=)로 서버 값을 다시 받는다
   const [rev, setRev] = useState(0);
+  // 공시 기준을 바꾸면 서버가 돌려준 새 목록(sort 순)을 탭으로 쓴다. 기업 담당자만 바꾸고, 기업 담당자의 org 는 늘 null 이라 기업이 섞이지 않는다
+  // 탭 목록을 다시 받으면(loading) 아래 화면이 다시 그려져 진행 중인 내보내기가 지워지므로, 다시 받지 않고 응답을 그대로 쓴다
+  const [changed, setChanged] = useState<Framework[] | null>(null);
+  const [picking, setPicking] = useState(false);
 
-  const frameworks = list.data?.frameworks ?? [];
+  const frameworks = changed ?? list.data?.frameworks ?? [];
+  const all = !changed && !!list.data?.all;
   // 주소에 없거나 목록에 없는 값이면 첫 번째 탭
   const current = frameworks.find(f => f.code === sp.get('framework')) ?? frameworks[0];
 
@@ -42,6 +49,15 @@ export function Report() {
       next.set('framework', code);
       return next;
     }, { replace: true });
+
+  const onChanged = (next: Framework[]) => {
+    setPicking(false);
+    setChanged(next);
+    // 보던 탭이 빠졌으면 주소도 새 첫 번째 탭으로 맞춘다(나중에 그 기준을 다시 고르면 갑자기 그 탭으로 가지 않게)
+    if (next.length && !next.some(f => f.code === sp.get('framework'))) pick(next[0].code);
+    // 요약 · 근거 목록 · LEAP 요약도 새 기준으로 다시 받는다
+    setRev(r => r + 1);
+  };
 
   return (
     <section className="page report">
@@ -56,11 +72,20 @@ export function Report() {
         <div className="empty-note">{T.noFrameworks}</div>
       ) : (
         <>
-          {list.data?.all && <p className="report-meta">{T.allFrameworks}</p>}
+          {all && <p className="report-meta">{T.allFrameworks}</p>}
           {/* #66 내보내기(S-16 ①): 보고서 위쪽. 고른 공시 기준 · 범위가 바뀌면 진행을 새로 시작한다 */}
           {/* 기업이 바뀔 때만 새로 그린다. 공시 기준 탭을 바꿔도 진행 중인 내보내기 번호는 기준 · 범위 · 형식별로 남는다 */}
           <ReportExport key={`export:${org}`} framework={current} org={org} />
-          <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
+          <div className="report-tabs-row">
+            <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
+            {canInput && (
+              <button type="button" className="btn report-change" onClick={() => setPicking(true)}>{T.changeFrameworks}</button>
+            )}
+          </div>
+          {picking && (
+            <FrameworkPickerModal selected={all ? [] : frameworks.map(f => f.code)}
+              onClose={() => setPicking(false)} onSaved={onChanged} />
+          )}
           <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
             <ReportReadiness framework={current.code} org={org} rev={rev} />
             <ReportEvidenceList framework={current.code} org={org} rev={rev}

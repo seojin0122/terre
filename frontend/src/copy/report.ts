@@ -16,6 +16,16 @@ export const REPORT_TEXT = {
   allFrameworks: '첫 설정에서 고른 공시 기준이 없어 전체 공시 기준을 보여 줍니다.',
   noFrameworks: '보여 줄 공시 기준이 없습니다.',
 
+  // 공시 기준 바꾸기(기능명세 F-19 · 화면명세서 S-16 ②). 기업 담당자에게만 보인다
+  changeFrameworks: '공시 기준 바꾸기',
+  changeTitle: '공시 기준 바꾸기',
+  changeNote: '보고서에서 볼 공시 기준을 하나 이상 골라 주세요. 기업 전체에 함께 적용됩니다.',
+  changeLegend: '따를 공시 기준',
+  changeMany: '여러 개 고를 수 있습니다',
+  changeListLoading: '공시 기준 목록을 불러오는 중…',
+  changeListError: '공시 기준 목록을 받지 못했습니다.',
+  changeRequired: '하나 이상 골라 주세요.',
+
   summaryLoading: '준비 수준을 불러오는 중…',
   readinessTitle: '근거 준비 수준',
   // #54 완료 조건: 이 문구는 늘 보인다
