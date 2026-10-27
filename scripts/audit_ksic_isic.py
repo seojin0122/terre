@@ -325,6 +325,29 @@ def compare(groups, baseline, has_lineage):
                 "official_isic5_count": len(g["candidates"])} for g in groups]}
 
 
+def read_baseline(content, errors):
+    if content.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+        snapshot = json.loads(content.decode("utf-8-sig"))
+        if (snapshot.get("schema_version") != 1 or snapshot.get("source_kind") != "DEVELOPMENT_DB_SNAPSHOT"
+                or type(snapshot.get("isic_revision")) is not int or snapshot["isic_revision"] != 4
+                or snapshot.get("transaction_read_only") is not True
+                or not isinstance(snapshot.get("rows"), list) or len(snapshot["rows"]) > MAX_ROWS
+                or any(not isinstance(row, dict) or not {"ksic_code", "isic4_code"} <= row.keys()
+                       for row in snapshot["rows"])):
+            raise AuditError("4차 연결의 읽기 전용 DB 스냅샷 계약을 확인하세요")
+        fields = {"ksic_code", "isic4_code", *BASELINE["optional_columns"]}
+        rows = [(index, {key: value for key, value in row.items() if key in fields})
+                for index, row in enumerate(snapshot["rows"], 1)]
+        source = {key: snapshot.get(key) for key in ("source_kind", "captured_at", "isic_revision",
+                                                    "transaction_read_only", "active_versions")}
+        return rows, source
+    book = workbook(content)
+    try:
+        return table(book, "baseline", BASELINE, errors), {"source_kind": "WORKBOOK_04", "isic_revision": 4}
+    finally:
+        book.close()
+
+
 def audit(official_content, baseline_content, contract):
     validate_contract(contract)
     errors = []
@@ -333,11 +356,7 @@ def audit(official_content, baseline_content, contract):
         rows = {role: table(official_book, role, contract[role], errors) for role in FIELDS}
     finally:
         official_book.close()
-    baseline_book = workbook(baseline_content)
-    try:
-        old_rows = table(baseline_book, "baseline", BASELINE, errors)
-    finally:
-        baseline_book.close()
+    old_rows, baseline_source = read_baseline(baseline_content, errors)
     for role in ("master", "summary", "baseline"):
         if not (old_rows if role == "baseline" else rows[role]):
             issue(errors, role, 0, "", "EMPTY_TABLE")
@@ -367,7 +386,7 @@ def audit(official_content, baseline_content, contract):
                              "baseline": hashlib.sha256(baseline_content).hexdigest(), "contract": digest(contract)},
             "mapping_sha256": digest(normalized), "summary": summary,
             "errors": errors, "groups": groups, "comparison": comparison,
-            "baseline_evidence": list(baseline.values())}
+            "baseline_source": baseline_source, "baseline_evidence": list(baseline.values())}
 
 
 def json_default(value):
@@ -399,7 +418,7 @@ class Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser = Parser(description=__doc__)
     parser.add_argument("--official", type=Path, required=True, help="공식 연결 자료 xlsx")
-    parser.add_argument("--baseline", type=Path, required=True, help="기존 04 시트가 있는 대조표 xlsx")
+    parser.add_argument("--baseline", type=Path, required=True, help="기존 04 시트 xlsx 또는 읽기 전용 DB 연결 스냅샷 JSON")
     parser.add_argument("--contract", type=Path, required=True, help="담당자가 확인한 열 이름·상태값 JSON")
     parser.add_argument("--report", type=Path, default=ROOT / "data/processed/ksic-isic-audit-104.json")
     try:

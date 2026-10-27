@@ -194,6 +194,15 @@ def test_conflicting_names_rejected(checker, contract, rows):
     assert "CONFLICTING_NAME" in codes(run(checker, contract, master=rows, summary=[[123, 1]], review=[]))
 
 
+def test_same_isic5_title_punctuation_difference_across_ksic_needs_confirmation(checker, contract):
+    report = run(checker, contract, master=[
+        [123, "시험 가", 111, 112, "Example, title", False],
+        [456, "시험 나", 211, 112, "Example title", False]], summary=[[123, 1], [456, 1]], review=[])
+    assert "CONFLICTING_NAME" in codes(report)
+    assert report["summary"]["ready_for_107"] is False
+    assert report["comparison"]["status"] == "INVALID_INPUT"
+
+
 def test_formula_and_error_cells_reject_without_values_in_diagnostics(checker, contract):
     report = run(checker, contract, master=[[123, "시험", 111, "=1+111", "Example", False]],
                  summary=[[123, 1]], review=[])
@@ -390,3 +399,32 @@ def test_cli_report_failure_preserves_previous_and_hides_exception(checker, cont
     result = capsys.readouterr()
     assert "PRIVATE_CONTENT" not in result.out + result.err
     assert "성공" not in result.out
+
+
+def snapshot():
+    return {"schema_version": 1, "source_kind": "DEVELOPMENT_DB_SNAPSHOT", "isic_revision": 4,
+            "captured_at": "2026-10-27T02:00:00+00:00", "transaction_read_only": True,
+            "active_versions": [{"id": 1, "kind": "INDUSTRY_PRESSURE"}],
+            "rows": [{"ksic_code": "00123", "isic4_code": "0111"},
+                     {"ksic_code": "00456", "isic4_code": "0211"}]}
+
+
+@pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf\n"])
+def test_readonly_db_snapshot_matches_workbook_comparison(checker, contract, prefix):
+    official, old = fixtures(contract)
+    expected = checker.audit(official, old, contract)
+    actual = checker.audit(official, prefix + json.dumps(snapshot()).encode(), contract)
+    assert actual["summary"] == expected["summary"]
+    assert actual["comparison"] == expected["comparison"]
+    assert actual["baseline_source"]["source_kind"] == "DEVELOPMENT_DB_SNAPSHOT"
+    assert actual["baseline_source"]["active_versions"] == snapshot()["active_versions"]
+
+
+@pytest.mark.parametrize("field,value", [("source_kind", "UNKNOWN"), ("isic_revision", 5),
+                                         ("transaction_read_only", False), ("rows", [{}])])
+def test_invalid_snapshot_is_not_accepted_as_verified_fourth_revision(checker, contract, field, value):
+    data = snapshot()
+    data[field] = value
+    official, _ = fixtures(contract)
+    with pytest.raises(checker.AuditError):
+        checker.audit(official, json.dumps(data).encode(), contract)
