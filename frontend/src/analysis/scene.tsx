@@ -6,6 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, ApiError, type MapLayers, type RegionDetail, type SpeciesCard } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type { Layers, MapCtl, PickedRegion } from '../lib/map';
+import { useLoad } from '../lib/useLoad';
+import { MAP_LAYER_TEXT } from '../copy/map';
 import { pad } from './layout';
 import { useSiteState } from './site/sites';
 
@@ -41,8 +43,24 @@ function combined(list: PickedRegion[]): PickedRegion | null {
 
 function useMapState(map: MapCtl) {
   const [layers, setLayersState] = useState<Layers>(INITIAL_LAYERS);
-  // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다. 못 받으면 보호지역 토글이 없다
-  const [registry, setRegistry] = useState<MapLayers>(NO_LAYERS);
+  // 공개 레이어 설정을 다시 확인하는 동안에는 이전 설정을 지도의 정답으로 남기지 않는다.
+  const registryRequest = useRef<Promise<MapLayers> | null>(null);
+  const registryRetryPending = useRef(false);
+  const registryLoad = useLoad('map-layers', () => {
+    registryRetryPending.current = false;
+    // 같은 요청이 끝나기 전에는 Promise를 함께 쓴다(개발 모드의 effect 재실행도 포함).
+    registryRequest.current ??= api.get<MapLayers>('/layers').finally(() => {
+      registryRequest.current = null;
+    });
+    return registryRequest.current;
+  }, MAP_LAYER_TEXT.failed);
+  const registry = registryLoad.data ?? NO_LAYERS;
+  const retryMapLayers = () => {
+    // 클릭 직후 재렌더되기 전 연타도 한 번의 재시도로 처리한다.
+    if (registryLoad.loading || registryRetryPending.current || registryRequest.current) return;
+    registryRetryPending.current = true;
+    registryLoad.retry();
+  };
   /** 고른 지역. 여러 곳은 읍면동끼리만 */
   const [picked, setPicked] = useState<PickedRegion[]>([]);
   /** 켜면 누르거나 검색한 읍면동을 지금 고른 곳에 더하거나 뺀다(Shift 를 누른 채 눌러도 같다) */
@@ -119,9 +137,6 @@ function useMapState(map: MapCtl) {
   }, [map, selectRegion, multi, chooseSite]);
 
   useEffect(() => {
-    api.get<MapLayers>('/layers').then(setRegistry).catch(() => setRegistry(NO_LAYERS));
-  }, []);
-  useEffect(() => {
     map.setRegistry(registry);
   }, [map, registry]);
 
@@ -136,6 +151,7 @@ function useMapState(map: MapCtl) {
 
   return {
     map, layers, setLayer, mapLayers: registry.layers, kindOn, setKind,
+    mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers,
     /** 고른 지역(여러 곳이면 합친 하나) */
     region: combined(picked),
     picked, selectRegion, multi, setMulti, info, notice,

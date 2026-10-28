@@ -146,6 +146,7 @@ export class MapCtl {
       const color = colorOf(reg.layers.map(l => [l.code, l.color] as [string, string]));
       this.map.setPaintProperty('pa-fill', 'fill-color', color);
       this.map.setPaintProperty('pa-line', 'line-color', color);
+      this.map.setPaintProperty('pa-3km', 'line-color', color);
       this.applyLayers();
     });
   }
