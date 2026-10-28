@@ -13,6 +13,7 @@ import { useLoad } from '../lib/useLoad';
 import { useMapView } from '../analysis/scene';
 import { DiagnosisActivity } from './DiagnosisActivity';
 import { DiagnosisPressures } from './DiagnosisPressures';
+import { DiagnosisIssues } from './DiagnosisIssues';
 import { usePageTitle } from './usePageTitle';
 import '../styles/diagnosis.css';
 
@@ -96,11 +97,13 @@ function DiagnosisFor() {
       ) : latest.error ? (
         <LoadError message={latest.error} retryLabel={T.retry} onRetry={latest.retry} />
       ) : a ? (
-        <DiagnosisPressures a={a} />
+        <>
+          <DiagnosisPressures a={a} />
+          <DiagnosisIssues issues={a.issues} detailLocked={a.issueLimit != null} />
+        </>
       ) : (
         <div className="empty-note">{T.notYet}</div>
       )}
-      {/* #83 확인 우선 그룹 · 이슈 · 신뢰도 자리 */}
     </>
   );
 }
