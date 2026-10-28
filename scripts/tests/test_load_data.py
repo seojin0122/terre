@@ -184,6 +184,34 @@ def test_coastline_requires_regions_and_uses_projected_srid(loader, db, raw_dir)
     assert db.execute("SELECT bool_and(ST_SRID(geom)=5179 AND ST_IsValid(geom) AND NOT ST_IsEmpty(geom)) FROM coastline").fetchone()[0]
 
 
+def test_new_protected_kinds_use_reference_palette(loader, db):
+    expected = {
+        "NATIONAL_PARK": "#1f9d61", "WETLAND": "#0f9fb5", "BAEKDUDAEGAN": "#3f7d32",
+        "PROVINCIAL_PARK": "#4fae76", "COUNTY_PARK": "#7cbf92", "WATER_SOURCE": "#3d8bfd",
+        "MARINE_PROTECTED": "#1d6fb8", "WILDLIFE_PROTECTION": "#9a7b2f",
+        "FOREST_PROTECTION": "#5c8a3a", "NATIONAL_PARK_3KM": "#1f9d61",
+    }
+    with db.cursor() as cur:
+        for kind in loader.PROTECTED_KINDS:
+            loader._kind(cur, kind)
+    rows = db.execute("SELECT code,color,default_on,is_public,sensitive_area FROM protected_kind").fetchall()
+    assert {code: color for code, color, *_ in rows} == expected
+    assert all(default_on and is_public and sensitive == (code != "NATIONAL_PARK_3KM")
+               for code, _, default_on, is_public, sensitive in rows)
+
+
+def test_protected_kind_rerun_keeps_explicit_green_and_other_settings(loader, db):
+    with db.cursor() as cur:
+        loader._kind(cur, "WETLAND")
+    db.execute("UPDATE protected_kind SET color='#1f9d61',sort=517,default_on=false,is_public=false "
+               "WHERE code='WETLAND'")
+    before = db.execute("SELECT to_jsonb(k) FROM protected_kind k WHERE code='WETLAND'").fetchone()[0]
+    with db.cursor() as cur:
+        loader._kind(cur, "WETLAND")
+    after = db.execute("SELECT to_jsonb(k) FROM protected_kind k WHERE code='WETLAND'").fetchone()[0]
+    assert after == before
+
+
 def test_park_buffers_rerun_preserves_id_and_administrator_settings(loader, db, raw_dir):
     loader.load_park_buffers(db, raw_dir)
     first = db.execute("SELECT id, ext_id FROM protected_area WHERE kind='NATIONAL_PARK_3KM'").fetchone()
