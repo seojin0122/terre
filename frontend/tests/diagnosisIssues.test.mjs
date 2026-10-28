@@ -60,7 +60,7 @@ test('locked의 잘못된 자료형은 이름이 있어도 invalid이다', () =>
 test('잠금 항목은 이름이 없어도 그룹 자리만 유지한다', () => {
   assert.deepEqual(first([{ locked: true, group: 'CHECK' }]), {
     key: 'issue-0', name: null, locked: true, group: 'CHECK', pressureLevel: null,
-    pressureLevelLabel: null, noLocation: null, locationNote: null, verification: 'UNKNOWN', evidence: [],
+    pressureLevelLabel: null, noLocation: null, verification: 'UNKNOWN', evidence: [],
   });
 });
 
@@ -71,7 +71,7 @@ test('잠금 응답에 잘못 포함된 이름·근거·신뢰도·위치 세부
   assert.equal(view.pressureLevel, null);
   assert.equal(view.pressureLevelLabel, null);
   assert.equal(view.noLocation, null);
-  assert.equal(view.locationNote, null);
+  assert.equal(Object.hasOwn(view, 'locationNote'), false);
   assert.equal(view.verification, 'UNKNOWN');
   assert.deepEqual(view.evidence, []);
 });
@@ -151,19 +151,20 @@ test('위치 정보가 없거나 자료형이 틀리면 false로 간주하지 �
   for (const noLocation of [undefined, null, 'false', 0]) assert.equal(first([issue({ noLocation })]).noLocation, null);
 });
 
-test('유효한 압력 수준·라벨·위치 설명을 그대로 표시 모델에 담는다', () => {
-  const view = first([issue({ pressureLevel: 'ND', pressureLevelLabel: '데이터 없음', locationNote: '반경 내 기록' })]);
+test('압력 수준·라벨·근거를 보존하고 미사용 locationNote는 표시 모델에서 제외한다', () => {
+  const view = first([issue({ pressureLevel: 'ND', pressureLevelLabel: '데이터 없음',
+    locationNote: '별도 위치 설명', evidence: ['반경 내 기록'] })]);
   assert.equal(view.pressureLevel, 'ND');
   assert.equal(view.pressureLevelLabel, '데이터 없음');
-  assert.equal(view.locationNote, '반경 내 기록');
+  assert.deepEqual(view.evidence, ['반경 내 기록']);
+  assert.equal(Object.hasOwn(view, 'locationNote'), false);
 });
 
 test('선택 문자열의 빈 값과 잘못된 자료형은 null로 정리한다', () => {
   for (const value of [undefined, null, '', ' \n ', 0, {}, []]) {
-    const view = first([issue({ pressureLevel: value, pressureLevelLabel: value, locationNote: value })]);
+    const view = first([issue({ pressureLevel: value, pressureLevelLabel: value })]);
     assert.equal(view.pressureLevel, null);
     assert.equal(view.pressureLevelLabel, null);
-    assert.equal(view.locationNote, null);
   }
 });
 

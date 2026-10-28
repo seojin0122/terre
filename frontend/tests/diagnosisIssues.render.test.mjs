@@ -74,6 +74,15 @@ test('완성본처럼 위치 미반영 true만 배지로 표시하고 근거는 
   }
 });
 
+test('위치 근거는 evidence만 표시하며 locationNote를 중복 표시하거나 대체 근거로 쓰지 않는다', () => {
+  const html = render([row('위치 근거', { locationNote: '화면 밖 위치 메모', evidence: ['반경 내 관측 기록'] })]);
+  assert.ok(html.includes('반경 내 관측 기록'));
+  assert.ok(!html.includes('화면 밖 위치 메모'));
+  const noteOnly = render([row('근거 없음', { locationNote: '화면 밖 위치 메모', evidence: [] })]);
+  assert.ok(!noteOnly.includes('화면 밖 위치 메모'));
+  assert.ok(!noteOnly.includes('연결 압력 · 위치 근거'));
+});
+
 test('결과 누락·null·잘못된 응답을 이슈 0건으로 표시하지 않는다', () => {
   for (const issues of [undefined, null, {}, '[]']) {
     const html = render(issues);

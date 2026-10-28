@@ -15,7 +15,6 @@ export interface IssueView {
   pressureLevel: string | null;
   pressureLevelLabel: string | null;
   noLocation: boolean | null;
-  locationNote: string | null;
   verification: 'PREDICTED' | 'VERIFIED' | 'UNKNOWN';
   evidence: string[];
 }
@@ -71,7 +70,6 @@ export function readDiagnosisIssues(value: unknown): DiagnosisIssuesView {
       pressureLevel: null,
       pressureLevelLabel: null,
       noLocation: null,
-      locationNote: null,
       verification: 'UNKNOWN',
       evidence: [],
     };
@@ -85,7 +83,6 @@ export function readDiagnosisIssues(value: unknown): DiagnosisIssuesView {
       base.pressureLevel = text(row.pressureLevel);
       base.pressureLevelLabel = text(row.pressureLevelLabel);
       base.noLocation = typeof row.noLocation === 'boolean' ? row.noLocation : null;
-      base.locationNote = text(row.locationNote);
       base.verification = row.verification == null ? 'PREDICTED'
         : row.verification === 'PREDICTED' || row.verification === 'VERIFIED' ? row.verification : 'UNKNOWN';
       base.evidence = Array.isArray(row.evidence)
