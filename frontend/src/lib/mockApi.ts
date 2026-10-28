@@ -14,6 +14,7 @@
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
 // | GET  /frameworks        | 미정          | 미협의   |
 // | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
+// | PUT  /me/frameworks     | #101 이성훈   | 미협의   |
 // | GET  /regions           | #44 이성훈    | 미협의   |
 // | GET  /regions/list      | #44 이성훈    | 미협의   |
 // | GET  /regions/{code}    | #44 이성훈    | 미협의   |
@@ -41,6 +42,7 @@ import {
   type Assessment,
   type DiagnosisReference,
   type Framework,
+  type FrameworksRequest,
   type IndustryHit,
   type LoginRequest,
   type MapLayers,
@@ -521,6 +523,8 @@ function saveReportItem(id: number, value: SavedItem) {
 const EXPORTS_KEY = 'terre.mock.reportExports';
 /** [가짜 API] 한 번만 실패시킬 요청(mockSend 의 failOnce) */
 const FAIL_ONCE_KEY = 'terre.mock.failOnce';
+/** [가짜 API] 느리게 응답할 요청(mockSend 의 slow) */
+const SLOW_KEY = 'terre.mock.slow';
 type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
 /** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
 const EXPORT_QUEUED_MS = 1500;
@@ -712,11 +716,14 @@ const fail = (status: number, message: string, code?: string): RawResponse => ({
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function mockSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
-  await new Promise(r => setTimeout(r, 200));
-  const me = findAccount(read(SESSION_KEY));
   const [pathname, query = ''] = path.split('?');
   const params = new URLSearchParams(query);
   const route = `${method} ${pathname}`;
+  // [가짜 API] 느리게 응답하기(저장 중 화면 확인용). sessionStorage['terre.mock.slow'] 에 "PUT /me/frameworks#5000" 처럼
+  // 경로 앞부분과 # 뒤에 ms 를 넣으면, 맞는 요청은 그만큼 기다린 뒤 응답한다(# 이 없으면 3초). 지울 때까지 계속된다
+  const [slowRoute, slowMs = '3000'] = (read(SLOW_KEY) ?? '').split('#');
+  await new Promise(r => setTimeout(r, slowRoute && route.startsWith(slowRoute) ? Number(slowMs) || 3000 : 200));
+  const me = findAccount(read(SESSION_KEY));
 
   // [가짜 API] POST /auth/login
   // 실제 담당: #30 이성훈 · 상태: 미협의
@@ -936,6 +943,20 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const updated: Me = { ...me, onboarded: true };
     if (!MOCK_ACCOUNTS.some(a => a.email === me.email)) saveSignedUp(updated);
     return ok(updated);
+  }
+
+  // [가짜 API] PUT /me/frameworks
+  // 실제 담당: #101 이성훈 · 상태: 미협의
+  // 가정: 보고서에서 공시 기준 바꾸기. 기업 담당자(기업 있음)만, 아니면 403. 첫 설정과 같은 검증(하나 이상, 없는 코드면 400)
+  //       겹치는 코드는 한 번만 저장하고, 바뀐 목록을 framework.sort 순으로 200 [{ code, name }]
+  if (route === 'PUT /me/frameworks') {
+    if (me.role !== 'CORP' || !me.org) return fail(403, '기업 담당자만 공시 기준을 바꿀 수 있습니다.');
+    const req = (body ?? {}) as Partial<FrameworksRequest>;
+    const codes = Array.isArray(req.frameworkCodes) ? [...new Set(req.frameworkCodes)] : [];
+    if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
+    if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
+    saveOrgFrameworks(me.org.id, codes);
+    return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
   }
 
   // [가짜 API] GET /report/frameworks?org=

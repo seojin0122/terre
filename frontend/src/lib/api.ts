@@ -171,6 +171,9 @@ function query(params: Record<string, string | number | null | undefined>): stri
 export const reportApi = {
   // TODO(API 협의): GET /report/frameworks → Framework[]. 기업이 첫 설정에서 고른 공시 기준(org_framework), sort 순. 건너뛰었으면 []
   frameworks: (scope: ReportScope = {}) => api.get<Framework[]>(`/report/frameworks${query({ org: scope.org })}`),
+  // TODO(API 협의): PUT /me/frameworks → 200 Framework[](바뀐 목록, sort 순). 기업 단위(org_framework)로 저장, 첫 설정과 같은 규칙(#101)
+  //                 CORP 만 바꾼다(컨설턴트 · 관리자 403). 하나 이상 필수, 없는 코드면 400, 겹치는 코드는 한 번만 저장
+  changeFrameworks: (body: FrameworksRequest) => api.put<Framework[]>('/me/frameworks', body),
   // TODO(API 협의): GET /report/summary?framework= → ReportSummary. 이번에는 기업 전체 한 가지(사업장별은 나중에 site 쿼리)
   summary: (framework: string, scope: ReportScope = {}) =>
     api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org })}`),
@@ -557,6 +560,12 @@ export interface OnboardingRequest {
   userType: string | null;
   frameworkCodes: string[];
   skipped: boolean;
+}
+
+// TODO(API 협의): 보고서에서 공시 기준 바꾸기 요청 필드(#101). 첫 설정의 frameworkCodes 와 같은 이름 · 같은 검증
+/** PUT /me/frameworks 의 요청 */
+export interface FrameworksRequest {
+  frameworkCodes: string[];
 }
 
 /** 지역과 겹치는 보호지역 한 건(지정 한 건씩. 이름이 같아도 제도가 다르면 따로) */

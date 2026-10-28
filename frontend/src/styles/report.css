@@ -45,6 +45,20 @@
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
+/* 탭 옆 공시 기준 바꾸기 버튼(#102). 좁으면 탭 아래로 내려간다 */
+.report-tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.report-tabs-row .report-tabs {
+  flex: 1 1 260px;
+}
+.report-change {
+  flex: none;
+  white-space: nowrap;
+}
 
 .report-body {
   display: flex;
