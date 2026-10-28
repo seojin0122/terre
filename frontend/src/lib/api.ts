@@ -698,7 +698,8 @@ export interface Pressure {
 
 /**
  * 진단 결과(GET /sites/{id}/assessments/latest · POST /sites/{id}/assessments) 중 압력까지의 부분.
- * #81의 이슈 HTTP 계약은 아직 미확정이다. issues는 #83 표시 어댑터에서 검증한다.
+ * 이슈 표시는 완성본 91e082f의 AssessmentView/IssueGroups를 기준으로 #83 어댑터에서 검증한다.
+ * 실제 팀 HTTP 연결 검증은 QA120에서 수행한다.
  */
 export interface Assessment {
   id: number;
@@ -722,7 +723,9 @@ export interface Assessment {
   };
   /** 압력 13개(대조표 순서). 서로 다른 압력끼리 순위를 매기지 않는다 */
   pressures: Pressure[];
-  /** TODO(#81 MR 리뷰): 참고 형태를 실제 DTO와 대조한다. 누락을 빈 이슈 목록으로 간주하지 않는다. */
+  /** 완성본 기준 이슈 입력. 이전 압력 전용 응답과 호환하며 누락을 빈 배열로 바꾸지 않는다. */
   issues?: unknown;
+  /** 완성본의 이슈 상세 열람 제한. 전체 무료/이전 응답은 null 또는 누락이다. */
+  issueLimit?: number | null;
   tableVersions: { label: string }[];
 }

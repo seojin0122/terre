@@ -86,6 +86,7 @@ export const DIAGNOSIS_TEXT = {
   issuePressureUnknown: '수준 정보 없음',
   issueLocked: '세부 내용 잠김',
   issueRestricted: '이 이슈의 상세 내용은 무료 열람 범위에 포함되지 않습니다.',
+  issueDetailsRestricted: '이슈의 근거와 신뢰도 세부는 무료 열람 범위에 포함되지 않습니다.',
   issueInquiry: '상담 문의',
   issueInquiryUnavailable: '상담 문의 기능을 준비하고 있습니다. 현재 이 화면에서는 문의를 접수할 수 없습니다.',
   issueInquiryClose: '닫기',
@@ -93,7 +94,7 @@ export const DIAGNOSIS_TEXT = {
 };
 
 export const ISSUE_GROUP_NAME = {
-  FIRST: '우선 확인', CHECK: '확인', REFERENCE: '참고', INCALCULABLE: '산정 불가', NOT_RELEVANT: '해당 없음', UNKNOWN: '분류 정보 없음',
+  FIRST: '우선 확인', CHECK: '확인', REFERENCE: '참고', INCALCULABLE: '산정 불가',
 };
 
 /** 압력 수준 이름(서버가 이름을 주면 그 이름) */

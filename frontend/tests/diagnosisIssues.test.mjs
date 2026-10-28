@@ -3,7 +3,10 @@ import test from 'node:test';
 import { ISSUE_GROUPS, readDiagnosisIssues } from '../src/lib/diagnosisIssues.ts';
 
 const issue = (overrides = {}) => ({ name: '토지 이용', group: 'FIRST', locked: false, ...overrides });
-const items = (value) => readDiagnosisIssues(value).groups.flatMap(group => group.items);
+const items = (value) => {
+  const result = readDiagnosisIssues(value);
+  return result.legacyItems ?? result.groups.flatMap(group => group.items);
+};
 const first = (value) => items(value)[0];
 
 test('계약이 없는 undefined와 null은 빈 결과로 표시하지 않는다', () => {
@@ -16,7 +19,7 @@ test('배열 아닌 응답은 unavailable이다', () => {
   for (const value of [{ issues: [] }, '[]', 0, false]) assert.equal(readDiagnosisIssues(value).state, 'unavailable');
 });
 
-test('실제로 비어 있는 배열만 empty이다', () => {
+test('빈 배열은 empty이고 결과 누락과 구분된다', () => {
   assert.deepEqual(readDiagnosisIssues([]), { state: 'empty', groups: [], invalidCount: 0 });
 });
 
@@ -87,18 +90,30 @@ test('rank와 product로 그룹이나 점수를 추론하지 않는다', () => {
   assert.equal(first([issue({ group: undefined, rank: 1, product: 100 })]).group, 'UNKNOWN');
 });
 
-test('새 그룹·누락·잘못된 그룹은 UNKNOWN에 보존한다', () => {
-  for (const group of [undefined, null, '', 'FUTURE', 'first', 1, {}]) {
-    const result = first([issue({ group })]);
-    assert.equal(result.group, 'UNKNOWN');
-    assert.equal(result.name, '토지 이용');
+test('모든 그룹이 누락된 과거 응답은 완성본처럼 이름 목록으로 보존한다', () => {
+  for (const group of [undefined, null]) {
+    const result = readDiagnosisIssues([issue({ group }), issue({ name: '잠금 이름', group, locked: true })]);
+    assert.equal(result.state, 'legacy');
+    assert.deepEqual(result.groups, []);
+    assert.deepEqual(result.legacyItems.map(item => item.name), ['토지 이용']);
   }
 });
 
-test('연관 없음 그룹을 산정 불가나 빈 결과로 바꾸지 않는다', () => {
-  const result = readDiagnosisIssues([issue({ group: 'NOT_RELEVANT' })]);
-  assert.equal(result.state, 'ready');
-  assert.equal(result.groups[0].code, 'NOT_RELEVANT');
+test('알 수 없는 그룹은 임의의 여섯 번째 그룹을 만들지 않고 손상 항목으로 구분한다', () => {
+  for (const group of ['', 'FUTURE', 'first', 1, {}]) {
+    const result = readDiagnosisIssues([issue({ group })]);
+    assert.equal(result.invalidCount, 1);
+    assert.deepEqual(result.groups, []);
+  }
+});
+
+test('해당 없음은 완성본처럼 표시 그룹·잠금 건수에서 제외한다', () => {
+  for (const locked of [false, true]) {
+    assert.deepEqual(readDiagnosisIssues([issue({ group: 'NOT_RELEVANT', locked })]),
+      { state: 'empty', groups: [], invalidCount: 0 });
+  }
+  assert.deepEqual(readDiagnosisIssues([issue({ group: 'NOT_RELEVANT' }), issue({ group: 'INCALCULABLE' })])
+    .groups.map(group => group.code), ['INCALCULABLE']);
 });
 
 test('중복 코드·중복 rank라도 index 기반 key가 충돌하지 않는다', () => {
@@ -116,8 +131,14 @@ test('명시된 PREDICTED와 VERIFIED만 신뢰도에 반영한다', () => {
   }
 });
 
-test('신뢰도 누락·잘못된 값은 Potential이나 Verified로 추정하지 않는다', () => {
-  for (const verification of [undefined, null, '', 'Potential', 'verified', true]) {
+test('신뢰도 누락·null은 완성본 IssueCard의 기본값 Potential을 적용한다', () => {
+  for (const verification of [undefined, null]) {
+    assert.equal(first([issue({ verification })]).verification, 'PREDICTED');
+  }
+});
+
+test('명시됐지만 잘못된 신뢰도는 기본값이나 Verified로 바꾸지 않는다', () => {
+  for (const verification of ['', 'Potential', 'verified', true]) {
     assert.equal(first([issue({ verification })]).verification, 'UNKNOWN');
   }
 });
@@ -159,9 +180,9 @@ test('배열이 아닌 근거를 문자열화해 노출하지 않는다', () => 
 
 test('혼합 응답에서는 유효한 항목과 무효 항목 수를 함께 보존한다', () => {
   const result = readDiagnosisIssues([issue({ group: 'CHECK' }), {}, { locked: true, group: 'FIRST' }, issue({ group: 'NEW' })]);
-  assert.equal(result.invalidCount, 1);
-  assert.deepEqual(result.groups.map(group => group.code), ['FIRST', 'CHECK', 'UNKNOWN']);
-  assert.equal(result.groups.reduce((count, group) => count + group.items.length, 0), 3);
+  assert.equal(result.invalidCount, 2);
+  assert.deepEqual(result.groups.map(group => group.code), ['FIRST', 'CHECK']);
+  assert.equal(result.groups.reduce((count, group) => count + group.items.length, 0), 2);
 });
 
 test('원본 응답과 근거 배열을 수정하지 않는다', () => {

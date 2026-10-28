@@ -1,10 +1,10 @@
-// #81의 응답을 표시만 한다. 점수·우선순위·신뢰도를 프런트에서 추론하지 않는다.
+// 완성본의 IssueGroups/IssueCard 표시 규칙. 계산·순위는 서버 값을 사용한다.
 import { useId, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { DIAGNOSIS_TEXT as T, ISSUE_GROUP_NAME, PRESSURE_LEVEL_NAME } from '../copy/diagnosis';
 import { readDiagnosisIssues, type IssueView } from '../lib/diagnosisIssues';
 
-function IssueCard({ issue, onInquiry }: { issue: IssueView; onInquiry: () => void }) {
+function IssueCard({ issue, detailLocked, onInquiry }: { issue: IssueView; detailLocked: boolean; onInquiry: () => void }) {
   if (issue.locked) return (
     <li className="dg-issue dg-issue-locked">
       <div className="dg-issue-head"><b><span aria-hidden="true">🔒 </span>{T.issueLocked}</b></div>
@@ -25,20 +25,18 @@ function IssueCard({ issue, onInquiry }: { issue: IssueView; onInquiry: () => vo
         <span className={`dg-confidence ${issue.verification === 'VERIFIED' ? 'verified' : ''}`}>{confidence}</span>
       </div>
       <div className="dg-issue-meta">
-        <span>{T.issuePressure}: <b>{levelName}</b></span>
+        {level && <span>{T.issuePressure}: <b>{levelName}</b></span>}
         {issue.noLocation === true && <span className="lvb nd">{T.issueNoLocation}</span>}
-        {issue.noLocation === null && <span>{T.issueLocationUnknown}</span>}
       </div>
-      {issue.locationNote && <p className="hint">{issue.locationNote}</p>}
-      <p className="dg-evidence-title">{T.issueEvidence}</p>
       {issue.evidence.length > 0
-        ? <ul className="dg-evidence">{issue.evidence.map((line, index) => <li key={index}>{line}</li>)}</ul>
-        : <p className="hint">{T.issueEvidenceMissing}</p>}
+        ? <><p className="dg-evidence-title">{T.issueEvidence}</p>
+          <ul className="dg-evidence">{issue.evidence.map((line, index) => <li key={index}>{line}</li>)}</ul></>
+        : detailLocked && <p className="hint">{T.issueDetailsRestricted}</p>}
     </li>
   );
 }
 
-export function DiagnosisIssues({ issues }: { issues: unknown }) {
+export function DiagnosisIssues({ issues, detailLocked = false }: { issues: unknown; detailLocked?: boolean }) {
   const headingId = useId();
   const [inquiryOpen, setInquiryOpen] = useState(false);
   const result = readDiagnosisIssues(issues);
@@ -48,15 +46,25 @@ export function DiagnosisIssues({ issues }: { issues: unknown }) {
       {result.state === 'unavailable' ? <p className="hint">{T.issuesUnavailable}</p>
         : result.state === 'empty' ? <p className="hint">{T.issuesEmpty}</p>
           : <>
-            <p className="hint">{T.issuesHint}</p>
             {result.invalidCount > 0 && <p className="notebox warn" role="status">{T.issuesIncomplete}</p>}
-            {result.groups.map(group => (
-              <section key={group.code} className={`dg-issue-group dg-group-${group.code.toLowerCase()}`}>
-                <h3>{ISSUE_GROUP_NAME[group.code]} <span>{T.issuesCount(group.items.length)}</span></h3>
-                <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} onInquiry={() => setInquiryOpen(true)} />)}</ul>
-              </section>
-            ))}
-            {result.groups.length > 0 && <p className="hint">{T.issueConfidenceHint}</p>}
+            {result.state === 'legacy' ? (
+              <ul className="dg-evidence dg-legacy-issues">{result.legacyItems?.map(issue => <li key={issue.key}>{issue.name}</li>)}</ul>
+            ) : (
+              <>
+                <p className="hint">{T.issuesHint}</p>
+                {result.groups.map(group => (
+                  <section key={group.code} className={`dg-issue-group dg-group-${group.code.toLowerCase()}`}>
+                    <h3>{ISSUE_GROUP_NAME[group.code]} <span>{T.issuesCount(group.items.length)}</span></h3>
+                    <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} detailLocked={detailLocked} onInquiry={() => setInquiryOpen(true)} />)}</ul>
+                  </section>
+                ))}
+                {result.groups.length > 0 && <p className="hint">{T.issueConfidenceHint}</p>}
+                {detailLocked && result.groups.length > 0 && <div>
+                  <p className="hint">{T.issueDetailsRestricted}</p>
+                  <button type="button" className="mini primary" onClick={() => setInquiryOpen(true)}>{T.issueInquiry}</button>
+                </div>}
+              </>
+            )}
           </>}
       {inquiryOpen && (
         <Modal title={T.issueInquiry} onClose={() => setInquiryOpen(false)}>

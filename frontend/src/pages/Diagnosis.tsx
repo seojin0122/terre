@@ -99,7 +99,7 @@ function DiagnosisFor() {
       ) : a ? (
         <>
           <DiagnosisPressures a={a} />
-          <DiagnosisIssues issues={a.issues} />
+          <DiagnosisIssues issues={a.issues} detailLocked={a.issueLimit != null} />
         </>
       ) : (
         <div className="empty-note">{T.notYet}</div>
