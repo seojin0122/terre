@@ -9,6 +9,7 @@ import java.util.List;
     public record Candidate(long id, String kind, String kindName, String name, double distanceM, boolean inside) {}
 
     /** 반경 안 해당 없음과 판정 자료 자체가 없음을 서로 구분한다. */
+    //    실제 사업장·공간 자료로 내/근접/해당 없음/데이터 없음 사례를 확인하고 테스트 자료 버전과 사용 반경을 남긴다
     public enum Status {
         INSIDE,
         NEAR,
