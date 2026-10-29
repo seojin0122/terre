@@ -173,7 +173,8 @@ scripts-test:
       - .cache/pip
   script:
     # rasterio 가 쓰는 시스템 라이브러리(libexpat)가 slim 이미지에 없다 (MR !71 파이프라인 242187 에서 ImportError)
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libexpat1 >/dev/null
+    # 공개 자료 반입 회귀는 실제 psql로 COPY 입력 경계까지 확인한다.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libexpat1 postgresql-client >/dev/null
     - pip install -q -r scripts/requirements.txt pytest
     - python -m pytest scripts/tests -q -rs --junitxml=scripts-junit.xml | tee scripts-pytest.log
     - |
