@@ -21,7 +21,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
             with selected_site as (
                 select geom, boundary
                 from site
-                where id = ? and org_id = ? and deleted_at is null
+                where id = ? and deleted_at is null
             ), candidates as (
                 select p.id, p.kind, k.name as kind_name, p.name, k.sensitive_area, p.source,
                        s.geom as site_geom, p.geom as area_geom,
@@ -37,7 +37,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
             select c.id, c.kind, c.kind_name, c.name, c.sensitive_area, c.source,
                    c.point_distance_m, c.point_inside, c.boundary_intersects, r.radius_m,
                    ST_Area(ST_Intersection(
-                       ST_Buffer(c.site_geom::geography, r.radius_m)::geometry, c.area_geom
+                       ST_Buffer(c.site_geom::geography, r.radius_m, 'quad_segs=32')::geometry, c.area_geom
                    )::geography) as overlap_m2
             from candidates c
             cross join unnest(?::integer[]) as r(radius_m)
@@ -48,7 +48,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
             with selected_site as (
                 select geom
                 from site
-                where id = ? and org_id = ? and deleted_at is null
+                where id = ? and deleted_at is null
             ), available as (
                 select exists (
                            select 1 from active_protected_area where kind <> ?
@@ -56,7 +56,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
                        exists (
                            select 1 from active_protected_area p
                            join protected_kind k on k.code = p.kind
-                           where p.kind <> ? and k.sensitive_area
+                           where k.sensitive_area
                        ) as sensitive_layer
             )
             select r.radius_m, a.protected_layer, a.sensitive_layer,
@@ -71,7 +71,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
             cross join unnest(?::integer[]) as r(radius_m)
             cross join available a
             cross join lateral (
-                select ST_Buffer(s.geom::geography, r.radius_m)::geometry as geom
+                select ST_Buffer(s.geom::geography, r.radius_m, 'quad_segs=32')::geometry as geom
             ) circle
             order by r.radius_m
             """;
@@ -111,7 +111,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
                     previous == null ? rs.getString("name") : previous.name(),
                     previous == null ? rs.getBoolean("sensitive_area") : previous.sensitiveArea(),
                     previous == null ? rs.getString("source") : previous.source(), Map.copyOf(overlaps)));
-        }, site.id(), site.orgId(), maxRadiusM, radiusArray);
+        }, site.id(), maxRadiusM, radiusArray);
         // 10) 대표점 반경 또는 부지 교차로 찾은 공개 보호지역만 거리순으로 돌려준다.
         return List.copyOf(hits.values());
     }
@@ -120,15 +120,14 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
     public AreaLayerSummary areaLayerSummary(Site site, List<Integer> radiiM) {
         // 1) 검증된 정수 반경 목록을 PostgreSQL 배열 값으로 만들고 물음표에 묶어 전달한다.
         String radiusArray = "{" + String.join(",", radiiM.stream().map(String::valueOf).toList()) + "}";
-        // 2) 사업장 소유 범위에서 공개 지정 자료 유무와 원별 합집합 면적을 같은 SQL로 조회한다.
+        // 2) 서비스가 접근을 확인한 사업장의 공개 지정 자료 유무와 원별 합집합 면적을 같은 SQL로 조회한다.
         List<AreaLayerRow> rows = db.query(AREA_LAYER_SUMMARY,
                 (rs, rowNum) -> new AreaLayerRow(rs.getInt("radius_m"), rs.getBoolean("protected_layer"),
                         rs.getBoolean("sensitive_layer"), rs.getDouble("union_m2")),
-                site.id(), site.orgId(), "NATIONAL_PARK_3KM", "NATIONAL_PARK_3KM",
-                "NATIONAL_PARK_3KM", radiusArray);
+                site.id(), "NATIONAL_PARK_3KM", "NATIONAL_PARK_3KM", radiusArray);
         // 3) 사업장이 조회 도중 삭제되면 빈 요약을 정상 자료처럼 돌려주지 않는다.
         if (rows.isEmpty()) {
-            // 4) 소유 범위 안에 사업장이 없다는 사실을 상위 계층이 다룰 수 있게 알린다.
+            // 4) 조회 가능한 사업장이 없다는 사실을 상위 계층이 다룰 수 있게 알린다.
             throw new IllegalStateException("조회 가능한 사업장이 없습니다.");
         }
         // 5) 반경별 중복 제거된 면적을 응답용 맵에 담는다.

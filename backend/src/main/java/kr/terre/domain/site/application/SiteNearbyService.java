@@ -15,7 +15,6 @@ import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
-import kr.terre.global.security.permission.RequireOrg;
 import kr.terre.global.security.permission.RequireRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,16 +32,15 @@ public class SiteNearbyService {
     private final SiteNearbySpatialRepository spatialRepository;
     private final NearbySpeciesService speciesService;
 
-    /** 기업 담당자와 소속 기업을 먼저 확인하고, 없는 사업장과 타 기업 사업장을 같은 404로 거절한다. */
-    @RequireRole(MemberRole.CORP)
-    @RequireOrg
+    /** 직원은 고객 사업장을 조회하고 기업 담당자는 자기 기업 사업장만 조회한다. */
+    @RequireRole({MemberRole.CORP, MemberRole.CONSULTANT, MemberRole.ADMIN})
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SiteNearbyView nearby(Actor actor, long siteId) {
         // 1) 번호로 사업장을 찾는다. 없으면 빈 Optional이 오며 SITE_NOT_FOUND로 거절한다.
         Site site = siteRepository.findById(siteId)
                 .orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
-        // 2) 기업 번호가 없거나 다르면 같은 오류로 거절한다. null은 먼저 걸러 숫자로 풀 때의 500 오류를 막는다.
-        if (actor.orgId() == null || site.orgId() != actor.orgId()) {
+        // 2) 기업 담당자만 자기 기업 사업장으로 제한한다. 직원은 기업 번호가 없어도 고객 사업장을 조회한다.
+        if (actor.role() == MemberRole.CORP && (actor.orgId() == null || site.orgId() != actor.orgId())) {
             // 2-1) 예: 사업장 기업 9, 요청자 기업 3이면 SITE_NOT_FOUND를 던진다.
             throw new CustomException(ErrorCode.SITE_NOT_FOUND);
         }
@@ -56,8 +54,8 @@ public class SiteNearbyService {
         List<AreaHit> designated = hits.stream().filter(hit -> hit.candidate().designated()).toList();
         // 7) 공개 지정 후보의 내부 여부·대표점 거리·반경별 면적을 응답용 값으로 옮긴다.
         List<SiteNearbyView.Area> protectedAreas = designated.stream().map(this::toArea).toList();
-        // 8) 민감 지정만 따로 골라 프론트의 내/근접 판정 목록에 전달한다.
-        List<SiteNearbyView.Area> sensitiveAreas = designated.stream().filter(AreaHit::sensitiveArea)
+        // 8) 참고 버퍼도 관리자가 민감으로 지정했으면 내/근접 판정에 포함한다.
+        List<SiteNearbyView.Area> sensitiveAreas = hits.stream().filter(AreaHit::sensitiveArea)
                 .map(this::toArea).toList();
         // 9) 최소 공개 반경 이상인 원만 보호종 조회 대상으로 남긴다.
         List<Integer> visibleRadiiM = radii.radiiM().stream()
@@ -65,8 +63,8 @@ public class SiteNearbyService {
         // 10) 표시할 원이 없어도 자료 존재 여부는 읽되, 공개되지 않는 반경 값은 결과에서 버린다.
         List<Integer> queriedRadiiM = visibleRadiiM.isEmpty()
                 ? List.of(radii.speciesMinRadiusM()) : visibleRadiiM;
-        // 11) 종 도메인의 공개 서비스를 통해 소유 기업 관측의 고유종 집계만 받는다.
-        NearbySpeciesSummary species = speciesService.summarize(site.orgId(), site.lat(), site.lng(), queriedRadiiM);
+        // 11) 종 도메인의 공개 서비스를 통해 모든 프로젝트 관측의 고유종 집계만 받는다.
+        NearbySpeciesSummary species = speciesService.summarize(site.lat(), site.lng(), queriedRadiiM);
         // 12) 요청 설정에서 실제로 공개 허용된 반경의 집계만 응답 값으로 변환한다.
         List<SiteNearbyView.SpeciesCount> speciesCounts = species.counts().stream()
                 .filter(count -> visibleRadiiM.contains(count.radiusM()))
@@ -83,7 +81,7 @@ public class SiteNearbyService {
                 sources.add(area.source());
             }
         }
-        // 17) 기업 관측 자료가 있으면 보호종 집계의 자료원도 표시한다.
+        // 17) 위치가 있는 관측 자료가 있으면 보호종 집계의 자료원도 표시한다.
         if (species.datasetPresent()) {
             // 18) 종별 원본 정보 대신 기업 프로젝트 관측이라는 자료원만 추가한다.
             sources.add("기업 프로젝트 관측");

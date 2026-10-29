@@ -3,6 +3,11 @@ package kr.terre.domain.site.infrastructure.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -36,10 +42,12 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 
 /** 전용 PostGIS DB의 임시 스키마와 가상 도형만 사용해 공간 조회를 검증한다. */
 @Tag("integration")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@AutoConfigureMockMvc
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class JdbcSiteNearbySpatialRepositoryIntegrationTest {
@@ -57,6 +65,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     @Autowired SiteNearbySpatialRepository nearby;
     @Autowired NearbySpeciesRepository speciesNearby;
     @Autowired SiteNearbyService nearbyService;
+    @Autowired MockMvc mvc;
 
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
@@ -113,33 +122,64 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     }
 
     @Test
-    void 실제_권한_검사는_비기업_역할과_무소속_요청을_거절한다() {
-        // 준비(Given): 소속 기업은 있지만 기업 담당자가 아닌 가상 관리자를 만든다.
-        Actor admin = new Actor(9501L, MemberRole.ADMIN, 9001L);
-        // 준비(Given): 현재 스레드의 로그인 역할도 관리자 권한으로 설정한다.
+    void 실제_권한_검사는_기업_소유권을_지키고_직원에게_고객_사업장을_허용한다() throws Exception {
+        // 준비(Given): 이 테스트 전용 기업과 사업장을 만들어 다른 테스트 순서에 영향받지 않는다.
+        jdbc.update("insert into organization(id,name,plan,contract_status) values (9501,'권한 가상 기업','FREE','NONE')");
+        Long siteId = jdbc.queryForObject("""
+                insert into site(org_id,name,geom)
+                values (9501,'권한 가상 사업장',ST_SetSRID(ST_MakePoint(120,30),4326)) returning id
+                """, Long.class);
+        // 준비(Given): 기업 담당자는 자기 기업 자료만, 직원은 소속 번호 없이 고객 자료를 조회한다.
+        Actor owner = new Actor(9501L, MemberRole.CORP, 9501L);
+        Actor foreign = new Actor(9502L, MemberRole.CORP, 9502L);
+        Actor consultant = new Actor(9503L, MemberRole.CONSULTANT, null);
+        Actor admin = new Actor(9504L, MemberRole.ADMIN, null);
+        // 실행(When): 소유 기업 담당자에게 실제 AOP 인증을 적용한다.
+        authenticate(owner);
+        try {
+            // 검증(Then): 자기 기업 사업장은 조회된다.
+            assertThat(nearbyService.nearby(owner, siteId).siteId()).isEqualTo(siteId);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        authenticate(foreign);
+        try {
+            // 검증(Then): 타 기업 담당자에게는 사업장 존재도 숨긴다.
+            assertThatThrownBy(() -> nearbyService.nearby(foreign, siteId))
+                    .isInstanceOfSatisfying(CustomException.class,
+                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        authenticate(consultant);
+        try {
+            // 검증(Then): 기업 소속이 없는 컨설턴트도 고객 사업장을 조회한다.
+            assertThat(nearbyService.nearby(consultant, siteId).siteId()).isEqualTo(siteId);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
         authenticate(admin);
         try {
-            // 검증(Then): 역할 AOP는 사업장 조회에 앞서 비기업 역할을 거절한다.
-            assertThatThrownBy(() -> nearbyService.nearby(admin, 1L))
+            // 검증(Then): 기업 소속이 없는 관리자도 고객 사업장을 조회한다.
+            assertThat(nearbyService.nearby(admin, siteId).siteId()).isEqualTo(siteId);
+            // 검증(Then): 직원에게도 없는 사업장은 404 도메인 오류로 반환한다.
+            assertThatThrownBy(() -> nearbyService.nearby(admin, Long.MAX_VALUE))
                     .isInstanceOfSatisfying(CustomException.class,
-                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
         } finally {
-            // 정리: 다음 검증에 관리자 인증이 남지 않게 지운다.
             SecurityContextHolder.clearContext();
         }
-        // 준비(Given): 기업 담당자이지만 기업 소속 번호가 없는 가상 요청자를 만든다.
-        Actor noOrg = new Actor(9502L, MemberRole.CORP, null);
-        // 준비(Given): 현재 스레드의 로그인 역할을 기업 담당자로 설정한다.
-        authenticate(noOrg);
-        try {
-            // 검증(Then): 소속 기업 AOP는 소속 번호가 없는 요청을 거절한다.
-            assertThatThrownBy(() -> nearbyService.nearby(noOrg, 1L))
-                    .isInstanceOfSatisfying(CustomException.class,
-                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
-        } finally {
-            // 정리: 다음 테스트에 무소속 인증이 남지 않게 지운다.
-            SecurityContextHolder.clearContext();
-        }
+        // 실행(When): 실제 HTTP 인증 필터와 AOP를 함께 통과시키며 역할별 응답을 확인한다.
+        String path = "/api/v1/sites/" + siteId + "/nearby";
+        mvc.perform(get(path).with(authentication(tokenFor(owner)))).andExpect(status().isOk());
+        mvc.perform(get(path).with(authentication(tokenFor(foreign))))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SITE_NOT_FOUND"));
+        mvc.perform(get(path).with(authentication(tokenFor(consultant)))).andExpect(status().isOk());
+        mvc.perform(get(path).with(authentication(tokenFor(admin)))).andExpect(status().isOk());
+        // 검증(Then): 이전 MockMvc 요청의 인증이 남아 있어도 익명 요청은 401로 거절한다.
+        mvc.perform(get(path).with(anonymous())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/sites/9223372036854775807/nearby").with(authentication(tokenFor(admin))))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -180,6 +220,20 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         assertThat(bufferOnly.sensitiveLayer()).isFalse();
         // 검증(Then): 원 안의 참고 버퍼도 지정 합집합 면적에는 더하지 않는다.
         assertThat(bufferOnly.protectedUnionM2()).containsEntry(1000, 0.0).containsEntry(5000, 0.0);
+        // 준비(Given): 운영자가 공개 참고 버퍼 종류를 민감지역으로 표시한다.
+        jdbc.update("update protected_kind set sensitive_area = true where code = ?", "NATIONAL_PARK_3KM");
+        // 실행(When): 같은 참고 버퍼만 존재하는 상태에서 레이어와 후보를 다시 읽는다.
+        AreaLayerSummary sensitiveBuffer = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        List<AreaHit> sensitiveHits = nearby.protectedAreas(site, List.of(1000, 5000));
+        // 검증(Then): 참고 버퍼는 보호지역 집계에서 빠지지만 공개 민감 후보에는 남는다.
+        assertThat(sensitiveBuffer.protectedLayer()).isFalse();
+        assertThat(sensitiveBuffer.sensitiveLayer()).isTrue();
+        assertThat(sensitiveBuffer.protectedUnionM2()).containsEntry(5000, 0.0);
+        assertThat(sensitiveHits).singleElement().satisfies(hit -> assertThat(hit.sensitiveArea()).isTrue());
+        // 준비(Given): 같은 종류를 비공개로 바꾸면 후보와 민감 자료 상태에서 모두 숨긴다.
+        jdbc.update("update protected_kind set is_public = false where code = ?", "NATIONAL_PARK_3KM");
+        assertThat(nearby.protectedAreas(site, List.of(1000, 5000))).isEmpty();
+        assertThat(nearby.areaLayerSummary(site, List.of(1000, 5000)).sensitiveLayer()).isFalse();
         // 준비(Given): 뒤의 후보 조회에는 버퍼가 끼지 않도록 가상 자료를 제거한다.
         jdbc.update("delete from protected_area where kind = ?", "NATIONAL_PARK_3KM");
         // 준비(Given): 같은 종류 코드를 뒤에서 다시 사용할 수 있게 가상 종류도 제거한다.
@@ -324,7 +378,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
             // 정리: 다음 합성 테스트에 이 가상 인증이 남지 않도록 스레드 정보를 지운다.
             SecurityContextHolder.clearContext();
         }
-        // 검증(Then): V15 설정의 1·3·5km 원이 서비스 결과에 적용된다.
+        // 검증(Then): V16 설정의 1·3·5km 원이 서비스 결과에 적용된다.
         assertThat(view.radiiM()).containsExactly(1000, 3000, 5000);
         // 검증(Then): 국립공원 참고 버퍼를 제외한 세 실제 지정만 목록에 남는다.
         assertThat(view.protectedAreas()).hasSize(3);
@@ -337,7 +391,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     }
 
     @Test
-    void 소유_기업_관측만_반경별_고유_보호종으로_세고_자료_유무를_구분한다() {
+    void 전체_프로젝트_관측을_반경별_고유_보호종으로_세고_위치_자료_유무를_구분한다() {
         // 준비(Given): 프로젝트 외래키에 필요한 가상 행정구역을 임시 스키마에 만든다.
         jdbc.update("""
                 insert into admin_region(code,name,full_name,level,geom,source)
@@ -346,14 +400,14 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
                 """);
         // 준비(Given): 소유 기업과 타 기업을 서로 다른 번호로 만든다.
         jdbc.update("insert into organization(id,name,plan,contract_status) values (9401,'관측 소유 기업','FREE','NONE')");
-        // 준비(Given): 타 기업의 관측이 소유 기업 결과에 섞이지 않는지 확인할 기업을 만든다.
+        // 준비(Given): 전체 프로젝트 집계에 포함될 다른 기업을 만든다.
         jdbc.update("insert into organization(id,name,plan,contract_status) values (9402,'관측 타 기업','FREE','NONE')");
-        // 준비(Given): 소유 기업의 고객 프로젝트 번호를 받는다.
+        // 준비(Given): 첫 기업의 고객 프로젝트 번호를 받는다.
         Long ownProject = jdbc.queryForObject("""
                 insert into customer_project(org_id,region_code,start_month)
                 values (9401,'SITE-SPECIES-EMD','2026-01') returning id
                 """, Long.class);
-        // 준비(Given): 타 기업의 고객 프로젝트 번호도 받는다.
+        // 준비(Given): 두 번째 기업의 고객 프로젝트 번호도 받는다.
         Long foreignProject = jdbc.queryForObject("""
                 insert into customer_project(org_id,region_code,start_month)
                 values (9402,'SITE-SPECIES-EMD','2026-01') returning id
@@ -364,24 +418,25 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         jdbc.update("insert into species(ktsn,korean_name,endangered_grade,source) values ('SITE-K2','가상 2종','I','가상 도감')");
         // 준비(Given): 등급 없는 종은 반경 안에 있어도 보호종 수에 넣지 않는다.
         jdbc.update("insert into species(ktsn,korean_name,source) values ('SITE-K3','가상 일반종','가상 도감')");
-        // 준비(Given): 소유 기업에 좌표 없는 관측만 먼저 넣어 자료 있음과 결과 0을 구분한다.
+        // 준비(Given): 소유 기업에 좌표 없는 관측만 먼저 넣어 자료 없음과 결과 0을 구분한다.
         jdbc.update("""
                 insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,observed_on,observed_precision)
                 values (?,1,1,'가상 1종','SITE-K1',DATE '2026-01-01','DAY')
                 """, ownProject);
-        // 준비(Given): 타 기업의 I급 관측은 대표점 가까이에 넣는다.
-        observation(foreignProject, 1, "SITE-K1", null, 127.001, 37.0);
-        // 실행(When): 소유 기업에 좌표 없는 자료만 있을 때 고유종 집계를 읽는다.
-        NearbySpeciesSummary noPosition = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
-        // 검증(Then): 소유 기업의 관측 자료 자체는 있으므로 자료 존재 표시가 참이다.
-        assertThat(noPosition.datasetPresent()).isTrue();
-        // 검증(Then): 타 기업의 근접 관측은 소유 기업의 두 반경 집계에서 제외된다.
+        // 실행(When): 좌표 없는 기록만 있을 때 전체 자료 상태를 읽는다.
+        NearbySpeciesSummary noPosition = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 지도에 올릴 수 있는 관측 좌표가 없으므로 자료 없음이다.
+        assertThat(noPosition.datasetPresent()).isFalse();
+        // 검증(Then): 두 반경 모두 보호종 수는 0이다.
         assertThat(noPosition.counts()).containsExactly(new NearbySpeciesSummary.Count(1000, 0, 0, 0),
                 new NearbySpeciesSummary.Count(5000, 0, 0, 0));
-        // 실행(When): 관측이 없는 기업 번호의 자료 상태도 읽는다.
-        NearbySpeciesSummary noData = speciesNearby.summarize(9403, 37.0, 127.0, List.of(1000, 5000));
-        // 검증(Then): 관측 자료가 없으면 0종과 다른 자료 없음 상태로 표시한다.
-        assertThat(noData.datasetPresent()).isFalse();
+        // 준비(Given): 다른 기업의 I급 보호종 관측을 대표점 가까이에 넣는다.
+        observation(foreignProject, 1, "SITE-K1", null, 127.001, 37.0);
+        // 실행(When): 사업장 기업과 무관하게 위치가 있는 전체 프로젝트 집계를 읽는다.
+        NearbySpeciesSummary foreignOnly = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 위치가 있는 외부 기업 관측은 자료 존재와 1종 집계에 반영된다.
+        assertThat(foreignOnly.datasetPresent()).isTrue();
+        assertThat(foreignOnly.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 1, 1, 0));
         // 준비(Given): 같은 I급 종을 1000m 안에서 두 번 관측한다.
         observation(ownProject, 2, "SITE-K1", null, 127.001, 37.0);
         // 준비(Given): 중복 KTSN의 두 번째 관측도 고유종으로는 한 번만 세야 한다.
@@ -392,18 +447,73 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         observation(ownProject, 5, "SITE-K3", null, 127.001, 37.0);
         // 준비(Given): 최대 원 밖의 관측은 반경 집계에서 제외한다.
         observation(ownProject, 6, "SITE-K1", null, 127.2, 37.0);
-        // 실행(When): 두 대표점 원에 들어온 소유 기업의 고유 보호종 수를 읽는다.
-        NearbySpeciesSummary counted = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
-        // 검증(Then): 1000m 원의 중복 K1 관측은 I급 한 종이다.
+        // 실행(When): 두 대표점 원에 들어온 모든 기업의 고유 보호종 수를 읽는다.
+        NearbySpeciesSummary counted = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 1000m 원의 기업 간 중복 K1 관측은 I급 한 종이다.
         assertThat(counted.counts().get(0)).isEqualTo(new NearbySpeciesSummary.Count(1000, 1, 1, 0));
         // 검증(Then): 5000m 원에는 I급 K1과 관측 등급 II인 K2가 각각 한 종이다.
         assertThat(counted.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 1, 1));
         // 준비(Given): 같은 K2의 추가 관측에 I 등급을 넣어 I·II 혼합 중복을 만든다.
         observation(ownProject, 7, "SITE-K2", "I", 127.031, 37.0);
         // 실행(When): 혼합 등급 관측이 있어도 KTSN은 한 번만 세어 다시 집계한다.
-        NearbySpeciesSummary mixedGrades = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
+        NearbySpeciesSummary mixedGrades = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
         // 검증(Then): K2는 더 높은 I 등급 한 종으로 세고 II 종 수는 0이 된다.
         assertThat(mixedGrades.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 2, 0));
+        // 정리: 전체 프로젝트 집계가 다른 테스트의 자료 유무 판정에 영향을 주지 않게 가상 관측을 지운다.
+        jdbc.update("delete from species_observation where project_id in (?,?)", ownProject, foreignProject);
+        jdbc.update("delete from customer_project where id in (?,?)", ownProject, foreignProject);
+        jdbc.update("delete from species where ktsn like 'SITE-K%'");
+        jdbc.update("delete from organization where id in (9401,9402)");
+        jdbc.update("delete from admin_region where code = ?", "SITE-SPECIES-EMD");
+    }
+
+    @Test
+    void 정밀한_원은_경계의_작은_지정을_포함하고_개별_면적과_합집합이_일치한다() {
+        // 준비(Given): 다른 합성 도형과 멀리 떨어진 기업과 대표점 사업장을 만든다.
+        jdbc.update("insert into organization(id,name,plan,contract_status) values (9601,'정밀도 가상 기업','FREE','NONE')");
+        Long siteId = jdbc.queryForObject("""
+                insert into site(org_id,name,geom)
+                values (9601,'정밀도 가상 사업장',ST_SetSRID(ST_MakePoint(120,30),4326)) returning id
+                """, Long.class);
+        Site site = sites.findById(siteId).orElseThrow();
+        // 준비(Given): 5km 원의 기본 8분할 다각형이 깎아내는 11.25도 방향에 작은 지정을 둔다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "TEST_EDGE_32", "정밀도 가상 지정", false, true);
+        Long edgeId = jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source)
+                select 'TEST_EDGE_32','경계 작은 지정',
+                       ST_Multi(ST_Buffer(ST_Project(s.geom::geography,4985,pi()/16),3,'quad_segs=32')::geometry),
+                       '가상 출처'
+                from site s where s.id = ? returning id
+                """, Long.class, siteId);
+        // 실행(When): 실제 거리는 5km 안인 작은 지정의 원 교차를 조회한다.
+        AreaHit edge = nearby.protectedAreas(site, List.of(5000)).stream()
+                .filter(hit -> hit.candidate().id() == edgeId).findFirst().orElseThrow();
+        AreaLayerSummary edgeSummary = nearby.areaLayerSummary(site, List.of(5000));
+        // 검증(Then): 작은 지정도 양의 면적을 가지며 합집합과 개별 교차 면적이 일치한다.
+        assertThat(edge.candidate().distanceM()).isLessThan(5000.0);
+        assertThat(edge.overlapM2().get(5000)).isGreaterThan(0.0);
+        assertThat(edgeSummary.protectedUnionM2().get(5000))
+                .isCloseTo(edge.overlapM2().get(5000), within(0.1));
+        // 준비(Given): 원 전체를 덮는 두 번째 지정을 넣어 원 면적과 합집합을 비교한다.
+        Long fullId = jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source)
+                select 'TEST_EDGE_32','원 전체 지정',
+                       ST_Multi(ST_Buffer(s.geom::geography,7000,'quad_segs=32')::geometry),
+                       '가상 출처'
+                from site s where s.id = ? returning id
+                """, Long.class, siteId);
+        Double circleArea = jdbc.queryForObject("""
+                select ST_Area(ST_Buffer(geom::geography,5000,'quad_segs=32'))
+                from site where id = ?
+                """, Double.class, siteId);
+        // 실행(When): 큰 지정의 개별 교차와 두 지정의 합집합을 다시 구한다.
+        AreaHit full = nearby.protectedAreas(site, List.of(5000)).stream()
+                .filter(hit -> hit.candidate().id() == fullId).findFirst().orElseThrow();
+        AreaLayerSummary fullSummary = nearby.areaLayerSummary(site, List.of(5000));
+        // 검증(Then): 완전히 덮인 원의 면적과 개별·합집합 면적이 동일하다.
+        assertThat(full.overlapM2().get(5000)).isCloseTo(circleArea, within(10.0));
+        assertThat(fullSummary.protectedUnionM2().get(5000)).isCloseTo(circleArea, within(10.0));
     }
 
     private void observation(long projectId, int rowNo, String ktsn, String grade, double lng, double lat) {
@@ -416,11 +526,16 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     }
 
     private void authenticate(Actor actor) {
+        // 1) 현재 테스트 스레드에 가상 인증 토큰을 설정한다.
+        SecurityContextHolder.getContext().setAuthentication(tokenFor(actor));
+    }
+
+    private ActorAuthenticationToken tokenFor(Actor actor) {
         // 1) 외부 인증 서버 없이 현재 테스트 전용 가상 JWT를 만든다.
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").claim("sub", "test-member").build();
         // 2) 요청자의 역할과 기업 번호를 실제 권한 AOP가 읽는 인증 토큰에 담는다.
-        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(jwt,
-                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role().name())), actor));
+        return new ActorAuthenticationToken(jwt,
+                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role().name())), actor);
     }
 
     private static Path emptyDirectory() {

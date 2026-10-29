@@ -160,6 +160,47 @@ class SiteNearbyServiceTest {
         assertThat(view.speciesLayer()).isTrue();
     }
 
+    @Test
+    void 민감_참고_버퍼는_민감_목록에만_나오고_보호지역_집계에는_들어가지_않는다() {
+        // 준비(Given): 조회 대상 사업장을 기업 3의 사업장으로 둔다.
+        Site site = new Site(44L, 3L, "가상 사업장", 37.0, 127.0,
+                null, null, null, null, null, null, null, null);
+        // 준비(Given): 사업장 저장소에 조회 대상을 넣는다.
+        FakeSiteRepository sites = new FakeSiteRepository();
+        sites.returns(site);
+        // 준비(Given): 관리자가 민감으로 지정한 공개 참고 버퍼를 후보로 만든다.
+        AreaHit buffer = new AreaHit(new SiteProtectedAreaCandidate(4L, "NATIONAL_PARK_3KM", 100, false, false),
+                "참고 버퍼", "가상 버퍼", true, "가상 참고 출처", Map.of(1000, 10.0, 3000, 10.0, 5000, 10.0));
+        FakeSpatial spatial = new FakeSpatial();
+        spatial.hits = List.of(buffer);
+        spatial.summary = new AreaLayerSummary(false, true, Map.of(1000, 0.0, 3000, 0.0, 5000, 0.0));
+        // 실행(When): 공개 후보를 보호지역과 민감지역 용도로 나눠 조회한다.
+        SiteNearbyView view = newService(sites, spatial, new FakeSpecies()).nearby(CORP, 44L);
+        // 검증(Then): 참고 버퍼는 보호지역 목록·면적·출처에서 제외한다.
+        assertThat(view.protectedAreas()).isEmpty();
+        assertThat(view.protectedUnionM2()).containsEntry(5000, 0.0);
+        assertThat(view.sources()).doesNotContain("가상 참고 출처");
+        // 검증(Then): 민감 설정이 켜진 공개 참고 버퍼는 민감 목록과 자료 상태에 남긴다.
+        assertThat(view.sensitiveAreas()).extracting(SiteNearbyView.Area::id).containsExactly(4L);
+        assertThat(view.sensitiveLayer()).isTrue();
+    }
+
+    @Test
+    void 직원은_기업_소속이_없어도_고객_사업장의_주변을_조회한다() {
+        // 준비(Given): 기업 3의 사업장을 직원에게 조회 대상으로 제공한다.
+        Site site = new Site(45L, 3L, "가상 사업장", 37.0, 127.0,
+                null, null, null, null, null, null, null, null);
+        FakeSiteRepository sites = new FakeSiteRepository();
+        sites.returns(site);
+        SiteNearbyService service = newService(sites, new FakeSpatial(), new FakeSpecies());
+        // 실행(When): 소속 기업 번호가 없는 관리자와 컨설턴트가 조회한다.
+        SiteNearbyView admin = service.nearby(new Actor(8L, MemberRole.ADMIN, null), 45L);
+        SiteNearbyView consultant = service.nearby(new Actor(9L, MemberRole.CONSULTANT, null), 45L);
+        // 검증(Then): 직원 역할은 고객 사업장 자료를 읽을 수 있다.
+        assertThat(admin.siteId()).isEqualTo(45L);
+        assertThat(consultant.siteId()).isEqualTo(45L);
+    }
+
     private static SiteNearbyService newService(FakeSiteRepository sites, FakeSpatial spatial, FakeSpecies species) {
         // 1) 일반 테스트의 보호종 최소 공개 반경은 5km로 둔다.
         return newService(sites, spatial, species, "5");
@@ -201,7 +242,7 @@ class SiteNearbyServiceTest {
         private NearbySpeciesSummary result = new NearbySpeciesSummary(false, List.of());
 
         @Override
-        public NearbySpeciesSummary summarize(long orgId, double lat, double lng, List<Integer> radiiM) {
+        public NearbySpeciesSummary summarize(double lat, double lng, List<Integer> radiiM) {
             // 1) 서비스가 실제로 요청한 공개 반경 목록을 기록한다.
             requestedRadii = List.copyOf(radiiM);
             // 2) 가상 기업 관측의 자료 유무와 고유종 수만 반환한다.
