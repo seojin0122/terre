@@ -32,6 +32,28 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "main"
 
 # ---------- TEST (docker executor, 태그 docker) ----------
+# 문서만 바뀐 MR에도 검사 결과를 남겨 Pipelines must succeed 조건을 충족한다.
+docs-check:
+  stage: test
+  tags: [docker]
+  image: alpine:3.22
+  before_script:
+    - apk add --no-cache git
+  script:
+    - |
+      base="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      # GIT_DEPTH 밖에 있는 비교 기준 커밋만 추가로 받는다.
+      if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        git fetch --no-tags --depth=1 origin "$base" || exit $?
+      fi
+      git diff --check "$base" "$CI_COMMIT_SHA" -- '*.md' || exit $?
+      echo "문서 공백·충돌 표시 검사 통과"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - '**/*.md'
+        - .gitlab-ci.yml
+
 # backend `test` 태스크는 integration 태그를 제외하므로 DB·Redis 없이 돈다 (build.gradle).
 # 통합 테스트(integrationTest)를 CI 에 넣을 때 그 job 에 postgis·redis 서비스를 붙인다.
 backend-test:
