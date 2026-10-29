@@ -2,7 +2,8 @@
 
     python scripts/export_public_handoff.py --env-file .env --out-dir data/processed/public-handoff
 
-새 폴더에 CSV·apply.sql·manifest.json·SHA256SUMS를 만든다. 회사 기준표와 업무 자료는 읽지 않는다.
+새 폴더에 PostgreSQL text COPY 파일·apply.sql·manifest.json·SHA256SUMS를 만든다.
+회사 기준표와 업무 자료는 읽지 않는다.
 """
 
 from datetime import datetime, timezone
@@ -21,15 +22,18 @@ CANDIDATE = ("region_code", "ktsn", "species_name", "grade", "source_kind", "sou
 ELEVATION = ("region_code", "min_m", "max_m", "mean_m", "cells", "source")
 SOURCES = ("code", "name", "provider", "license", "as_of", "used_for", "url", "sort")
 SOURCE_CODES = ("SPECIES_LIST", "ENDANGERED", "COASTLINE", "GBIF", "SPECIES_PHOTO", "ELEVATION")
+BUNDLE_FORMAT = "terre-public-handoff/2"
+COPY_SETTINGS = {"format": "text", "encoding": "UTF-8", "delimiter": "tab", "header": False,
+                 "null": r"\N", "escape": "PostgreSQL text COPY", "geometry": "EWKB hex"}
 TABLES = {
-    "species": ("species-public.csv", SPECIES,
+    "species": ("species-public.copy", SPECIES,
                 "source IN (%s, %s)", (SRC_SPECIES, SRC_SPECIES + " · " + SRC_ENDANGERED), "ktsn"),
-    "coastline": ("coastline-public.csv", ("geom", "source"), "source = %s", (SRC_COAST,), "id"),
-    "species_candidate": ("gbif-candidates.csv", CANDIDATE,
+    "coastline": ("coastline-public.copy", ("geom", "source"), "source = %s", (SRC_COAST,), "id"),
+    "species_candidate": ("gbif-candidates.copy", CANDIDATE,
                           "source_kind='PUBLIC_RECORD' AND source_label='GBIF 공개 관측 자료' "
                           "AND extractor='public-record:gbif/2' AND project_id IS NULL", (), "id"),
-    "region_elevation": ("region-elevation.csv", ELEVATION, "true", (), "region_code"),
-    "data_source": ("data-source-public.csv", SOURCES, "code = ANY(%s)", (list(SOURCE_CODES),), "code"),
+    "region_elevation": ("region-elevation.copy", ELEVATION, "true", (), "region_code"),
+    "data_source": ("data-source-public.copy", SOURCES, "code = ANY(%s)", (list(SOURCE_CODES),), "code"),
 }
 
 
@@ -39,7 +43,7 @@ def digest(path):
 
 
 def apply_sql(counts):
-    """SQL 본문에는 코드 내부 상수와 행 수만 쓰며, CSV 값은 별도 파일로 읽는다."""
+    """SQL 본문에는 코드 내부 상수와 행 수만 쓰며, 자료 값은 별도 파일로 읽는다."""
     lines = ["\\set ON_ERROR_STOP on", "BEGIN;", "SET LOCAL lock_timeout = '15s';",
              "LOCK TABLE species, coastline, species_candidate, region_elevation, data_source "
              "IN SHARE ROW EXCLUSIVE MODE;"]
@@ -47,7 +51,7 @@ def apply_sql(counts):
         names = ",".join(columns)
         lines.extend([f"CREATE TEMP TABLE stage_{table} ON COMMIT DROP AS "
                       f"SELECT {names} FROM {table} WITH NO DATA;",
-                      f"\\copy stage_{table} ({names}) FROM '{filename}' WITH (FORMAT csv, HEADER true)"])
+                      f"\\copy stage_{table} ({names}) FROM '{filename}' WITH (FORMAT text, ENCODING 'UTF8')"])
     lines.append("DO $handoff$ BEGIN")
     for table in TABLES:
         lines.append(f"IF (SELECT count(*) FROM stage_{table}) <> {int(counts[table])} "
@@ -71,9 +75,11 @@ IF EXISTS (SELECT 1 FROM stage_coastline WHERE geom IS NULL OR ST_SRID(geom)<>51
 THEN RAISE EXCEPTION '해안선 출처·도형·중복 검사 실패'; END IF;
 IF EXISTS (SELECT 1 FROM stage_region_elevation e LEFT JOIN admin_region r ON r.code=e.region_code
     WHERE r.code IS NULL OR e.source IS NULL OR btrim(e.source)='' OR e.source NOT LIKE 'GLO-30%'
-    OR e.cells IS NULL OR e.cells<=0 OR e.min_m IS NULL OR e.mean_m IS NULL OR e.max_m IS NULL
-    OR e.min_m::text IN ('NaN','Infinity','-Infinity') OR e.mean_m::text IN ('NaN','Infinity','-Infinity')
-    OR e.max_m::text IN ('NaN','Infinity','-Infinity') OR e.min_m>e.mean_m OR e.mean_m>e.max_m)
+    OR e.cells IS NULL OR e.cells<0
+    OR (e.cells=0 AND (e.min_m IS NOT NULL OR e.mean_m IS NOT NULL OR e.max_m IS NOT NULL))
+    OR (e.cells>0 AND (e.min_m IS NULL OR e.mean_m IS NULL OR e.max_m IS NULL
+        OR e.min_m::text IN ('NaN','Infinity','-Infinity') OR e.mean_m::text IN ('NaN','Infinity','-Infinity')
+        OR e.max_m::text IN ('NaN','Infinity','-Infinity') OR e.min_m>e.mean_m OR e.mean_m>e.max_m)))
     OR EXISTS (SELECT 1 FROM stage_region_elevation GROUP BY region_code HAVING count(*)>1)
 THEN RAISE EXCEPTION '지역 고도 참조·수치·중복 검사 실패'; END IF;
 IF EXISTS (SELECT 1 FROM stage_species_candidate c LEFT JOIN admin_region r ON r.code=c.region_code
@@ -132,7 +138,7 @@ def export_public(conn, output):
         raise LoadError("반입 폴더가 이미 있습니다. 새 폴더를 지정하세요")
     output.mkdir(parents=True, mode=0o700)
     tables = {}
-    # 같은 스냅샷의 건수·CSV만 반출한다. 실수로 쓰기 쿼리가 추가돼도 DB에서 거절한다.
+    # 같은 스냅샷의 건수·자료만 반출한다. 실수로 쓰기 쿼리가 추가돼도 DB에서 거절한다.
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         for table, (filename, columns, where, params, order) in TABLES.items():
@@ -140,7 +146,8 @@ def export_public(conn, output):
                 cur.execute(f"SELECT count(*) FROM {table} WHERE {where}", params)
                 count = cur.fetchone()[0]
                 query = f"COPY (SELECT {','.join(columns)} FROM {table} WHERE {where} ORDER BY {order}) "
-                query += "TO STDOUT WITH (FORMAT csv, HEADER true, FORCE_QUOTE *)"
+                # 물리 줄 안의 CR/LF와 역슬래시를 PG가 이스케이프해 psql의 \. 종료 표식과 구분한다.
+                query += "TO STDOUT WITH (FORMAT text, ENCODING 'UTF8')"
                 path = output / filename
                 with path.open("wb") as stream, cur.copy(query, params) as copy:
                     for block in copy:
@@ -149,15 +156,16 @@ def export_public(conn, output):
                                  "bytes": path.stat().st_size, "sha256": digest(path)}
     (output / "apply.sql").write_text(apply_sql({table: item["rows"] for table, item in tables.items()}),
                                       encoding="utf-8", newline="\n")
-    manifest = {"format": "terre-public-handoff/1", "generated_at": datetime.now(timezone.utc).isoformat(),
+    manifest = {"format": BUNDLE_FORMAT, "generated_at": datetime.now(timezone.utc).isoformat(),
                 "scope": "공개 자료만. 기존 행 보존, 신규 GBIF 후보 UNREVIEWED. 회사·업무·검토 이력 제외",
-                "csv": {"encoding": "UTF-8", "header": True, "null": "unquoted empty", "geometry": "EWKB hex"},
+                "copy": COPY_SETTINGS,
                 "tables": tables}
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8", newline="\n")
     (output / "README.txt").write_text(
         "서버 반입 폴더에서 SHA256SUMS의 해시 검사가 모두 성공한 뒤 실행합니다.\n"
-        "CSV를 SQL 본문에 붙이지 않고 폴더의 파일을 직접 읽습니다. 같은 폴더를 작업 디렉터리로 사용하세요.\n"
+        "v2는 PostgreSQL text COPY 형식입니다. CSV v1 묶음은 새 폴더로 다시 반출하세요.\n"
+        "*.copy를 편집하거나 CSV로 변환하지 마세요. 같은 폴더를 작업 디렉터리로 사용하세요.\n"
         "sha256sum -c SHA256SUMS\n"
         "psql -X -v ON_ERROR_STOP=1 -f apply.sql\n"
         "실패하면 연결을 종료하여 전체 트랜잭션을 롤백합니다. 기존 행의 갱신·삭제는 하지 않습니다.\n"
@@ -180,7 +188,8 @@ def verify_bundle(folder):
         if any(len(sha) != 64 or digest(folder / name) != sha for name, sha in checksums.items()):
             raise ValueError
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-        if manifest["format"] != "terre-public-handoff/1" or set(manifest["tables"]) != set(TABLES):
+        if (manifest["format"] != BUNDLE_FORMAT or manifest.get("copy") != COPY_SETTINGS
+                or set(manifest["tables"]) != set(TABLES)):
             raise ValueError
         for table, (filename, columns, _, _, _) in TABLES.items():
             item = manifest["tables"][table]
