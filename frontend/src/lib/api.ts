@@ -404,6 +404,44 @@ export interface IndustryMapping {
   provenance: { versionId: number; label: string; fileSha256: string; sources: Record<string, string> };
 }
 
+/** 관리자 미리보기의 전체 후보. 적용 전에는 버전·출처를 만들어 붙이지 않는다. */
+export type IndustryMappingPreview = Omit<IndustryMapping, 'provenance'> & { code: string; name: string };
+
+/** POST /admin/isic5-mappings. multipart file·label, apply 기본 false. */
+export interface IndustryMappingUpload {
+  valid: boolean;
+  applied: boolean;
+  versionId: number | null;
+  label: string;
+  fileSha256: string;
+  rowCount: number;
+  industryCount: number;
+  candidateCount: number;
+  autoMappedCount: number;
+  requiresActivityDetailCount: number;
+  errors: string[];
+  warnings: string[];
+  mappings: IndustryMappingPreview[];
+}
+
+/** GET /admin/isic5-mappings/versions 및 POST /{id}/activate 응답. */
+export interface IndustryMappingVersion {
+  id: number;
+  label: string;
+  fileName: string | null;
+  fileSha256: string;
+  uploadedAt: string;
+  active: boolean;
+  sources: Record<string, string>;
+  rowCount: number;
+  industryCount: number;
+  candidateCount: number;
+  autoMappedCount: number;
+  requiresActivityDetailCount: number;
+  /** 복원 스냅샷이 없는 구 이력은 false이며 직접 활성화할 수 없다. */
+  canActivate: boolean;
+}
+
 /** 검색·단건 업종 응답. 기존 세 ISIC 필드는 활성 압력 버전의 ISIC4 근거이며 현재 ISIC5와 구분한다. */
 export interface IndustryHit {
   code: string;

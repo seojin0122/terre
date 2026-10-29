@@ -32,7 +32,7 @@ class IndustryRepositoryAdapter implements IndustryRepository {
     private static final String CLASSIFICATIONS = """
             WITH latest_mapping AS (
                 SELECT id,label,file_sha256,metadata->'source_versions' AS sources
-                FROM table_version WHERE kind='INDUSTRY_MAPPING' ORDER BY id DESC LIMIT 1
+                FROM table_version WHERE kind='INDUSTRY_MAPPING' AND active ORDER BY id DESC LIMIT 1
             ), first_mapping AS (
                 SELECT id,metadata->'isic4_basis' AS basis
                 FROM table_version WHERE kind='INDUSTRY_MAPPING' ORDER BY id LIMIT 1

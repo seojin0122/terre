@@ -21,8 +21,7 @@ public record IndustryMapping(List<Candidate> candidates, Provenance provenance)
     public String edition() { return "ISIC Rev.5"; }
 
     public IndustryMappingStatus status() {
-        return candidates.isEmpty() ? IndustryMappingStatus.UNMAPPED
-                : candidates.size() == 1 ? IndustryMappingStatus.AUTO_MAPPED : IndustryMappingStatus.REQUIRES_ACTIVITY_DETAIL;
+        return IndustryMappingStatus.forCandidateCount(candidates.size());
     }
 
     public String mappedCode() { return status() == IndustryMappingStatus.AUTO_MAPPED ? candidates.get(0).code() : null; }

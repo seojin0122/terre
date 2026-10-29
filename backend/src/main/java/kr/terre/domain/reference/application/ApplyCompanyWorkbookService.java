@@ -10,7 +10,10 @@ import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyResult;
 import kr.terre.domain.reference.model.CompanyWorkbookValidator;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
+import kr.terre.domain.reference.model.IndustryMappingVersion;
 import kr.terre.domain.reference.model.WorkbookValidationResult;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +31,23 @@ public class ApplyCompanyWorkbookService {
     /** 공식 매핑은 동일한 저장 경계에서 목록·연결만 바꾸고 기존 계산 자료는 유지한다. */
     @Transactional
     public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256) {
+        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, false);
+    }
+
+    @Transactional
+    public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256,
+            String label, String fileName) {
+        return applyMapping(input, sha256, label, fileName, false);
+    }
+
+    /** 재기동은 이미 본 파일을 다시 선택하지 않아 관리자가 활성화한 다른 버전을 보존한다. */
+    @Transactional
+    public CompanyWorkbookApplyResult bootstrapMapping(IndustryMappingWorkbook input, String sha256) {
+        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, true);
+    }
+
+    private CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256,
+            String label, String fileName, boolean bootstrap) {
         var validation = input.validated();
         if (!validation.ok()) {
             return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
@@ -39,15 +59,60 @@ public class ApplyCompanyWorkbookService {
             throw new IllegalArgumentException("공식 매핑의 업종과 후보가 비어 있습니다");
         }
         repository.lock();
+        if (bootstrap) {
+            var seen = repository.mappingVersions().stream().filter(version -> sha256.equals(version.fileSha256())).findFirst();
+            if (seen.isPresent()) {
+                return new CompanyWorkbookApplyResult(false, Map.of("INDUSTRY_MAPPING", seen.get().id()), validation.rowCounts());
+            }
+        }
         if (!repository.mappingIndustryCodes().equals(validation.industries().keySet())) {
-            throw new IllegalStateException("공식 매핑과 현재 KSIC 업종 목록이 일치하지 않습니다");
+            throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);
         }
-        if (repository.isCurrentMapping(sha256)) {
-            return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
+        var known = repository.mappingVersionBySha(sha256);
+        if (known.isPresent()) {
+            var version = known.get();
+            if (version.active()) {
+                return new CompanyWorkbookApplyResult(false, Map.of("INDUSTRY_MAPPING", version.id()), validation.rowCounts());
+            }
+            restoreMapping(version);
+            return new CompanyWorkbookApplyResult(true, Map.of("INDUSTRY_MAPPING", version.id()), validation.rowCounts());
         }
-        long applied = repository.saveMapping(validation, sha256);
-        // 이력 번호만 기록한다. 기존 압력·활동·공시 버전의 활성 상태를 전환하지 않는다.
+        long applied;
+        try {
+            applied = repository.saveMapping(validation, sha256, label, fileName);
+            repository.activate(Map.of("INDUSTRY_MAPPING", applied));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);
+        }
+        // 매핑만 활성화한다. 기존 압력·활동·공시 버전의 활성 상태는 전환하지 않는다.
         return new CompanyWorkbookApplyResult(true, Map.of("INDUSTRY_MAPPING", applied), validation.rowCounts());
+    }
+
+    @Transactional
+    public IndustryMappingVersion activateMapping(long id) {
+        repository.lock();
+        var version = repository.mappingVersion(id)
+                .orElseThrow(() -> new CustomException(ErrorCode.INDUSTRY_MAPPING_NOT_FOUND));
+        if (!version.canActivate()) {
+            throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);
+        }
+        if (!version.active()) {
+            restoreMapping(version);
+        }
+        return repository.mappingVersion(id)
+                .orElseThrow(() -> new CustomException(ErrorCode.INDUSTRY_MAPPING_NOT_FOUND));
+    }
+
+    private void restoreMapping(IndustryMappingVersion version) {
+        if (!version.canActivate()) {
+            throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);
+        }
+        try {
+            repository.restoreMapping(version.id());
+            repository.activate(Map.of("INDUSTRY_MAPPING", version.id()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);
+        }
     }
 
     @Transactional

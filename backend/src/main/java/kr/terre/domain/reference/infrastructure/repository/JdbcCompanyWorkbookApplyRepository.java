@@ -1,19 +1,24 @@
 package kr.terre.domain.reference.infrastructure.repository;
 
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookData;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
+import kr.terre.domain.reference.model.IndustryMappingVersion;
 import kr.terre.domain.reference.model.PriorityThresholds;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 대조표 전체를 한 트랜잭션에서 일괄 저장한다. 버전 활성화는 공시 지표까지 저장한 뒤 호출한다. */
@@ -24,7 +29,7 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     private static final String FRAMEWORK_INDICATOR = "FRAMEWORK_INDICATOR";
     private static final String SOURCE = "회사 대조표(초안)";
     private static final String MAPPING = "INDUSTRY_MAPPING";
-    private static final String MAPPING_POLICY = "107-1";
+    private static final String MAPPING_POLICY = "107-2";
     private static final Map<String, String> MAPPING_SOURCES = Map.of(
             "ksic", "KSIC Rev.11 / 시행일 2024-07-01",
             "isic", "ISIC Rev.5",
@@ -72,10 +77,48 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     @Override
     public boolean isCurrentMapping(String sha256) {
         return Boolean.TRUE.equals(db.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM
-                    (SELECT file_sha256, metadata FROM table_version WHERE kind = ? ORDER BY id DESC LIMIT 1) latest
-                    WHERE file_sha256 = ? AND metadata->>'policy' = ?)
+                SELECT EXISTS (SELECT 1 FROM table_version
+                    WHERE kind = ? AND active AND file_sha256 = ? AND metadata->>'policy' = ?)
                 """, Boolean.class, MAPPING, sha256, MAPPING_POLICY));
+    }
+
+    @Override
+    public List<IndustryMappingVersion> mappingVersions() {
+        return versionQuery("", List.of());
+    }
+
+    @Override
+    public Optional<IndustryMappingVersion> mappingVersion(long id) {
+        return versionQuery("AND id = ?", List.of(id)).stream().findFirst();
+    }
+
+    @Override
+    public Optional<IndustryMappingVersion> mappingVersionBySha(String sha256) {
+        return versionQuery("AND file_sha256 = ? AND metadata->>'policy' = ?",
+                List.of(sha256, MAPPING_POLICY)).stream().filter(IndustryMappingVersion::canActivate).findFirst();
+    }
+
+    private List<IndustryMappingVersion> versionQuery(String condition, List<Object> arguments) {
+        var parameters = new ArrayList<Object>();
+        parameters.add(MAPPING);
+        parameters.addAll(arguments);
+        return db.query("""
+                SELECT id,label,file_name,file_sha256,uploaded_at,active,metadata::text AS metadata
+                FROM table_version WHERE kind = ?
+                """ + condition + " ORDER BY id DESC", this::toMappingVersion, parameters.toArray());
+    }
+
+    private IndustryMappingVersion toMappingVersion(ResultSet row, int ignored) throws SQLException {
+        JsonNode metadata = json.readTree(row.getString("metadata"));
+        var snapshot = mappingSnapshot(metadata);
+        var counts = snapshot.map(this::mappingCounts).orElseGet(() -> legacyMappingCounts(metadata));
+        Map<String, String> sources = new LinkedHashMap<>();
+        metadata.path("source_versions").properties()
+                .forEach(source -> sources.put(source.getKey(), source.getValue().asString()));
+        return new IndustryMappingVersion(row.getLong("id"), row.getString("label"), row.getString("file_name"),
+                row.getString("file_sha256"), row.getTimestamp("uploaded_at").toInstant(), row.getBoolean("active"),
+                sources, counts.rows(), counts.industries(), counts.candidates(), counts.automatic(), counts.review(),
+                snapshot.isPresent());
     }
 
     private boolean hasOfficialMapping() {
@@ -84,7 +127,8 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     }
 
     @Override
-    public long saveMapping(IndustryMappingWorkbook data, String sha256) {
+    public long saveMapping(IndustryMappingWorkbook input, String sha256, String label, String fileName) {
+        var data = checkedMapping(input);
         var previous = db.queryForList("""
                 SELECT (metadata->'isic4_basis')::text FROM table_version
                 WHERE kind = ? ORDER BY id DESC LIMIT 1
@@ -99,14 +143,87 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
             }
         }
         // 기존 ENCORE 근거는 당시 코드·명칭과 함께 보존하고 새 ISIC5 링크에 복사하지 않는다.
-        String metadata = json.writeValueAsString(Map.of("policy", MAPPING_POLICY, "source_versions", MAPPING_SOURCES,
-                "source_paths", data.paths(), "isic4_basis", json.readTree(basis)));
+        var counts = mappingCounts(data);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("policy", MAPPING_POLICY);
+        metadata.put("source_versions", MAPPING_SOURCES);
+        metadata.put("source_paths", data.paths());
+        metadata.put("isic4_basis", json.readTree(basis));
+        metadata.put("mapping_snapshot", data);
+        metadata.put("file_name", fileName);
+        metadata.put("row_count", counts.rows());
+        metadata.put("industry_count", counts.industries());
+        metadata.put("candidate_count", counts.candidates());
+        metadata.put("auto_mapped_count", counts.automatic());
+        metadata.put("requires_activity_detail_count", counts.review());
         saveIndustryLinks(data.isics(), data.links(), data.industries().keySet(), 5);
         return Objects.requireNonNull(db.queryForObject("""
-                INSERT INTO table_version (kind, label, active, data_version, file_sha256, uploaded_at, metadata)
-                VALUES (?, ?, ?, ?, ?, now(), ?::jsonb) RETURNING id
-                """, Long.class, MAPPING, "국제 업종 연결 적용", false, "KSIC11-ISIC5", sha256, metadata));
+                INSERT INTO table_version (kind, label, file_name, active, data_version, file_sha256, uploaded_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, now(), ?::jsonb) RETURNING id
+                """, Long.class, MAPPING, label, fileName, false, "KSIC11-ISIC5", sha256, json.writeValueAsString(metadata)));
     }
+
+    @Override
+    public void restoreMapping(long id) {
+        var records = db.queryForList("SELECT metadata::text FROM table_version WHERE id = ? AND kind = ?",
+                String.class, id, MAPPING);
+        if (records.isEmpty()) throw new IllegalArgumentException("국제 업종 연결 이력이 없습니다");
+        var snapshot = mappingSnapshot(json.readTree(records.get(0)))
+                .orElseThrow(() -> new IllegalStateException("복원할 수 있는 국제 업종 연결 스냅샷이 없습니다"));
+        var data = checkedMapping(snapshot);
+        saveIndustryLinks(data.isics(), data.links(), data.industries().keySet(), 5);
+    }
+
+    private IndustryMappingWorkbook checkedMapping(IndustryMappingWorkbook input) {
+        var data = input.validated();
+        if (!data.ok() || data.industries().isEmpty() || data.links().isEmpty()) {
+            throw new IllegalArgumentException("국제 업종 연결 자료의 검증이 필요합니다");
+        }
+        if (!mappingIndustryCodes().equals(data.industries().keySet())) {
+            throw new IllegalStateException("공식 매핑과 현재 KSIC 업종 목록이 일치하지 않습니다");
+        }
+        return data;
+    }
+
+    private Optional<IndustryMappingWorkbook> mappingSnapshot(JsonNode metadata) {
+        if (!MAPPING_POLICY.equals(metadata.path("policy").asString()) || !metadata.path("mapping_snapshot").isObject()) {
+            return Optional.empty();
+        }
+        try {
+            var data = json.readValue(metadata.path("mapping_snapshot").toString(), IndustryMappingWorkbook.class).validated();
+            return data.ok() && !data.industries().isEmpty() && !data.links().isEmpty() ? Optional.of(data) : Optional.empty();
+        } catch (RuntimeException e) {
+            // 원본 값이 들어갈 수 있는 역직렬화 오류를 관리자 응답이나 로그에 전달하지 않는다.
+            return Optional.empty();
+        }
+    }
+
+    private MappingCounts mappingCounts(IndustryMappingWorkbook data) {
+        Map<String, Set<String>> candidates = new LinkedHashMap<>();
+        data.links().forEach(link -> candidates.computeIfAbsent(link.ksicCode(), code -> new HashSet<>()).add(link.isicCode()));
+        return mappingCounts(data.paths().size(), candidates);
+    }
+
+    private MappingCounts legacyMappingCounts(JsonNode metadata) {
+        Map<String, Set<String>> candidates = new LinkedHashMap<>();
+        var paths = metadata.path("source_paths");
+        if (!paths.isArray()) return new MappingCounts(0, 0, 0, 0, 0);
+        for (var path : paths) {
+            if (path.path("ksicCode").isString() && path.path("isic5Code").isString()) {
+                candidates.computeIfAbsent(path.path("ksicCode").asString(), code -> new HashSet<>())
+                        .add(path.path("isic5Code").asString());
+            }
+        }
+        return mappingCounts(paths.size(), candidates);
+    }
+
+    private MappingCounts mappingCounts(int rows, Map<String, Set<String>> candidates) {
+        return new MappingCounts(rows, candidates.size(), candidates.values().stream().mapToInt(Set::size).sum(),
+                (int) candidates.values().stream().filter(values -> values.size() == 1).count(),
+                (int) candidates.values().stream().filter(values -> values.size() > 1).count());
+    }
+
+    private record MappingCounts(int rows, int industries, int candidates, int automatic, int review) {}
 
     @Override
     public Map<String, Set<String>> activeEnergyPressureCodes() {

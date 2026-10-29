@@ -15,7 +15,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 명시한 공식 연계 파일을 기존 대조표 적용 다음에 읽는다. 별도 관리 API는 만들지 않는다. */
+/** 명시한 공식 연계 파일을 기존 대조표 다음에 준비하고 관리자가 선택한 버전은 보존한다. */
 @Slf4j
 @Component
 @Order(1)
@@ -57,7 +57,7 @@ public class CompanyIndustryMappingLoader implements ApplicationRunner {
             validation.errors().stream().limit(100).forEach(error ->
                     log.warn("공식 매핑 오류: 행={} 열={} 종류={}", error.row(), error.column(), error.code()));
             if (validation.ok()) {
-                var result = service.applyMapping(validation, CompanyWorkbookStartupLoader.sha256(bytes));
+                var result = service.bootstrapMapping(validation, CompanyWorkbookStartupLoader.sha256(bytes));
                 log.info("공식 매핑 적용: 변경={} 업종={} 후보={}", result.applied(),
                         validation.industries().size(), validation.links().size());
             }

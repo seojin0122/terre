@@ -7,12 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.InvalidPathException;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Stream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import kr.terre.domain.reference.model.CompanyWorkbookFingerprint;
 import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
 import kr.terre.domain.reference.model.WorkbookValidationResult;
@@ -101,11 +99,7 @@ public class CompanyWorkbookStartupLoader implements ApplicationRunner {
     }
 
     static String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("파일 지문을 계산할 수 없습니다");
-        }
+        return CompanyWorkbookFingerprint.sha256(bytes);
     }
 
     private record ReadWorkbook(WorkbookValidationResult validation, String sha256) {}

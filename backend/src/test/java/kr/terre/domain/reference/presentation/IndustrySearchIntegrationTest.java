@@ -179,11 +179,11 @@ class IndustrySearchIntegrationTest {
 		for (int i = 0; i < size; i++) paths.add(Map.of("ksicCode", "ZZ103", "isic4Code", "ZZ01",
 				"isic5Code", "ZT%02d".formatted(i), "sourceRow", i + 2));
 		long version = jdbc.queryForObject("""
-				insert into table_version(kind,label,file_sha256,metadata)
+				insert into table_version(kind,label,file_sha256,metadata,active)
 				values('INDUSTRY_MAPPING','합성 검색 매핑',?,?::jsonb || jsonb_build_object('isic4_basis',jsonb_build_object(
 				    'isics',(select coalesce(jsonb_agg(to_jsonb(i) order by i.code),'[]'::jsonb) from isic i where revision=4),
 				    'links',(select coalesce(jsonb_agg(to_jsonb(l) order by l.industry_code,l.isic_code),'[]'::jsonb)
-				             from industry_isic l join isic i on i.code=l.isic_code where i.revision=4)))) returning id
+				             from industry_isic l join isic i on i.code=l.isic_code where i.revision=4))),true) returning id
 				""", Long.class, "a".repeat(64), json.writeValueAsString(Map.of("source_versions",
 				Map.of("isic", "ISIC Rev.5", "fixture", "search-" + size), "source_paths", paths)));
 

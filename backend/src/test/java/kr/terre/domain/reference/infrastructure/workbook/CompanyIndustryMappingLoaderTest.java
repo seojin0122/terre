@@ -38,11 +38,11 @@ class CompanyIndustryMappingLoaderTest {
     void 지정한_파일의_동일바이트로_검증과_지문을_만들고_매핑만_갱신한다(CapturedOutput output) throws Exception {
         byte[] bytes = CompanyIndustryMappingFixtures.mapping(19, true, false);
         Path path = Files.write(directory.resolve("출력금지_시험파일.xlsx"), bytes);
-        when(service.applyMapping(any(), anyString())).thenReturn(new CompanyWorkbookApplyResult(true, Map.of(), Map.of()));
+        when(service.bootstrapMapping(any(), anyString())).thenReturn(new CompanyWorkbookApplyResult(true, Map.of(), Map.of()));
 
         loader(path).run(new DefaultApplicationArguments());
 
-        verify(service).applyMapping(argThat(data -> data.ok() && data.links().size() == 20
+        verify(service).bootstrapMapping(argThat(data -> data.ok() && data.links().size() == 20
                 && data.paths().size() == 21), eq(CompanyWorkbookStartupLoader.sha256(bytes)));
         verify(service, never()).apply(any(), anyString());
         assertThat(output).contains("성공=true", "후보=20").doesNotContain("출력금지", path.toString());
@@ -86,7 +86,7 @@ class CompanyIndustryMappingLoaderTest {
     @Test
     void 저장_실패의_원본값과_예외문구는_출력하지_않는다(CapturedOutput output) throws Exception {
         Path path = Files.write(directory.resolve("출력금지_시험파일.xlsx"), CompanyIndustryMappingFixtures.mapping(2, false, false));
-        when(service.applyMapping(any(), anyString())).thenThrow(new IllegalStateException("출력금지_DB값"));
+        when(service.bootstrapMapping(any(), anyString())).thenThrow(new IllegalStateException("출력금지_DB값"));
         loader(path).run(new DefaultApplicationArguments());
         assertThat(output).contains("이전 자료와 계산 기준을 유지").doesNotContain("출력금지", path.toString());
     }

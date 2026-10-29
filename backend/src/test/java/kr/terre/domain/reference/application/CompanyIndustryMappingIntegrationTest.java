@@ -207,7 +207,7 @@ class CompanyIndustryMappingIntegrationTest {
         assertThat(jdbc.queryForObject("select metadata->'isic4_basis'->'links' = ?::jsonb from table_version where kind='INDUSTRY_MAPPING'", Boolean.class, oldLinks)).isTrue();
         assertThat(jdbc.queryForObject("select metadata::text from table_version where kind='INDUSTRY_MAPPING'", String.class))
                 .contains("KSIC Rev.11", "2024-07-01", "ISIC Rev.5", "2025-01-17", "Terre 2.0", "fixture-encore-first", "fixture-encore-second");
-        assertThat(count("table_version", "kind='INDUSTRY_MAPPING' and active")).isZero();
+        assertThat(count("table_version", "kind='INDUSTRY_MAPPING' and active")).isEqualTo(1);
     }
 
     @Test

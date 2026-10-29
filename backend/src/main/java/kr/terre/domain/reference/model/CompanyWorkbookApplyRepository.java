@@ -1,6 +1,8 @@
 package kr.terre.domain.reference.model;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** 검증된 초안 기준표를 저장하고 모든 표의 적용이 끝난 뒤 버전을 전환한다. */
@@ -21,8 +23,18 @@ public interface CompanyWorkbookApplyRepository {
 
     boolean isCurrentMapping(String sha256);
 
-    /** 기존 목록·연결만 갱신하고 압력 근거와 출처를 기존 적용 이력에 남긴다. */
-    long saveMapping(IndustryMappingWorkbook data, String sha256);
+    List<IndustryMappingVersion> mappingVersions();
+
+    Optional<IndustryMappingVersion> mappingVersion(long id);
+
+    /** 현재 정책의 검증 가능한 스냅샷 중 같은 파일로 만든 이력을 찾는다. */
+    Optional<IndustryMappingVersion> mappingVersionBySha(String sha256);
+
+    /** 기존 목록·연결과 복원 스냅샷을 저장한다. 활성 전환은 모든 저장이 끝난 뒤 호출한다. */
+    long saveMapping(IndustryMappingWorkbook data, String sha256, String label, String fileName);
+
+    /** 해당 이력의 검증된 후보를 복원한다. 압력 자료와 활성 상태는 바꾸지 않는다. */
+    void restoreMapping(long id);
 
     void activate(Map<String, Long> versions);
 }
