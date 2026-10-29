@@ -17,8 +17,11 @@ import kr.terre.domain.reference.model.WorkbookValidationResult;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.Banner;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.WebApplicationType;
@@ -44,8 +47,12 @@ class CompanyWorkbookStartupLoaderTest {
     }
 
     private CompanyWorkbookStartupLoader loader(Path directory, ApplyCompanyWorkbookService apply) {
+        return loader(directory, apply, "");
+    }
+
+    private CompanyWorkbookStartupLoader loader(Path directory, ApplyCompanyWorkbookService apply, String mappingFile) {
         return new CompanyWorkbookStartupLoader(new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader()),
-                apply, directory.toString());
+                apply, directory.toString(), mappingFile);
     }
 
     private static ApplyCompanyWorkbookService noopApply() {
@@ -69,6 +76,79 @@ class CompanyWorkbookStartupLoaderTest {
         var result = loader(directory).validateNewest().orElseThrow();
         assertThat(result.ok()).isTrue();
         assertThat(result.data().dataVersion()).isEqualTo("new");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"absolute", "relative", "normalized"})
+    void 최신_공식대조표는_제외하고_기존_전체_대조표를_선택한다(String form, CapturedOutput output) throws Exception {
+        Path legacy = directory.resolve("기존대조표.xlsx");
+        Path official = directory.resolve("공식대조표.xlsx");
+        WorkbookFixtures.write(legacy, "legacy");
+        Files.write(official, CompanyIndustryMappingFixtures.mapping(2, false, false));
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(1000));
+        Files.setLastModifiedTime(official, FileTime.fromMillis(2000));
+        Files.createDirectory(directory.resolve("sub"));
+        String configured = switch (form) {
+            case "relative" -> Path.of("").toAbsolutePath().normalize().relativize(official.toAbsolutePath().normalize()).toString();
+            case "normalized" -> directory.resolve("sub").resolve("..").resolve("공식대조표.xlsx").toString();
+            default -> official.toAbsolutePath().toString();
+        };
+        var apply = noopApply();
+        var loader = loader(directory, apply, configured);
+
+        assertThat(loader.validateNewest().orElseThrow().data().dataVersion()).isEqualTo("legacy");
+        loader.run(new DefaultApplicationArguments());
+
+        verify(apply).apply(any(), eq(CompanyWorkbookStartupLoader.sha256(Files.readAllBytes(legacy))));
+        verify(apply, never()).applyMapping(any(), anyString());
+        assertThat(output).doesNotContain(official.toString(), "공식대조표.xlsx");
+    }
+
+    @Test
+    void 공식파일만_있으면_전체_대조표로_읽지_않는다(CapturedOutput output) throws Exception {
+        Path official = Files.write(directory.resolve("공식대조표.xlsx"), CompanyIndustryMappingFixtures.mapping(2, false, false));
+        var apply = noopApply();
+        var loader = loader(directory, apply, official.toString());
+
+        assertThat(loader.validateNewest()).isEmpty();
+        loader.run(new DefaultApplicationArguments());
+
+        verifyNoInteractions(apply);
+        assertThat(output).contains("대조표 파일이 없습니다").doesNotContain(official.toString());
+    }
+
+    @Test
+    void 공식파일의_하드링크도_전체_대조표_후보에서_제외한다() throws Exception {
+        Path legacy = directory.resolve("기존대조표.xlsx");
+        Path official = Files.write(directory.resolve("official.xlsx"), CompanyIndustryMappingFixtures.mapping(2, false, false));
+        WorkbookFixtures.write(legacy, "legacy");
+        try {
+            Files.createLink(directory.resolve("최신공식대조표.xlsx"), official);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            Assumptions.assumeTrue(false, "현재 파일 시스템의 링크 생성 조건이 충족되지 않습니다");
+        }
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(1000));
+        Files.setLastModifiedTime(official, FileTime.fromMillis(2000));
+
+        assertThat(loader(directory, noopApply(), official.toString()).validateNewest().orElseThrow()
+                .data().dataVersion()).isEqualTo("legacy");
+    }
+
+    @Test
+    void 공식파일_동일성_확인의_IO오류도_원본경로를_노출하지_않는다(CapturedOutput output) {
+        Path candidate = directory.resolve("기존대조표.xlsx");
+        Path official = directory.resolve("출력금지_공식.xlsx").toAbsolutePath().normalize();
+        var loader = loader(directory, noopApply(), official.toString());
+        try (var files = mockStatic(Files.class)) {
+            files.when(() -> Files.list(directory)).thenAnswer(invocation -> Stream.of(candidate));
+            files.when(() -> Files.isRegularFile(candidate)).thenReturn(true);
+            files.when(() -> Files.exists(official)).thenReturn(true);
+            files.when(() -> Files.isSameFile(candidate, official)).thenThrow(new IOException("출력금지_원본경로"));
+            assertThatThrownBy(loader::validateNewest).isInstanceOfSatisfying(CustomException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED));
+            loader.run(new DefaultApplicationArguments());
+        }
+        assertThat(output).contains("COMPANY_WORKBOOK_ACCESS_FAILED").doesNotContain("출력금지", official.toString());
     }
 
     @Test

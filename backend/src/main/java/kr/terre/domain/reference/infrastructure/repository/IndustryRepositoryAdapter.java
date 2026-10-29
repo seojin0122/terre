@@ -27,6 +27,12 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 	private final IsicJpaRepository isics;
 
 	@Override
+	public Optional<IndustryMatch> findByCode(String code) {
+		return jpa.findById(code).filter(i -> "KSIC11".equals(i.getScheme()))
+				.map(i -> matches(List.of(i)).get(0));
+	}
+
+	@Override
 	public Optional<String> findNameByCode(String code) {
 		// 코드가 기본키라 findById 로 찾는다. 있으면 엔티티에서 이름만 꺼낸다
 		return jpa.findById(code).map(IndustryEntity::getName);
@@ -42,6 +48,10 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 		// 1) 검색어 속 LIKE 특수문자(% _ !)를 글자 그대로 찾도록 바꾸고, 영문 검색용 소문자 검색어도 만든다
 		String escaped = escapeLike(keyword);
 		List<IndustryEntity> found = jpa.search(escaped, escaped.toLowerCase(Locale.ROOT), PageRequest.of(0, limit));
+		return matches(found);
+	}
+
+	private List<IndustryMatch> matches(List<IndustryEntity> found) {
 		if (found.isEmpty()) {
 			return List.of();
 		}
@@ -82,7 +92,7 @@ class IndustryRepositoryAdapter implements IndustryRepository {
 			return new Isic(code, code);
 		}
 		String name = entity.getNameKo() != null ? entity.getNameKo() : entity.getNameEn() != null ? entity.getNameEn() : code;
-		return new Isic(code, name);
+		return new Isic(code, name, entity.getRevision());
 	}
 
 	/** LIKE 검색어에서 특별한 뜻을 가진 글자(% _)와 이스케이프 문자(!) 앞에 !를 붙여 글자 그대로 찾게 한다. */

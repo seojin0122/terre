@@ -64,37 +64,7 @@ public final class CompanyWorkbookValidator {
             errors.add(new WorkbookValidationError(pressureSheet, 0, 0, "압력ID", "INCOMPLETE_PRESSURES",
                     "압력표에 P01부터 P13까지 모두 있어야 합니다"));
         }
-        Map<String, Isic> isics = new LinkedHashMap<>();
-        for (var isic : data.isics()) {
-            required(isic.code(), isic.source(), "isic4_code", errors);
-            isicCode(isic.code(), isic.source(), errors);
-            maxLength(isic.nameKo(), 300, isic.source(), "isic4_name_ko", errors);
-            maxLength(isic.nameEn(), 500, isic.source(), "isic4_name_en", errors);
-            var previous = isics.putIfAbsent(isic.code(), isic);
-            if (previous != null) {
-                String nameKo = mergeIsicName(previous.nameKo(), isic.nameKo(), isic.source(), "isic4_name_ko", errors);
-                String nameEn = mergeIsicName(previous.nameEn(), isic.nameEn(), isic.source(), "isic4_name_en", errors);
-                isics.put(isic.code(), new Isic(isic.code(), nameKo, nameEn, previous.source()));
-            }
-        }
-        Set<List<String>> links = new HashSet<>();
-        for (var link : data.industryLinks()) {
-            required(link.ksicCode(), link.source(), "ksic11_code", errors);
-            required(link.isicCode(), link.source(), "isic4_code", errors);
-            if (!industries.contains(link.ksicCode())) {
-                errors.add(link.source().problem("ksic11_code", "UNKNOWN_REFERENCE", "업종 시트에 없는 코드입니다"));
-            }
-            isicCode(link.isicCode(), link.source(), errors);
-            if (!isics.containsKey(link.isicCode())) {
-                errors.add(link.source().problem("isic4_code", "UNKNOWN_REFERENCE", "국제 업종 목록에 없는 코드입니다"));
-            }
-            if (!links.add(List.of(Objects.toString(link.ksicCode(), ""), Objects.toString(link.isicCode(), "")))) {
-                errors.add(link.source().problem("isic4_code", "DUPLICATE_VALUE", "같은 업종·국제 업종 연결이 두 번 나옵니다"));
-            }
-            maxLength(link.encoreMatch(), 20, link.source(), "encore_match", errors);
-            maxLength(link.encoreRowId(), 40, link.source(), "encore_row_id", errors);
-            maxLength(link.version(), 40, link.source(), "version", errors);
-        }
+        var isics = validateMappings(data.isics(), data.industryLinks(), industries, errors, 4);
         Set<String> issueCodes = new HashSet<>();
         Map<String, CompanyWorkbookData.Issue> issues = new LinkedHashMap<>();
         for (var issue : data.issues()) {
@@ -138,9 +108,63 @@ public final class CompanyWorkbookValidator {
             }
         }
         var normalized = new CompanyWorkbookData(data.dataVersion(), data.refDate(), data.pressures(), data.industries(),
-                List.copyOf(isics.values()), data.industryLinks(), data.energySources(), List.copyOf(issues.values()),
+                isics, data.industryLinks(), data.energySources(), List.copyOf(issues.values()),
                 data.activities(), data.indicators(), data.rules());
         return new WorkbookValidationResult(normalized, read.rowCounts(), errors.stream().distinct().toList(), read.warnings());
+    }
+
+    /** 두 확정 양식이 공유하는 국제 업종·연결 검증. 후보 중복 정리는 읽기 단계에서 끝나야 한다. */
+    public static List<Isic> validateMappings(List<Isic> suppliedIsics,
+            List<CompanyWorkbookData.IndustryLink> suppliedLinks, Set<String> industries,
+            List<WorkbookValidationError> errors, int revision) {
+        if (revision != 4 && revision != 5) throw new IllegalArgumentException("지원하는 국제 업종 차수를 확인하세요");
+        String codeColumn = revision == 5 ? "isic5_code" : "isic4_code";
+        String koColumn = revision == 5 ? "ksic11_name_ko" : "isic4_name_ko";
+        String enColumn = revision == 5 ? "isic5_title_un" : "isic4_name_en";
+        Map<String, Isic> isics = new LinkedHashMap<>();
+        for (var isic : suppliedIsics) {
+            if (revision == 5) {
+                required(isic.nameEn(), isic.source(), enColumn, errors);
+                if ("4711".equals(isic.code())) {
+                    String approved = "Non-specialized retail sale with food, beverages or tobacco predominating";
+                    String alternate = "Non-specialized retail sale, with food, beverages or tobacco predominating";
+                    if (approved.equals(isic.nameEn()) || alternate.equals(isic.nameEn())) {
+                        isic = new Isic(isic.code(), isic.nameKo(), approved, isic.source());
+                    } else {
+                        errors.add(isic.source().problem(enColumn, "INCONSISTENT_ISIC", "승인된 국제 업종 명칭을 확인하세요"));
+                    }
+                }
+            }
+            required(isic.code(), isic.source(), codeColumn, errors);
+            isicCode(isic.code(), isic.source(), codeColumn, errors);
+            maxLength(isic.nameKo(), 300, isic.source(), koColumn, errors);
+            maxLength(isic.nameEn(), 500, isic.source(), enColumn, errors);
+            var previous = isics.putIfAbsent(isic.code(), isic);
+            if (previous != null) {
+                String nameKo = mergeIsicName(previous.nameKo(), isic.nameKo(), isic.source(), koColumn, errors);
+                String nameEn = mergeIsicName(previous.nameEn(), isic.nameEn(), isic.source(), enColumn, errors);
+                isics.put(isic.code(), new Isic(isic.code(), nameKo, nameEn, previous.source()));
+            }
+        }
+        Set<List<String>> links = new HashSet<>();
+        for (var link : suppliedLinks) {
+            required(link.ksicCode(), link.source(), "ksic11_code", errors);
+            required(link.isicCode(), link.source(), codeColumn, errors);
+            if (!industries.contains(link.ksicCode())) {
+                errors.add(link.source().problem("ksic11_code", "UNKNOWN_REFERENCE", "업종 시트에 없는 코드입니다"));
+            }
+            isicCode(link.isicCode(), link.source(), codeColumn, errors);
+            if (!isics.containsKey(link.isicCode())) {
+                errors.add(link.source().problem(codeColumn, "UNKNOWN_REFERENCE", "국제 업종 목록에 없는 코드입니다"));
+            }
+            if (!links.add(List.of(Objects.toString(link.ksicCode(), ""), Objects.toString(link.isicCode(), "")))) {
+                errors.add(link.source().problem(codeColumn, "DUPLICATE_VALUE", "같은 업종·국제 업종 연결이 두 번 나옵니다"));
+            }
+            maxLength(link.encoreMatch(), 20, link.source(), "encore_match", errors);
+            maxLength(link.encoreRowId(), 40, link.source(), "encore_row_id", errors);
+            maxLength(link.version(), 40, link.source(), "version", errors);
+        }
+        return List.copyOf(isics.values());
     }
 
     /** 발전원 시트를 생략하면 기존 활성 자료가 자동 발전원 참조를 모두 충족해야 한다. */
@@ -175,9 +199,9 @@ public final class CompanyWorkbookValidator {
         }
     }
 
-    private static void isicCode(String code, Source source, List<WorkbookValidationError> errors) {
+    private static void isicCode(String code, Source source, String column, List<WorkbookValidationError> errors) {
         if (code == null || !code.matches("\\d{4}")) {
-            errors.add(source.problem("isic4_code", "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+            errors.add(source.problem(column, "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
         }
     }
 

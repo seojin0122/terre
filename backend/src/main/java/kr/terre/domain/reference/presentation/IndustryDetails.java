@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.IndustryMatch.Isic;
+import kr.terre.domain.reference.model.IndustryMappingStatus;
 
 /**
  * 업종 검색 결과 한 줄 응답. frontend/src/lib/api.ts 의 IndustryHit 와 JSON 이름이 같다. 없는 값은 null 로 내려간다.
@@ -16,7 +17,15 @@ import kr.terre.domain.reference.model.IndustryMatch.Isic;
  * @param energyMode 발전원 처리 방식(auto · select · none). 없으면 null
  */
 public record IndustryDetails(String code, String name, String isicCodes, String isicNames, boolean multiIsic,
-		Integer encoreRows, String energyMode) {
+		Integer encoreRows, String energyMode, List<Candidate> candidates, IndustryMappingStatus mappingStatus,
+		String mappedCode, boolean requiresActivityDetail, Integer isicRevision) {
+
+	public IndustryDetails {
+		candidates = List.copyOf(candidates);
+	}
+
+	/** 후보 명칭은 쉼표를 포함할 수 있으므로 문자열을 나눠 재구성하지 않고 각각 제공한다. */
+	public record Candidate(String code, String title) {}
 
 	/** 검색에 걸린 업종을 응답으로 바꾼다. 국제 업종은 코드끼리 · 이름끼리 같은 순서로 ", " 로 잇고, 없으면 null. */
 	public static IndustryDetails from(IndustryMatch match) {
@@ -24,6 +33,7 @@ public record IndustryDetails(String code, String name, String isicCodes, String
 		String codes = isics.isEmpty() ? null : isics.stream().map(Isic::code).collect(Collectors.joining(", "));
 		String names = isics.isEmpty() ? null : isics.stream().map(Isic::name).collect(Collectors.joining(", "));
 		return new IndustryDetails(match.code(), match.name(), codes, names, isics.size() >= 2, match.encoreRows(),
-				match.energyMode());
+				match.energyMode(), isics.stream().map(i -> new Candidate(i.code(), i.name())).toList(),
+				match.mappingStatus(), match.mappedCode(), match.requiresActivityDetail(), match.isicRevision());
 	}
 }

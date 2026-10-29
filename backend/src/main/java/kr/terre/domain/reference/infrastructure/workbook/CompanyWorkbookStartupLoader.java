@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.InvalidPathException;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.Locale;
@@ -22,21 +23,26 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.core.annotation.Order;
 
 @Slf4j
 @Component
+@Order(0)
 public class CompanyWorkbookStartupLoader implements ApplicationRunner {
     private static final long MAX_FILE_BYTES = 10L * 1024 * 1024;
     private final ValidateCompanyWorkbookService service;
     private final ApplyCompanyWorkbookService applyService;
     private final Path directory;
+    private final String mappingFile;
 
     public CompanyWorkbookStartupLoader(ValidateCompanyWorkbookService service,
                                         ApplyCompanyWorkbookService applyService,
-                                        @Value("${terre.company-dir:./data/company}") String directory) {
+                                        @Value("${terre.company-dir:./data/company}") String directory,
+                                        @Value("${terre.company-mapping-file:}") String mappingFile) {
         this.service = service;
         this.applyService = applyService;
         this.directory = Path.of(directory);
+        this.mappingFile = mappingFile;
     }
 
     @Override
@@ -94,7 +100,7 @@ public class CompanyWorkbookStartupLoader implements ApplicationRunner {
         }
     }
 
-    private static String sha256(byte[] bytes) {
+    static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {
@@ -109,11 +115,28 @@ public class CompanyWorkbookStartupLoader implements ApplicationRunner {
             return Optional.empty();
         }
         try (Stream<Path> files = Files.list(directory)) {
+            Path excluded = mappingFile.isBlank() ? null : Path.of(mappingFile).toAbsolutePath().normalize();
             return files.filter(Files::isRegularFile).filter(path -> {
                 String name = path.getFileName().toString();
                 return !name.startsWith("~$") && name.contains("대조표") && name.toLowerCase(Locale.ROOT).endsWith(".xlsx");
-            }).max(Comparator.comparing(this::modifiedAt).thenComparing(path -> path.getFileName().toString()));
-        } catch (IOException | UncheckedIOException e) {
+            }).filter(path -> !isMappingFile(path, excluded))
+                    .max(Comparator.comparing(this::modifiedAt).thenComparing(path -> path.getFileName().toString()));
+        } catch (IOException | UncheckedIOException | InvalidPathException | SecurityException e) {
+            throw new CustomException(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED);
+        }
+    }
+
+    /** 공식 파일의 경로 별칭도 제외해 처음 기동할 때 압력 대조표로 잘못 선택하지 않는다. */
+    private boolean isMappingFile(Path candidate, Path excluded) {
+        if (excluded == null) {
+            return false;
+        }
+        if (candidate.toAbsolutePath().normalize().equals(excluded)) {
+            return true;
+        }
+        try {
+            return Files.exists(excluded) && Files.isSameFile(candidate, excluded);
+        } catch (IOException e) {
             throw new CustomException(ErrorCode.COMPANY_WORKBOOK_ACCESS_FAILED);
         }
     }

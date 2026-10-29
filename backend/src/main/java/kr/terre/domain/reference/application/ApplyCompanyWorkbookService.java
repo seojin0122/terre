@@ -9,6 +9,7 @@ import kr.terre.domain.disclosure.application.DisclosureIndicatorInput;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyResult;
 import kr.terre.domain.reference.model.CompanyWorkbookValidator;
+import kr.terre.domain.reference.model.IndustryMappingWorkbook;
 import kr.terre.domain.reference.model.WorkbookValidationResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,31 @@ public class ApplyCompanyWorkbookService {
     private static final String INDICATOR = "FRAMEWORK_INDICATOR";
     private final CompanyWorkbookApplyRepository repository;
     private final ApplyDisclosureCatalogService disclosure;
+
+    /** 공식 매핑은 동일한 저장 경계에서 목록·연결만 바꾸고 기존 계산 자료는 유지한다. */
+    @Transactional
+    public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256) {
+        var validation = input.validated();
+        if (!validation.ok()) {
+            return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
+        }
+        if (sha256 == null || !sha256.matches("[a-f0-9]{64}")) {
+            throw new IllegalArgumentException("대조표 파일 지문 형식이 올바르지 않습니다");
+        }
+        if (validation.industries().isEmpty() || validation.links().isEmpty()) {
+            throw new IllegalArgumentException("공식 매핑의 업종과 후보가 비어 있습니다");
+        }
+        repository.lock();
+        if (!repository.mappingIndustryCodes().equals(validation.industries().keySet())) {
+            throw new IllegalStateException("공식 매핑과 현재 KSIC 업종 목록이 일치하지 않습니다");
+        }
+        if (repository.isCurrentMapping(sha256)) {
+            return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
+        }
+        long applied = repository.saveMapping(validation, sha256);
+        // 이력 번호만 기록한다. 기존 압력·활동·공시 버전의 활성 상태를 전환하지 않는다.
+        return new CompanyWorkbookApplyResult(true, Map.of("INDUSTRY_MAPPING", applied), validation.rowCounts());
+    }
 
     @Transactional
     public CompanyWorkbookApplyResult apply(WorkbookValidationResult input, String sha256) {

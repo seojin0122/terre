@@ -10,9 +10,11 @@ import java.util.Objects;
 import java.util.Set;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookData;
+import kr.terre.domain.reference.model.IndustryMappingWorkbook;
 import kr.terre.domain.reference.model.PriorityThresholds;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.ObjectMapper;
 
 /** 대조표 전체를 한 트랜잭션에서 일괄 저장한다. 버전 활성화는 공시 지표까지 저장한 뒤 호출한다. */
 @Repository
@@ -21,10 +23,20 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     private static final String ISSUE_ACTIVITY = "ISSUE_ACTIVITY";
     private static final String FRAMEWORK_INDICATOR = "FRAMEWORK_INDICATOR";
     private static final String SOURCE = "회사 대조표(초안)";
+    private static final String MAPPING = "INDUSTRY_MAPPING";
+    private static final String MAPPING_POLICY = "107-1";
+    private static final Map<String, String> MAPPING_SOURCES = Map.of(
+            "ksic", "KSIC Rev.11 / 시행일 2024-07-01",
+            "isic", "ISIC Rev.5",
+            "correspondence", "ISIC Rev.4 → Rev.5 Correspondence Table / 2025-01-17 업데이트본",
+            "mappingMethod", "KSIC Rev.11 → ISIC Rev.4 공식 연계표 → UN ISIC Rev.4 → Rev.5 Correspondence Table",
+            "dataset", "공식 자료를 연결한 Terre 2.0용 파생 매핑 데이터");
     private final JdbcTemplate db;
+    private final ObjectMapper json;
 
-    public JdbcCompanyWorkbookApplyRepository(JdbcTemplate db) {
+    public JdbcCompanyWorkbookApplyRepository(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
+        this.json = json;
     }
 
     @Override
@@ -53,6 +65,57 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     }
 
     @Override
+    public Set<String> mappingIndustryCodes() {
+        return new HashSet<>(db.queryForList("SELECT code FROM industry WHERE scheme = ?", String.class, "KSIC11"));
+    }
+
+    @Override
+    public boolean isCurrentMapping(String sha256) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM
+                    (SELECT file_sha256, metadata FROM table_version WHERE kind = ? ORDER BY id DESC LIMIT 1) latest
+                    WHERE file_sha256 = ? AND metadata->>'policy' = ?)
+                """, Boolean.class, MAPPING, sha256, MAPPING_POLICY));
+    }
+
+    private boolean hasOfficialMapping() {
+        return Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM table_version WHERE kind = ?)", Boolean.class, MAPPING));
+    }
+
+    @Override
+    public long saveMapping(IndustryMappingWorkbook data, String sha256) {
+        var previous = db.queryForList("""
+                SELECT (metadata->'isic4_basis')::text FROM table_version
+                WHERE kind = ? ORDER BY id DESC LIMIT 1
+                """, String.class, MAPPING);
+        String basis;
+        if (previous.isEmpty()) {
+            basis = db.queryForObject("""
+                    SELECT jsonb_build_object(
+                        'isics', coalesce((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.code) FROM isic i
+                                           WHERE i.revision = 4), '[]'::jsonb),
+                        'links', coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.industry_code, l.isic_code)
+                                           FROM industry_isic l JOIN isic i ON i.code = l.isic_code
+                                           WHERE i.revision = 4), '[]'::jsonb))::text
+                    """, String.class);
+        } else {
+            basis = previous.get(0);
+            if (basis == null || "null".equals(basis)) {
+                throw new IllegalStateException("기존 국제 업종 근거 이력을 확인할 수 없습니다");
+            }
+        }
+        // 기존 ENCORE 근거는 당시 코드·명칭과 함께 보존하고 새 ISIC5 링크에 복사하지 않는다.
+        String metadata = json.writeValueAsString(Map.of("policy", MAPPING_POLICY, "source_versions", MAPPING_SOURCES,
+                "source_paths", data.paths(), "isic4_basis", json.readTree(basis)));
+        saveIndustryLinks(data.isics(), data.links(), data.industries().keySet(), 5);
+        return Objects.requireNonNull(db.queryForObject("""
+                INSERT INTO table_version (kind, label, active, data_version, file_sha256, uploaded_at, metadata)
+                VALUES (?, ?, ?, ?, ?, now(), ?::jsonb) RETURNING id
+                """, Long.class, MAPPING, "국제 업종 연결 적용", false, "KSIC11-ISIC5", sha256, metadata));
+    }
+
+    @Override
     public Map<String, Set<String>> activeEnergyPressureCodes() {
         Map<String, Set<String>> codes = new LinkedHashMap<>();
         db.query("""
@@ -71,8 +134,9 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
         saveRules(data.rules());
         savePressures(data);
         saveIndustries(data);
-        if (presentSheets.contains("04") && !data.industryLinks().isEmpty()) {
-            saveIndustryLinks(data);
+        if (presentSheets.contains("04") && !data.industryLinks().isEmpty() && !hasOfficialMapping()) {
+            saveIndustryLinks(data.isics(), data.industryLinks(),
+                    data.industries().stream().map(CompanyWorkbookData.Industry::code).collect(java.util.stream.Collectors.toSet()), 4);
         }
         Map<String, Long> versions = new LinkedHashMap<>();
         long industryVersion = newVersion(INDUSTRY_PRESSURE, data, sha256);
@@ -165,21 +229,39 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
                 """, rows);
     }
 
-    private void saveIndustryLinks(CompanyWorkbookData data) {
+    private void saveIndustryLinks(List<CompanyWorkbookData.Isic> isics, List<CompanyWorkbookData.IndustryLink> industryLinks,
+                                   Set<String> industryCodes, int revision) {
+        if (!isics.isEmpty()) {
+            var arguments = new ArrayList<Object>();
+            arguments.add(revision);
+            isics.forEach(isic -> arguments.add(isic.code()));
+            String placeholders = String.join(",", java.util.Collections.nCopies(isics.size(), "?"));
+            var referringIndustries = db.queryForList("""
+                    SELECT DISTINCT l.industry_code FROM industry_isic l JOIN isic i ON i.code = l.isic_code
+                    WHERE i.revision <> ? AND i.code IN (
+                    """ + placeholders + ")", String.class, arguments.toArray());
+            if (referringIndustries.stream().anyMatch(code -> !industryCodes.contains(code))) {
+                throw new IllegalStateException("차수가 바뀌는 국제 업종에 적용 범위 밖의 참조가 있습니다");
+            }
+        }
         List<Object[]> names = new ArrayList<>();
-        for (var isic : data.isics()) {
-            names.add(new Object[]{isic.code(), blankToNull(isic.nameKo()), blankToNull(isic.nameEn())});
+        for (var isic : isics) {
+            names.add(new Object[]{isic.code(), blankToNull(isic.nameKo()), blankToNull(isic.nameEn()), revision});
         }
         db.batchUpdate("""
-                INSERT INTO isic (code, name_ko, name_en) VALUES (?, ?, ?)
-                ON CONFLICT (code) DO UPDATE SET name_ko = coalesce(excluded.name_ko, isic.name_ko),
-                    name_en = coalesce(excluded.name_en, isic.name_en)
+                INSERT INTO isic (code, name_ko, name_en, revision) VALUES (?, ?, ?, ?)
+                ON CONFLICT (code) DO UPDATE SET
+                    name_ko = CASE WHEN excluded.revision = isic.revision
+                        THEN coalesce(excluded.name_ko, isic.name_ko) ELSE excluded.name_ko END,
+                    name_en = CASE WHEN excluded.revision = isic.revision
+                        THEN coalesce(excluded.name_en, isic.name_en) ELSE excluded.name_en END,
+                    revision = excluded.revision
                 """, names);
         // 업종 행은 사업장의 외래키로 쓰이므로 지우지 않고 이번 파일 범위의 연결만 바꾼다.
         db.batchUpdate("DELETE FROM industry_isic WHERE industry_code = ?",
-                data.industries().stream().map(industry -> new Object[]{industry.code()}).toList());
+                industryCodes.stream().map(code -> new Object[]{code}).toList());
         List<Object[]> links = new ArrayList<>();
-        for (var link : data.industryLinks()) {
+        for (var link : industryLinks) {
             links.add(new Object[]{link.ksicCode(), link.isicCode(), link.encoreMatch(), link.encoreRowId(), link.version(),
                     link.refDate() == null ? null : Date.valueOf(link.refDate())});
         }

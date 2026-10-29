@@ -19,8 +19,19 @@ class IndustryDetailsTest {
 		IndustryDetails response = IndustryDetails.from(match);
 
 		// 검증(Then): 코드끼리, 이름끼리 같은 순서로 ", " 로 이어지고 multiIsic 은 true
-		assertThat(response).isEqualTo(
-				new IndustryDetails("35111", "발전업", "3510, 3520", "전기 발전, 가스 제조", true, 2, "select"));
+		assertThat(response.code()).isEqualTo("35111");
+		assertThat(response.name()).isEqualTo("발전업");
+		assertThat(response.isicCodes()).isEqualTo("3510, 3520");
+		assertThat(response.isicNames()).isEqualTo("전기 발전, 가스 제조");
+		assertThat(response.multiIsic()).isTrue();
+		assertThat(response.encoreRows()).isEqualTo(2);
+		assertThat(response.energyMode()).isEqualTo("select");
+		assertThat(response.candidates()).containsExactly(new IndustryDetails.Candidate("3510", "전기 발전"),
+				new IndustryDetails.Candidate("3520", "가스 제조"));
+		assertThat(response.mappingStatus().name()).isEqualTo("REQUIRES_ACTIVITY_DETAIL");
+		assertThat(response.mappedCode()).isNull();
+		assertThat(response.requiresActivityDetail()).isTrue();
+		assertThat(response.isicRevision()).isEqualTo(4);
 	}
 
 	@Test
@@ -32,7 +43,14 @@ class IndustryDetailsTest {
 		IndustryDetails response = IndustryDetails.from(match);
 
 		// 검증(Then): 하나의 코드와 이름 그대로, multiIsic 은 false
-		assertThat(response).isEqualTo(new IndustryDetails("10111", "도축업", "1011", "육류 가공", false, 1, null));
+		assertThat(response.isicCodes()).isEqualTo("1011");
+		assertThat(response.isicNames()).isEqualTo("육류 가공");
+		assertThat(response.multiIsic()).isFalse();
+		assertThat(response.encoreRows()).isEqualTo(1);
+		assertThat(response.energyMode()).isNull();
+		assertThat(response.mappingStatus().name()).isEqualTo("AUTO_MAPPED");
+		assertThat(response.mappedCode()).isEqualTo("1011");
+		assertThat(response.requiresActivityDetail()).isFalse();
 	}
 
 	@Test
@@ -44,6 +62,24 @@ class IndustryDetailsTest {
 		IndustryDetails response = IndustryDetails.from(match);
 
 		// 검증(Then): 빈 문자열이 아니라 null (프런트가 "없음"을 null 로 구분한다)
-		assertThat(response).isEqualTo(new IndustryDetails("72111", "연구업", null, null, false, null, null));
+		assertThat(response.isicCodes()).isNull();
+		assertThat(response.isicNames()).isNull();
+		assertThat(response.multiIsic()).isFalse();
+		assertThat(response.encoreRows()).isNull();
+		assertThat(response.energyMode()).isNull();
+		assertThat(response.candidates()).isEmpty();
+		assertThat(response.mappingStatus().name()).isEqualTo("UNMAPPED");
+		assertThat(response.mappedCode()).isNull();
+		assertThat(response.isicRevision()).isNull();
+	}
+
+	@Test
+	void 쉼표가_포함된_영문명도_구조화한_후보에서_원형대로_반환한다() {
+		var response = IndustryDetails.from(new IndustryMatch("00123", "합성 업종",
+				List.of(new Isic("0112", "Second, title", 5), new Isic("0111", "First, title", 5)), null, null));
+		assertThat(response.candidates()).containsExactly(new IndustryDetails.Candidate("0111", "First, title"),
+				new IndustryDetails.Candidate("0112", "Second, title"));
+		assertThat(response.isicRevision()).isEqualTo(5);
+		assertThat(response.mappedCode()).isNull();
 	}
 }

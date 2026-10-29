@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
+import java.util.Optional;
 import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.IndustryRepository;
 import org.junit.jupiter.api.Test;
@@ -53,5 +54,21 @@ class IndustryQueryServiceTest {
 		// 검증(Then): 공백 없는 검색어와 한도 30 으로 저장소에 물었고, 찾은 업종을 그대로 돌려준다
 		assertThat(result).containsExactly(found);
 		verify(industries).search("발전", 30);
+	}
+
+	@Test
+	void 단건_조회도_저장한_KSIC의_후보_전체를_그대로_돌려준다() {
+		var found = new IndustryMatch("00123", "합성 업종", List.of(
+				new IndustryMatch.Isic("0100", "합성 가", 5), new IndustryMatch.Isic("0101", "합성 나", 5)), null, null);
+		given(industries.findByCode("00123")).willReturn(Optional.of(found));
+		assertThat(service.findByCode(" 00123 ")).contains(found);
+		assertThat(service.findByCode(" 00123 ").orElseThrow().mappedCode()).isNull();
+	}
+
+	@Test
+	void 단건_조회_코드가_비면_저장소를_호출하지_않는다() {
+		assertThat(service.findByCode(null)).isEmpty();
+		assertThat(service.findByCode(" ")).isEmpty();
+		verify(industries, never()).findByCode(anyString());
 	}
 }
