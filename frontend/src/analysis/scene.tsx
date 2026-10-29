@@ -148,9 +148,12 @@ function useMapState(map: MapCtl) {
   /** 보호지역 레이어 하나가 켜져 있는지(처음 값은 그 레이어의 '처음에 켜기') */
   const kindOn = (code: string) => layers.kinds[code] ?? registry.layers.find(l => l.code === code)?.defaultOn ?? false;
   const setKind = (code: string) => applyLayers({ ...layers, kinds: { ...layers.kinds, [code]: !kindOn(code) } });
+  /** 보호지역 레이어를 모두 켜거나 끈다. 지도에는 한 번에 알려 필터를 한 번만 바꾼다(행정경계 · 고도 · 반경은 그대로) */
+  const setAllKinds = (on: boolean) =>
+    applyLayers({ ...layers, kinds: { ...layers.kinds, ...Object.fromEntries(registry.layers.map(l => [l.code, on])) } });
 
   return {
-    map, layers, setLayer, mapLayers: registry.layers, kindOn, setKind,
+    map, layers, setLayer, mapLayers: registry.layers, kindOn, setKind, setAllKinds,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers,
     /** 고른 지역(여러 곳이면 합친 하나) */
     region: combined(picked),

@@ -371,6 +371,10 @@
   margin: 0;
   accent-color: var(--blue);
 }
+.multi-tg:has(input:disabled) {
+  color: var(--ink-3);
+  cursor: default;
+}
 .rchips {
   display: flex;
   flex-wrap: wrap;

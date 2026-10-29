@@ -4,6 +4,7 @@
 import type { CSSProperties } from 'react';
 import { useAuth } from '../lib/auth';
 import { RegionSummary } from './RegionSummary';
+import { MapLayersAll } from './MapLayersAll';
 import { MapLayersStatus } from './MapLayersStatus';
 import { useMapView } from './scene';
 import { SiteSection } from './site/SiteSection';
@@ -66,7 +67,11 @@ export function MapPanel() {
         {/* 컨설턴트는 고객사를 고른 뒤 그 기업의 사업장을 다룬다(고객사 고르기가 생기면 붙인다) */}
         {corp && <SiteSection />}
         <section>
-          <div className="lbl">레이어</div>
+          <div className="lbl-row">
+            <div className="lbl">레이어</div>
+            <MapLayersAll on={s.mapLayers.filter(l => s.kindOn(l.code)).length} total={s.mapLayers.length}
+              disabled={s.mapLayersLoading || s.mapLayersError !== undefined} onChange={s.setAllKinds} />
+          </div>
           <div className="toggles">
             {toggle('admin', '행정경계', { border: '1.5px dashed #6b7280' })}
             {toggle('relief', '고도(음영기복)', { background: 'linear-gradient(135deg,#8b929c,#e3e6eb)' })}
