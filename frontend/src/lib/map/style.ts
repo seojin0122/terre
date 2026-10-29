@@ -55,7 +55,7 @@ export function addTileLayers(m: MlMap) {
     paint: { 'line-color': DEFAULT_COLOR, 'line-width': 1.4 } });
   // 국립공원 주변 3km 는 보호지역이 아니라 참고 범위라 경계선만 점선으로
   m.addLayer({ id: 'pa-3km', type: 'line', source: 'protected', 'source-layer': 'protected',
-    filter: ['==', ['get', 'kind'], 'NATIONAL_PARK_3KM'], paint: { 'line-color': DEFAULT_COLOR, 'line-width': 1, 'line-dasharray': [2, 2], 'line-opacity': 0.55 } });
+    filter: ['==', ['get', 'kind'], 'NATIONAL_PARK_3KM'], paint: { 'line-color': DEFAULT_COLOR, 'line-width': 1.8, 'line-dasharray': [2, 2], 'line-opacity': 0.9 } });
 
   // 읍면동은 누르기 · 마우스 올리기를 받으려고 거의 투명하게 채운다
   m.addLayer({ id: 'emd-fill', type: 'fill', source: 'emd', 'source-layer': 'emd', paint: { 'fill-color': '#1e80fd', 'fill-opacity': 0.001 } });

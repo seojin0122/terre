@@ -4,6 +4,7 @@
 import type { CSSProperties } from 'react';
 import { useAuth } from '../lib/auth';
 import { RegionSummary } from './RegionSummary';
+import { MapLayersStatus } from './MapLayersStatus';
 import { useMapView } from './scene';
 import { SiteSection } from './site/SiteSection';
 
@@ -78,6 +79,8 @@ export function MapPanel() {
             ))}
             {corp && toggle('rings', '사업장 반경', { border: '1.5px dashed #1e80fd', borderRadius: '50%' })}
           </div>
+          <MapLayersStatus loading={s.mapLayersLoading} error={s.mapLayersError} empty={!s.mapLayers.length}
+            onRetry={s.retryMapLayers} />
           {s.layers.relief && <p className="note">고도: 산과 골짜기를 그림자로 보여 줍니다. (Copernicus DEM, 약 30 m)</p>}
         </section>
       </div>

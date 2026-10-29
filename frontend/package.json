@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "test:scale": "node --experimental-strip-types --test tests/activityScale.test.mjs tests/activityScale.mock.test.mjs",
     "test:isic": "node --experimental-strip-types --test tests/siteIsic.test.mjs",
-    "test:diagnosis": "node --experimental-strip-types --test tests/diagnosisIssues*.test.mjs"
+    "test:diagnosis": "node --experimental-strip-types --test tests/diagnosisIssues*.test.mjs",
+    "test:map": "node --experimental-strip-types --test tests/mapLayers*.test.mjs"
   },
   "dependencies": {
     "maplibre-gl": "^6.13.0",

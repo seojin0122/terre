@@ -236,15 +236,28 @@ VWORLD_LAYERS = [
 ]
 PROTECTED_KINDS = {kind: name for _, kind, name, _ in VWORLD_LAYERS}
 PROTECTED_KINDS["NATIONAL_PARK_3KM"] = "국립공원 주변 3km"
+# 완성본의 종류별 기본 팔레트. 이미 등록된 종류의 색은 재적재로 덮어쓰지 않는다.
+PROTECTED_COLORS = {
+    "NATIONAL_PARK": "#1f9d61",
+    "WETLAND": "#0f9fb5",
+    "BAEKDUDAEGAN": "#3f7d32",
+    "PROVINCIAL_PARK": "#4fae76",
+    "COUNTY_PARK": "#7cbf92",
+    "WATER_SOURCE": "#3d8bfd",
+    "MARINE_PROTECTED": "#1d6fb8",
+    "WILDLIFE_PROTECTION": "#9a7b2f",
+    "FOREST_PROTECTION": "#5c8a3a",
+    "NATIONAL_PARK_3KM": "#1f9d61",
+}
 
 
 def _kind(cur, kind):
     cur.execute("""
         INSERT INTO protected_kind (code,name,sort,note,sensitive_area,color,default_on,is_public)
-        VALUES (%s,%s,%s,%s,%s,'#1f9d61',true,true) ON CONFLICT (code) DO NOTHING
+        VALUES (%s,%s,%s,%s,%s,%s,true,true) ON CONFLICT (code) DO NOTHING
     """, (kind, PROTECTED_KINDS[kind], list(PROTECTED_KINDS).index(kind),
           "국립공원 경계를 3km 확장한 범위" if kind == "NATIONAL_PARK_3KM" else None,
-          kind != "NATIONAL_PARK_3KM"))
+          kind != "NATIONAL_PARK_3KM", PROTECTED_COLORS[kind]))
 
 
 def _stable_ext_id(feature):
