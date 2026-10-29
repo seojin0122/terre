@@ -7,6 +7,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { USE_MOCK } from '../api';
 import { MapCtl } from './MapCtl';
 import { PickerCtl } from './PickerCtl';
+import { ObsMapCtl } from './ObsMapCtl';
+import { obsMapSlot } from './obsMapSlot';
+import type { ObservationPoint } from '../api';
 
 // 지도 계산용 워커 파일 위치 (vite.config.ts 가 public/ 에 원본을 복사해 둔다).
 // 버전을 붙여 MapLibre 를 올렸을 때 브라우저에 남은 옛 워커를 쓰지 않게 하고, 하위 경로에 배포해도 맞게 BASE_URL 기준으로
@@ -14,6 +17,7 @@ setWorkerUrl(new URL(`${import.meta.env.BASE_URL}maplibre-gl-worker.mjs?v=${getV
 
 export { MapCtl, esc, type Layers, type MapHandlers, type Padding, type PickedRegion, type SitePin } from './MapCtl';
 export { PickerCtl, type PickerDraw, type PickerHandlers } from './PickerCtl';
+export { ObsMapCtl } from './ObsMapCtl';
 export type { LngLat } from './geo';
 
 let shared: { el: HTMLDivElement; ctl: MapCtl } | null = null;
@@ -56,4 +60,35 @@ export function detachPicker() {
   if (!picker) return;
   picker.ctl.setHandlers({});
   picker.el.remove();
+}
+
+const obsSlot = obsMapSlot<ObsMapCtl>();
+let obsEl: HTMLDivElement | null = null;
+
+/**
+ * 고객 프로젝트 상세의 관측 지점 지도를 host 안에 붙인다. 위 지도들과 같은 까닭으로 하나만 만들어 옮겨 붙인다.
+ * 앞에 붙었던 프로젝트와 다르면 점 · 팝업을 지운다(obsMapSlot). 점은 showObsPoints 로 그 프로젝트 번호와 함께 찍는다
+ */
+export function attachObsMap(host: HTMLElement, projectId: number): ObsMapCtl {
+  return obsSlot.attach(projectId, ctl => {
+    if (!ctl || !obsEl) {
+      obsEl = document.createElement('div');
+      // host(.pick-map > div) 를 채운다. 크기를 주지 않으면 MapLibre 지도의 높이가 0 이 되어 지도 · 점이 안 보인다
+      obsEl.style.cssText = 'position:absolute;inset:0';
+      host.appendChild(obsEl);
+      return new ObsMapCtl(obsEl, !USE_MOCK);
+    }
+    host.appendChild(obsEl);
+    requestAnimationFrame(() => ctl.map.resize());
+    return ctl;
+  });
+}
+
+/** 지금 붙은 프로젝트의 지점만 찍는다(다른 프로젝트의 늦은 응답은 버린다) */
+export function showObsPoints(projectId: number, points: ObservationPoint[]) {
+  obsSlot.show(projectId, points);
+}
+
+export function detachObsMap() {
+  obsEl?.remove();
 }

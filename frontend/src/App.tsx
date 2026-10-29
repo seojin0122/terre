@@ -1,5 +1,6 @@
 // 화면 주소(라우트). 로그인한 화면은 모두 Shell(왼쪽 메뉴 + 위쪽 바) 안에 그린다.
 
+import type { ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import type { Role } from './lib/api';
 import { useAuth } from './lib/auth';
@@ -13,6 +14,8 @@ import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
 import { Diagnosis } from './pages/Diagnosis';
 import { Report } from './pages/Report';
+import { Projects, ProjectsDenied } from './pages/Projects';
+import { ProjectDetailPage } from './pages/ProjectDetail';
 
 /**
  * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
@@ -51,8 +54,13 @@ export function App() {
             <Route path="settings" element={<Blank title="사업장 · 공시 기준 설정" desc="사업장과 따를 공시 기준을 정합니다." />} />
           </Route>
 
+          {/* 고객 프로젝트(#67): 컨설턴트 · 관리자. 기업 담당자가 주소로 들어오면 첫 화면으로 보내지 않고 접근 거절을 보인다 */}
+          <Route element={<RequireRole roles={['CONSULTANT', 'ADMIN']} denied={<ProjectsDenied />} />}>
+            <Route path="projects" element={<Projects />} />
+            <Route path="projects/:id" element={<ProjectDetailPage />} />
+          </Route>
+
           <Route element={<RequireRole roles={['CONSULTANT']} />}>
-            <Route path="projects" element={<Blank title="고객 프로젝트" desc="고객사 대상지의 종 관측 기록을 관리합니다." />} />
             <Route path="review" element={<Blank title="근거 검토" desc="고객이 올린 근거 자료를 확인하고 승인합니다." />} />
           </Route>
 
@@ -87,11 +95,11 @@ function RequireAuth() {
   return <Outlet />;
 }
 
-/** 역할이 맞지 않으면 그 역할의 첫 화면으로 보낸다 */
-function RequireRole({ roles }: { roles: Role[] }) {
+/** 역할이 맞지 않으면 그 역할의 첫 화면으로 보낸다. denied 를 주면 보내지 않고 그 화면(접근 거절)을 보인다 */
+function RequireRole({ roles, denied }: { roles: Role[]; denied?: ReactNode }) {
   const { me } = useAuth();
   if (!me) return null;
-  if (!roles.includes(me.role)) return <Navigate to={HOME_PATH[me.role]} replace />;
+  if (!roles.includes(me.role)) return denied ?? <Navigate to={HOME_PATH[me.role]} replace />;
   return <Outlet />;
 }
 

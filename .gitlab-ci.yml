@@ -194,6 +194,7 @@ frontend-test:
     - npm run test:isic
     - npm run test:diagnosis
     - npm run test:map
+    - npm run test:projects
     - npm run build
   rules:
     - changes:
