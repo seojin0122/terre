@@ -378,7 +378,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
             // 정리: 다음 합성 테스트에 이 가상 인증이 남지 않도록 스레드 정보를 지운다.
             SecurityContextHolder.clearContext();
         }
-        // 검증(Then): V16 설정의 1·3·5km 원이 서비스 결과에 적용된다.
+        // 검증(Then): V17 설정의 1·3·5km 원이 서비스 결과에 적용된다.
         assertThat(view.radiiM()).containsExactly(1000, 3000, 5000);
         // 검증(Then): 국립공원 참고 버퍼를 제외한 세 실제 지정만 목록에 남는다.
         assertThat(view.protectedAreas()).hasSize(3);
