@@ -127,7 +127,7 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
     }
 
     @Override
-    public long saveMapping(IndustryMappingWorkbook input, String sha256, String label, String fileName) {
+    public long saveMapping(IndustryMappingWorkbook input, String sha256, String label, String fileName, Long uploadedBy) {
         var data = checkedMapping(input);
         var previous = db.queryForList("""
                 SELECT (metadata->'isic4_basis')::text FROM table_version
@@ -158,9 +158,9 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
         metadata.put("requires_activity_detail_count", counts.review());
         saveIndustryLinks(data.isics(), data.links(), data.industries().keySet(), 5);
         return Objects.requireNonNull(db.queryForObject("""
-                INSERT INTO table_version (kind, label, file_name, active, data_version, file_sha256, uploaded_at, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, now(), ?::jsonb) RETURNING id
-                """, Long.class, MAPPING, label, fileName, false, "KSIC11-ISIC5", sha256, json.writeValueAsString(metadata)));
+                INSERT INTO table_version (kind, label, file_name, uploaded_by, active, data_version, file_sha256, uploaded_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?::jsonb) RETURNING id
+                """, Long.class, MAPPING, label, fileName, uploadedBy, false, "KSIC11-ISIC5", sha256, json.writeValueAsString(metadata)));
     }
 
     @Override

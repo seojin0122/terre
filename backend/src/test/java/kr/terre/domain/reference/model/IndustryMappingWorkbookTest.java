@@ -1,8 +1,10 @@
 package kr.terre.domain.reference.model;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import kr.terre.domain.reference.model.CompanyWorkbookData.IndustryLink;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Isic;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Source;
@@ -34,6 +36,38 @@ class IndustryMappingWorkbookTest {
     @Test
     void 직접_생성한_정상_모델도_같은_규칙으로_검증한다() {
         assertThat(input(List.of(link(null, null, null, null)), Map.of("01110", "시험"), paths()).validated().ok()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {4, 5})
+    void 공통_국제_업종_검증은_전체_0_후보를_거절한다(int revision) {
+        var problems = new ArrayList<WorkbookValidationError>();
+        CompanyWorkbookValidator.validateMappings(List.of(new Isic("0000", "시험", "Test title", source)),
+                List.of(new IndustryLink("01110", "0000", null, null, null, null, source)), Set.of("01110"), problems, revision);
+        assertThat(problems).anyMatch(error -> error.code().equals("INVALID_VALUE"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {4, 5})
+    void 직접_적용이나_복원할_연계_경로의_전체_0_국제_업종_코드를_거절한다(int zeroRevision) {
+        String isic5 = zeroRevision == 5 ? "0000" : "9001";
+        var mapping = new IndustryMappingWorkbook(List.of(new Isic(isic5, null, "Test title", source)),
+                List.of(new IndustryLink("01110", isic5, null, null, null, null, source)), Map.of("01110", "시험"),
+                List.of(new MappingPath("01110", zeroRevision == 4 ? "0000" : "0111", isic5, 2)),
+                Map.of("KSIC11_ISIC5_MASTER", 1), List.of());
+        assertThat(mapping.validated().errors()).anyMatch(error -> error.code().equals("INVALID_PATH"));
+        assertThat(mapping.validated().ok()).isFalse();
+    }
+
+    @Test
+    void 직접_적용이나_복원할_정상_0111_코드를_유지한다() {
+        var mapping = new IndustryMappingWorkbook(List.of(new Isic("0111", null, "Test title", source)),
+                List.of(new IndustryLink("01110", "0111", null, null, null, null, source)), Map.of("01110", "시험"),
+                List.of(new MappingPath("01110", "0111", "0111", 2)), Map.of("KSIC11_ISIC5_MASTER", 1), List.of());
+        var result = mapping.validated();
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.isics()).singleElement().satisfies(isic -> assertThat(isic.code()).isEqualTo("0111"));
+        assertThat(result.paths()).containsExactlyElementsOf(mapping.paths());
     }
 
     @Test

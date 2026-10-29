@@ -410,6 +410,7 @@ export type IndustryMappingPreview = Omit<IndustryMapping, 'provenance'> & { cod
 /** POST /admin/isic5-mappings. multipart file·label, apply 기본 false. */
 export interface IndustryMappingUpload {
   valid: boolean;
+  /** 적용 요청의 성공 여부. 같은 활성 파일의 재적용도 true이며 미리보기·검증 실패는 false다. */
   applied: boolean;
   versionId: number | null;
   label: string;

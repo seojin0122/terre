@@ -31,7 +31,7 @@ public interface CompanyWorkbookApplyRepository {
     Optional<IndustryMappingVersion> mappingVersionBySha(String sha256);
 
     /** 기존 목록·연결과 복원 스냅샷을 저장한다. 활성 전환은 모든 저장이 끝난 뒤 호출한다. */
-    long saveMapping(IndustryMappingWorkbook data, String sha256, String label, String fileName);
+    long saveMapping(IndustryMappingWorkbook data, String sha256, String label, String fileName, Long uploadedBy);
 
     /** 해당 이력의 검증된 후보를 복원한다. 압력 자료와 활성 상태는 바꾸지 않는다. */
     void restoreMapping(long id);

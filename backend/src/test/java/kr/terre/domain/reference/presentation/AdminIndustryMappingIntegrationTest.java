@@ -216,6 +216,31 @@ class AdminIndustryMappingIntegrationTest {
         assertThat(snapshot()).isEqualTo(before);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"numeric", "text"})
+    void 존재하지_않는_영_코드는_미리보기와_적용을_거절하고_DB를_유지한다(String representation) throws Exception {
+        byte[] normal = CompanyIndustryMappingFixtures.mapping(1, false, false);
+        byte[] invalid;
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(normal)); var bytes = new java.io.ByteArrayOutputStream()) {
+            var code = workbook.getSheet("KSIC11_ISIC5_MASTER").getRow(1).getCell(3);
+            if (representation.equals("numeric")) code.setCellValue(0);
+            else code.setCellValue("0000");
+            // 후보 요약도 같은 값으로 바꿔 시트 간 불일치가 아닌 잘못된 코드 자체를 검증한다.
+            workbook.getSheet("KSIC11_SUMMARY").getRow(1).getCell(3).setCellValue("0000");
+            workbook.write(bytes);
+            invalid = bytes.toByteArray();
+        }
+        var before = snapshot();
+        for (boolean apply : List.of(false, true)) {
+            JsonNode result = upload(invalid, "invalid-zero.xlsx", "잘못된 코드", apply);
+            assertThat(result.path("valid").asBoolean()).isFalse();
+            assertThat(result.path("applied").asBoolean()).isFalse();
+            assertThat(result.path("versionId").isNull()).isTrue();
+            assertThat(result.path("errors").isEmpty()).isFalse();
+            assertThat(snapshot()).isEqualTo(before);
+        }
+    }
+
     @Test
     void 적용과_이전_활성화와_같은_파일_재등록은_버전_정체성과_압력_사업장_과거_결과를_보존한다() throws Exception {
         byte[] a = CompanyIndustryMappingFixtures.mapping(1, false, false);
@@ -224,24 +249,34 @@ class AdminIndustryMappingIntegrationTest {
         long aId = upload(a, "C:\\private\\A.xlsx", "매핑 A", true).path("versionId").asLong();
         assertCurrent(aId, sha(a), List.of("9001"));
         JsonNode firstVersion = version(aId);
+        long otherAdmin = anotherAdmin();
+        assertThat(uploader(aId)).isEqualTo(admin);
         assertThat(firstVersion.path("fileName").asString()).isEqualTo("A.xlsx");
         assertThat(firstVersion.path("canActivate").asBoolean()).isTrue();
         assertThat(firstVersion.path("uploadedAt").asString()).isNotBlank();
 
-        long bId = upload(b, "B.xlsx", "매핑 B", true).path("versionId").asLong();
+        JsonNode alreadyActive = upload(a, "A-again.xlsx", "다른 관리자 재등록", true, actor(MemberRole.ADMIN, otherAdmin));
+        assertThat(alreadyActive.path("applied").asBoolean()).isTrue();
+        assertThat(alreadyActive.path("versionId").asLong()).isEqualTo(aId);
+        assertThat(uploader(aId)).isEqualTo(admin);
+        long bId = upload(b, "B.xlsx", "매핑 B", true, actor(MemberRole.ADMIN, otherAdmin)).path("versionId").asLong();
         assertThat(bId).isNotEqualTo(aId);
+        assertThat(uploader(bId)).isEqualTo(otherAdmin);
         assertCurrent(bId, sha(b), List.of("9001", "9002", "9003"));
         assertThat(version(aId).path("active").asBoolean()).isFalse();
         assertThat(company.bootstrapMapping(mappingReader.read(new ByteArrayInputStream(a)), sha(a)).applied()).isFalse();
         assertCurrent(bId, sha(b), List.of("9001", "9002", "9003"));
 
-        mvc.perform(post(BASE + "/{id}/activate", aId).with(authentication(actor(MemberRole.ADMIN))))
+        mvc.perform(post(BASE + "/{id}/activate", aId).with(authentication(actor(MemberRole.ADMIN, otherAdmin))))
                 .andExpect(status().isOk());
         assertCurrent(aId, sha(a), List.of("9001"));
-        JsonNode repeated = upload(a, "renamed.xlsx", "다른 등록 이름", true);
+        assertThat(uploader(aId)).isEqualTo(admin);
+        JsonNode repeated = upload(a, "renamed.xlsx", "다른 등록 이름", true, actor(MemberRole.ADMIN, otherAdmin));
         assertThat(repeated.path("versionId").asLong()).isEqualTo(aId);
         assertThat(repeated.path("label").asString()).isEqualTo("매핑 A");
-        assertThat(repeated.path("applied").asBoolean()).isFalse();
+        assertThat(repeated.path("applied").asBoolean()).isTrue();
+        assertThat(uploader(aId)).isEqualTo(admin);
+        assertThat(uploader(bId)).isEqualTo(otherAdmin);
         assertThat(countMappings()).isEqualTo(2);
         assertThat(version(aId).path("fileName").asString()).isEqualTo("A.xlsx");
         assertThat(preserved()).isEqualTo(preserved);
@@ -293,11 +328,12 @@ class AdminIndustryMappingIntegrationTest {
         byte[] a = CompanyIndustryMappingFixtures.mapping(1, false, false);
         byte[] b = CompanyIndustryMappingFixtures.mapping(3, false, false);
         long aId = upload(a, "A-first.xlsx", "처음 등록한 A", true).path("versionId").asLong();
-        long bId = upload(b, "B.xlsx", "현재 B", true).path("versionId").asLong();
+        long otherAdmin = anotherAdmin();
+        long bId = upload(b, "B.xlsx", "현재 B", true, actor(MemberRole.ADMIN, otherAdmin)).path("versionId").asLong();
         assertCurrent(bId, sha(b), List.of("9001", "9002", "9003"));
         var preserved = preserved();
 
-        JsonNode restored = upload(a, "A-second.xlsx", "재등록 이름", true);
+        JsonNode restored = upload(a, "A-second.xlsx", "재등록 이름", true, actor(MemberRole.ADMIN, otherAdmin));
 
         assertThat(restored.path("applied").asBoolean()).isTrue();
         assertThat(restored.path("versionId").asLong()).isEqualTo(aId);
@@ -305,8 +341,27 @@ class AdminIndustryMappingIntegrationTest {
         assertCurrent(aId, sha(a), List.of("9001"));
         assertThat(version(aId).path("fileName").asString()).isEqualTo("A-first.xlsx");
         assertThat(version(bId).path("active").asBoolean()).isFalse();
+        assertThat(uploader(aId)).isEqualTo(admin);
+        assertThat(uploader(bId)).isEqualTo(otherAdmin);
         assertThat(countMappings()).isEqualTo(2);
         assertThat(preserved()).isEqualTo(preserved);
+    }
+
+    @Test
+    void 기동_최초_등록자는_없으며_관리자가_같은_파일을_재등록해도_바꾸지_않는다() throws Exception {
+        byte[] bytes = CompanyIndustryMappingFixtures.mapping(1, false, false);
+        var initial = company.bootstrapMapping(mappingReader.read(new ByteArrayInputStream(bytes)), sha(bytes));
+        assertThat(initial.applied()).isTrue();
+        long id = initial.versions().get("INDUSTRY_MAPPING");
+        assertThat(uploader(id)).isNull();
+        assertCurrent(id, sha(bytes), List.of("9001"));
+
+        JsonNode repeated = upload(bytes, "bootstrap-again.xlsx", "관리자 재등록", true);
+
+        assertThat(repeated.path("applied").asBoolean()).isTrue();
+        assertThat(repeated.path("versionId").asLong()).isEqualTo(id);
+        assertThat(uploader(id)).isNull();
+        assertThat(countMappings()).isEqualTo(1);
     }
 
     @Test
@@ -376,8 +431,12 @@ class AdminIndustryMappingIntegrationTest {
     }
 
     private JsonNode upload(byte[] bytes, String name, String label, boolean apply) throws Exception {
+        return upload(bytes, name, label, apply, actor(MemberRole.ADMIN));
+    }
+
+    private JsonNode upload(byte[] bytes, String name, String label, boolean apply, ActorAuthenticationToken actor) throws Exception {
         return json.readTree(mvc.perform(multipart(BASE).file(file(bytes, name)).param("label", label)
-                .param("apply", Boolean.toString(apply)).with(authentication(actor(MemberRole.ADMIN))))
+                .param("apply", Boolean.toString(apply)).with(authentication(actor)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 
@@ -405,9 +464,24 @@ class AdminIndustryMappingIntegrationTest {
     }
 
     private ActorAuthenticationToken actor(MemberRole role) {
-        Jwt jwt = Jwt.withTokenValue("admin-mapping-test").header("alg", "none").subject(Long.toString(admin)).build();
+        return actor(role, admin);
+    }
+
+    private ActorAuthenticationToken actor(MemberRole role, long id) {
+        Jwt jwt = Jwt.withTokenValue("admin-mapping-test").header("alg", "none").subject(Long.toString(id)).build();
         return new ActorAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_" + role.name())),
-                new Actor(admin, role, role == MemberRole.CORP ? org : null));
+                new Actor(id, role, role == MemberRole.CORP ? org : null));
+    }
+
+    private long anotherAdmin() {
+        return jdbc.queryForObject("""
+                insert into member(email,password_hash,name,role,status)
+                values('mapping-admin-b@example.test','unused-mock-password','두 번째 관리자','ADMIN','ACTIVE') returning id
+                """, Long.class);
+    }
+
+    private Long uploader(long id) {
+        return jdbc.queryForObject("select uploaded_by from table_version where id=? and kind='INDUSTRY_MAPPING'", Long.class, id);
     }
 
     private static MockMultipartFile file(byte[] bytes, String name) {

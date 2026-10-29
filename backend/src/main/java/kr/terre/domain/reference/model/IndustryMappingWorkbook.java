@@ -54,8 +54,9 @@ public record IndustryMappingWorkbook(List<CompanyWorkbookData.Isic> isics,
         Set<List<String>> pathPairs = new HashSet<>();
         for (MappingPath path : paths) {
             if (path.ksicCode() == null || !path.ksicCode().matches("[0-9]{5}")
-                    || path.isic4Code() == null || !path.isic4Code().matches("[0-9]{4}")
-                    || path.isic5Code() == null || !path.isic5Code().matches("[0-9]{4}") || path.sourceRow() < 2) {
+                    || path.isic4Code() == null || !path.isic4Code().matches("[0-9]{4}") || "0000".equals(path.isic4Code())
+                    || path.isic5Code() == null || !path.isic5Code().matches("[0-9]{4}") || "0000".equals(path.isic5Code())
+                    || path.sourceRow() < 2) {
                 problems.add(problem("INVALID_PATH", "원본 연계 경로와 행 위치를 확인하세요"));
                 continue;
             }

@@ -161,6 +161,45 @@ class PoiIndustryMappingWorkbookReaderTest {
         });
     }
 
+    static Stream<Arguments> zeroIsicCodes() {
+        return Stream.of(2, 3).flatMap(column -> Stream.of(false, true)
+                .map(numeric -> Arguments.of(column, numeric)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("zeroIsicCodes")
+    void 숫자와_문자열의_전체_0_국제_업종_코드를_거절한다(int column, boolean numeric) throws Exception {
+        var rows = List.of(new MappingRow("01110", column == 2 ? "0000" : "0111",
+                column == 3 ? "0000" : "9001", "Test title", false));
+        var bytes = CompanyIndustryMappingFixtures.mapping(rows);
+        if (numeric) {
+            bytes = edit(bytes, workbook -> workbook.getSheet(PoiIndustryMappingWorkbookReader.MASTER)
+                    .getRow(1).getCell(column).setCellValue(0));
+        }
+        var result = read(bytes);
+        assertThat(result.ok()).isFalse();
+        assertThat(result.errors()).anyMatch(error -> error.code().equals("INVALID_VALUE")
+                && error.sheet().equals(PoiIndustryMappingWorkbookReader.MASTER) && error.column() == column + 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 전체_0을_거절해도_정상_0111_코드의_앞자리_0은_보존한다(boolean numeric) throws Exception {
+        var bytes = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "0111", "Test title", false)));
+        if (numeric) {
+            bytes = edit(bytes, workbook -> {
+                var master = workbook.getSheet(PoiIndustryMappingWorkbookReader.MASTER);
+                master.getRow(1).getCell(2).setCellValue(111);
+                master.getRow(1).getCell(3).setCellValue(111);
+            });
+        }
+        var result = read(bytes);
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.isics()).singleElement().satisfies(isic -> assertThat(isic.code()).isEqualTo("0111"));
+        assertThat(result.paths()).containsExactly(new IndustryMappingWorkbook.MappingPath("01110", "0111", "0111", 2));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"fraction", "fractionText", "boolean", "oversized", "empty", "formula", "error", "unusedFormula"})
     void 잘못된_후보_코드와_수식은_평가하거나_대체하지_않는다(String invalid) throws Exception {

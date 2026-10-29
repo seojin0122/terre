@@ -166,7 +166,7 @@ public class PoiIndustryMappingWorkbookReader implements CompanyIndustryMappingR
             return null;
         }
         String value = table.digits(row, column, width);
-        if (!value.matches("[0-9]{" + width + "}")) {
+        if (!value.matches("[0-9]{" + width + "}") || (width == 4 && "0000".equals(value))) {
             table.problem(row, column, "INVALID_VALUE", "코드의 숫자 형식과 자릿수를 확인하세요");
             return null;
         }

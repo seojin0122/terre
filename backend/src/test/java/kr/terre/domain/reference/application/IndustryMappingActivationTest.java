@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -38,7 +39,7 @@ class IndustryMappingActivationTest {
     @Test
     void 새_공식파일은_기존_압력이나_공시가_아닌_매핑_버전만_활성화한다() throws Exception {
         when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
-        when(repository.saveMapping(any(), eq(sha), eq("A 자료"), eq("input.xlsx"))).thenReturn(4L);
+        when(repository.saveMapping(any(), eq(sha), eq("A 자료"), eq("input.xlsx"), isNull())).thenReturn(4L);
 
         var result = service.applyMapping(input(), sha, "A 자료", "input.xlsx");
 
@@ -50,15 +51,36 @@ class IndustryMappingActivationTest {
     }
 
     @Test
+    void 관리자가_처음_등록한_이력에는_등록자_번호를_전달한다() throws Exception {
+        when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
+        when(repository.saveMapping(any(), eq(sha), eq("A 자료"), eq("input.xlsx"), eq(7L))).thenReturn(4L);
+
+        var result = service.applyMapping(input(), sha, "A 자료", "input.xlsx", 7L);
+
+        assertThat(result.applied()).isTrue();
+        verify(repository).saveMapping(any(), eq(sha), eq("A 자료"), eq("input.xlsx"), eq(7L));
+    }
+
+    @Test
+    void 새_파일의_기동_적재는_등록자를_추측하지_않는다() throws Exception {
+        when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
+        when(repository.saveMapping(any(), eq(sha), anyString(), isNull(), isNull())).thenReturn(4L);
+
+        assertThat(service.bootstrapMapping(input(), sha).applied()).isTrue();
+
+        verify(repository).saveMapping(any(), eq(sha), anyString(), isNull(), isNull());
+    }
+
+    @Test
     void 같은_활성_SHA는_버전번호를_돌려주되_재적용하지_않는다() throws Exception {
         when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
         when(repository.mappingVersionBySha(sha)).thenReturn(Optional.of(version(4, sha, true, true)));
 
-        var result = service.applyMapping(input(), sha, "바뀐 요청 이름", "other.xlsx");
+        var result = service.applyMapping(input(), sha, "바뀐 요청 이름", "other.xlsx", 99L);
 
         assertThat(result.applied()).isFalse();
         assertThat(result.versions()).containsEntry("INDUSTRY_MAPPING", 4L);
-        verify(repository, never()).saveMapping(any(), anyString(), anyString(), any());
+        verify(repository, never()).saveMapping(any(), anyString(), anyString(), any(), any());
         verify(repository, never()).restoreMapping(4);
         verify(repository, never()).activate(any());
     }
@@ -68,13 +90,13 @@ class IndustryMappingActivationTest {
         when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
         when(repository.mappingVersionBySha(sha)).thenReturn(Optional.of(version(4, sha, false, true)));
 
-        var result = service.applyMapping(input(), sha);
+        var result = service.applyMapping(input(), sha, "다른 요청 이름", "other.xlsx", 99L);
 
         assertThat(result.applied()).isTrue();
         assertThat(result.versions()).containsEntry("INDUSTRY_MAPPING", 4L);
         verify(repository).restoreMapping(4);
         verify(repository).activate(Map.of("INDUSTRY_MAPPING", 4L));
-        verify(repository, never()).saveMapping(any(), anyString(), any(), any());
+        verify(repository, never()).saveMapping(any(), anyString(), any(), any(), any());
     }
 
     @Test
@@ -88,7 +110,7 @@ class IndustryMappingActivationTest {
         verify(repository).lock();
         verify(repository, never()).mappingIndustryCodes();
         verify(repository, never()).mappingVersionBySha(anyString());
-        verify(repository, never()).saveMapping(any(), anyString(), any(), any());
+        verify(repository, never()).saveMapping(any(), anyString(), any(), any(), any());
         verify(repository, never()).restoreMapping(4);
         verify(repository, never()).activate(any());
     }
@@ -115,7 +137,7 @@ class IndustryMappingActivationTest {
         when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110"));
         var input = input();
         assertCode(() -> service.applyMapping(input, sha), ErrorCode.INDUSTRY_MAPPING_CONFLICT);
-        verify(repository, never()).saveMapping(any(), anyString(), any(), any());
+        verify(repository, never()).saveMapping(any(), anyString(), any(), any(), any());
     }
 
     private IndustryMappingWorkbook input() throws Exception {

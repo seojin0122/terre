@@ -31,23 +31,29 @@ public class ApplyCompanyWorkbookService {
     /** 공식 매핑은 동일한 저장 경계에서 목록·연결만 바꾸고 기존 계산 자료는 유지한다. */
     @Transactional
     public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256) {
-        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, false);
+        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, null, false);
     }
 
     @Transactional
     public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256,
             String label, String fileName) {
-        return applyMapping(input, sha256, label, fileName, false);
+        return applyMapping(input, sha256, label, fileName, null, false);
+    }
+
+    @Transactional
+    public CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256,
+            String label, String fileName, Long uploadedBy) {
+        return applyMapping(input, sha256, label, fileName, uploadedBy, false);
     }
 
     /** 재기동은 이미 본 파일을 다시 선택하지 않아 관리자가 활성화한 다른 버전을 보존한다. */
     @Transactional
     public CompanyWorkbookApplyResult bootstrapMapping(IndustryMappingWorkbook input, String sha256) {
-        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, true);
+        return applyMapping(input, sha256, "KSIC Rev.11–ISIC Rev.5 분류 연계", null, null, true);
     }
 
     private CompanyWorkbookApplyResult applyMapping(IndustryMappingWorkbook input, String sha256,
-            String label, String fileName, boolean bootstrap) {
+            String label, String fileName, Long uploadedBy, boolean bootstrap) {
         var validation = input.validated();
         if (!validation.ok()) {
             return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
@@ -79,7 +85,7 @@ public class ApplyCompanyWorkbookService {
         }
         long applied;
         try {
-            applied = repository.saveMapping(validation, sha256, label, fileName);
+            applied = repository.saveMapping(validation, sha256, label, fileName, uploadedBy);
             repository.activate(Map.of("INDUSTRY_MAPPING", applied));
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new CustomException(ErrorCode.INDUSTRY_MAPPING_CONFLICT);

@@ -84,9 +84,10 @@ public class AdminIndustryMappingService {
         boolean applied = false;
         if (apply && errors.isEmpty()) {
             String requestedLabel = safeLabel;
-            var result = safe(() -> applyService.applyMapping(parsed, sha, requestedLabel, safeName));
-            applied = result.applied();
+            var result = safe(() -> applyService.applyMapping(parsed, sha, requestedLabel, safeName, actor.memberId()));
             versionId = result.versions().get("INDUSTRY_MAPPING");
+            // 관리자 응답은 요청한 버전의 적용 성공 여부다. 내부 결과의 실제 변경 여부와 구분한다.
+            applied = versionId != null;
             if (versionId != null) {
                 long selected = versionId;
                 safeLabel = safe(() -> repository.mappingVersion(selected)).orElseThrow(

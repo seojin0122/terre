@@ -200,8 +200,8 @@ public final class CompanyWorkbookValidator {
     }
 
     private static void isicCode(String code, Source source, String column, List<WorkbookValidationError> errors) {
-        if (code == null || !code.matches("\\d{4}")) {
-            errors.add(source.problem(column, "INVALID_VALUE", "국제 업종 코드는 네 자리 숫자여야 합니다"));
+        if (code == null || !code.matches("\\d{4}") || "0000".equals(code)) {
+            errors.add(source.problem(column, "INVALID_VALUE", "국제 업종 코드는 0이 아닌 네 자리 숫자여야 합니다"));
         }
     }
 

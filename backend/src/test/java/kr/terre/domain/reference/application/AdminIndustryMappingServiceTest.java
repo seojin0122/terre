@@ -64,21 +64,21 @@ class AdminIndustryMappingServiceTest {
     }
 
     @Test
-    void 적용은_검증한_바이트_지문과_파일이름만_넘기고_기존_버전이름을_존중한다() throws Exception {
+    void 동일_활성파일_재요청도_성공으로_응답하고_기존_버전이름을_존중한다() throws Exception {
         byte[] bytes = CompanyIndustryMappingFixtures.mapping(2, false, false);
         String sha = CompanyWorkbookFingerprint.sha256(bytes);
         when(repository.mappingIndustryCodes()).thenReturn(Set.of("01110", "35119"));
-        when(apply.applyMapping(any(), eq(sha), eq("요청 이름"), eq("input.xlsx")))
+        when(apply.applyMapping(any(), eq(sha), eq("요청 이름"), eq("input.xlsx"), eq(7L)))
                 .thenReturn(new CompanyWorkbookApplyResult(false, Map.of("INDUSTRY_MAPPING", 4L), Map.of()));
         when(repository.mappingVersion(4)).thenReturn(Optional.of(version(4, "기존 이름", sha)));
 
         var result = service.upload(admin, new ByteArrayInputStream(bytes), "C:\\private\\input.xlsx", bytes.length, "요청 이름", true);
 
         assertThat(result.valid()).isTrue();
-        assertThat(result.applied()).isFalse();
+        assertThat(result.applied()).isTrue();
         assertThat(result.versionId()).isEqualTo(4);
         assertThat(result.label()).isEqualTo("기존 이름");
-        verify(apply).applyMapping(any(), eq(sha), eq("요청 이름"), eq("input.xlsx"));
+        verify(apply).applyMapping(any(), eq(sha), eq("요청 이름"), eq("input.xlsx"), eq(7L));
     }
 
     @ParameterizedTest
