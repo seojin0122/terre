@@ -8,7 +8,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.IndustryQueryService;
@@ -33,6 +35,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * 업종 검색을 실제 DB 로 확인한다. 검색 쿼리(검색어 종류별 결과, KSIC11 한정, LIKE 특수문자, 국제 업종 연결)는
@@ -51,6 +54,7 @@ class IndustrySearchIntegrationTest {
 	@Autowired MockMvc mvc;
 	@Autowired IndustryQueryService industries;
 	@Autowired JdbcTemplate jdbc;
+	@Autowired ObjectMapper json;
 
 	private ActorAuthenticationToken token;
 
@@ -159,5 +163,86 @@ class IndustrySearchIntegrationTest {
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.isicCodes").doesNotExist())
 				.andExpect(jsonPath("$.multiIsic").value(false));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {2, 3, 19, 31})
+	void 검색과_KSIC_재진입_조회는_후보_전체와_미확정_상태를_같이_반환한다(int size) throws Exception {
+		jdbc.update("insert into industry (code,name,scheme) values ('ZZ103','ZZ테스트 복수 후보','KSIC11')");
+		// 역순 저장으로 DB 입력 순서가 후보 선택이나 표시 순서가 되지 않음을 확인한다.
+		for (int i = size - 1; i >= 0; i--) {
+			String code = "ZT%02d".formatted(i);
+			jdbc.update("insert into isic (code,name_en,revision) values (?,?,5)", code, "Synthetic, candidate " + i);
+			jdbc.update("insert into industry_isic (industry_code,isic_code) values ('ZZ103',?)", code);
+		}
+		List<Map<String, Object>> paths = new ArrayList<>();
+		for (int i = 0; i < size; i++) paths.add(Map.of("ksicCode", "ZZ103", "isic4Code", "ZZ01",
+				"isic5Code", "ZT%02d".formatted(i), "sourceRow", i + 2));
+		long version = jdbc.queryForObject("""
+				insert into table_version(kind,label,file_sha256,metadata,active)
+				values('INDUSTRY_MAPPING','합성 검색 매핑',?,?::jsonb || jsonb_build_object('isic4_basis',jsonb_build_object(
+				    'isics',(select coalesce(jsonb_agg(to_jsonb(i) order by i.code),'[]'::jsonb) from isic i where revision=4),
+				    'links',(select coalesce(jsonb_agg(to_jsonb(l) order by l.industry_code,l.isic_code),'[]'::jsonb)
+				             from industry_isic l join isic i on i.code=l.isic_code where i.revision=4))),true) returning id
+				""", Long.class, "a".repeat(64), json.writeValueAsString(Map.of("source_versions",
+				Map.of("isic", "ISIC Rev.5", "fixture", "search-" + size), "source_paths", paths)));
+
+		mvc.perform(get("/api/v1/reference/industries").param("q", "ZZ103").with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].candidates.length()").value(size))
+				.andExpect(jsonPath("$[0].mappingStatus").value("REQUIRES_ACTIVITY_DETAIL"))
+				.andExpect(jsonPath("$[0].mappedCode").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$[0].requiresActivityDetail").value(true))
+				.andExpect(jsonPath("$[0].isicRevision").value(5))
+				.andExpect(jsonPath("$[0].isicCodes").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$[0].industryMapping.candidates.length()").value(size))
+				.andExpect(jsonPath("$[0].industryMapping.provenance.versionId").value(version))
+				.andExpect(jsonPath("$[0].industryMapping.provenance.fileSha256").value("a".repeat(64)));
+
+		var response = mvc.perform(get("/api/v1/reference/industries/ZZ103").with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.candidates.length()").value(size))
+				.andExpect(jsonPath("$.candidates[0].code").value("ZT00"))
+				.andExpect(jsonPath("$.candidates[0].title").value("Synthetic, candidate 0"))
+				.andExpect(jsonPath("$.candidates[" + (size - 1) + "].code").value("ZT%02d".formatted(size - 1)))
+				.andExpect(jsonPath("$.mappingStatus").value("REQUIRES_ACTIVITY_DETAIL"))
+				.andExpect(jsonPath("$.mappedCode").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.requiresActivityDetail").value(true))
+				.andExpect(jsonPath("$.industryMapping.provenance.versionId").value(version))
+				.andExpect(jsonPath("$.industryMapping.provenance.label").value("합성 검색 매핑"))
+				.andExpect(jsonPath("$.industryMapping.provenance.sources.fixture").value("search-" + size))
+				.andReturn().getResponse().getContentAsString();
+		assertThat(response).doesNotContain("\"mappedCode\":\"ZT00\"");
+		assertThat(industries.findByCode("ZZ103").orElseThrow().isics()).isEmpty();
+	}
+
+	@Test
+	void 공식_매핑이_없으면_기존_ISIC4를_ISIC5_자동_후보로_표시하지_않는다() throws Exception {
+		mvc.perform(get("/api/v1/reference/industries/ZZ101").with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.isicCodes").value("ZZ01"))
+				.andExpect(jsonPath("$.mappingStatus").value("UNMAPPED"))
+				.andExpect(jsonPath("$.industryMapping").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.mappedCode").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.requiresActivityDetail").value(false))
+				.andExpect(jsonPath("$.isicRevision").value(org.hamcrest.Matchers.nullValue()));
+	}
+
+	@Test
+	void 후보_없는_업종은_미연결이고_없는_업종이나_다른_분류체계는_404다() throws Exception {
+		jdbc.update("insert into industry (code,name,scheme) values ('ZZ104','ZZ테스트 연결 없음','KSIC11')");
+		mvc.perform(get("/api/v1/reference/industries/ZZ104").with(authentication(token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.candidates").isEmpty())
+				.andExpect(jsonPath("$.mappingStatus").value("UNMAPPED"))
+				.andExpect(jsonPath("$.mappedCode").value(org.hamcrest.Matchers.nullValue()));
+		mvc.perform(get("/api/v1/reference/industries/ZZ404").with(authentication(token))).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/reference/industries/ZZBASIC1").with(authentication(token))).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void 단건_후보_조회도_로그인이_필요하다() throws Exception {
+		mvc.perform(get("/api/v1/reference/industries/ZZ102")).andExpect(status().isUnauthorized());
 	}
 }

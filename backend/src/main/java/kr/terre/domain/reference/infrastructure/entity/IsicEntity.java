@@ -31,4 +31,9 @@ public class IsicEntity {
 	/** 국제 업종 영문 이름 — 영문 검색용 */
 	@Column(name = "name_en", length = 500)
 	private String nameEn;
+
+	/** 국제 산업분류 개정 차수. 기존 대조표는 Rev.4다. */
+	@Column(name = "revision", nullable = false)
+	@Builder.Default
+	private Integer revision = 4;
 }

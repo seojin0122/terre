@@ -75,6 +75,17 @@ test('복수 ISIC 코드·이름·복수 여부를 재검색 없이 전달하고
   assert.deepEqual(multi, original);
 });
 
+test('재진입 값은 ISIC4 압력 근거와 ISIC5 후보·출처를 함께 전달하고 저장 요청에서는 제외한다', async () => {
+  const mapping = { edition: 'ISIC Rev.5', status: 'AUTO_MAPPED', mappedCode: '9001', requiresActivityDetail: false,
+    candidates: [{ code: '9001', title: '합성 ISIC5 후보' }],
+    provenance: { versionId: 4, label: '합성 연결 자료', fileSha256: 'a'.repeat(64), sources: { isic: 'ISIC Rev.5' } } };
+  const site = { ...(await create()), ...multi, industryMapping: mapping };
+  const converted = industryOf(site);
+  assert.deepEqual(isic(converted), isic(multi));
+  assert.deepEqual(converted.industryMapping, mapping);
+  assert.ok(!Object.hasOwn(siteBody(site), 'industryMapping'));
+});
+
 test('단일 연결과 미연결은 서버가 준 값 그대로 구분한다', () => {
   const single = { ...multi, isicCodes: '2011', isicNames: '기초 화학물질 제조업', multiIsic: false };
   assert.deepEqual(isic(industryOf(single)), isic(single));
@@ -137,7 +148,7 @@ test('복수 업종 검색→등록→목록·상세 재조회는 같은 ISIC �
   const list = await api.get('/sites');
   const detail = await reload(created.id);
   for (const value of [created, list.find(row => row.id === created.id), detail]) assert.deepEqual(isic(value), isic(hit));
-  assert.deepEqual(industryOf(detail), { ...hit, encoreRows: null });
+  assert.deepEqual(industryOf(detail), { ...hit, encoreRows: null, industryMapping: hit.industryMapping ?? null });
 });
 
 test('이름·공정만 수정해도 ISIC와 경계·ha·규모·원료는 유지된다', async () => {

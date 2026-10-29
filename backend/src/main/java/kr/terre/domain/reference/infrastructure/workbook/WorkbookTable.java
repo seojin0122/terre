@@ -93,6 +93,10 @@ public final class WorkbookTable {
         return complete;
     }
 
+    public boolean hasColumn(String name) {
+        return columns.containsKey(name);
+    }
+
     public String starting(String prefix) {
         List<Integer> matches = columns.entrySet().stream().filter(entry -> entry.getKey().startsWith(prefix))
                 .map(Map.Entry::getValue).distinct().toList();

@@ -6,6 +6,12 @@ import java.util.Optional;
 /** 업종 저장소 포트. 구현은 infrastructure 에 둔다. */
 public interface IndustryRepository {
 
+	/** KSIC11 업종과 연결 후보 전체를 찾는다. 다른 분류 체계 또는 없는 코드면 빈 Optional. */
+	Optional<IndustryMatch> findByCode(String code);
+
+	/** 저장된 사업장용 조회. BASIC은 기존 압력 근거만 제공하고 ISIC5로 간주하지 않는다. */
+	Optional<IndustryMatch> findClassificationByCode(String code);
+
 	/** 업종 코드(KSIC)로 이름을 찾는다. 없으면 빈 Optional. */
 	Optional<String> findNameByCode(String code);
 

@@ -52,6 +52,8 @@ terre:
   upload-dir: ${UPLOAD_DIR:./uploads}
   # 시작 시 읽기·검증할 대조표 폴더. 상대 경로는 서버 실행 위치를 기준으로 한다
   company-dir: ${COMPANY_DIR:./data/company}
+  # 공식 연계 파일(선택). 지정한 XLSX만 기존 계산 자료를 보존하며 적용한다
+  company-mapping-file: ${COMPANY_MAPPING_FILE:}
   # 고도 타일(scripts/build_dem_tiles.py 결과). 파일이 없는 칸은 평평한 타일을 준다
   dem-dir: ${DEM_DIR:./data/tiles/dem}
   screening-url: ${SCREENING_URL:http://localhost:8000}
