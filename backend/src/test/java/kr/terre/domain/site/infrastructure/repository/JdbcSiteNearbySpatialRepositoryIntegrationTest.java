@@ -1,6 +1,7 @@
 package kr.terre.domain.site.infrastructure.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
@@ -8,6 +9,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.application.SiteNearbyService;
+import kr.terre.domain.site.application.SiteNearbyView;
 import kr.terre.domain.site.model.AreaHit;
 import kr.terre.domain.site.model.AreaLayerSummary;
 import kr.terre.domain.site.model.Site;
@@ -15,6 +19,10 @@ import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.domain.species.model.NearbySpeciesRepository;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -22,6 +30,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -45,6 +56,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     @Autowired SiteRepository sites;
     @Autowired SiteNearbySpatialRepository nearby;
     @Autowired NearbySpeciesRepository speciesNearby;
+    @Autowired SiteNearbyService nearbyService;
 
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
@@ -79,6 +91,55 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         jdbc.execute("drop schema " + SCHEMA + " cascade");
         // 2) 빈 회사 자료 대체 디렉터리도 삭제한다.
         Files.deleteIfExists(COMPANY_DIR);
+    }
+
+    @Test
+    void 주변_조회_기본_반경_설정이_마이그레이션으로_준비된다() {
+        // 실행(When): 새 임시 스키마에 적용된 분석 반경 설정을 읽는다.
+        String radiiKm = jdbc.queryForObject("select value from app_setting where key = ?", String.class,
+                "analysis.radii_km");
+        // 실행(When): 민감 판정 기준 반경 설정을 읽는다.
+        String coreKm = jdbc.queryForObject("select value from app_setting where key = ?", String.class,
+                "analysis.core_radius_km");
+        // 실행(When): 보호종 최소 공개 반경 설정을 읽는다.
+        String speciesMinKm = jdbc.queryForObject("select value from app_setting where key = ?", String.class,
+                "species.min_display_radius_km");
+        // 검증(Then): 참고 프로젝트 기준의 지도 원 1·3·5km가 설치된다.
+        assertThat(radiiKm).isEqualTo("1,3,5");
+        // 검증(Then): 민감 판정은 분석 원에 포함된 5km를 사용한다.
+        assertThat(coreKm).isEqualTo("5");
+        // 검증(Then): 5km 미만 보호종 수를 표시하지 않도록 최소값을 설치한다.
+        assertThat(speciesMinKm).isEqualTo("5");
+    }
+
+    @Test
+    void 실제_권한_검사는_비기업_역할과_무소속_요청을_거절한다() {
+        // 준비(Given): 소속 기업은 있지만 기업 담당자가 아닌 가상 관리자를 만든다.
+        Actor admin = new Actor(9501L, MemberRole.ADMIN, 9001L);
+        // 준비(Given): 현재 스레드의 로그인 역할도 관리자 권한으로 설정한다.
+        authenticate(admin);
+        try {
+            // 검증(Then): 역할 AOP는 사업장 조회에 앞서 비기업 역할을 거절한다.
+            assertThatThrownBy(() -> nearbyService.nearby(admin, 1L))
+                    .isInstanceOfSatisfying(CustomException.class,
+                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        } finally {
+            // 정리: 다음 검증에 관리자 인증이 남지 않게 지운다.
+            SecurityContextHolder.clearContext();
+        }
+        // 준비(Given): 기업 담당자이지만 기업 소속 번호가 없는 가상 요청자를 만든다.
+        Actor noOrg = new Actor(9502L, MemberRole.CORP, null);
+        // 준비(Given): 현재 스레드의 로그인 역할을 기업 담당자로 설정한다.
+        authenticate(noOrg);
+        try {
+            // 검증(Then): 소속 기업 AOP는 소속 번호가 없는 요청을 거절한다.
+            assertThatThrownBy(() -> nearbyService.nearby(noOrg, 1L))
+                    .isInstanceOfSatisfying(CustomException.class,
+                            failure -> assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        } finally {
+            // 정리: 다음 테스트에 무소속 인증이 남지 않게 지운다.
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
@@ -248,6 +309,31 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         // 검증(Then): 별도로 놓인 국립공원 참고 버퍼도 지정 합집합 면적에 더하지 않는다.
         assertThat(withDuplicates.protectedUnionM2().get(5000))
                 .isCloseTo(nearHit.overlapM2().get(5000), within(1.0));
+        // 준비(Given): AOP 권한 검사가 읽을 가상 기업 담당자를 만든다.
+        Actor actor = new Actor(9001L, MemberRole.CORP, 9001L);
+        // 준비(Given): 외부 인증 서버 없이 서명 검증이 필요 없는 가상 JWT 값을 만든다.
+        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").claim("sub", "test-member").build();
+        // 준비(Given): 기업 역할 권한과 가상 요청자를 현재 테스트 스레드에 넣는다.
+        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(jwt,
+                List.of(new SimpleGrantedAuthority("ROLE_CORP")), actor));
+        SiteNearbyView view;
+        try {
+            // 실행(When): 실제 설정·공간·보호종 컴포넌트가 연결된 서비스를 소유 기업 요청자로 조회한다.
+            view = nearbyService.nearby(actor, siteId);
+        } finally {
+            // 정리: 다음 합성 테스트에 이 가상 인증이 남지 않도록 스레드 정보를 지운다.
+            SecurityContextHolder.clearContext();
+        }
+        // 검증(Then): V15 설정의 1·3·5km 원이 서비스 결과에 적용된다.
+        assertThat(view.radiiM()).containsExactly(1000, 3000, 5000);
+        // 검증(Then): 국립공원 참고 버퍼를 제외한 세 실제 지정만 목록에 남는다.
+        assertThat(view.protectedAreas()).hasSize(3);
+        // 검증(Then): 세 습지는 모두 민감 지정으로 별도 목록에도 남는다.
+        assertThat(view.sensitiveAreas()).hasSize(3);
+        // 검증(Then): 보호종 수는 공개 허용 5km 반경에 대해서만 전달된다.
+        assertThat(view.species()).extracting(SiteNearbyView.SpeciesCount::radiusM).containsExactly(5000);
+        // 검증(Then): 관측 자료가 없다는 표시와 고유종 0은 구분된다.
+        assertThat(view.speciesLayer()).isFalse();
     }
 
     @Test
@@ -327,6 +413,14 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
                                                 observed_on,observed_precision,geom)
                 values (?,1,?,'가상 종',?,?,DATE '2026-01-01','DAY',ST_SetSRID(ST_MakePoint(?,?),4326))
                 """, projectId, rowNo, ktsn, grade, lng, lat);
+    }
+
+    private void authenticate(Actor actor) {
+        // 1) 외부 인증 서버 없이 현재 테스트 전용 가상 JWT를 만든다.
+        Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").claim("sub", "test-member").build();
+        // 2) 요청자의 역할과 기업 번호를 실제 권한 AOP가 읽는 인증 토큰에 담는다.
+        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(jwt,
+                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role().name())), actor));
     }
 
     private static Path emptyDirectory() {
