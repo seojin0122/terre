@@ -16,6 +16,8 @@ public enum ErrorCode {
 	MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
 	MAP_TILE_NOT_FOUND(HttpStatus.NOT_FOUND, "없는 타일입니다."),
 	REGION_NOT_FOUND(HttpStatus.NOT_FOUND, "지역을 찾을 수 없습니다."),
+	CUSTOMER_NOT_ACTIVE(HttpStatus.BAD_REQUEST, "존재하는 실행 계약 고객사를 골라 주세요."),
+	INVALID_MONTH(HttpStatus.BAD_REQUEST, "시작월은 올바른 yyyy-MM 형식으로 적어 주세요."),
 	COMPANY_WORKBOOK_UNREADABLE(HttpStatus.BAD_REQUEST, "대조표 엑셀(.xlsx)을 읽지 못했습니다."),
 	COMPANY_WORKBOOK_ACCESS_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "대조표 파일에 접근하지 못했습니다."),
 	INDUSTRY_MAPPING_INVALID(HttpStatus.BAD_REQUEST, "10MiB 이하의 올바른 ISIC5 연계 엑셀(.xlsx)을 확인해 주세요."),
