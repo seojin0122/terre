@@ -1,4 +1,4 @@
-// 보호지역 레이어 전체 선택 · 해제의 상태 계산과 서버 렌더 회귀 검사. 중간 상태(indeterminate)와 클릭은 브라우저에서 확인한다.
+// 보호지역 레이어 전체 선택 · 해제의 상태 계산과 서버 렌더 회귀 검사. 클릭과 지도 반응은 브라우저에서 확인한다.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -39,10 +39,10 @@ test('레이어 목록이 비면 켠 수와 관계없이 없음이다', () => {
   assert.equal(allState(2, 0), 'none');
 });
 
-test('모두 켜져 있으면 체크하고, 일부나 없음이면 체크하지 않는다', () => {
-  assert.match(render({ on: 3 }), /checked/);
-  assert.doesNotMatch(render({ on: 1 }), /checked/);
-  assert.doesNotMatch(render({ on: 0 }), /checked/);
+test('다른 토글과 같은 버튼이고 전체 · 일부 · 없음을 눌림 상태로 알린다', () => {
+  assert.match(render({ on: 3 }), /<button[^>]*class="tg tg-all all"[^>]*aria-pressed="true"/);
+  assert.match(render({ on: 1 }), /class="tg tg-all some"[^>]*aria-pressed="mixed"/);
+  assert.match(render({ on: 0 }), /class="tg tg-all none"[^>]*aria-pressed="false"/);
 });
 
 test('목록이 비거나 받는 중 · 실패면 누를 수 없다', () => {
