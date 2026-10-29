@@ -8,7 +8,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import kr.terre.domain.reference.model.IndustryMapping;
 import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.IndustryRepository;
 import org.junit.jupiter.api.Test;
@@ -58,8 +60,9 @@ class IndustryQueryServiceTest {
 
 	@Test
 	void 단건_조회도_저장한_KSIC의_후보_전체를_그대로_돌려준다() {
-		var found = new IndustryMatch("00123", "합성 업종", List.of(
-				new IndustryMatch.Isic("0100", "합성 가", 5), new IndustryMatch.Isic("0101", "합성 나", 5)), null, null);
+		var found = new IndustryMatch("00123", "합성 업종", List.of(new IndustryMatch.Isic("0111", "기존 근거")), null, null,
+				new IndustryMapping(List.of(new IndustryMapping.Candidate("0100", "합성 가"), new IndustryMapping.Candidate("0101", "합성 나")),
+						new IndustryMapping.Provenance(7, "합성 자료", "a".repeat(64), Map.of("isic", "ISIC Rev.5"))));
 		given(industries.findByCode("00123")).willReturn(Optional.of(found));
 		assertThat(service.findByCode(" 00123 ")).contains(found);
 		assertThat(service.findByCode(" 00123 ").orElseThrow().mappedCode()).isNull();

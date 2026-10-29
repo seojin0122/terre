@@ -1,102 +1,165 @@
 package kr.terre.domain.reference.infrastructure.repository;
 
-import java.util.Comparator;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import kr.terre.domain.reference.infrastructure.entity.IndustryEntity;
-import kr.terre.domain.reference.infrastructure.entity.IndustryIsicEntity;
-import kr.terre.domain.reference.infrastructure.entity.IsicEntity;
+import kr.terre.domain.reference.model.IndustryMapping;
+import kr.terre.domain.reference.model.IndustryMapping.Candidate;
+import kr.terre.domain.reference.model.IndustryMapping.Provenance;
 import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.IndustryMatch.Isic;
 import kr.terre.domain.reference.model.IndustryRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-/** 업종 저장소 포트의 JPA 구현(어댑터). 엔티티에서 도메인이 쓰는 값으로 바꿔 돌려준다. */
+/** 같은 SQL 스냅샷에서 압력 근거·현재 후보·적용 출처를 함께 읽는다. */
 @Component
 @RequiredArgsConstructor
 class IndustryRepositoryAdapter implements IndustryRepository {
+    private final IndustryJpaRepository jpa;
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
 
-	private final IndustryJpaRepository jpa;
-	private final IndustryIsicJpaRepository isicLinks;
-	private final IsicJpaRepository isics;
+    private static final String CLASSIFICATIONS = """
+            WITH latest_mapping AS (
+                SELECT id,label,file_sha256,metadata->'source_versions' AS sources
+                FROM table_version WHERE kind='INDUSTRY_MAPPING' ORDER BY id DESC LIMIT 1
+            ), first_mapping AS (
+                SELECT id,metadata->'isic4_basis' AS basis
+                FROM table_version WHERE kind='INDUSTRY_MAPPING' ORDER BY id LIMIT 1
+            ), active_pressure AS (
+                SELECT id,metadata FROM table_version WHERE kind='INDUSTRY_PRESSURE' AND active
+                ORDER BY uploaded_at DESC,id DESC LIMIT 1
+            ), context AS MATERIALIZED (
+                SELECT m.id AS mapping_id,m.label,m.file_sha256,m.sources,
+                    CASE WHEN jsonb_typeof(p.metadata->'isic4_basis')='object' THEN p.metadata->'isic4_basis'
+                         WHEN f.id IS NOT NULL AND (p.id IS NULL OR p.id<f.id) THEN f.basis
+                         ELSE NULL END AS basis
+                FROM (SELECT 1) seed LEFT JOIN latest_mapping m ON true
+                LEFT JOIN first_mapping f ON true LEFT JOIN active_pressure p ON true
+            ), basis_names AS (
+                SELECT value FROM context c CROSS JOIN LATERAL jsonb_array_elements(c.basis->'isics')
+            ), basis_links AS (
+                SELECT value FROM context c CROSS JOIN LATERAL jsonb_array_elements(c.basis->'links')
+            ), pressure_rows AS (
+                SELECT l.value->>'industry_code' AS industry_code,l.value->>'isic_code' AS code,
+                       n.value->>'name_ko' AS name_ko,n.value->>'name_en' AS name_en
+                FROM basis_links l LEFT JOIN basis_names n ON n.value->>'code'=l.value->>'isic_code'
+                JOIN industry i ON i.code=l.value->>'industry_code' AND i.scheme='KSIC11'
+                UNION ALL
+                SELECT l.industry_code,s.code,s.name_ko,s.name_en
+                FROM industry_isic l JOIN isic s ON s.code=l.isic_code
+                JOIN industry i ON i.code=l.industry_code CROSS JOIN context c
+                WHERE s.revision=4 AND (i.scheme<>'KSIC11' OR (c.basis IS NULL AND c.mapping_id IS NULL))
+            ), pressure_arrays AS (
+                SELECT industry_code,jsonb_agg(jsonb_build_object('code',code,
+                    'name',coalesce(nullif(btrim(name_ko),''),nullif(btrim(name_en),''),code),
+                    'name_ko',name_ko,'name_en',name_en) ORDER BY code) AS isics
+                FROM pressure_rows GROUP BY industry_code
+            ), candidate_arrays AS (
+                SELECT l.industry_code,jsonb_agg(jsonb_build_object('code',s.code,
+                    'title',coalesce(nullif(btrim(s.name_en),''),nullif(btrim(s.name_ko),''),s.code)) ORDER BY s.code) AS candidates
+                FROM industry_isic l JOIN isic s ON s.code=l.isic_code WHERE s.revision=5 GROUP BY l.industry_code
+            )
+            SELECT i.code,i.name,i.scheme,i.encore_rows,i.energy_mode,
+                   coalesce(p.isics,'[]'::jsonb)::text AS pressure_isics,
+                   coalesce(v.candidates,'[]'::jsonb)::text AS candidates,
+                   c.mapping_id,c.label,c.file_sha256,c.sources::text AS sources
+            FROM industry i CROSS JOIN context c
+            LEFT JOIN pressure_arrays p ON p.industry_code=i.code
+            LEFT JOIN candidate_arrays v ON v.industry_code=i.code
+            WHERE
+            """;
 
-	@Override
-	public Optional<IndustryMatch> findByCode(String code) {
-		return jpa.findById(code).filter(i -> "KSIC11".equals(i.getScheme()))
-				.map(i -> matches(List.of(i)).get(0));
-	}
+    @Override
+    public Optional<IndustryMatch> findByCode(String code) {
+        if (code == null || code.isBlank()) return Optional.empty();
+        return query("i.scheme='KSIC11' AND i.code=?", List.of(code), 1).stream().findFirst();
+    }
 
-	@Override
-	public Optional<String> findNameByCode(String code) {
-		// 코드가 기본키라 findById 로 찾는다. 있으면 엔티티에서 이름만 꺼낸다
-		return jpa.findById(code).map(IndustryEntity::getName);
-	}
+    @Override
+    public Optional<IndustryMatch> findClassificationByCode(String code) {
+        if (code == null || code.isBlank()) return Optional.empty();
+        return query("i.code=?", List.of(code), 1).stream().findFirst();
+    }
 
-	@Override
-	public Optional<String> findEnergyModeByCode(String code) {
-		return jpa.findById(code).map(IndustryEntity::getEnergyMode);
-	}
+    @Override
+    public Optional<String> findNameByCode(String code) {
+        return jpa.findById(code).map(IndustryEntity::getName);
+    }
 
-	@Override
-	public List<IndustryMatch> search(String keyword, int limit) {
-		// 1) 검색어 속 LIKE 특수문자(% _ !)를 글자 그대로 찾도록 바꾸고, 영문 검색용 소문자 검색어도 만든다
-		String escaped = escapeLike(keyword);
-		List<IndustryEntity> found = jpa.search(escaped, escaped.toLowerCase(Locale.ROOT), PageRequest.of(0, limit));
-		return matches(found);
-	}
+    @Override
+    public Optional<String> findEnergyModeByCode(String code) {
+        return jpa.findById(code).map(IndustryEntity::getEnergyMode);
+    }
 
-	private List<IndustryMatch> matches(List<IndustryEntity> found) {
-		if (found.isEmpty()) {
-			return List.of();
-		}
-		// 2) 찾은 업종들에 연결된 국제 업종 줄과, 그 국제 업종의 이름을 각각 한 번에 읽는다(업종마다 묻지 않는다)
-		List<IndustryIsicEntity> links = isicLinks.findByIdIndustryCodeIn(found.stream().map(IndustryEntity::getCode).toList());
-		Map<String, IsicEntity> isicByCode = isics.findAllById(links.stream().map(l -> l.getId().getIsicCode()).distinct().toList())
-				.stream().collect(Collectors.toMap(IsicEntity::getCode, Function.identity()));
-		// 3) 업종 코드별로 국제 업종을 모은다. 국제 업종은 코드순으로 정렬해 코드와 이름의 순서를 고정한다
-		Map<String, List<Isic>> isicsByIndustry = links.stream()
-				.map(l -> l.getId())
-				.sorted(Comparator.comparing(id -> id.getIsicCode()))
-				.collect(Collectors.groupingBy(id -> id.getIndustryCode(),
-						Collectors.mapping(id -> toIsic(isicByCode.get(id.getIsicCode()), id.getIsicCode()), Collectors.toList())));
-		// 4) 업종마다 국제 업종 목록을 붙여 도메인 값으로 바꾼다(검색 순서 유지)
-		return found.stream()
-				.map(i -> new IndustryMatch(i.getCode(), i.getName(), isicsByIndustry.getOrDefault(i.getCode(), List.of()),
-						i.getEncoreRows(), i.getEnergyMode()))
-				.toList();
-	}
+    @Override
+    public List<IndustryMatch> search(String keyword, int limit) {
+        String escaped = escapeLike(keyword);
+        String lower = escaped.toLowerCase(Locale.ROOT);
+        return query("""
+                i.scheme='KSIC11' AND (
+                    i.code LIKE ? || '%' ESCAPE '!' OR i.name LIKE '%' || ? || '%' ESCAPE '!'
+                    OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p.isics,'[]'::jsonb)) old
+                        WHERE old->>'code' LIKE ? || '%' ESCAPE '!'
+                           OR old->>'name_ko' LIKE '%' || ? || '%' ESCAPE '!'
+                           OR lower(old->>'name_en') LIKE '%' || ? || '%' ESCAPE '!')
+                    OR (c.mapping_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM jsonb_array_elements(coalesce(v.candidates,'[]'::jsonb)) candidate
+                        WHERE candidate->>'code' LIKE ? || '%' ESCAPE '!'
+                           OR lower(candidate->>'title') LIKE '%' || ? || '%' ESCAPE '!'))
+                )
+                """, List.of(escaped, escaped, escaped, escaped, lower, escaped, lower), limit);
+    }
 
-	@Override
-	public List<Isic> findIsicsByCode(String code) {
-		// 1) 업종 코드에 연결된 국제 업종 코드를 코드순으로 읽는다
-		List<String> isicCodes = isicLinks.findByIdIndustryCodeIn(List.of(code)).stream()
-				.map(l -> l.getId().getIsicCode()).sorted().toList();
-		if (isicCodes.isEmpty()) {
-			return List.of();
-		}
-		// 2) 국제 업종 이름을 한 번에 읽어, 코드순을 지키며 도메인 값으로 바꾼다
-		Map<String, IsicEntity> byCode = isics.findAllById(isicCodes).stream()
-				.collect(Collectors.toMap(IsicEntity::getCode, Function.identity()));
-		return isicCodes.stream().map(c -> toIsic(byCode.get(c), c)).toList();
-	}
+    @Override
+    public List<Isic> findIsicsByCode(String code) {
+        return findClassificationByCode(code).map(IndustryMatch::isics).orElseGet(List::of);
+    }
 
-	/** 국제 업종 표의 줄을 도메인 값으로 바꾼다. 한글 이름이 없으면 영문 이름, 그것도 없으면 코드를 이름으로 쓴다. */
-	private static Isic toIsic(IsicEntity entity, String code) {
-		if (entity == null) {
-			return new Isic(code, code);
-		}
-		String name = entity.getNameKo() != null ? entity.getNameKo() : entity.getNameEn() != null ? entity.getNameEn() : code;
-		return new Isic(code, name, entity.getRevision());
-	}
+    private List<IndustryMatch> query(String condition, List<Object> arguments, int limit) {
+        var parameters = new ArrayList<>(arguments);
+        parameters.add(limit);
+        return db.query(CLASSIFICATIONS + condition + " ORDER BY i.code LIMIT ?", this::toMatch, parameters.toArray());
+    }
 
-	/** LIKE 검색어에서 특별한 뜻을 가진 글자(% _)와 이스케이프 문자(!) 앞에 !를 붙여 글자 그대로 찾게 한다. */
-	private static String escapeLike(String keyword) {
-		return keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_");
-	}
+    private IndustryMatch toMatch(ResultSet row, int ignored) throws SQLException {
+        var pressure = new ArrayList<Isic>();
+        for (var item : json.readTree(row.getString("pressure_isics"))) {
+            pressure.add(new Isic(item.path("code").asString(), item.path("name").asString(), 4));
+        }
+        IndustryMapping mapping = null;
+        Long mappingId = row.getObject("mapping_id", Long.class);
+        if (mappingId != null && "KSIC11".equals(row.getString("scheme"))) {
+            var candidates = new ArrayList<Candidate>();
+            for (var item : json.readTree(row.getString("candidates"))) {
+                candidates.add(new Candidate(item.path("code").asString(), item.path("title").asString()));
+            }
+            mapping = new IndustryMapping(candidates, new Provenance(mappingId, row.getString("label"),
+                    row.getString("file_sha256"), sources(row.getString("sources"))));
+        }
+        return new IndustryMatch(row.getString("code"), row.getString("name"), pressure,
+                row.getObject("encore_rows", Integer.class), row.getString("energy_mode"), mapping);
+    }
+
+    private Map<String, String> sources(String value) {
+        if (value == null) return Map.of();
+        JsonNode sources = json.readTree(value);
+        Map<String, String> result = new LinkedHashMap<>();
+        sources.properties().forEach(entry -> result.put(entry.getKey(), entry.getValue().asString()));
+        return result;
+    }
+
+    private static String escapeLike(String keyword) {
+        return keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+    }
 }

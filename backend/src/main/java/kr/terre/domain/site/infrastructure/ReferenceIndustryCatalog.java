@@ -1,11 +1,12 @@
 package kr.terre.domain.site.infrastructure;
 
-import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.IndustryClassification;
 import kr.terre.domain.site.model.IndustryIsic;
+import kr.terre.domain.site.model.IndustryMapping;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -31,8 +32,19 @@ class ReferenceIndustryCatalog implements IndustryCatalog {
 	}
 
 	@Override
-	public List<IndustryIsic> isicsOf(String code) {
-		// reference 의 국제 업종 값을 사업장 도메인의 값으로 옮긴다
-		return industries.isicsOf(code).stream().map(i -> new IndustryIsic(i.code(), i.name())).toList();
+	public Optional<IndustryClassification> classificationOf(String code) {
+		return industries.classificationOf(code).map(classification -> {
+			var mapping = classification.industryMapping();
+			IndustryMapping current = null;
+			if (mapping != null) {
+				var source = mapping.provenance();
+				current = new IndustryMapping(mapping.edition(), mapping.status(), mapping.mappedCode(),
+						mapping.requiresActivityDetail(), mapping.candidates().stream()
+								.map(candidate -> new IndustryMapping.Candidate(candidate.code(), candidate.title())).toList(),
+						new IndustryMapping.Provenance(source.versionId(), source.label(), source.fileSha256(), source.sources()));
+			}
+			return new IndustryClassification(classification.pressureIsics().stream()
+					.map(isic -> new IndustryIsic(isic.code(), isic.name())).toList(), current);
+		});
 	}
 }

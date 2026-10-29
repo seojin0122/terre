@@ -23,6 +23,12 @@ public class IndustryQueryService {
 		return code == null || code.isBlank() ? Optional.empty() : industries.findByCode(code.trim());
 	}
 
+	/** 압력 근거와 현재 분류·출처를 같은 조회 결과에서 전달한다. 기본 업종도 압력 근거는 보존한다. */
+	public Optional<IndustryClassificationView> classificationOf(String code) {
+		return code == null || code.isBlank() ? Optional.empty()
+				: industries.findClassificationByCode(code.trim()).map(IndustryClassificationView::from);
+	}
+
 	/** 업종 코드(KSIC)에 해당하는 업종 이름. 없는 코드면 빈 Optional. */
 	public Optional<String> nameOf(String code) {
 		return industries.findNameByCode(code);

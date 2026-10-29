@@ -6,6 +6,15 @@ KSIC별 압력·발전원 자료와 기존 ISIC4 당시의 ENCORE 근거는 보�
 독립 ISIC5 관리 표·관리자 업로드/버전 활성화 API·수동 후보 확정 화면은 추가하지 않는다.
 기존 Jira 설명에 남은 전용 관리 시스템 범위와 이번 구현 범위를 구분한다.
 
+범위 결정 근거는 이 작업 대화의 다음 사용자 요청이다.
+
+> 기존 Java 적재·갱신 코드를 최대한 재사용해서 107번 구현 계획 다시 정리해줘. 별도 ISIC5 관리 시스템은 만들지 않는 방향으로.
+
+관리자 업로드·검증·적용·버전 이력 조회·이전 버전 활성화 API의 의미를 설명하고 범위를 재확인한 뒤,
+사용자는 **"일단 이 부분은 제외하자"**라고 확정했다. 따라서 이번 107은 기존 파일 적재 경로와
+조회 계약을 보완하며 해당 관리자 API는 구현하지 않는다. 조회 응답의 적용 이력 식별자·파일 지문·출처 제공은
+이 제외 범위에 해당하지 않는다. 수동 최종 후보 확정 화면도 추가하지 않는다.
+
 ## 실행과 재사용
 
 - 기존 `COMPANY_DIR` 대조표로 업종을 준비한 뒤 `COMPANY_MAPPING_FILE`에 승인된 공식 XLSX를 지정한다.
@@ -115,15 +124,49 @@ MASTER의 실제 고유 후보 집합과 대조한다. 후보 목록 구분자�
 
 ## 조회 계약
 
-기존 `GET /api/v1/reference/industries?q=...`의 기존 응답 필드를 유지하고 다음을 추가한다.
+기존 `GET /api/v1/reference/industries?q=...`의 기존 ISIC4 압력 근거 필드를 유지한다.
 `GET /api/v1/reference/industries/{code}`는 같은 후보 판정으로 KSIC 단건을 조회한다.
 둘 다 기존 로그인 정책을 따르며 미등록/비KSIC 업종 단건 요청은 404다.
 
-- `candidates`: `{code, title}` 목록 전체. 명칭에 쉼표가 있어도 문자열을 분리해 재구성하지 않는다.
-- `mappingStatus`: AUTO_MAPPED / REQUIRES_ACTIVITY_DETAIL / UNMAPPED
-- `mappedCode`: 후보가 정확히 하나일 때만 값
-- `requiresActivityDetail`: 복수 후보 여부
-- `isicRevision`: 연결의 차수. 자료가 없거나 차수가 혼재하면 null
+- `isicCodes`, `isicNames`, `multiIsic`: 활성 압력 버전의 `metadata.isic4_basis`에서 얻은 ISIC4 근거다.
+  현재 ISIC5 후보 수로 복수 여부를 바꾸지 않는다. 신뢰할 수 있는 압력 근거가 없으면 null/null/false다.
+  옛 압력 이력에 근거가 없으면 최초 전환 이전 자료에 한해 보관본으로 보완하며,
+  전환 뒤 유실된 새 근거를 최초 자료나 ISIC5 후보로 추측하지 않는다. BASIC은 기존 DB의 ISIC4만 제공한다.
+- `industryMapping`: 현재 ISIC5 전체 후보·상태와 그 후보를 적용한 실제 이력이다.
+  공식 파일을 적용하기 전에는 null이며, 적용했으나 해당 KSIC의 후보가 없으면 UNMAPPED다.
+- `industryMapping.provenance`: 기존 `table_version`의 실제 `versionId`, `label`, `fileSha256`과
+  `metadata.source_versions`의 `sources`를 그대로 제공한다. ISIC 차수 5와 실제 파일 적용 버전은 다른 값이다.
+- 초기 조회 계약의 평면 `candidates`, `mappingStatus`, `mappedCode`, `requiresActivityDetail`, `isicRevision`은
+  ISIC5 호환 별칭으로 유지한다. 공식 적용 전에는 빈 후보/UNMAPPED/null/false/null이다.
+
+다음은 합성 예시다. ISIC4 복수 근거와 ISIC5 단일 후보가 동시에 존재할 수 있다.
+
+```json
+{
+  "isicCodes": "0111, 0112",
+  "isicNames": "시험 ISIC4 A, 시험 ISIC4 B",
+  "multiIsic": true,
+  "industryMapping": {
+    "edition": "ISIC Rev.5",
+    "status": "AUTO_MAPPED",
+    "mappedCode": "9001",
+    "requiresActivityDetail": false,
+    "candidates": [{"code": "9001", "title": "시험 ISIC5 후보"}],
+    "provenance": {
+      "versionId": 4,
+      "label": "국제 업종 연결 적용",
+      "fileSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sources": {"isic": "ISIC Rev.5"}
+    }
+  }
+}
+```
+
+후보와 출처는 한 SQL 스냅샷에서 읽으므로 동시 갱신 중 A 후보와 B 출처가 섞이지 않는다.
+같은 결과에서 ISIC4 압력 근거도 함께 읽는다. 검색은 양쪽 코드·명칭과 기존 LIKE 이스케이프 규칙을 유지한다.
+사업장 등록·수정·목록·상세 응답도 같은 `industryMapping` 형식을 사용하고, 프런트의 `industryOf`는
+두 정보를 재진입 값으로 함께 전달한다. 저장 요청에는 이 읽기 전용 값을 넣지 않는다.
+JSON 타입은 `frontend/src/lib/api.ts`의 `IndustryMapping`에 정의한다.
 
 KSIC 검색 결과의 최대 30개 제한은 KSIC 목록에만 적용한다. 각 업종의 후보 목록을 자르지 않는다.
 사업장 재진입에서도 저장된 KSIC로 같은 단건 조회를 사용할 수 있다. 사업장 입력·과거 진단의 저장 값을
@@ -148,7 +191,7 @@ KSIC 검색 결과의 최대 30개 제한은 KSIC 목록에만 적용한다. 각
 --tests '*ApplyCompanyWorkbookIntegrationTest' --tests '*IndustrySearchIntegrationTest'`, 실행 JAR은 `./gradlew bootJar`로 확인한다.
 회사 원본은 Git 제외 위치에서만 사용하고 운영/개발 DB 대신 격리 환경으로 최종 대조한다.
 
-### 2026-10-29 확인 결과
+### 2026-10-29 초기 적재·근거 보존 검증 기록
 
 - 백엔드 전체 단위 테스트: 626개 중 624개 통과, 기존 Windows 링크 조건 2개 건너뜀. 실패·오류 없음.
 - 위 세 종류의 PostGIS 통합 테스트: 64개 모두 통과. 실행 JAR 빌드 성공.
@@ -168,3 +211,18 @@ KSIC 검색 결과의 최대 30개 제한은 KSIC 목록에만 적용한다. 각
   세 단계 모두 19개 ISIC5 후보·미확정 상태·최초 전환 근거가 유지됐다.
 - 개발/운영 DB에는 이 변경이나 회사 매핑 파일을 적용하지 않았다.
   프런트 화면과 배포 환경 확인은 이번 검증에 포함하지 않았다.
+
+### 2026-10-29 조회 계약 P2 수정 검증
+
+- 수정 전 실행 JAR에 합성 파일을 적용해 기존 ISIC4 필드가 유지되지 않고 `industryMapping`도 없는 두 문제를 재현했다.
+- 수정 후 단위 테스트 634개 중 632개 통과, 기존 Windows 링크 조건 2개 건너뜀. 실패·오류 없음.
+- 관련 PostGIS 통합 테스트 66개 모두 통과: 매핑 24개, 대조표 적용 25개, 검색 17개.
+  ISIC4 복수↔ISIC5 단일의 양방향, 검색·단건·사업장 등록/목록/상세, A→B의 후보와 실제 출처 동시 변경,
+  압력 C 갱신의 ISIC4 투영과 현재 ISIC5 보존을 확인했다. 합성 진단·PDF/XLSX 보고서 스냅샷 행의 불변도 검증했다.
+- 프런트 전체 테스트 123개 통과와 타입 검사를 포함한 배포 빌드 성공.
+- 실제 로그인 쿠키와 실행 JAR로 HTTP 46개 요청·앱 기동 5회를 확인했다.
+  A→동일 A 재기동→B→동일 B 재기동→압력 C 순서에서 두 차수의 값이 함께 맞고,
+  후보와 실제 `versionId`·이름·파일 지문·출처가 일치하며 재기동의 버전 정체성이 유지됐다.
+  매핑 변경으로 압력·발전원·사업장 입력이 바뀌지 않음을 확인했다.
+- 이번 조회 검증은 합성 파일과 격리 DB만 사용했다. 실제 회사 원본 재적재·개발/운영 DB 변경은 없으며,
+  실제 배포·브라우저 전체 흐름·신규 진단 및 실제 PDF/XLSX 생성은 별도 QA다.

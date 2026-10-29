@@ -12,7 +12,7 @@ public record SiteDetails(long id, long orgId, String orgName, String name, doub
 		String regionCode, String regionName, String industryCode, String industryName, String isicCodes, String isicNames,
 		boolean multiIsic, String energyMode,
 		String energySource, BigDecimal areaHa, boolean hasBoundary, String activityNote, String processText,
-		String scaleText, String materialText) {
+		String scaleText, String materialText, IndustryMappingDetails industryMapping) {
 
 	/** 서비스 결과(사업장 + 기업 이름 + 업종 이름)를 응답으로 바꾼다. 도메인 객체를 그대로 내보내지 않는다. */
 	public static SiteDetails from(SiteView view) {
@@ -25,6 +25,7 @@ public record SiteDetails(long id, long orgId, String orgName, String name, doub
 				IsicText.codes(view.isics()), IsicText.names(view.isics()), IsicText.multi(view.isics()),
 				view.energyMode() == null ? null : view.energyMode().code(),
 				site.energySource(), site.areaHa(), site.boundary() != null, site.activityNote(),
-				site.processText(), site.scaleText(), site.materialText());
+				site.processText(), site.scaleText(), site.materialText(),
+				IndustryMappingDetails.from(view.industryMapping()));
 	}
 }

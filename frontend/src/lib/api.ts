@@ -351,10 +351,12 @@ export interface Site {
   /** KSIC 5자리 업종 */
   industryCode: string | null;
   industryName: string | null;
-  /** 업종 기준표에서 조회한 참고 정보. 옛 응답에는 없을 수 있으며 저장 요청에는 보내지 않는다. */
+  /** 활성 압력 대조표의 기존 ISIC4 근거. 현재 ISIC5 후보와 구분하며 저장 요청에는 보내지 않는다. */
   isicCodes?: string | null;
   isicNames?: string | null;
   multiIsic?: boolean;
+  /** 현재 ISIC5 연결과 실제 적용 이력. 공식 연결 자료를 적용하기 전에는 null이다. */
+  industryMapping?: IndustryMapping | null;
   energyMode: EnergyMode | null;
   energySource: string | null;
   /** 면적(ha). 비우고 영역을 그렸으면 서버가 영역 면적으로 채운다 */
@@ -390,7 +392,19 @@ export interface SiteBody {
   orgId?: number;
 }
 
-/** GET /reference/industries?q= 의 결과 한 줄(KSIC 5자리 업종과 연결된 국제 업종 ISIC) */
+/** 현재 ISIC5 후보. 압력 계산에 쓰는 기존 ISIC4 참고 정보와 독립된 조회 값이다. */
+export interface IndustryMapping {
+  edition: 'ISIC Rev.5';
+  status: 'AUTO_MAPPED' | 'REQUIRES_ACTIVITY_DETAIL' | 'UNMAPPED';
+  /** 후보가 정확히 하나일 때만 값이 있다. 복수 후보는 순서와 무관하게 null이다. */
+  mappedCode: string | null;
+  requiresActivityDetail: boolean;
+  candidates: { code: string; title: string }[];
+  /** 이 후보와 같은 DB 조회에서 읽은 실제 적용 이력·파일 지문·원천별 기준이다. */
+  provenance: { versionId: number; label: string; fileSha256: string; sources: Record<string, string> };
+}
+
+/** 검색·단건 업종 응답. 기존 세 ISIC 필드는 활성 압력 버전의 ISIC4 근거이며 현재 ISIC5와 구분한다. */
 export interface IndustryHit {
   code: string;
   name: string;
@@ -399,6 +413,14 @@ export interface IndustryHit {
   multiIsic: boolean;
   encoreRows: number | null;
   energyMode: EnergyMode | null;
+  /** 공식 연결 자료를 적용하기 전에는 null이다. */
+  industryMapping?: IndustryMapping | null;
+  /** 초기 조회 계약의 호환 별칭. 아래 값은 모두 현재 ISIC5 연결만 가리킨다. */
+  candidates?: IndustryMapping['candidates'];
+  mappingStatus?: IndustryMapping['status'];
+  mappedCode?: string | null;
+  requiresActivityDetail?: boolean;
+  isicRevision?: number | null;
 }
 
 /** GET /reference/diagnosis 중 사업장 등록에 쓰는 부분: 발전원 목록 */
@@ -825,9 +847,9 @@ export function siteBody(s: SiteDetail, patch: Partial<SiteBody> = {}): SiteBody
 }
 
 /** 사업장 응답의 업종과 국제 업종 참고 정보를 재검색 없이 업종 선택 값으로 옮긴다. */
-export function industryOf(s: Pick<Site, 'industryCode' | 'industryName' | 'energyMode' | 'isicCodes' | 'isicNames' | 'multiIsic'> | null | undefined): IndustryHit | null {
+export function industryOf(s: Pick<Site, 'industryCode' | 'industryName' | 'energyMode' | 'isicCodes' | 'isicNames' | 'multiIsic' | 'industryMapping'> | null | undefined): IndustryHit | null {
   return s?.industryCode
-    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: s.isicCodes ?? null, isicNames: s.isicNames ?? null, multiIsic: s.multiIsic ?? false, encoreRows: null, energyMode: s.energyMode }
+    ? { code: s.industryCode, name: s.industryName ?? s.industryCode, isicCodes: s.isicCodes ?? null, isicNames: s.isicNames ?? null, multiIsic: s.multiIsic ?? false, encoreRows: null, energyMode: s.energyMode, industryMapping: s.industryMapping ?? null }
     : null;
 }
 

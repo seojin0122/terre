@@ -18,6 +18,7 @@ import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.IndustryCatalog;
+import kr.terre.domain.site.model.IndustryClassification;
 import kr.terre.domain.site.model.IndustryIsic;
 import kr.terre.domain.site.model.Position;
 import kr.terre.domain.site.model.Site;
@@ -379,7 +380,7 @@ class SiteServiceTest {
 		// 준비(Given): 업종 표는 이 업종에 국제 업종 두 개(3510, 3520)가 연결돼 있다고 답한다
 		List<IndustryIsic> isics = List.of(new IndustryIsic("3510", "전기 발전 · 송전 · 배전"),
 				new IndustryIsic("3520", "가스 제조 · 배관 공급"));
-		given(industries.isicsOf("35112")).willReturn(isics);
+		given(industries.classificationOf("35112")).willReturn(Optional.of(new IndustryClassification(isics, null)));
 
 		// 실행(When): 상세를 조회한다
 		SiteView view = service.get(actor, 50L);

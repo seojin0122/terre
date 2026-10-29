@@ -12,12 +12,15 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.LegacyLinks;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.MappingRow;
 import kr.terre.domain.reference.model.CompanyIndustryMappingReader;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
 import kr.terre.domain.reference.presentation.IndustryDetails;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -27,22 +30,34 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 합성 엑셀만 읽고 클래스 전용 스키마에서 후보 보존과 실제 적용 원자성을 확인한다. */
 @Tag("integration")
 @SpringBootTest
+@AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CompanyIndustryMappingIntegrationTest {
     private static final String SCHEMA = "mapping107_it_" + UUID.randomUUID().toString().replace("-", "");
-    private static final String[] DATA_TABLES = {"assessment", "site", "org_framework", "member", "organization", "indicator",
+    private static final String[] DATA_TABLES = {"report_snapshot", "assessment", "site", "org_framework", "member", "organization", "indicator",
             "industry_pressure", "energy_source_pressure", "issue_activity", "table_version", "industry_isic",
             "isic", "industry", "activity_type", "issue_type", "energy_source", "pressure_type", "data_source"};
 
@@ -51,6 +66,8 @@ class CompanyIndustryMappingIntegrationTest {
     @Autowired CompanyIndustryMappingReader mappingReader;
     @Autowired IndustryQueryService queries;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
 
     @DynamicPropertySource
     static void isolatedSchema(DynamicPropertyRegistry properties) {
@@ -124,7 +141,7 @@ class CompanyIndustryMappingIntegrationTest {
         byte[] reversed = CompanyIndustryMappingFixtures.mapping(19, true, true);
         service.applyMapping(read(reversed), hash(reversed));
 
-        assertThat(details("01110")).isEqualTo(before);
+        assertThat(details("01110")).usingRecursiveComparison().ignoringFields("industryMapping.provenance").isEqualTo(before);
         assertThat(codes("01110")).hasSize(19);
     }
 
@@ -171,6 +188,13 @@ class CompanyIndustryMappingIntegrationTest {
                 insert into assessment(site_id,table_versions,radius_m,summary,input,spatial,site_input_revision,result_snapshot)
                 values(?,?::jsonb,ARRAY[500],'{}'::jsonb,?::jsonb,'{}'::jsonb,0,?::jsonb)
                 """, site, activeVersions, "{\"industryCode\":\"01110\",\"isicCodes\":[\"0111\",\"0112\"]}", "{\"fixed\":true}");
+        for (String format : List.of("PDF", "XLSX")) {
+            jdbc.update("""
+                    insert into report_snapshot(org_id,framework_code,format,status,data,site_id)
+                    select ?,code,?,'DONE',?::jsonb,? from framework order by code limit 1
+                    """, org, format, "{\"industry\":{\"isicCodes\":\"0111, 0112\"},\"fixed\":true}", site);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from report_snapshot where site_id=?", Integer.class, site)).isEqualTo(2);
         var preserved = preservedSnapshot();
         String oldIsics = jsonRows("isic");
         String oldLinks = jsonRows("industry_isic");
@@ -329,7 +353,8 @@ class CompanyIndustryMappingIntegrationTest {
 
         assertThat(rows("isic")).isEqualTo(isics);
         assertThat(rows("industry_isic")).isEqualTo(links);
-        assertThat(details("01110")).isEqualTo(candidates);
+        assertThat(details("01110").industryMapping()).isEqualTo(candidates.industryMapping());
+        assertThat(details("01110").isicNames()).isEqualTo("갱신 국제 업종 0111 v2, 갱신 국제 업종 0112 v2");
         assertThat(details("01110").mappedCode()).isNull();
         assertMappingBasis(originalBasis);
     }
@@ -412,9 +437,151 @@ class CompanyIndustryMappingIntegrationTest {
         assertThat(service.apply(parsed, hash(changed)).applied()).isFalse();
         assertThat(snapshot()).isEqualTo(afterSuccess);
         if (officialApplied) {
-            assertThat(details("01110")).isEqualTo(currentCandidates);
+            assertThat(details("01110").industryMapping()).isEqualTo(currentCandidates.industryMapping());
             assertMappingBasis(originalBasis);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"01110", "35119"})
+    void 조회와_사업장_재진입에서_압력_근거와_현재_후보_출처를_분리한다(String ksic) throws Exception {
+        long org = jdbc.queryForObject("insert into organization(name,plan,contract_status) values('조회 계약 시험 기업','FREE','ACTIVE') returning id", Long.class);
+        var token = actor(org);
+        long site = createSite(ksic, token, null);
+        long inputRevision = jdbc.queryForObject("select input_revision from site where id=?", Long.class, site);
+
+        byte[] first = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "9001", "First ISIC5 9001", false),
+                new MappingRow("35119", "0111", "9901", "First ISIC5 9901", true),
+                new MappingRow("35119", "0111", "9902", "First ISIC5 9902", true)));
+        long firstVersion = service.applyMapping(read(first), hash(first)).versions().get("INDUSTRY_MAPPING");
+        labelMapping(firstVersion, "A");
+        var firstMapping = assertQueryAndSiteContracts(ksic, site, token, legacyNames(ksic),
+                ksic.equals("01110") ? List.of("9001") : List.of("9901", "9902"));
+        assertProvenance(firstMapping, firstVersion, "A", hash(first));
+
+        // 검색 후 선택·저장한 응답도 두 분류를 동시에 보존한다.
+        long selectedSite = createSite(ksic, token, firstMapping);
+        assertQueryAndSiteContracts(ksic, selectedSite, token, legacyNames(ksic),
+                ksic.equals("01110") ? List.of("9001") : List.of("9901", "9902"));
+        var preserved = preservedSnapshot();
+
+        byte[] next = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "9011", "Second ISIC5 9011", true),
+                new MappingRow("01110", "0112", "9012", "Second ISIC5 9012", true),
+                new MappingRow("35119", "0111", "9911", "Second ISIC5 9911", false)));
+        long nextVersion = service.applyMapping(read(next), hash(next)).versions().get("INDUSTRY_MAPPING");
+        labelMapping(nextVersion, "B");
+        assertThat(nextVersion).isNotEqualTo(firstVersion);
+        assertThat(preservedSnapshot()).isEqualTo(preserved);
+        var expectedCandidates = ksic.equals("01110") ? List.of("9011", "9012") : List.of("9911");
+        var nextMapping = assertQueryAndSiteContracts(ksic, site, token, legacyNames(ksic), expectedCandidates);
+        assertProvenance(nextMapping, nextVersion, "B", hash(next));
+        if (ksic.equals("01110")) {
+            assertKeywordContract("Legacy second 1", token, "기존 첫 국제 업종, 기존 둘째 국제 업종", nextMapping);
+            assertKeywordContract("기존 둘째 국제 업종", token, "기존 첫 국제 업종, 기존 둘째 국제 업종", nextMapping);
+            assertKeywordContract("Second ISIC5 9011", token, "기존 첫 국제 업종, 기존 둘째 국제 업종", nextMapping);
+        }
+
+        assertThat(service.applyMapping(read(next), hash(next)).applied()).isFalse();
+        assertThat(assertQueryAndSiteContracts(ksic, site, token, legacyNames(ksic), expectedCandidates)).isEqualTo(nextMapping);
+        assertThat(count("table_version", "kind='INDUSTRY_MAPPING'")).isEqualTo(2);
+
+        var sites = rows("site");
+        applyLegacy(CompanyIndustryMappingFixtures.updatedLegacy(2, LegacyLinks.PRESENT));
+        String updatedNames = ksic.equals("01110")
+                ? "갱신 국제 업종 0111 v2, 갱신 국제 업종 0112 v2" : "갱신 국제 업종 0111 v2";
+        assertThat(assertQueryAndSiteContracts(ksic, site, token, updatedNames, expectedCandidates)).isEqualTo(nextMapping);
+        if (ksic.equals("01110")) {
+            assertKeywordContract("Updated ISIC4 0112 v2", token, updatedNames, nextMapping);
+            JsonNode outdated = json.readTree(mvc.perform(get("/api/v1/reference/industries")
+                    .param("q", "Legacy second 1").with(authentication(token))).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
+            assertThat(outdated.isEmpty()).isTrue();
+        }
+        assertThat(rows("site")).isEqualTo(sites);
+        assertThat(jdbc.queryForObject("select input_revision from site where id=?", Long.class, site)).isEqualTo(inputRevision);
+    }
+
+    private JsonNode assertQueryAndSiteContracts(String ksic, long site, ActorAuthenticationToken token,
+                                                String pressureNames, List<String> candidates) throws Exception {
+        JsonNode search = json.readTree(mvc.perform(get("/api/v1/reference/industries").param("q", ksic)
+                .with(authentication(token))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(search.size()).isEqualTo(1);
+        JsonNode detail = json.readTree(mvc.perform(get("/api/v1/reference/industries/{code}", ksic)
+                .with(authentication(token))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode saved = json.readTree(mvc.perform(get("/api/v1/sites/{id}", site)
+                .with(authentication(token))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode listed = json.readTree(mvc.perform(get("/api/v1/sites").with(authentication(token)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode listSite = null;
+        for (JsonNode item : listed) if (item.path("id").asLong() == site) listSite = item;
+        assertThat(listSite).isNotNull();
+        JsonNode mapping = detail.path("industryMapping");
+        assertThat(mapping.isObject()).isTrue();
+        List<String> actualCodes = new ArrayList<>();
+        for (JsonNode item : mapping.path("candidates")) actualCodes.add(item.path("code").asText());
+        assertThat(actualCodes).containsExactlyElementsOf(candidates);
+        assertThat(mapping.path("edition").asText()).isEqualTo("ISIC Rev.5");
+        assertThat(mapping.path("status").asText()).isEqualTo(candidates.size() == 1 ? "AUTO_MAPPED" : "REQUIRES_ACTIVITY_DETAIL");
+        assertThat(mapping.path("requiresActivityDetail").asBoolean()).isEqualTo(candidates.size() > 1);
+        if (candidates.size() == 1) assertThat(mapping.path("mappedCode").asText()).isEqualTo(candidates.get(0));
+        else assertThat(mapping.path("mappedCode").isNull()).isTrue();
+        for (JsonNode response : List.of(search.get(0), detail, saved, listSite)) {
+            assertThat(response.path("isicCodes").asText()).isEqualTo(ksic.equals("01110") ? "0111, 0112" : "0111");
+            assertThat(response.path("isicNames").asText()).isEqualTo(pressureNames);
+            assertThat(response.path("multiIsic").asBoolean()).isEqualTo(ksic.equals("01110"));
+            assertThat(response.path("industryMapping")).isEqualTo(mapping);
+        }
+        assertThat(saved.path("industryCode").asText()).isEqualTo(ksic);
+        return mapping;
+    }
+
+    private long createSite(String ksic, ActorAuthenticationToken token, JsonNode mapping) throws Exception {
+        JsonNode result = json.readTree(mvc.perform(post("/api/v1/sites").with(authentication(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"분류 조회 시험 사업장\",\"lat\":37.5,\"lng\":127.0,\"industryCode\":\"" + ksic + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        assertThat(result.path("isicCodes").asText()).isEqualTo(ksic.equals("01110") ? "0111, 0112" : "0111");
+        assertThat(result.path("multiIsic").asBoolean()).isEqualTo(ksic.equals("01110"));
+        if (mapping == null) assertThat(result.path("industryMapping").isNull()).isTrue();
+        else assertThat(result.path("industryMapping")).isEqualTo(mapping);
+        return result.path("id").asLong();
+    }
+
+    private void assertKeywordContract(String keyword, ActorAuthenticationToken token, String pressureNames,
+                                       JsonNode mapping) throws Exception {
+        JsonNode result = json.readTree(mvc.perform(get("/api/v1/reference/industries").param("q", keyword)
+                .with(authentication(token))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(result.size()).isEqualTo(1);
+        assertThat(result.get(0).path("code").asText()).isEqualTo("01110");
+        assertThat(result.get(0).path("isicNames").asText()).isEqualTo(pressureNames);
+        assertThat(result.get(0).path("industryMapping")).isEqualTo(mapping);
+    }
+
+    private void labelMapping(long id, String marker) {
+        jdbc.update("""
+                update table_version set label=?,metadata=jsonb_set(metadata,'{source_versions,fixture}',to_jsonb(?::text),true)
+                where id=?
+                """, "합성 매핑 " + marker, marker, id);
+    }
+
+    private void assertProvenance(JsonNode mapping, long version, String marker, String fingerprint) {
+        JsonNode provenance = mapping.path("provenance");
+        assertThat(provenance.path("versionId").asLong()).isEqualTo(version);
+        assertThat(provenance.path("label").asText()).isEqualTo("합성 매핑 " + marker);
+        assertThat(provenance.path("fileSha256").asText()).isEqualTo(fingerprint);
+        assertThat(provenance.path("sources").path("fixture").asText()).isEqualTo(marker);
+        assertThat(provenance.path("sources").path("isic").asText()).isEqualTo("ISIC Rev.5");
+    }
+
+    private static String legacyNames(String ksic) {
+        return ksic.equals("01110") ? "기존 첫 국제 업종, 기존 둘째 국제 업종" : "기존 첫 국제 업종";
+    }
+
+    private static ActorAuthenticationToken actor(long org) {
+        Jwt jwt = Jwt.withTokenValue("mapping-query-test").header("alg", "none").subject("1").build();
+        return new ActorAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_CORP")), new Actor(1L, MemberRole.CORP, org));
     }
 
     @Test
@@ -521,7 +688,7 @@ class CompanyIndustryMappingIntegrationTest {
     private Map<String, List<String>> preservedSnapshot() {
         var result = new LinkedHashMap<String, List<String>>();
         for (String table : List.of("industry", "industry_pressure", "energy_source", "energy_source_pressure",
-                "pressure_type", "pressure_level", "priority_matrix", "issue_activity", "indicator", "site", "assessment", "data_source")) {
+                "pressure_type", "pressure_level", "priority_matrix", "issue_activity", "indicator", "site", "assessment", "report_snapshot", "data_source")) {
             result.put(table, rows(table));
         }
         result.put("pressure_versions", jdbc.queryForList("select row_to_json(t)::text from table_version t where kind <> 'INDUSTRY_MAPPING' order by id", String.class));

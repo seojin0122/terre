@@ -8,7 +8,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.IndustryQueryService;
@@ -33,6 +35,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * 업종 검색을 실제 DB 로 확인한다. 검색 쿼리(검색어 종류별 결과, KSIC11 한정, LIKE 특수문자, 국제 업종 연결)는
@@ -51,6 +54,7 @@ class IndustrySearchIntegrationTest {
 	@Autowired MockMvc mvc;
 	@Autowired IndustryQueryService industries;
 	@Autowired JdbcTemplate jdbc;
+	@Autowired ObjectMapper json;
 
 	private ActorAuthenticationToken token;
 
@@ -171,6 +175,17 @@ class IndustrySearchIntegrationTest {
 			jdbc.update("insert into isic (code,name_en,revision) values (?,?,5)", code, "Synthetic, candidate " + i);
 			jdbc.update("insert into industry_isic (industry_code,isic_code) values ('ZZ103',?)", code);
 		}
+		List<Map<String, Object>> paths = new ArrayList<>();
+		for (int i = 0; i < size; i++) paths.add(Map.of("ksicCode", "ZZ103", "isic4Code", "ZZ01",
+				"isic5Code", "ZT%02d".formatted(i), "sourceRow", i + 2));
+		long version = jdbc.queryForObject("""
+				insert into table_version(kind,label,file_sha256,metadata)
+				values('INDUSTRY_MAPPING','합성 검색 매핑',?,?::jsonb || jsonb_build_object('isic4_basis',jsonb_build_object(
+				    'isics',(select coalesce(jsonb_agg(to_jsonb(i) order by i.code),'[]'::jsonb) from isic i where revision=4),
+				    'links',(select coalesce(jsonb_agg(to_jsonb(l) order by l.industry_code,l.isic_code),'[]'::jsonb)
+				             from industry_isic l join isic i on i.code=l.isic_code where i.revision=4)))) returning id
+				""", Long.class, "a".repeat(64), json.writeValueAsString(Map.of("source_versions",
+				Map.of("isic", "ISIC Rev.5", "fixture", "search-" + size), "source_paths", paths)));
 
 		mvc.perform(get("/api/v1/reference/industries").param("q", "ZZ103").with(authentication(token)))
 				.andExpect(status().isOk())
@@ -179,7 +194,11 @@ class IndustrySearchIntegrationTest {
 				.andExpect(jsonPath("$[0].mappingStatus").value("REQUIRES_ACTIVITY_DETAIL"))
 				.andExpect(jsonPath("$[0].mappedCode").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$[0].requiresActivityDetail").value(true))
-				.andExpect(jsonPath("$[0].isicRevision").value(5));
+				.andExpect(jsonPath("$[0].isicRevision").value(5))
+				.andExpect(jsonPath("$[0].isicCodes").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$[0].industryMapping.candidates.length()").value(size))
+				.andExpect(jsonPath("$[0].industryMapping.provenance.versionId").value(version))
+				.andExpect(jsonPath("$[0].industryMapping.provenance.fileSha256").value("a".repeat(64)));
 
 		var response = mvc.perform(get("/api/v1/reference/industries/ZZ103").with(authentication(token)))
 				.andExpect(status().isOk())
@@ -190,19 +209,24 @@ class IndustrySearchIntegrationTest {
 				.andExpect(jsonPath("$.mappingStatus").value("REQUIRES_ACTIVITY_DETAIL"))
 				.andExpect(jsonPath("$.mappedCode").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.requiresActivityDetail").value(true))
+				.andExpect(jsonPath("$.industryMapping.provenance.versionId").value(version))
+				.andExpect(jsonPath("$.industryMapping.provenance.label").value("합성 검색 매핑"))
+				.andExpect(jsonPath("$.industryMapping.provenance.sources.fixture").value("search-" + size))
 				.andReturn().getResponse().getContentAsString();
 		assertThat(response).doesNotContain("\"mappedCode\":\"ZT00\"");
-		assertThat(industries.findByCode("ZZ103").orElseThrow().isics()).hasSize(size);
+		assertThat(industries.findByCode("ZZ103").orElseThrow().isics()).isEmpty();
 	}
 
 	@Test
-	void 단건_조회에서_하나의_후보만_자동_매핑한다() throws Exception {
+	void 공식_매핑이_없으면_기존_ISIC4를_ISIC5_자동_후보로_표시하지_않는다() throws Exception {
 		mvc.perform(get("/api/v1/reference/industries/ZZ101").with(authentication(token)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.mappingStatus").value("AUTO_MAPPED"))
-				.andExpect(jsonPath("$.mappedCode").value("ZZ01"))
+				.andExpect(jsonPath("$.isicCodes").value("ZZ01"))
+				.andExpect(jsonPath("$.mappingStatus").value("UNMAPPED"))
+				.andExpect(jsonPath("$.industryMapping").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.mappedCode").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.requiresActivityDetail").value(false))
-				.andExpect(jsonPath("$.isicRevision").value(4));
+				.andExpect(jsonPath("$.isicRevision").value(org.hamcrest.Matchers.nullValue()));
 	}
 
 	@Test
