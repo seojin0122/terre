@@ -16,17 +16,16 @@ public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
             with radii as (
                 select unnest(?::integer[]) as radius_m
             ), scoped as not materialized (
-                select o.ktsn, o.geom, o.grade
+                select o.ktsn, o.geom
                 from species_observation o
             ), dataset as (
                 select exists(select 1 from scoped where geom is not null) as present
             ), eligible as (
-                select o.ktsn, o.geom,
-                       case when o.grade in ('I','II') then o.grade else s.endangered_grade end as grade
+                select o.ktsn, o.geom, s.endangered_grade as grade
                 from scoped o
                 join species s on s.ktsn = o.ktsn
                 where o.geom is not null
-                  and (case when o.grade in ('I','II') then o.grade else s.endangered_grade end) in ('I','II')
+                  and s.endangered_grade in ('I','II')
             ), matched as (
                 select r.radius_m, e.ktsn, min(e.grade) as grade
                 from radii r

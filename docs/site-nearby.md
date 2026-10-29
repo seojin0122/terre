@@ -24,7 +24,7 @@
 - `V16__seed_site_nearby_radius_settings.sql`은 `analysis.radii_km=1,3,5`, `analysis.core_radius_km=5`, `species.min_display_radius_km=5`를 기본으로 넣는다. 운영자가 이미 지정한 설정은 `ON CONFLICT DO NOTHING`으로 유지한다. 응답 반경은 설정을 요청마다 읽어 km에서 m로 바꾼다.
 - `protectedLayer`는 공개된 실제 지정 자료가 있는지, `sensitiveLayer`는 공개되고 민감으로 설정된 자료가 있는지 뜻한다. 자료가 다른 곳에만 있어서 현재 원과 겹치지 않아도 참이며, 반경별 합집합 면적은 0이 될 수 있다. 국립공원 3km 참고 버퍼만 있어도 민감 설정이 참이면 `sensitiveLayer`만 참이다.
 - `speciesLayer`는 전체 프로젝트에 좌표가 있는 관측 자료가 있는지 뜻한다. 좌표 없는 관측만 있다면 거짓이다. 공개 가능한 반경이 분석 원에 없으면 `species` 목록은 비워 두고 자료 존재 여부만 유지한다.
-- 보호종 집계에는 모든 `customer_project`에 속한 관측을 사용한다. 좌표가 있고 KTSN이 종 표에 매칭되며 I·II 등급인 관측을 대표점 원 안에서 고유 KTSN으로 센다. 관측 등급 I·II가 있으면 종 표 등급보다 우선하고, 같은 KTSN에 I·II 관측이 함께 있으면 I급 한 종으로 센다. 서비스는 `species.min_display_radius_km` 미만의 원을 종 집계에 전달하지 않는다.
+- 보호종 집계에는 모든 `customer_project`에 속한 관측을 사용한다. 좌표가 있고 KTSN이 종 표에 매칭되며 종 표의 `endangered_grade`가 I·II인 관측을 대표점 원 안에서 고유 KTSN으로 센다. 관측 행의 등급이 종 표와 다르거나 비어 있어도 종 표 등급을 사용하며, 종 표 등급이 없으면 관측 행에 등급이 있어도 제외한다. 서비스는 `species.min_display_radius_km` 미만의 원을 종 집계에 전달하지 않는다.
 - `sources`에는 목록에 남은 실제 공개 지정의 출처를 중복 없이 넣고, 위치가 있는 관측 자료가 있으면 `기업 프로젝트 관측`을 추가한다. 종별 좌표·대표점 거리·관측 기록 번호와 건수는 응답에 포함하지 않는다.
 - 한 요청 안에서 사업장 대표점, 공개 지정, 보호종 수가 서로 다른 갱신 시점을 보지 않도록 서비스는 읽기 전용 `REPEATABLE_READ` 트랜잭션을 쓴다.
 

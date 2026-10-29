@@ -414,7 +414,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
                 """, Long.class);
         // 준비(Given): I급 종은 같은 KTSN 관측을 여러 번 넣어 고유종 수를 확인한다.
         jdbc.update("insert into species(ktsn,korean_name,endangered_grade,source) values ('SITE-K1','가상 1종','I','가상 도감')");
-        // 준비(Given): 종 표의 I보다 관측의 II 등급이 우선하는지 확인할 종을 만든다.
+        // 준비(Given): 관측의 II 등급과 달라도 종 목록의 I 등급을 따를 종을 만든다.
         jdbc.update("insert into species(ktsn,korean_name,endangered_grade,source) values ('SITE-K2','가상 2종','I','가상 도감')");
         // 준비(Given): 등급 없는 종은 반경 안에 있어도 보호종 수에 넣지 않는다.
         jdbc.update("insert into species(ktsn,korean_name,source) values ('SITE-K3','가상 일반종','가상 도감')");
@@ -441,7 +441,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         observation(ownProject, 2, "SITE-K1", null, 127.001, 37.0);
         // 준비(Given): 중복 KTSN의 두 번째 관측도 고유종으로는 한 번만 세야 한다.
         observation(ownProject, 3, "SITE-K1", null, 127.002, 37.0);
-        // 준비(Given): 5000m 안, 1000m 밖의 종은 관측 등급 II를 우선 사용한다.
+        // 준비(Given): 5000m 안, 1000m 밖의 종은 관측이 II여도 종 목록의 I 등급이다.
         observation(ownProject, 4, "SITE-K2", "II", 127.03, 37.0);
         // 준비(Given): 등급 없는 종은 가까워도 보호종 집계에서 제외한다.
         observation(ownProject, 5, "SITE-K3", null, 127.001, 37.0);
@@ -451,13 +451,20 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         NearbySpeciesSummary counted = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
         // 검증(Then): 1000m 원의 기업 간 중복 K1 관측은 I급 한 종이다.
         assertThat(counted.counts().get(0)).isEqualTo(new NearbySpeciesSummary.Count(1000, 1, 1, 0));
-        // 검증(Then): 5000m 원에는 I급 K1과 관측 등급 II인 K2가 각각 한 종이다.
-        assertThat(counted.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 1, 1));
+        // 검증(Then): 5000m 원의 K1과 K2는 모두 종 목록 기준 I급이다.
+        assertThat(counted.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 2, 0));
+        // 준비(Given): 종 목록 등급이 없는 K3에 관측 등급 II를 부여한다.
+        observation(ownProject, 8, "SITE-K3", "II", 127.001, 37.0);
+        // 실행(When): 관측 등급만 있는 종이 보호종 수에 추가되는지 확인한다.
+        NearbySpeciesSummary observationOnlyGrade = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 종 목록에서 보호종이 아니므로 K3은 집계되지 않는다.
+        assertThat(observationOnlyGrade.counts().get(1))
+                .isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 2, 0));
         // 준비(Given): 같은 K2의 추가 관측에 I 등급을 넣어 I·II 혼합 중복을 만든다.
         observation(ownProject, 7, "SITE-K2", "I", 127.031, 37.0);
         // 실행(When): 혼합 등급 관측이 있어도 KTSN은 한 번만 세어 다시 집계한다.
         NearbySpeciesSummary mixedGrades = speciesNearby.summarize(37.0, 127.0, List.of(1000, 5000));
-        // 검증(Then): K2는 더 높은 I 등급 한 종으로 세고 II 종 수는 0이 된다.
+        // 검증(Then): K2의 관측 등급이 섞여도 종 목록의 I급 한 종으로 센다.
         assertThat(mixedGrades.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 2, 0));
         // 정리: 전체 프로젝트 집계가 다른 테스트의 자료 유무 판정에 영향을 주지 않게 가상 관측을 지운다.
         jdbc.update("delete from species_observation where project_id in (?,?)", ownProject, foreignProject);
