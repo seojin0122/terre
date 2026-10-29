@@ -13,6 +13,8 @@ import kr.terre.domain.site.model.AreaLayerSummary;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
+import kr.terre.domain.species.model.NearbySpeciesRepository;
+import kr.terre.domain.species.model.NearbySpeciesSummary;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SiteRepository sites;
     @Autowired SiteNearbySpatialRepository nearby;
+    @Autowired NearbySpeciesRepository speciesNearby;
 
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
@@ -245,6 +248,85 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         // 검증(Then): 별도로 놓인 국립공원 참고 버퍼도 지정 합집합 면적에 더하지 않는다.
         assertThat(withDuplicates.protectedUnionM2().get(5000))
                 .isCloseTo(nearHit.overlapM2().get(5000), within(1.0));
+    }
+
+    @Test
+    void 소유_기업_관측만_반경별_고유_보호종으로_세고_자료_유무를_구분한다() {
+        // 준비(Given): 프로젝트 외래키에 필요한 가상 행정구역을 임시 스키마에 만든다.
+        jdbc.update("""
+                insert into admin_region(code,name,full_name,level,geom,source)
+                values ('SITE-SPECIES-EMD','가상 지역','가상 전체 지역','EMD',
+                        ST_Multi(ST_GeomFromText('POLYGON((126 36,128 36,128 38,126 38,126 36))',4326)),'가상 출처')
+                """);
+        // 준비(Given): 소유 기업과 타 기업을 서로 다른 번호로 만든다.
+        jdbc.update("insert into organization(id,name,plan,contract_status) values (9401,'관측 소유 기업','FREE','NONE')");
+        // 준비(Given): 타 기업의 관측이 소유 기업 결과에 섞이지 않는지 확인할 기업을 만든다.
+        jdbc.update("insert into organization(id,name,plan,contract_status) values (9402,'관측 타 기업','FREE','NONE')");
+        // 준비(Given): 소유 기업의 고객 프로젝트 번호를 받는다.
+        Long ownProject = jdbc.queryForObject("""
+                insert into customer_project(org_id,region_code,start_month)
+                values (9401,'SITE-SPECIES-EMD','2026-01') returning id
+                """, Long.class);
+        // 준비(Given): 타 기업의 고객 프로젝트 번호도 받는다.
+        Long foreignProject = jdbc.queryForObject("""
+                insert into customer_project(org_id,region_code,start_month)
+                values (9402,'SITE-SPECIES-EMD','2026-01') returning id
+                """, Long.class);
+        // 준비(Given): I급 종은 같은 KTSN 관측을 여러 번 넣어 고유종 수를 확인한다.
+        jdbc.update("insert into species(ktsn,korean_name,endangered_grade,source) values ('SITE-K1','가상 1종','I','가상 도감')");
+        // 준비(Given): 종 표의 I보다 관측의 II 등급이 우선하는지 확인할 종을 만든다.
+        jdbc.update("insert into species(ktsn,korean_name,endangered_grade,source) values ('SITE-K2','가상 2종','I','가상 도감')");
+        // 준비(Given): 등급 없는 종은 반경 안에 있어도 보호종 수에 넣지 않는다.
+        jdbc.update("insert into species(ktsn,korean_name,source) values ('SITE-K3','가상 일반종','가상 도감')");
+        // 준비(Given): 소유 기업에 좌표 없는 관측만 먼저 넣어 자료 있음과 결과 0을 구분한다.
+        jdbc.update("""
+                insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,observed_on,observed_precision)
+                values (?,1,1,'가상 1종','SITE-K1',DATE '2026-01-01','DAY')
+                """, ownProject);
+        // 준비(Given): 타 기업의 I급 관측은 대표점 가까이에 넣는다.
+        observation(foreignProject, 1, "SITE-K1", null, 127.001, 37.0);
+        // 실행(When): 소유 기업에 좌표 없는 자료만 있을 때 고유종 집계를 읽는다.
+        NearbySpeciesSummary noPosition = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 소유 기업의 관측 자료 자체는 있으므로 자료 존재 표시가 참이다.
+        assertThat(noPosition.datasetPresent()).isTrue();
+        // 검증(Then): 타 기업의 근접 관측은 소유 기업의 두 반경 집계에서 제외된다.
+        assertThat(noPosition.counts()).containsExactly(new NearbySpeciesSummary.Count(1000, 0, 0, 0),
+                new NearbySpeciesSummary.Count(5000, 0, 0, 0));
+        // 실행(When): 관측이 없는 기업 번호의 자료 상태도 읽는다.
+        NearbySpeciesSummary noData = speciesNearby.summarize(9403, 37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 관측 자료가 없으면 0종과 다른 자료 없음 상태로 표시한다.
+        assertThat(noData.datasetPresent()).isFalse();
+        // 준비(Given): 같은 I급 종을 1000m 안에서 두 번 관측한다.
+        observation(ownProject, 2, "SITE-K1", null, 127.001, 37.0);
+        // 준비(Given): 중복 KTSN의 두 번째 관측도 고유종으로는 한 번만 세야 한다.
+        observation(ownProject, 3, "SITE-K1", null, 127.002, 37.0);
+        // 준비(Given): 5000m 안, 1000m 밖의 종은 관측 등급 II를 우선 사용한다.
+        observation(ownProject, 4, "SITE-K2", "II", 127.03, 37.0);
+        // 준비(Given): 등급 없는 종은 가까워도 보호종 집계에서 제외한다.
+        observation(ownProject, 5, "SITE-K3", null, 127.001, 37.0);
+        // 준비(Given): 최대 원 밖의 관측은 반경 집계에서 제외한다.
+        observation(ownProject, 6, "SITE-K1", null, 127.2, 37.0);
+        // 실행(When): 두 대표점 원에 들어온 소유 기업의 고유 보호종 수를 읽는다.
+        NearbySpeciesSummary counted = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): 1000m 원의 중복 K1 관측은 I급 한 종이다.
+        assertThat(counted.counts().get(0)).isEqualTo(new NearbySpeciesSummary.Count(1000, 1, 1, 0));
+        // 검증(Then): 5000m 원에는 I급 K1과 관측 등급 II인 K2가 각각 한 종이다.
+        assertThat(counted.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 1, 1));
+        // 준비(Given): 같은 K2의 추가 관측에 I 등급을 넣어 I·II 혼합 중복을 만든다.
+        observation(ownProject, 7, "SITE-K2", "I", 127.031, 37.0);
+        // 실행(When): 혼합 등급 관측이 있어도 KTSN은 한 번만 세어 다시 집계한다.
+        NearbySpeciesSummary mixedGrades = speciesNearby.summarize(9401, 37.0, 127.0, List.of(1000, 5000));
+        // 검증(Then): K2는 더 높은 I 등급 한 종으로 세고 II 종 수는 0이 된다.
+        assertThat(mixedGrades.counts().get(1)).isEqualTo(new NearbySpeciesSummary.Count(5000, 2, 2, 0));
+    }
+
+    private void observation(long projectId, int rowNo, String ktsn, String grade, double lng, double lat) {
+        // 1) 한 기업 프로젝트에만 가상 위치가 있는 관측 행을 추가한다.
+        jdbc.update("""
+                insert into species_observation(project_id,upload_no,row_no,species_name,ktsn,grade,
+                                                observed_on,observed_precision,geom)
+                values (?,1,?,'가상 종',?,?,DATE '2026-01-01','DAY',ST_SetSRID(ST_MakePoint(?,?),4326))
+                """, projectId, rowNo, ktsn, grade, lng, lat);
     }
 
     private static Path emptyDirectory() {
