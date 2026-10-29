@@ -371,6 +371,34 @@
   margin: 0;
   accent-color: var(--blue);
 }
+/* 보호지역 전체: 토글과 같은 모양에 파란 강조. 표시 칸은 다 켬(채움) · 일부(반만) · 없음(빈칸) */
+.tg-all {
+  border-color: var(--blue-line);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.tg-all i {
+  border: 1.5px solid var(--blue);
+}
+.tg-all.all i {
+  background: var(--blue);
+}
+.tg-all.some i {
+  background: linear-gradient(90deg, var(--blue) 50%, transparent 50%);
+}
+.tg-all.none {
+  background: #fff;
+}
+.tg-all:disabled {
+  border-color: var(--line-2);
+  background: var(--soft);
+  color: var(--ink-3);
+  cursor: default;
+}
+.tg-all:disabled i {
+  border-color: var(--ink-3);
+  background: none;
+}
 .rchips {
   display: flex;
   flex-wrap: wrap;

@@ -4,6 +4,7 @@
 import type { CSSProperties } from 'react';
 import { useAuth } from '../lib/auth';
 import { RegionSummary } from './RegionSummary';
+import { MapLayersAll } from './MapLayersAll';
 import { MapLayersStatus } from './MapLayersStatus';
 import { useMapView } from './scene';
 import { SiteSection } from './site/SiteSection';
@@ -70,6 +71,8 @@ export function MapPanel() {
           <div className="toggles">
             {toggle('admin', '행정경계', { border: '1.5px dashed #6b7280' })}
             {toggle('relief', '고도(음영기복)', { background: 'linear-gradient(135deg,#8b929c,#e3e6eb)' })}
+            <MapLayersAll on={s.mapLayers.filter(l => s.kindOn(l.code)).length} total={s.mapLayers.length}
+              disabled={s.mapLayersLoading || s.mapLayersError !== undefined} onChange={s.setAllKinds} />
             {s.mapLayers.map(l => (
               <button type="button" key={l.code} className={`tg${s.kindOn(l.code) ? '' : ' off'}`} aria-pressed={s.kindOn(l.code)}
                 onClick={() => s.setKind(l.code)} title={[l.sensitiveType, l.source, l.refDate && `${l.refDate} 기준`].filter(Boolean).join(' · ') || undefined}>
