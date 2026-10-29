@@ -193,6 +193,85 @@ class MapTileIntegrationTest {
     }
 
     @Test
+    void 같은_표시그룹의_겹친_인접조각은_내부경계_없는_한_피처이고_타일밖_최소id를_유지한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        long representative = area(PUBLIC, "가상 합친 보호지역", "가상 원본 출처", "2026-01-01",
+                rectangle(125, 125.01));
+        area(PUBLIC, "가상 합친 보호지역", "가상 원본 출처", "2026-02-01", rectangle(126.99, 127));
+        area(PUBLIC, "가상 합친 보호지역", "가상 원본 출처", "2026-02-02", rectangle(126.995, 127.005));
+        area(PUBLIC, "가상 합친 보호지역", "가상 원본 출처", "2026-02-03", rectangle(127.005, 127.01));
+        assertThat(jdbc.queryForObject("""
+                select ST_Intersects(geom, ST_Transform(ST_TileEnvelope(10,873,398),4326))
+                from protected_area where id=?
+                """, Boolean.class, representative)).isFalse();
+        String original = originalAreasHash();
+
+        for (int repeat = 0; repeat < 2; repeat++) {
+            MvtLayer layer = tile("protected");
+            assertThat(layer.features()).hasSize(1);
+            MvtFeature feature = layer.features().get(0);
+            assertThat(((Number) feature.properties().get("id")).longValue()).isEqualTo(representative);
+            assertThat(feature.properties()).containsEntry("name", "가상 합친 보호지역").containsEntry("kind", PUBLIC);
+            // 겹침 조각이나 맞닿은 필지선을 그대로 모으면 여러 ring이 생긴다. 합집합의 사각 외곽만 남아야 한다.
+            assertThat(polygonRingSizes(feature)).containsExactly(4);
+            revision();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from protected_area", Integer.class)).isEqualTo(4);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 같은_표시그룹의_떨어진조각과_구멍은_합친_MVT에서도_보존한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        area(PUBLIC, "가상 구멍 있는 보호지역", "가상 출처", "2026-01-01", """
+                POLYGON((127 37,127.008 37,127.008 37.01,127 37.01,127 37),
+                        (127.002 37.002,127.002 37.008,127.006 37.008,127.006 37.002,127.002 37.002))
+                """);
+        area(PUBLIC, "가상 구멍 있는 보호지역", "가상 출처", "2026-01-01",
+                "POLYGON((127.009 37,127.01 37,127.01 37.01,127.009 37.01,127.009 37))");
+        String original = originalAreasHash();
+
+        List<MvtFeature> features = tile("protected").features();
+        assertThat(features).hasSize(1);
+        MvtFeature feature = features.get(0);
+        assertThat(polygonRingSizes(feature)).containsExactlyInAnyOrder(4, 4, 4);
+        List<Long> signedAreas = polygonSignedDoubleAreas(feature);
+        // MVT는 외곽을 시계방향, 구멍을 반시계방향으로 기록한다. 외곽 두 개와 구멍 한 개를 구별한다.
+        assertThat(signedAreas.stream().filter(area -> area > 0).count()).isEqualTo(2);
+        assertThat(signedAreas.stream().filter(area -> area < 0).count()).isEqualTo(1);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 종류와_출처가_다르거나_이름과_출처가_비어있으면_별도피처로_유지하고_비공개는_숨긴다() throws Exception {
+        jdbc.update("delete from protected_area");
+        area(PUBLIC, "가상 동명", "가상 출처 A", "2026-01-01", POLYGON);
+        area(PUBLIC, "가상 동명", "가상 출처 A", "2026-02-01", POLYGON);
+        area(PUBLIC, "가상 동명", "가상 출처 B", "2026-01-01", POLYGON);
+        area(BUFFER, "가상 동명", "가상 출처 A", "2026-01-01", POLYGON);
+        area(BUFFER, "가상 동명", "가상 출처 A", "2026-02-01", POLYGON);
+        area(PRIVATE, "가상 동명", "가상 출처 A", "2026-01-01", POLYGON);
+        List<Long> independent = new ArrayList<>();
+        for (String blank : List.of("", "   ")) {
+            for (int repeat = 0; repeat < 2; repeat++) {
+                independent.add(area(PUBLIC, blank, "가상 출처 A", "2026-01-01", POLYGON));
+                independent.add(area(PUBLIC, "가상 별개", blank, "2026-01-01", POLYGON));
+            }
+        }
+        String original = originalAreasHash();
+
+        List<MvtFeature> features = tile("protected").features();
+        assertThat(features).hasSize(11);
+        assertThat(features).extracting(feature -> feature.properties().get("kind")).doesNotContain(PRIVATE);
+        assertThat(features.stream().filter(feature -> BUFFER.equals(feature.properties().get("kind"))).count()).isEqualTo(1);
+        assertThat(features.stream().filter(feature -> PUBLIC.equals(feature.properties().get("kind"))
+                && "가상 동명".equals(feature.properties().get("name"))).count()).isEqualTo(2);
+        assertThat(features).extracting(feature -> ((Number) feature.properties().get("id")).longValue())
+                .doesNotHaveDuplicates().containsAll(independent);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
     void 행_수가_같아도_도형이_바뀌면_revision과_타일이_바뀐다() throws Exception {
         String beforeRevision = revision();
         byte[] beforeTile = tileResponse("protected").getResponse().getContentAsByteArray();
@@ -204,6 +283,32 @@ class MapTileIntegrationTest {
         assertThat(revision()).isNotEqualTo(beforeRevision);
         assertThat(Arrays.equals(tileResponse("protected").getResponse().getContentAsByteArray(), beforeTile))
                 .as("도형을 바꾼 뒤의 MVT 본문").isFalse();
+    }
+
+    @Test
+    void 대표id가_아닌_구성원만_바뀌어도_revision과_표시타일이_바뀌고_대표id는_유지한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        long representative = area(PUBLIC, "가상 변경 보호지역", "가상 출처", "2026-01-01", rectangle(126.99, 127));
+        long member = area(PUBLIC, "가상 변경 보호지역", "가상 출처", "2026-01-01", rectangle(127.01, 127.02));
+        assertThat(member).isGreaterThan(representative);
+        String beforeRevision = revision();
+        byte[] beforeTile = tileResponse("protected").getResponse().getContentAsByteArray();
+        String representativeGeometry = jdbc.queryForObject(
+                "select encode(ST_AsEWKB(geom),'hex') from protected_area where id=?", String.class, representative);
+
+        jdbc.update("update protected_area set geom=ST_Translate(geom,0.02,0) where id=?", member);
+        String changedOriginal = originalAreasHash();
+
+        assertThat(revision()).isNotEqualTo(beforeRevision);
+        MvcResult response = tileResponse("protected");
+        assertThat(Arrays.equals(response.getResponse().getContentAsByteArray(), beforeTile)).isFalse();
+        List<MvtFeature> features = decodeTile(response.getResponse().getContentAsByteArray()).get(0).features();
+        assertThat(features).hasSize(1);
+        assertThat(((Number) features.get(0).properties().get("id")).longValue()).isEqualTo(representative);
+        assertThat(jdbc.queryForObject("select encode(ST_AsEWKB(geom),'hex') from protected_area where id=?",
+                String.class, representative)).isEqualTo(representativeGeometry);
+        assertThat(jdbc.queryForObject("select count(*) from protected_area", Integer.class)).isEqualTo(2);
+        assertThat(originalAreasHash()).isEqualTo(changedOriginal);
     }
 
     @Test
@@ -326,6 +431,24 @@ class MapTileIntegrationTest {
                 insert into protected_area (name, kind, geom, source, source_date)
                 values (?, ?, ST_Multi(ST_GeomFromText(?, 4326)), ?, cast(? as date))
                 """, name, kind, POLYGON, source, sourceDate);
+    }
+
+    private long area(String kind, String name, String source, String sourceDate, String polygon) {
+        return jdbc.queryForObject("""
+                insert into protected_area (name,kind,geom,source,source_date)
+                values (?,?,ST_Multi(ST_GeomFromText(?,4326)),?,cast(? as date)) returning id
+                """, Long.class, name, kind, polygon, source, sourceDate);
+    }
+
+    private String rectangle(double west, double east) {
+        return "POLYGON((" + west + " 36.99," + east + " 36.99," + east + " 37.01,"
+                + west + " 37.01," + west + " 36.99))";
+    }
+
+    private String originalAreasHash() {
+        return jdbc.queryForObject("""
+                select md5(coalesce(string_agg(row_to_json(p)::text,'' order by p.id),'')) from protected_area p
+                """, String.class);
     }
 
     private void region(String code, String name, String fullName, String level) {
@@ -488,6 +611,57 @@ class MapTileIntegrationTest {
             }
         }
         assertThat(commands).contains(1, 2, 7);
+    }
+
+    private static List<Integer> polygonRingSizes(MvtFeature feature) {
+        List<Integer> sizes = new ArrayList<>();
+        List<Long> geometry = feature.geometry();
+        int points = 0;
+        for (int i = 0; i < geometry.size();) {
+            long command = geometry.get(i++);
+            int id = (int) (command & 7);
+            int count = Math.toIntExact(command >>> 3);
+            if (id == 7) {
+                sizes.add(points);
+                points = 0;
+            } else {
+                points += count;
+                i += count * 2;
+            }
+        }
+        assertThat(points).as("모든 다각형 ring이 닫혔는지").isZero();
+        return sizes;
+    }
+
+    private static List<Long> polygonSignedDoubleAreas(MvtFeature feature) {
+        List<Long> areas = new ArrayList<>();
+        List<long[]> ring = new ArrayList<>();
+        List<Long> geometry = feature.geometry();
+        long x = 0;
+        long y = 0;
+        for (int i = 0; i < geometry.size();) {
+            long command = geometry.get(i++);
+            int id = (int) (command & 7);
+            int count = Math.toIntExact(command >>> 3);
+            if (id == 7) {
+                long signedArea = 0;
+                for (int point = 0; point < ring.size(); point++) {
+                    long[] from = ring.get(point);
+                    long[] to = ring.get((point + 1) % ring.size());
+                    signedArea += from[0] * to[1] - to[0] * from[1];
+                }
+                areas.add(signedArea);
+                ring.clear();
+            } else {
+                for (int point = 0; point < count; point++) {
+                    x += zigzag(geometry.get(i++));
+                    y += zigzag(geometry.get(i++));
+                    ring.add(new long[] {x, y});
+                }
+            }
+        }
+        assertThat(ring).isEmpty();
+        return areas;
     }
 
     private static long zigzag(long value) {

@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import kr.terre.domain.region.model.*;
+import kr.terre.global.spatial.ProtectedAreaDisplaySql;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -20,12 +21,18 @@ public class JdbcRegionRepository implements RegionRepository {
             WITH selected AS (SELECT geom FROM admin_region WHERE code = ANY(string_to_array(?, ','))),
             region AS (SELECT ST_UnaryUnion(ST_Collect(geom)) geom FROM selected)
             """;
-    private static final String OVERLAPS = SELECTED + """
+    private static final String OVERLAPS = SELECTED + ", " + ProtectedAreaDisplaySql.IDENTITIES + """
             , clipped_areas AS (
-                SELECT p.id,p.kind,k.name kind_name,p.name,p.source,p.source_date,
+                SELECT d.display_id id,p.id raw_id,p.kind,k.name kind_name,p.name,p.source,d.source_date,
                        ST_Intersection(p.geom,r.geom) geom
                 FROM region r JOIN active_protected_area p ON p.geom && r.geom AND ST_Intersects(p.geom,r.geom)
+                JOIN protected_display_ids d ON d.raw_id=p.id
                 JOIN protected_kind k ON k.code=p.kind
+            ), grouped_areas AS (
+                SELECT id,kind,kind_name,name,source,source_date,
+                       ST_UnaryUnion(ST_Collect(geom ORDER BY raw_id)) geom
+                FROM clipped_areas WHERE ST_Area(geom)>0
+                GROUP BY id,kind,kind_name,name,source,source_date
             )
             """;
 
@@ -71,13 +78,13 @@ public class JdbcRegionRepository implements RegionRepository {
         List<ProtectedSummary.Overlap> areas = db.query(OVERLAPS + """
                 SELECT o.*,ST_Area(o.geom::geography)/1000000 area,
                        ST_Area(o.geom::geography)/NULLIF(ST_Area(r.geom::geography),0) share
-                FROM clipped_areas o CROSS JOIN region r WHERE ST_Area(o.geom)>0
+                FROM grouped_areas o CROSS JOIN region r
                 ORDER BY area DESC,o.id
                 """, (rs,n) -> new ProtectedSummary.Overlap(rs.getLong("id"),rs.getString("kind"),rs.getString("kind_name"),
                 rs.getString("name"),rs.getDouble("area"),rs.getDouble("share"),rs.getString("source"),rs.getString("source_date")),joined);
         ProtectedSummary.Total total = db.queryForObject(OVERLAPS + """
-                , combined AS (SELECT count(*) count,ST_UnaryUnion(ST_Collect(geom)) geom FROM clipped_areas
-                               WHERE kind<>? AND ST_Area(geom)>0)
+                , combined AS (SELECT count(*) count,ST_UnaryUnion(ST_Collect(geom)) geom FROM grouped_areas
+                               WHERE kind<>?)
                 SELECT c.count,coalesce(ST_Area(c.geom::geography)/1000000,0) area,
                        coalesce(ST_Area(c.geom::geography)/NULLIF(ST_Area(r.geom::geography),0),0) share
                 FROM combined c CROSS JOIN region r
