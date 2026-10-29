@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -200,6 +201,112 @@ class RegionApiIntegrationTest {
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.protectedLayer").value(false)).andExpect(jsonPath("$.protectedTotal").isEmpty())
                 .andExpect(jsonPath("$.dataStatus.protectedAreas").value("NO_DATA"));
+    }
+
+    @Test
+    void 같은_표시그룹은_한건과_합집합면적이며_지역밖_대표id와_최신자료일을_유지한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        long representative = area("TEST_PUBLIC", "가상 합친 보호지역", "가상 출처", "2026-04-01", 128, 128.01);
+        area("TEST_PUBLIC", "가상 합친 보호지역", "가상 출처", "2026-01-01", 127, 127.006);
+        area("TEST_PUBLIC", "가상 합친 보호지역", "가상 출처", "2026-02-01", 127.004, 127.008);
+        area("TEST_PUBLIC", "가상 합친 보호지역", "가상 출처", "2026-03-01", 127.008, 127.01);
+        String original = originalAreasHash();
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        double area = number(detail, "$.areaKm2");
+
+        for (String response : List.of(detail, body(CORP, "/api/v1/regions/summary?codes=" + A + "," + B),
+                body(CORP, "/api/v1/regions/" + A))) {
+            assertThat(JsonPath.<List<?>>read(response, "$.protectedAreas")).hasSize(1);
+            assertThat(number(response, "$.protectedAreas[0].id")).isEqualTo(representative);
+            assertThat(JsonPath.<String>read(response, "$.protectedAreas[0].name")).isEqualTo("가상 합친 보호지역");
+            assertThat(JsonPath.<String>read(response, "$.protectedAreas[0].source")).isEqualTo("가상 출처");
+            assertThat(JsonPath.<String>read(response, "$.protectedAreas[0].asOf")).isEqualTo("2026-04-01");
+            assertThat(number(response, "$.protectedAreas[0].overlapKm2")).isCloseTo(area, within(0.00001));
+            assertThat(number(response, "$.protectedTotal.designations")).isEqualTo(1);
+            assertThat(number(response, "$.protectedTotal.overlapKm2")).isCloseTo(area, within(0.00001));
+        }
+        assertThat(number(detail, "$.protectedAreas[0].shareOfRegion")).isCloseTo(1, within(0.00001));
+        assertThat(jdbc.queryForObject("select count(*) from protected_area", Integer.class)).isEqualTo(4);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 떨어진조각을_한건으로_표시하되_구멍면적과_조각사이_빈곳은_합계에_넣지_않는다() throws Exception {
+        jdbc.update("delete from protected_area");
+        String withHole = """
+                POLYGON((127 37,127.008 37,127.008 37.01,127 37.01,127 37),
+                        (127.002 37.002,127.002 37.008,127.006 37.008,127.006 37.002,127.002 37.002))
+                """;
+        String detached = "POLYGON((127.009 37,127.01 37,127.01 37.01,127.009 37.01,127.009 37))";
+        area("TEST_PUBLIC", "가상 구멍 있는 보호지역", "가상 출처", "2026-01-01", withHole);
+        area("TEST_PUBLIC", "가상 구멍 있는 보호지역", "가상 출처", "2026-01-01", detached);
+        double expected = jdbc.queryForObject("""
+                select (ST_Area(ST_GeomFromText(?,4326)::geography)
+                       +ST_Area(ST_GeomFromText(?,4326)::geography))/1000000
+                """, Double.class, withHole, detached);
+        String original = originalAreasHash();
+        String detail = body(CORP, "/api/v1/regions/" + A);
+
+        assertThat(JsonPath.<List<?>>read(detail, "$.protectedAreas")).hasSize(1);
+        assertThat(number(detail, "$.protectedTotal.designations")).isEqualTo(1);
+        assertThat(number(detail, "$.protectedAreas[0].overlapKm2")).isCloseTo(expected, within(0.00001));
+        assertThat(number(detail, "$.protectedTotal.overlapKm2")).isCloseTo(expected, within(0.00001));
+        assertThat(number(detail, "$.protectedTotal.shareOfRegion")).isCloseTo(0.66, within(0.0001));
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 표시그룹은_종류와_출처와_정확한문자열을_구분하고_빈칸은_원본별로_남긴다() throws Exception {
+        jdbc.update("delete from protected_area");
+        area("TEST_PUBLIC", "가상 동명", "가상 출처 A", "2026-01-01", 127, 127.01);
+        area("TEST_PUBLIC", "가상 동명", "가상 출처 A", "2026-02-01", 127, 127.01);
+        area("TEST_PUBLIC", "가상 동명", "가상 출처 B", "2026-01-01", 127, 127.01);
+        area("NATIONAL_PARK_3KM", "가상 동명", "가상 출처 A", "2026-01-01", 127, 127.01);
+        area("NATIONAL_PARK_3KM", "가상 동명", "가상 출처 A", "2026-02-01", 127, 127.01);
+        area("TEST_PRIVATE", "가상 동명", "가상 출처 A", "2026-01-01", 127, 127.01);
+        List<Long> independent = new ArrayList<>();
+        independent.add(area("TEST_PUBLIC", "가상 동명 ", "가상 출처 A", "2026-01-01", 127, 127.01));
+        independent.add(area("TEST_PUBLIC", "가상 동명", "가상 출처 A ", "2026-01-01", 127, 127.01));
+        for (String blank : List.of("", "   ")) {
+            for (int repeat = 0; repeat < 2; repeat++) {
+                independent.add(area("TEST_PUBLIC", blank, "가상 출처 A", "2026-01-01", 127, 127.01));
+                independent.add(area("TEST_PUBLIC", "가상 별개", blank, "2026-01-01", 127, 127.01));
+            }
+        }
+        String original = originalAreasHash();
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        List<Map<String, Object>> rows = JsonPath.read(detail, "$.protectedAreas");
+
+        assertThat(rows).hasSize(13);
+        assertThat(rows).extracting(row -> row.get("kind")).doesNotContain("TEST_PRIVATE");
+        assertThat(rows.stream().filter(row -> "NATIONAL_PARK_3KM".equals(row.get("kind"))).count()).isEqualTo(1);
+        assertThat(rows).extracting(row -> ((Number) row.get("id")).longValue())
+                .doesNotHaveDuplicates().containsAll(independent);
+        assertThat(number(detail, "$.protectedTotal.designations")).isEqualTo(12);
+        assertThat(number(detail, "$.protectedTotal.overlapKm2")).isCloseTo(number(detail, "$.areaKm2"), within(0.00001));
+        assertThat(number(detail, "$.protectedTotal.shareOfRegion")).isCloseTo(1, within(0.00001));
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 이름_미제공과_이름_없는_대체이름은_서로다른_원본을_합치지_않는다() throws Exception {
+        jdbc.update("delete from protected_area");
+        List<Long> originals = new ArrayList<>();
+        for (String name : List.of("이름 미제공 국립공원", "이름 없는 습지보호지역")) {
+            for (int repeat = 0; repeat < 2; repeat++) {
+                originals.add(area("TEST_PUBLIC", name, "가상 출처", "2026-01-01", 127, 127.01));
+            }
+        }
+        String original = originalAreasHash();
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        List<Map<String, Object>> rows = JsonPath.read(detail, "$.protectedAreas");
+
+        assertThat(rows).hasSize(4);
+        assertThat(rows).extracting(row -> ((Number) row.get("id")).longValue())
+                .containsExactlyInAnyOrderElementsOf(originals);
+        assertThat(number(detail, "$.protectedTotal.designations")).isEqualTo(4);
+        assertThat(number(detail, "$.protectedTotal.overlapKm2")).isCloseTo(number(detail, "$.areaKm2"), within(0.00001));
+        assertThat(originalAreasHash()).isEqualTo(original);
     }
 
     @Test
@@ -448,6 +555,20 @@ class RegionApiIntegrationTest {
     private void area(String kind, String name, double west, double east) {
         jdbc.update("insert into protected_area(kind,name,geom,source,source_date) values (?,?,ST_Multi(ST_GeomFromText(?,4326)),?,'2026-01-01')",
                 kind, name, polygon(west, east), "가상 보호지역");
+    }
+    private long area(String kind, String name, String source, String sourceDate, double west, double east) {
+        return area(kind, name, source, sourceDate, polygon(west, east));
+    }
+    private long area(String kind, String name, String source, String sourceDate, String polygon) {
+        return jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source,source_date)
+                values (?,?,ST_Multi(ST_GeomFromText(?,4326)),?,cast(? as date)) returning id
+                """, Long.class, kind, name, polygon, source, sourceDate);
+    }
+    private String originalAreasHash() {
+        return jdbc.queryForObject("""
+                select md5(coalesce(string_agg(row_to_json(p)::text,'' order by p.id),'')) from protected_area p
+                """, String.class);
     }
     private void species(int id, String grade) {
         jdbc.update("insert into species(ktsn,korean_name,scientific_name,taxon_group,endangered_grade,source) values (?,?,?,?,?,?)",

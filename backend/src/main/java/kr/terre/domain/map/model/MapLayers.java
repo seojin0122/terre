@@ -15,6 +15,8 @@ public record MapLayers(String revision, List<MapLayer> layers) {
 
     public static MapLayers from(List<MapLayer> layers, String featureRevision) {
         MessageDigest digest = sha256();
+        // 원본 자료가 같아도 표시용 합집합 방식이 바뀌면 타일 주소의 revision을 갱신한다.
+        add(digest, "protected-display-groups-v1");
         add(digest, featureRevision);
         for (MapLayer layer : layers) {
             add(digest, layer.code());

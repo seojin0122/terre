@@ -3,6 +3,7 @@ package kr.terre.domain.map.infrastructure;
 import kr.terre.domain.map.model.TileCoords;
 import kr.terre.domain.map.model.TileLayer;
 import kr.terre.domain.map.model.TileRepository;
+import kr.terre.global.spatial.ProtectedAreaDisplaySql;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -28,10 +29,30 @@ public class JdbcTileRepository implements TileRepository {
 			FROM (SELECT * FROM m WHERE geom IS NOT NULL ORDER BY %s) q
 			""";
 
-	private static final String PROTECTED_SQL = SQL.formatted("""
-			SELECT p.id, p.name, p.kind, k.name AS kind_name, p.geom
-			FROM active_protected_area p JOIN protected_kind k ON k.code = p.kind
-			""", "s.id, s.name, s.kind, s.kind_name", "id");
+	private static final String PROTECTED_SQL = """
+			WITH b AS (SELECT ST_TileEnvelope(?, ?, ?) AS env),
+			""" + ProtectedAreaDisplaySql.IDENTITIES + """
+			, candidates AS (
+			  SELECT d.display_id id, p.id raw_id, p.name, p.kind, k.name kind_name, p.geom
+			  FROM active_protected_area p
+			  JOIN protected_display_ids d ON d.raw_id = p.id
+			  JOIN protected_kind k ON k.code = p.kind
+			  CROSS JOIN b
+			  WHERE p.geom && ST_Transform(
+			    ST_Intersection(
+			      ST_Expand(b.env, (ST_XMax(b.env) - ST_XMin(b.env)) * 64.0 / 4096),
+			      ST_TileEnvelope(0, 0, 0)), 4326)
+			), s AS (
+			  SELECT id, name, kind, kind_name, ST_UnaryUnion(ST_Collect(geom ORDER BY raw_id)) geom
+			  FROM candidates GROUP BY id, name, kind, kind_name
+			), m AS (
+			  SELECT s.id, s.name, s.kind, s.kind_name,
+			         ST_AsMVTGeom(ST_Simplify(ST_Transform(s.geom, 3857), ?), b.env, 4096, 64, true) AS geom
+			  FROM s CROSS JOIN b
+			)
+			SELECT ST_AsMVT(q.*, ?, 4096, 'geom')
+			FROM (SELECT * FROM m WHERE geom IS NOT NULL ORDER BY id) q
+			""";
 	private static final String REGION_SQL = SQL.formatted(
 			"SELECT code, name, full_name, geom FROM admin_region WHERE level = ?",
 			"s.code, s.name, s.full_name", "code");
