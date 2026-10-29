@@ -1,0 +1,179 @@
+package kr.terre.domain.site.infrastructure.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import kr.terre.domain.site.model.AreaHit;
+import kr.terre.domain.site.model.Site;
+import kr.terre.domain.site.model.SiteNearbySpatialRepository;
+import kr.terre.domain.site.model.SiteRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/** 전용 PostGIS DB의 임시 스키마와 가상 도형만 사용해 공간 조회를 검증한다. */
+@Tag("integration")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class JdbcSiteNearbySpatialRepositoryIntegrationTest {
+
+    private static final String SCHEMA = "site_nearby_it_" + UUID.randomUUID().toString().replace("-", "");
+    private static final Path COMPANY_DIR = emptyDirectory();
+    private static final String SITE_BOUNDARY = "POLYGON((126.999 36.999,127.085 36.999,127.085 37.001,126.999 37.001,126.999 36.999))";
+    private static final String WETLAND = "POLYGON((127.078 36.9995,127.082 36.9995,127.082 37.0005,127.078 37.0005,127.078 36.9995))";
+    private static final String PRIVATE_AREA = "POLYGON((126.9999 36.9999,127.0001 36.9999,127.0001 37.0001,126.9999 37.0001,126.9999 36.9999))";
+    private static final String NEAR_AREA = "POLYGON((127.01 36.999,127.012 36.999,127.012 37.001,127.01 37.001,127.01 36.999))";
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired SiteRepository sites;
+    @Autowired SiteNearbySpatialRepository nearby;
+
+    @DynamicPropertySource
+    static void isolatedDatabase(DynamicPropertyRegistry registry) {
+        // 1) 전용 테스트 DB 주소가 아니면 실제 자료를 건드리지 않도록 시작을 중단한다.
+        String url = System.getenv("SPRING_DATASOURCE_URL");
+        // 2) terre_regions_test 또는 terre_tiles_test 이외의 DB는 허용하지 않는다.
+        if (url == null || !url.matches("jdbc:postgresql://[^/]+/terre_(regions|tiles)_test(?:\\?.*)?")) {
+            // 3) 잘못된 주소를 받으면 임시 스키마를 만들기 전에 실패한다.
+            throw new IllegalStateException("전용 PostGIS 테스트 DB를 지정해 주세요");
+        }
+        // 4) JDBC 연결은 이번 테스트만의 스키마를 우선 검색한다.
+        registry.add("spring.datasource.url", () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA + ",public");
+        // 5) 테스트 DB 계정은 실행 프로세스의 환경 변수에서만 받는다.
+        registry.add("spring.datasource.username", () -> System.getenv("SPRING_DATASOURCE_USERNAME"));
+        // 6) 비밀번호가 없으면 빈 문자열을 전달한다.
+        registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("SPRING_DATASOURCE_PASSWORD", ""));
+        // 7) Flyway가 임시 스키마를 만든 뒤 가상 자료용 표를 설치한다.
+        registry.add("spring.flyway.schemas", () -> SCHEMA);
+        // 8) Flyway의 기본 스키마를 이번 테스트 스키마로 맞춘다.
+        registry.add("spring.flyway.default-schema", () -> SCHEMA);
+        // 9) JPA 조회도 같은 스키마를 보도록 한다.
+        registry.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        // 10) 외부 회사 자료 대신 비어 있는 임시 디렉터리만 보게 한다.
+        registry.add("terre.company-dir", COMPANY_DIR::toString);
+        // 11) 이 테스트는 관리자 비밀번호를 사용하지 않는다.
+        registry.add("terre.admin-password", () -> "");
+    }
+
+    @AfterAll
+    void 임시자료를_정리한다() throws IOException {
+        // 1) 임시 스키마와 그 안의 가상 도형을 모두 삭제한다.
+        jdbc.execute("drop schema " + SCHEMA + " cascade");
+        // 2) 빈 회사 자료 대체 디렉터리도 삭제한다.
+        Files.deleteIfExists(COMPANY_DIR);
+    }
+
+    @Test
+    void 대표점_최대반경_밖이어도_부지가_교차하는_습지는_후보로_반환한다() {
+        // 준비(Given): 실제 연결이 이번 테스트의 임시 스키마를 바라본다.
+        assertThat(jdbc.queryForObject("select current_schema()", String.class)).isEqualTo(SCHEMA);
+        // 준비(Given): 사업장의 외래키가 가리킬 가상 기업을 만든다.
+        jdbc.update("insert into organization(id,name,plan,contract_status) values (9001,'가상 기업','FREE','NONE')");
+        // 준비(Given): 대표점(127,37)을 품고 동쪽 약 7km까지 뻗은 가상 부지를 저장한다.
+        Long siteId = jdbc.queryForObject("""
+                insert into site(org_id,name,geom,boundary)
+                values (9001,'가상 사업장',ST_SetSRID(ST_MakePoint(127,37),4326),ST_Multi(ST_GeomFromText(?,4326)))
+                returning id
+                """, Long.class, SITE_BOUNDARY);
+        // 준비(Given): 공개 민감 습지 지정의 종류를 추가한다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "WETLAND", "습지보호지역", true, true);
+        // 준비(Given): 대표점에서 약 7km 떨어졌지만 긴 부지와 겹치는 가상 습지를 저장한다.
+        Long areaId = jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source)
+                values ('WETLAND','가상 습지',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                returning id
+                """, Long.class, WETLAND);
+        // 준비(Given): 비공개 종류를 만들어 조회 결과에서 제외되는지 검사한다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "TEST_PRIVATE", "가상 비공개 보호지역", true, false);
+        // 준비(Given): 대표점 바로 주변에 비공개 보호지역 도형을 저장한다.
+        Long hiddenAreaId = jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source)
+                values ('TEST_PRIVATE','가상 비공개',ST_Multi(ST_GeomFromText(?,4326)),'비공개 출처')
+                returning id
+                """, Long.class, PRIVATE_AREA);
+        // 준비(Given): 부지와 교차하지만 대표점 5000m 원 안에도 있는 공개 지정을 추가한다.
+        Long nearAreaId = jdbc.queryForObject("""
+                insert into protected_area(kind,name,geom,source)
+                values ('WETLAND','가상 근접 습지',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                returning id
+                """, Long.class, NEAR_AREA);
+        // 준비(Given): DB에서 같은 사업장과 경계를 도메인 Site로 다시 읽는다.
+        Site site = sites.findById(siteId).orElseThrow();
+        // 검증(Then): 저장된 사업장에는 실제 테스트 부지가 들어 있다.
+        assertThat(site.boundary()).isNotNull();
+        // 검증(Then): 대표점은 습지 밖이다.
+        assertThat(jdbc.queryForObject("select ST_Intersects(s.geom,p.geom) from site s cross join protected_area p where s.id=? and p.id=?",
+                Boolean.class, siteId, areaId)).isFalse();
+        // 검증(Then): 부지와 습지는 실제로 교차한다.
+        assertThat(jdbc.queryForObject("select ST_Intersects(s.boundary,p.geom) from site s cross join protected_area p where s.id=? and p.id=?",
+                Boolean.class, siteId, areaId)).isTrue();
+        // 검증(Then): 대표점과 습지의 지리 거리(m)는 최대 반경 5000m 밖이다.
+        assertThat(jdbc.queryForObject("select ST_Distance(s.geom::geography,p.geom::geography) from site s cross join protected_area p where s.id=? and p.id=?",
+                Double.class, siteId, areaId)).isGreaterThan(5000.0);
+
+        // 검증(Then): 비공개 도형은 대표점 1000m 원 안이므로 거리 필터만 적용하면 누출된다.
+        assertThat(jdbc.queryForObject("select ST_DWithin(s.geom::geography,p.geom::geography,1000) from site s cross join protected_area p where s.id=? and p.id=?",
+                Boolean.class, siteId, hiddenAreaId)).isTrue();
+        // 실행(When): 대표점 기준 1000m·5000m 원과 부지 교차를 함께 고려해 후보를 찾는다.
+        List<AreaHit> hits = nearby.protectedAreas(site, List.of(1000, 5000));
+
+        // 검증(Then): 비공개 지정은 빠지고 근접 지정과 원 밖 부지 교차 지정만 남는다.
+        assertThat(hits).hasSize(2);
+        // 검증(Then): 근접 지정은 대표점 원과 양수 면적만큼 실제로 겹친다.
+        AreaHit nearHit = hits.stream().filter(value -> value.candidate().id() == nearAreaId).findFirst().orElseThrow();
+        // 검증(Then): 근접 지정은 1000m 반경 안에서 찾았고 원과의 교차 면적도 양수다.
+        assertThat(nearHit.candidate().inRadius(1000)).isTrue();
+        // 검증(Then): 실제 교차 면적 계산이 0으로 대체되지 않았음을 확인한다.
+        assertThat(nearHit.overlapM2().get(1000)).isGreaterThan(0.0);
+        // 검증(Then): 원 밖 부지 교차 지정의 위치와 메타데이터를 별도로 확인한다.
+        AreaHit hit = hits.stream().filter(value -> value.candidate().id() == areaId).findFirst().orElseThrow();
+        // 검증(Then): 후보의 번호와 종류는 가상 습지 지정을 가리킨다.
+        assertThat(hit.candidate().id()).isEqualTo(areaId);
+        // 검증(Then): 조회된 종류는 WETLAND 그대로다.
+        assertThat(hit.candidate().kind()).isEqualTo("WETLAND");
+        // 검증(Then): 대표점 자체는 습지 안에 있지 않다.
+        assertThat(hit.candidate().pointInside()).isFalse();
+        // 검증(Then): 부지 경계 교차 결과는 참이다.
+        assertThat(hit.candidate().boundaryIntersects()).isTrue();
+        // 검증(Then): 부지 교차 때문에 inside는 참이다.
+        assertThat(hit.candidate().inside()).isTrue();
+        // 검증(Then): inside가 참이어도 대표점 거리는 최대 반경 밖의 실측값이다.
+        assertThat(hit.candidate().distanceM()).isGreaterThan(5000.0);
+        // 검증(Then): 대표점 기준 5000m 원의 지정 건수에는 이 후보를 넣지 않는다.
+        assertThat(hit.candidate().inRadius(5000)).isFalse();
+        // 검증(Then): 최대 원과 습지가 겹치지 않아 면적은 0㎡다.
+        assertThat(hit.overlapM2()).containsEntry(5000, 0.0);
+        // 검증(Then): 종류 이름은 저장된 공개 메타데이터와 일치한다.
+        assertThat(hit.kindName()).isEqualTo("습지보호지역");
+        // 검증(Then): 지정 이름은 가상 습지다.
+        assertThat(hit.name()).isEqualTo("가상 습지");
+        // 검증(Then): 민감 지정 여부는 보호지역 종류 표의 값이다.
+        assertThat(hit.sensitiveArea()).isTrue();
+        // 검증(Then): 출처는 가상 자료의 출처 그대로다.
+        assertThat(hit.source()).isEqualTo("가상 출처");
+    }
+
+    private static Path emptyDirectory() {
+        try {
+            // 1) 외부 회사 자료를 읽지 않도록 빈 임시 폴더를 만든다.
+            return Files.createTempDirectory("terre-site-nearby-test-");
+        } catch (IOException e) {
+            // 2) 임시 폴더 생성 실패는 테스트 준비 실패로 알린다.
+            throw new IllegalStateException(e);
+        }
+    }
+}
