@@ -13,15 +13,20 @@ const BASE = '/api/v1';
  */
 export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK_API === 'true';
 
-/** API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드 */
+/**
+ * API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드.
+ * data 는 오류 응답 본문 그대로(종 관측 기록 업로드의 틀린 행 목록처럼 message 말고도 읽을 게 있을 때)
+ */
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
-  constructor(status: number, message: string, code?: string) {
+  readonly data?: unknown;
+  constructor(status: number, message: string, code?: string, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -119,6 +124,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     status,
     typeof message === 'string' && message ? message : defaultMessage(status),
     typeof code === 'string' ? code : undefined,
+    data,
   );
 }
 
@@ -204,6 +210,49 @@ export const uploadApi = {
     form.append('file', file);
     return api.post<UploadedFile>('/uploads', form);
   },
+};
+
+// ── 고객 프로젝트(#67, 화면명세서 S-21 · 기능명세 F-25 · F-26) ───────────────
+// 컨설턴트 · 관리자만 쓴다. 기업 담당자는 서버가 403 을 준다(완성본 ProjectService.staffOnly 와 같다)
+// TODO(API 협의): 목록 · 고객사 · 생성 · 상세 · 관측 지점은 #103(이성훈), 종 관측 기록 업로드는 #62(백승학). 아래 주소 · 필드 · 오류 코드는 모두 가정
+// 마지막 기록월은 관측일이 아니라 기록을 마지막으로 올린 달이다(완성본 ProjectRepository: max(created_at))
+
+export const projectApi = {
+  // TODO(API 협의): GET /projects → 200 Project[](최근 만든 것부터). 기업 담당자 403
+  list: () => api.get<Project[]>('/projects'),
+  // TODO(API 협의): GET /projects/customers → 200 ProjectCustomer[](이름 순). 실행 계약 중(organization.contract_status = ACTIVE)인 기업만
+  customers: () => api.get<ProjectCustomer[]>('/projects/customers'),
+  // TODO(API 협의): POST /projects → 201 Project. 거절은 400 { message, code }
+  //                 code: CUSTOMER_NOT_ACTIVE(계약 중이 아닌 기업) · REGION_NOT_FOUND(없는 읍면동 · 읍면동이 아닌 코드) · INVALID_MONTH(시작월 형식)
+  create: (body: ProjectCreateRequest) => api.post<Project>('/projects', body),
+  // TODO(API 협의): GET /projects/{id} → 200 ProjectDetail. 기업 담당자 403, 없는 프로젝트 404(완성본 ProjectService.detail)
+  detail: (projectId: number) => api.get<ProjectDetail>(`/projects/${projectId}`),
+  // TODO(API 협의): GET /projects/{id}/observations/points → 200 ObservationPoints(완성본 ProjectService.points). 좌표는 컨설턴트 화면에서만
+  points: (projectId: number) => api.get<ObservationPoints>(`/projects/${projectId}/observations/points`),
+  uploadObservations: (projectId: number, file: File) => {
+    const form = new FormData();
+    form.append(OBSERVATION_UPLOAD.field, file);
+    return api.post<ObservationUploadSaved>(OBSERVATION_UPLOAD.path(projectId), form);
+  },
+};
+
+/** 종 관측 기록 업로드에서 가정한 계약(#62). 정해지면 이 묶음과 아래 타입만 바꾼다 */
+// TODO(API 협의): 경로 · 필드 이름 · 행 수 상한 · 틀린 행 응답 모양(#62 Jira 에 없음. 완성본 ProjectController 를 따름)
+//   POST /projects/{projectId}/observations (multipart, 필드 이름 file)
+//   → 201 ObservationUploadSaved: 모두 저장
+//   → 400 ObservationUploadRejected: 틀린 행이 하나라도 있으면 아무것도 저장하지 않고 틀린 행(앞의 100개까지)과 전체 개수
+//   → 400 { message, code }: CSV 가 아닌 파일 · 빈 파일 등 파일 자체가 틀린 경우. 기업 담당자 403, 없는 프로젝트 404
+//   행 수가 상한을 넘으면 틀린 행 응답(INVALID_ROWS)에 한 줄로 알려 준다(완성본 ObservationCsv 와 같음)
+//   행 수 · 형식은 화면이 미리 세어 막지 않는다(따옴표 안 줄바꿈 등으로 어림값이 틀릴 수 있어서). 판정은 서버만 한다
+export const OBSERVATION_UPLOAD = {
+  path: (projectId: number) => `/projects/${projectId}/observations`,
+  field: 'file',
+  /** CSV 머리줄 칸 이름. 이 순서로 안내한다 */
+  headers: ['종명', '위도', '경도', '관측일'],
+  /** 파일당 최대 행 수(머리줄 · 빈 줄 빼고, 따옴표 안 줄바꿈은 한 행). 안내 문구용. 판정은 서버 */
+  maxRows: 50_000,
+  /** 틀린 행 응답의 code */
+  invalidRowsCode: 'INVALID_ROWS',
 };
 
 // TODO(API 협의): 허용 형식 · 크기 제한(화면명세 S-17: CSV · XLSX · PDF · Word, 30 MB 이하). 서버도 같은 값으로 거절한다
@@ -537,6 +586,109 @@ export interface ReportExport {
   downloadUrl: string | null;
   /** 내려받을 파일 이름. DONE 일 때만 */
   fileName: string | null;
+}
+
+// TODO(API 협의): 목록 한 줄(완성본 ProjectRow). 화면명세 S-21 의 기록 수(records)까지
+/** 고객 프로젝트 한 줄 */
+export interface Project {
+  id: number;
+  orgId: number;
+  /** 고객사 이름 */
+  orgName: string;
+  /** 대상지 읍면동 코드 */
+  regionCode: string;
+  /** 대상지 전체 이름(예: 전라남도 순천시 해룡면) */
+  regionName: string;
+  /** 시작월 yyyy-MM */
+  startMonth: string;
+  /** 마지막 기록월 yyyy-MM. 그 프로젝트에 종 관측 기록을 마지막으로 올린 달(완성본: max(created_at)). 기록이 없으면 null */
+  lastRecordMonth: string | null;
+  /** 올린 종 관측 기록 수(전체) */
+  records: number;
+}
+
+/** 멸종위기 등급. 종명이 멸종위기종 목록의 국명과 정확히 같을 때만 붙는다 */
+export type ObservationGrade = 'I' | 'II';
+
+/** 올린 관측 기록 한 줄(컨설턴트 화면용). lat · lng 가 null 이면 좌표 없는 행(표에만 남음) */
+export interface ObservationRow {
+  /** 몇 번째로 올린 파일인지 */
+  uploadNo: number;
+  /** 그 파일의 행 번호 */
+  rowNo: number;
+  speciesName: string;
+  grade: ObservationGrade | null;
+  /** 정밀도대로: 2024-05-17 · 2024-05 · 2024 */
+  observedOn: string;
+  lat: number | null;
+  lng: number | null;
+  /** 국가생물종목록의 국명과 맞았는지(안 맞으면 저장은 하지만 지도 · 진단에는 쓰지 않음) */
+  matched: boolean;
+}
+
+/** 고객 프로젝트 상세(S-22): 관측 기록 수(전체 · 좌표 있음 · 보호등급 있음)와 최근에 올린 기록(앞의 200줄) */
+export interface ProjectDetail {
+  project: Project;
+  records: number;
+  withCoordinates: number;
+  graded: number;
+  recent: ObservationRow[];
+}
+
+/** 관측 지점 지도에 찍을 점. 좌표 있는 기록만, 보호등급 있는 것 먼저 limit 개까지. 기업 담당자에게는 주지 않는다 */
+export interface ObservationPoints {
+  /** 좌표 있는 기록 전체 수(찍은 점보다 많을 수 있다) */
+  withCoordinates: number;
+  limit: number;
+  points: ObservationPoint[];
+}
+
+export interface ObservationPoint {
+  lat: number;
+  lng: number;
+  speciesName: string;
+  grade: ObservationGrade | null;
+  observedOn: string;
+}
+
+/** 새 프로젝트를 만들 수 있는 고객사(실행 계약 중인 기업) */
+export interface ProjectCustomer {
+  id: number;
+  name: string;
+}
+
+/** POST /projects 의 요청. startMonth 는 yyyy-MM */
+export interface ProjectCreateRequest {
+  orgId: number;
+  regionCode: string;
+  startMonth: string;
+}
+
+/** 종 관측 기록 업로드 성공(201, 완성본 ObservationUpload). rows 는 저장한 행 수 */
+export interface ObservationUploadSaved {
+  saved: true;
+  /** 이 프로젝트에 몇 번째로 올린 파일인지 */
+  uploadNo: number;
+  rows: number;
+  withCoordinates: number;
+  withoutCoordinates: number;
+  /** 보호등급을 붙인 행 수 */
+  graded: number;
+  /** 국가생물종목록에서 찾지 못한 종명 수 */
+  unmatched: number;
+}
+
+/** 틀린 행 하나. row 는 엑셀에서 보이는 행 번호(머리줄이 1행) */
+export interface ObservationRowError {
+  row: number;
+  reason: string;
+}
+
+/** 종 관측 기록 업로드 거절(400, 아무것도 저장하지 않음). errors 는 앞의 일부, errorCount 는 전체 틀린 행 수 */
+export interface ObservationUploadRejected extends Partial<ApiErrorBody> {
+  saved: false;
+  errors: ObservationRowError[];
+  errorCount: number;
 }
 
 /** POST /uploads 의 응답 */

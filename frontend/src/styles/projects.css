@@ -1,0 +1,257 @@
+/* 고객 프로젝트(#67, 화면명세서 S-21) */
+
+.projects-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.projects-head .btn {
+  flex: none;
+}
+
+.projects-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--nature-soft);
+  color: var(--nature);
+  font-size: 13px;
+}
+
+.projects-card {
+  padding: 8px 16px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.08);
+}
+.projects-card > .load-error {
+  padding: 8px 0;
+}
+.projects-empty {
+  margin: 0;
+  padding: 24px 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+/* 좁은 화면에서는 표만 옆으로 밀어 본다(화면 전체가 가로로 넘치지 않게) */
+.projects-scroll {
+  overflow-x: auto;
+}
+
+.projects-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.projects-tbl th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.projects-tbl td {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.projects-tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+.projects-tbl .num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.projects-tbl .r {
+  text-align: right;
+}
+.projects-tbl .btn {
+  padding: 6px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.projects-tbl .muted {
+  color: var(--ink-3);
+}
+.projects-tbl.compact td,
+.projects-tbl.compact th {
+  padding: 6px 10px;
+}
+.projects .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── 새 프로젝트 · 기록 올리기 창 ─────────────────── */
+.projects-modal {
+  overflow-y: auto;
+}
+.projects-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.projects-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.projects-form .field.invalid .inp {
+  border-color: var(--crit);
+}
+.projects-picked {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.projects-guide {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.projects-guide p {
+  margin: 0;
+}
+.projects-guide p + p {
+  margin-top: 4px;
+}
+.projects-saved {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--nature-soft);
+  color: var(--nature);
+  font-size: 13px;
+  font-weight: 600;
+}
+.projects-rejected {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--crit-soft);
+  font-size: 13px;
+}
+.projects-rejected-h {
+  margin: 0;
+  color: var(--crit);
+}
+.projects-errors {
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* ── 목록의 열기 · 기록 올리기, 상세(S-22) ─────────────────── */
+.projects-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+td.projects-acts {
+  display: table-cell;
+  white-space: nowrap;
+}
+td.projects-acts .btn + .btn {
+  margin-left: 6px;
+}
+.projects-saved p {
+  margin: 0;
+}
+.projects-saved-sub {
+  margin-top: 4px !important;
+  font-weight: 400;
+}
+.projects-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+@media (max-width: 720px) {
+  .projects-stats {
+    grid-template-columns: 1fr;
+  }
+}
+.projects-stat {
+  padding: 14px 16px;
+}
+.projects-stat p {
+  margin: 0;
+}
+.projects-stat-h {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.projects-stat-v {
+  margin-top: 4px !important;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.projects-stat .hint,
+.projects-section .hint {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.projects-section {
+  margin-bottom: 12px;
+  padding: 14px 16px;
+}
+.projects-section-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.projects-section-h h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.projects-section-h small {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.projects-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.projects-legend i {
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #5b7186;
+}
+.projects-legend i.graded {
+  background: #e5484d;
+}
+.projects-map {
+  height: min(420px, 50vh);
+}

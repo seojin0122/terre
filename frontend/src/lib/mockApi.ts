@@ -33,6 +33,9 @@
 // | PUT  /report/items/{id}/explanation | #60 이성훈 | 미협의 |
 // | POST /uploads           | #60 이성훈    | 미협의   |
 // | POST /report/exports, GET /report/exports/{id} | #71 · #85 이성훈 | 미협의 |
+// | GET  /projects, GET /projects/customers, POST /projects | #103 이성훈 | 미협의 |
+// | GET  /projects/{id}, GET /projects/{id}/observations/points | #103 이성훈 | 미협의 |
+// | POST /projects/{id}/observations | #62 백승학 | 미협의 |
 
 import {
   PASSWORD_MIN_LENGTH,
@@ -41,8 +44,17 @@ import {
   type Area,
   type Assessment,
   type DiagnosisReference,
+  OBSERVATION_UPLOAD,
   type Framework,
   type FrameworksRequest,
+  type ObservationGrade,
+  type ObservationPoints,
+  type ObservationUploadRejected,
+  type ObservationUploadSaved,
+  type Project,
+  type ProjectDetail,
+  type ProjectCreateRequest,
+  type ProjectCustomer,
   type IndustryHit,
   type LoginRequest,
   type MapLayers,
@@ -77,6 +89,7 @@ import {
   type UploadedFile,
 } from './api';
 import { mockDiagnosisIssues } from './mockDiagnosisIssues';
+import { decodeCsv, parseObservationCsv, type ObservationCsvRow, type ObservedPrecision } from './observationCsv';
 
 /** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
 export const MOCK_ACCOUNTS: Me[] = [
@@ -604,6 +617,147 @@ function saveOrgFrameworks(orgId: number, codes: string[]) {
   write(ORG_FRAMEWORKS_KEY, JSON.stringify({ ...orgFrameworks(), [orgId]: codes }));
 }
 
+// ── [가짜 API] 고객 프로젝트(#67) ──────────────────────────────
+/** [가짜 API] 만든 고객 프로젝트. 비어 있는 목록을 보려면 개발자 도구에서 sessionStorage['terre.mock.projects'] 에 "[]" 를 넣는다 */
+const PROJECTS_KEY = 'terre.mock.projects';
+/**
+ * [가짜 API] 프로젝트 만들기를 한 번만 거절시키기(거절 화면 확인용). sessionStorage['terre.mock.projectReject'] 에
+ * CUSTOMER_NOT_ACTIVE · REGION_NOT_FOUND · INVALID_MONTH 중 하나를 넣으면 다음 만들기 요청 하나를 그 이유로 거절하고 지운다.
+ * 화면이 고객사 · 읍면동 · 월을 미리 걸러서, 이 스위치 없이는 서버 거절을 볼 수 없다
+ */
+const PROJECT_REJECT_KEY = 'terre.mock.projectReject';
+/** [가짜 API] 기업의 실행 계약 상태(organization.contract_status). 여기 없는 기업(가입한 기업 등)은 계약 중이 아니다 */
+const MOCK_CONTRACTS: (ProjectCustomer & { active: boolean })[] = [
+  { id: 10, name: '테르전자', active: true },
+  { id: 11, name: '한빛제지', active: true },
+  { id: 12, name: '푸른물산', active: false },
+];
+/** [가짜 API] 저장해 두는 프로젝트 값. 마지막 기록월 · 기록 수는 저장한 관측 기록에서 센다(완성본 ProjectRepository 와 같이) */
+type MockProject = Omit<Project, 'lastRecordMonth' | 'records'>;
+const DEFAULT_PROJECTS: MockProject[] = [
+  { id: 2, orgId: 11, orgName: '한빛제지', regionCode: '5181035000', regionName: '강원특별자치도 인제군 북면', startMonth: '2026-10' },
+  { id: 1, orgId: 10, orgName: '테르전자', regionCode: '4615025000', regionName: '전라남도 순천시 해룡면', startMonth: '2026-09' },
+];
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function loadProjects(): MockProject[] {
+  const raw = read(PROJECTS_KEY);
+  if (raw == null) return DEFAULT_PROJECTS;
+  try {
+    const list = JSON.parse(raw) as unknown;
+    return Array.isArray(list) ? (list as MockProject[]) : DEFAULT_PROJECTS;
+  } catch {
+    return DEFAULT_PROJECTS;
+  }
+}
+
+function saveProjects(list: MockProject[]) {
+  write(PROJECTS_KEY, JSON.stringify(list.map(({ id, orgId, orgName, regionCode, regionName, startMonth }) =>
+    ({ id, orgId, orgName, regionCode, regionName, startMonth }))));
+}
+
+/**
+ * [가짜 API] 올린 종 관측 기록(species_observation). createdMonth 는 올린 달(마지막 기록월은 관측일이 아니라 이 값의 최댓값).
+ * 5만 행이면 sessionStorage 에 다 들어가지 않을 수 있어 메모리에도 들고 있는다(못 넣으면 새로 고칠 때 사라질 뿐이다).
+ * 기록이 없는 상태를 보려면 sessionStorage['terre.mock.observations'] 에 "{}" 를 넣고 새로 고친다
+ */
+const OBSERVATIONS_KEY = 'terre.mock.observations';
+interface MockObservation {
+  uploadNo: number;
+  rowNo: number;
+  speciesName: string;
+  grade: ObservationGrade | null;
+  matched: boolean;
+  /** yyyy-MM-dd(달 · 해만 적었으면 그 첫날) */
+  observedOn: string;
+  precision: ObservedPrecision;
+  lat: number | null;
+  lng: number | null;
+  createdMonth: string;
+}
+/** [가짜 API] 처음 보이는 관측 기록(합성 값). 1번 프로젝트에만. 좌표 없는 행 · 목록에 없는 종명 · 달까지만 적은 행을 섞었다 */
+const DEFAULT_OBSERVATIONS: Record<number, MockObservation[]> = {
+  1: [
+    ['수달', 'I', true, '2026-05-17', 'DAY', 34.9312, 127.5418],
+    ['흑두루미', 'II', true, '2026-01', 'MONTH', 34.8873, 127.5096],
+    ['고라니', null, true, '2026-06-02', 'DAY', 34.9105, 127.5602],
+    ['왜가리', null, true, '2026-07-11', 'DAY', null, null],
+    ['이름모를새', null, false, '2025', 'YEAR', 34.9021, 127.5233],
+  ].map(([speciesName, grade, matched, observedOn, precision, lat, lng], i) => ({
+    uploadNo: 1, rowNo: i + 2, speciesName, grade, matched, precision, lat, lng, createdMonth: '2026-10',
+    observedOn: precision === 'DAY' ? observedOn : precision === 'MONTH' ? `${observedOn}-01` : `${observedOn}-01-01`,
+  }) as MockObservation),
+};
+/** [가짜 API] 국가생물종목록에 있지만 멸종위기 등급은 없는 종(합성). 여기와 SPECIES 에 없는 종명은 '목록에 없는 종명' */
+const MOCK_PLAIN_SPECIES = ['고라니', '왜가리', '청둥오리', '멧돼지', '너구리'];
+/** 지도에 한 번에 찍는 점 수 · 상세에 보이는 최근 기록 수(완성본 ProjectService 와 같다) */
+const MAP_POINTS = 20_000;
+const RECENT_ROWS = 200;
+let observations: Record<number, MockObservation[]> | null = null;
+
+function loadObservations(): Record<number, MockObservation[]> {
+  if (observations) return observations;
+  try {
+    const raw = read(OBSERVATIONS_KEY);
+    const v = raw == null ? null : (JSON.parse(raw) as unknown);
+    observations = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<number, MockObservation[]>) : DEFAULT_OBSERVATIONS;
+  } catch {
+    observations = DEFAULT_OBSERVATIONS;
+  }
+  return observations;
+}
+
+function addObservations(projectId: number, rows: MockObservation[]) {
+  const all = loadObservations();
+  observations = { ...all, [projectId]: [...(all[projectId] ?? []), ...rows] };
+  write(OBSERVATIONS_KEY, JSON.stringify(observations));
+}
+
+/** 목록 · 상세의 한 줄: 저장한 값에 관측 기록에서 센 마지막 기록월(올린 달 최댓값) · 기록 수를 붙인다 */
+function projectRow(p: MockProject): Project {
+  const obs = loadObservations()[p.id] ?? [];
+  const last = obs.reduce<string | null>((m, o) => (m == null || o.createdMonth > m ? o.createdMonth : m), null);
+  return { ...p, lastRecordMonth: last, records: obs.length };
+}
+
+/** 정밀도에 맞춰 보여 줄 날짜: DAY 2024-05-17 · MONTH 2024-05 · YEAR 2024 */
+function shortDate(o: MockObservation): string {
+  return o.precision === 'YEAR' ? o.observedOn.slice(0, 4) : o.precision === 'MONTH' ? o.observedOn.slice(0, 7) : o.observedOn;
+}
+
+/** 오늘 yyyy-MM-dd(사용자 시간대) */
+function today(): string {
+  const now = new Date();
+  return `${thisMonth()}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/** 이번 달 yyyy-MM(사용자 시간대) */
+function thisMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** [가짜 API] 종명 → 보호등급 · 목록에 있는지(서버의 국명 대조를 흉내 낸다. 멸종위기종 목록 국명과 정확히 같을 때만 등급) */
+function matchSpecies(name: string): { grade: ObservationGrade | null; matched: boolean } {
+  const hit = Object.values(SPECIES).find(s => s.koreanName === name);
+  if (hit) return { grade: hit.grade as ObservationGrade, matched: true };
+  return { grade: null, matched: MOCK_PLAIN_SPECIES.includes(name) };
+}
+
+/**
+ * [가짜 API] 종 관측 기록 CSV 검사. 규칙은 lib/observationCsv(완성본 CsvText · ObservationCsv 와 같은 규칙):
+ * 글자 코드 UTF-8 → CP949, 따옴표 안 쉼표 · 줄바꿈, 끝까지 닫히지 않은 따옴표, 관측일 구분자 . / · 한 자리 월 · 일.
+ * 틀린 행이 있으면 거절 응답(아무것도 저장하지 않음), 없으면 읽은 행
+ */
+function checkObservationCsv(bytes: ArrayBuffer): ObservationUploadRejected | ObservationCsvRow[] {
+  const parsed = parseObservationCsv(decodeCsv(bytes), today());
+  if (!parsed.errorCount) return parsed.rows;
+  return {
+    saved: false, errors: parsed.errors, errorCount: parsed.errorCount, code: OBSERVATION_UPLOAD.invalidRowsCode,
+    message: `틀린 행이 ${parsed.errorCount}개 있어 저장하지 않았습니다.`,
+  };
+}
+
 /**
  * 새 사업장 번호. 실제 DB 처럼 늘기만 하고, 지운 사업장 번호를 다시 쓰지 않는다
  * (다시 쓰면 새 사업장에 지운 사업장의 진단 기록이 붙는다)
@@ -959,6 +1113,101 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
     saveOrgFrameworks(me.org.id, codes);
     return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
+  }
+
+  // [가짜 API] GET /projects · GET /projects/customers · POST /projects
+  // 실제 담당: #103 이성훈 · 상태: 미협의
+  // 가정: 컨설턴트 · 관리자만(기업 담당자 403). 목록은 최근 만든 것부터, 고객사는 실행 계약 중인 기업만 이름 순
+  //       만들기는 201 Project. 계약 중이 아닌 기업 · 없는 읍면동 · 시작월 형식이 틀리면 400 { message, code }
+  const projectPath = pathname.match(/^\/projects(?:\/(customers)|\/(\d+)(\/observations(\/points)?)?)?$/);
+  if (projectPath && me.role !== 'CONSULTANT' && me.role !== 'ADMIN') {
+    return fail(403, '컨설턴트 · 관리자만 고객 프로젝트를 쓸 수 있습니다.', 'FORBIDDEN');
+  }
+  if (route === 'GET /projects') return ok(loadProjects().map(projectRow));
+  if (route === 'GET /projects/customers') {
+    return ok(MOCK_CONTRACTS.filter(c => c.active).map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ko')));
+  }
+  if (route === 'POST /projects') {
+    const req = (body ?? {}) as Partial<ProjectCreateRequest>;
+    const forced = read(PROJECT_REJECT_KEY);
+    write(PROJECT_REJECT_KEY, null);
+    const org = MOCK_CONTRACTS.find(c => c.id === req.orgId);
+    const region = REGIONS.find(r => r.code === req.regionCode && r.level === 'EMD');
+    if (forced === 'INVALID_MONTH' || !MONTH_RE.test(req.startMonth ?? '')) {
+      return fail(400, '시작월은 2026-10 처럼 적어 주세요.', 'INVALID_MONTH');
+    }
+    if (forced === 'CUSTOMER_NOT_ACTIVE' || !org?.active) {
+      return fail(400, '실행 계약 중인 고객사만 프로젝트를 만들 수 있습니다.', 'CUSTOMER_NOT_ACTIVE');
+    }
+    if (forced === 'REGION_NOT_FOUND' || !region) return fail(400, '없는 읍면동입니다. 대상지를 다시 골라 주세요.', 'REGION_NOT_FOUND');
+    const list = loadProjects();
+    const project: MockProject = {
+      id: Math.max(0, ...list.map(p => p.id)) + 1,
+      orgId: org.id, orgName: org.name, regionCode: region.code, regionName: region.fullName, startMonth: req.startMonth!,
+    };
+    saveProjects([project, ...list]);
+    return ok(projectRow(project), 201);
+  }
+
+  // [가짜 API] GET /projects/{id} · GET /projects/{id}/observations/points
+  // 실제 담당: #103 이성훈 · 상태: 미협의 (완성본 ProjectService.detail · points)
+  // 가정: 상세는 기록 수(전체 · 좌표 있음 · 보호등급 있음)와 최근 올린 기록 200줄(올린 차례 최근 → 행 순).
+  //       지점은 좌표 있는 기록만 보호등급 있는 것 먼저 2만 개까지. 없는 프로젝트 404
+  //       실패 화면은 sessionStorage['terre.mock.failOnce'] 에 "GET /projects/1" 처럼 넣어 본다
+  const projectId = projectPath?.[2] ? Number(projectPath[2]) : null;
+  const project = projectId == null ? undefined : loadProjects().find(p => p.id === projectId);
+  if (projectId != null && method === 'GET') {
+    if (!project) return fail(404, '없는 프로젝트입니다.');
+    const obs = loadObservations()[project.id] ?? [];
+    const order = (a: MockObservation, b: MockObservation) => b.uploadNo - a.uploadNo || a.rowNo - b.rowNo;
+    if (!projectPath![3]) {
+      const detail: ProjectDetail = {
+        project: projectRow(project),
+        records: obs.length,
+        withCoordinates: obs.filter(o => o.lat != null).length,
+        graded: obs.filter(o => o.grade).length,
+        recent: [...obs].sort(order).slice(0, RECENT_ROWS).map(o => ({
+          uploadNo: o.uploadNo, rowNo: o.rowNo, speciesName: o.speciesName, grade: o.grade, observedOn: shortDate(o),
+          lat: o.lat, lng: o.lng, matched: o.matched,
+        })),
+      };
+      return ok(detail);
+    }
+    if (projectPath![4]) {
+      const geo = obs.filter(o => o.lat != null && o.lng != null);
+      const points: ObservationPoints = {
+        withCoordinates: geo.length, limit: MAP_POINTS,
+        points: [...geo].sort((a, b) => Number(!a.grade) - Number(!b.grade) || order(a, b)).slice(0, MAP_POINTS)
+          .map(o => ({ lat: o.lat!, lng: o.lng!, speciesName: o.speciesName, grade: o.grade, observedOn: shortDate(o) })),
+      };
+      return ok(points);
+    }
+  }
+
+  // [가짜 API] POST /projects/{id}/observations (multipart, 필드 이름 file)
+  // 실제 담당: #62 백승학 · 상태: 미협의 (가정은 api.ts 의 OBSERVATION_UPLOAD)
+  // 가정: 모두 맞으면 201 ObservationUploadSaved 이고 올린 달이 그 프로젝트의 마지막 기록월이 된다. 틀린 행이 있으면 400 거절 응답(아무것도 저장하지 않음)
+  //       CSV 가 아니면 400 NOT_CSV, 없는 프로젝트 404
+  if (projectId != null && projectPath![3] && !projectPath![4] && method === 'POST') {
+    if (!project) return fail(404, '없는 프로젝트입니다.');
+    const file = body instanceof FormData ? body.get(OBSERVATION_UPLOAD.field) : null;
+    if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.csv')) {
+      return fail(400, `CSV 파일(${OBSERVATION_UPLOAD.headers.join(', ')})만 올릴 수 있습니다.`, 'NOT_CSV');
+    }
+    const checked = checkObservationCsv(await file.arrayBuffer());
+    if (!Array.isArray(checked)) return { status: 400, data: checked };
+    const prev = loadObservations()[project.id] ?? [];
+    const uploadNo = Math.max(0, ...prev.map(o => o.uploadNo)) + 1;
+    const createdMonth = thisMonth();
+    const rows = checked.map(r => ({ ...r, ...matchSpecies(r.speciesName), uploadNo, createdMonth }));
+    addObservations(project.id, rows);
+    const withCoordinates = rows.filter(r => r.lat != null).length;
+    const saved: ObservationUploadSaved = {
+      saved: true, uploadNo, rows: rows.length, withCoordinates, withoutCoordinates: rows.length - withCoordinates,
+      graded: rows.filter(r => r.grade).length,
+      unmatched: new Set(rows.filter(r => !r.matched).map(r => r.speciesName)).size,
+    };
+    return ok(saved, 201);
   }
 
   // [가짜 API] GET /report/frameworks?org=
