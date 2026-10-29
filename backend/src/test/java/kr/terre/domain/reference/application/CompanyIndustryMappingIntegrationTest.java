@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures;
+import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.LegacyLinks;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.MappingRow;
 import kr.terre.domain.reference.model.CompanyIndustryMappingReader;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
@@ -298,6 +299,125 @@ class CompanyIndustryMappingIntegrationTest {
     }
 
     @Test
+    void 후속_압력_버전의_ENCORE_근거를_저장하고_없는_시트와_빈_시트에는_승계한다() throws Exception {
+        long originalPressure = activePressureId();
+        String originalBasis = currentIsic4Basis();
+        byte[] official = CompanyIndustryMappingFixtures.mapping(3, false, false);
+        service.applyMapping(read(official), hash(official));
+        var candidates = details("01110");
+        var isics = rows("isic");
+        var links = rows("industry_isic");
+
+        byte[] changed = CompanyIndustryMappingFixtures.updatedLegacy(2, LegacyLinks.PRESENT);
+        long updatedPressure = applyLegacy(changed);
+
+        assertThat(jdbc.queryForObject("""
+                select level from industry_pressure
+                where version_id=? and industry_code='01110' and pressure_code='P01'
+                """, String.class, updatedPressure)).isEqualTo("H");
+        assertPressureBasis(updatedPressure, updatedBasis());
+        assertPressureBasis(originalPressure, originalBasis);
+        var beforeRepeat = snapshot();
+        assertThat(service.apply(legacyReader.validate(new ByteArrayInputStream(changed)), hash(changed)).applied()).isFalse();
+        assertThat(snapshot()).isEqualTo(beforeRepeat);
+
+        for (var next : List.of(
+                CompanyIndustryMappingFixtures.updatedLegacy(3, LegacyLinks.ABSENT),
+                CompanyIndustryMappingFixtures.updatedLegacy(4, LegacyLinks.EMPTY))) {
+            assertPressureBasis(applyLegacy(next), updatedBasis());
+        }
+
+        assertThat(rows("isic")).isEqualTo(isics);
+        assertThat(rows("industry_isic")).isEqualTo(links);
+        assertThat(details("01110")).isEqualTo(candidates);
+        assertThat(details("01110").mappedCode()).isNull();
+        assertMappingBasis(originalBasis);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 구_압력_이력이_비었으면_전환_전_DB나_전환_당시_보관_근거로_승계한다(boolean officialApplied) throws Exception {
+        String originalBasis = currentIsic4Basis();
+        if (officialApplied) {
+            byte[] official = CompanyIndustryMappingFixtures.mapping(3, false, false);
+            service.applyMapping(read(official), hash(official));
+        }
+        jdbc.update("update table_version set metadata='{}'::jsonb where kind='INDUSTRY_PRESSURE'");
+        var isics = rows("isic");
+        var links = rows("industry_isic");
+
+        long inherited = applyLegacy(CompanyIndustryMappingFixtures.updatedLegacy(3, LegacyLinks.ABSENT));
+
+        assertPressureBasis(inherited, originalBasis);
+        assertThat(rows("isic")).isEqualTo(isics);
+        assertThat(rows("industry_isic")).isEqualTo(links);
+        if (officialApplied) assertMappingBasis(originalBasis);
+    }
+
+    @Test
+    void 공식_전환_후_유실된_새_압력_근거를_최초_근거로_추측해_승계하지_않는다() throws Exception {
+        String originalBasis = currentIsic4Basis();
+        byte[] official = CompanyIndustryMappingFixtures.mapping(3, false, false);
+        service.applyMapping(read(official), hash(official));
+        long unknownPressure = applyLegacy(CompanyIndustryMappingFixtures.updatedLegacy(2, LegacyLinks.PRESENT));
+        jdbc.update("update table_version set metadata='{}'::jsonb where id=?", unknownPressure);
+        var before = snapshot();
+        byte[] withoutLinks = CompanyIndustryMappingFixtures.updatedLegacy(3, LegacyLinks.ABSENT);
+        var parsed = legacyReader.validate(new ByteArrayInputStream(withoutLinks));
+        assertThat(parsed.ok()).isTrue();
+
+        assertThatThrownBy(() -> service.apply(parsed, hash(withoutLinks))).isInstanceOf(RuntimeException.class);
+
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(activePressureId()).isEqualTo(unknownPressure);
+        assertMappingBasis(originalBasis);
+        assertThat(details("01110").mappedCode()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 근거_이력_저장_뒤_실패하면_전체를_원복하고_재실행만_한_번_적용한다(boolean officialApplied) throws Exception {
+        String originalBasis = currentIsic4Basis();
+        if (officialApplied) {
+            byte[] official = CompanyIndustryMappingFixtures.mapping(3, false, false);
+            service.applyMapping(read(official), hash(official));
+        }
+        var before = snapshot();
+        var currentCandidates = details("01110");
+        byte[] changed = CompanyIndustryMappingFixtures.updatedLegacy(2, LegacyLinks.PRESENT);
+        var parsed = legacyReader.validate(new ByteArrayInputStream(changed));
+        assertThat(parsed.ok()).isTrue();
+        jdbc.execute("""
+                CREATE FUNCTION mapping107_basis_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM table_version WHERE kind='INDUSTRY_PRESSURE'
+                                   AND data_version='legacy-v2' AND metadata ? 'isic4_basis') THEN
+                        RAISE EXCEPTION 'expected-basis-not-saved';
+                    END IF;
+                    RAISE EXCEPTION 'failure-after-basis-history';
+                END $$
+                """);
+        jdbc.execute("CREATE TRIGGER mapping107_basis_abort BEFORE INSERT ON issue_activity FOR EACH ROW EXECUTE FUNCTION mapping107_basis_abort()");
+        try {
+            assertThatThrownBy(() -> service.apply(parsed, hash(changed)))
+                    .hasStackTraceContaining("failure-after-basis-history");
+            assertThat(snapshot()).isEqualTo(before);
+        } finally {
+            jdbc.execute("DROP TRIGGER mapping107_basis_abort ON issue_activity");
+            jdbc.execute("DROP FUNCTION mapping107_basis_abort()");
+        }
+
+        assertPressureBasis(applyLegacy(changed), updatedBasis());
+        var afterSuccess = snapshot();
+        assertThat(service.apply(parsed, hash(changed)).applied()).isFalse();
+        assertThat(snapshot()).isEqualTo(afterSuccess);
+        if (officialApplied) {
+            assertThat(details("01110")).isEqualTo(currentCandidates);
+            assertMappingBasis(originalBasis);
+        }
+    }
+
+    @Test
     void 같은_매핑을_동시에_적용해도_한_번만_저장한다() throws Exception {
         byte[] original = CompanyIndustryMappingFixtures.mapping(19, true, false);
         var parsed = read(original);
@@ -327,6 +447,49 @@ class CompanyIndustryMappingIntegrationTest {
         var parsed = mappingReader.read(new ByteArrayInputStream(bytes));
         assertThat(parsed.ok()).isTrue();
         return parsed;
+    }
+
+    private long applyLegacy(byte[] bytes) {
+        var parsed = legacyReader.validate(new ByteArrayInputStream(bytes));
+        assertThat(parsed.ok()).isTrue();
+        var applied = service.apply(parsed, hash(bytes));
+        assertThat(applied.applied()).isTrue();
+        return applied.versions().get("INDUSTRY_PRESSURE");
+    }
+
+    private long activePressureId() {
+        return jdbc.queryForObject("select id from table_version where kind='INDUSTRY_PRESSURE' and active", Long.class);
+    }
+
+    private String currentIsic4Basis() {
+        return "{\"isics\":" + jsonRows("isic") + ",\"links\":" + jsonRows("industry_isic") + "}";
+    }
+
+    private void assertPressureBasis(long version, String expected) {
+        assertThat(jdbc.queryForObject("""
+                select metadata->'isic4_basis' = ?::jsonb from table_version
+                where id=? and kind='INDUSTRY_PRESSURE'
+                """, Boolean.class, expected, version)).isTrue();
+    }
+
+    private void assertMappingBasis(String expected) {
+        assertThat(jdbc.queryForObject("""
+                select metadata->'isic4_basis' = ?::jsonb from table_version
+                where kind='INDUSTRY_MAPPING' order by id desc limit 1
+                """, Boolean.class, expected)).isTrue();
+    }
+
+    private static String updatedBasis() {
+        return """
+                {"isics":[
+                    {"code":"0111","name_ko":"갱신 국제 업종 0111 v2","name_en":"Updated ISIC4 0111 v2","revision":4},
+                    {"code":"0112","name_ko":"갱신 국제 업종 0112 v2","name_en":"Updated ISIC4 0112 v2","revision":4}
+                ],"links":[
+                    {"industry_code":"01110","isic_code":"0111","encore_match":"division","encore_row_id":"updated-v2-row-1","version":"legacy-v2","ref_date":"2026-10-24"},
+                    {"industry_code":"01110","isic_code":"0112","encore_match":"division","encore_row_id":"updated-v2-row-2","version":"legacy-v2","ref_date":"2026-10-24"},
+                    {"industry_code":"35119","isic_code":"0111","encore_match":"division","encore_row_id":"updated-v2-row-3","version":"legacy-v2","ref_date":"2026-10-24"}
+                ]}
+                """;
     }
 
     private IndustryDetails details(String code) {

@@ -91,14 +91,7 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
                 """, String.class, MAPPING);
         String basis;
         if (previous.isEmpty()) {
-            basis = db.queryForObject("""
-                    SELECT jsonb_build_object(
-                        'isics', coalesce((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.code) FROM isic i
-                                           WHERE i.revision = 4), '[]'::jsonb),
-                        'links', coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.industry_code, l.isic_code)
-                                           FROM industry_isic l JOIN isic i ON i.code = l.isic_code
-                                           WHERE i.revision = 4), '[]'::jsonb))::text
-                    """, String.class);
+            basis = currentIsic4Basis();
         } else {
             basis = previous.get(0);
             if (basis == null || "null".equals(basis)) {
@@ -131,15 +124,18 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
 
     @Override
     public Map<String, Long> save(CompanyWorkbookData data, String sha256, Set<String> presentSheets) {
+        boolean suppliedLinks = presentSheets.contains("04") && !data.industryLinks().isEmpty();
+        String basis = suppliedLinks ? suppliedIsic4Basis(data) : inheritedIsic4Basis();
+        String pressureMetadata = json.writeValueAsString(Map.of("isic4_basis", json.readTree(basis)));
         saveRules(data.rules());
         savePressures(data);
         saveIndustries(data);
-        if (presentSheets.contains("04") && !data.industryLinks().isEmpty() && !hasOfficialMapping()) {
+        if (suppliedLinks && !hasOfficialMapping()) {
             saveIndustryLinks(data.isics(), data.industryLinks(),
                     data.industries().stream().map(CompanyWorkbookData.Industry::code).collect(java.util.stream.Collectors.toSet()), 4);
         }
         Map<String, Long> versions = new LinkedHashMap<>();
-        long industryVersion = newVersion(INDUSTRY_PRESSURE, data, sha256);
+        long industryVersion = newVersion(INDUSTRY_PRESSURE, data, sha256, pressureMetadata);
         versions.put(INDUSTRY_PRESSURE, industryVersion);
         saveIndustryPressures(industryVersion, data);
         if (presentSheets.contains("05") && !data.energySources().isEmpty()) {
@@ -153,11 +149,11 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
                                         ORDER BY uploaded_at DESC, id DESC LIMIT 1)
                     """, industryVersion, INDUSTRY_PRESSURE, true);
         }
-        long issueVersion = newVersion(ISSUE_ACTIVITY, data, sha256);
+        long issueVersion = newVersion(ISSUE_ACTIVITY, data, sha256, "{}");
         versions.put(ISSUE_ACTIVITY, issueVersion);
         saveIssuesAndActivities(issueVersion, data);
         if (!data.indicators().isEmpty()) {
-            versions.put(FRAMEWORK_INDICATOR, newVersion(FRAMEWORK_INDICATOR, data, sha256));
+            versions.put(FRAMEWORK_INDICATOR, newVersion(FRAMEWORK_INDICATOR, data, sha256, "{}"));
         }
         return Map.copyOf(versions);
     }
@@ -173,13 +169,74 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
         });
     }
 
-    private long newVersion(String kind, CompanyWorkbookData data, String sha256) {
+    private long newVersion(String kind, CompanyWorkbookData data, String sha256, String metadata) {
         return Objects.requireNonNull(db.queryForObject("""
-                INSERT INTO table_version (kind, label, active, data_version, ref_date, file_sha256)
-                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
+                INSERT INTO table_version (kind, label, active, data_version, ref_date, file_sha256, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb) RETURNING id
                 """, Long.class, kind, "회사 대조표 초안", false, data.dataVersion(),
-                data.refDate() == null ? null : Date.valueOf(data.refDate()), sha256));
+                data.refDate() == null ? null : Date.valueOf(data.refDate()), sha256, metadata));
     }
+
+    /** 현재 ISIC5 후보와 분리해 이번 압력 파일의 ISIC4·ENCORE 근거를 기록한다. */
+    private String suppliedIsic4Basis(CompanyWorkbookData data) {
+        var basis = json.createObjectNode();
+        var isics = basis.putArray("isics");
+        for (var isic : data.isics()) {
+            var row = isics.addObject();
+            row.put("code", isic.code());
+            row.put("name_ko", isic.nameKo());
+            row.put("name_en", isic.nameEn());
+            row.put("revision", 4);
+        }
+        var links = basis.putArray("links");
+        for (var link : data.industryLinks()) {
+            var row = links.addObject();
+            row.put("industry_code", link.ksicCode());
+            row.put("isic_code", link.isicCode());
+            row.put("encore_match", link.encoreMatch());
+            row.put("encore_row_id", link.encoreRowId());
+            row.put("version", link.version());
+            row.put("ref_date", link.refDate() == null ? null : link.refDate().toString());
+        }
+        return json.writeValueAsString(basis);
+    }
+
+    private String inheritedIsic4Basis() {
+        var active = db.query("""
+                SELECT id, (metadata->'isic4_basis')::text AS basis FROM table_version
+                WHERE kind = ? AND active = ? ORDER BY uploaded_at DESC, id DESC LIMIT 1
+                """, (rs, row) -> new BasisRecord(rs.getLong("id"), rs.getString("basis")), INDUSTRY_PRESSURE, true);
+        if (!active.isEmpty() && active.get(0).value() != null && !"null".equals(active.get(0).value())) {
+            return active.get(0).value();
+        }
+        var original = db.query("""
+                SELECT id, (metadata->'isic4_basis')::text AS basis FROM table_version
+                WHERE kind = ? ORDER BY id LIMIT 1
+                """, (rs, row) -> new BasisRecord(rs.getLong("id"), rs.getString("basis")), MAPPING);
+        if (original.isEmpty()) {
+            return currentIsic4Basis();
+        }
+        // 전환 뒤 유실된 새 압력 근거를 최초 전환 당시 근거로 추측하지 않는다.
+        var first = original.get(0);
+        if ((!active.isEmpty() && active.get(0).id() > first.id())
+                || first.value() == null || "null".equals(first.value())) {
+            throw new IllegalStateException("승계할 국제 업종 근거가 없습니다. 04 시트를 함께 제공해 주세요");
+        }
+        return first.value();
+    }
+
+    private String currentIsic4Basis() {
+        return db.queryForObject("""
+                SELECT jsonb_build_object(
+                    'isics', coalesce((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.code) FROM isic i
+                                       WHERE i.revision = 4), '[]'::jsonb),
+                    'links', coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.industry_code, l.isic_code)
+                                       FROM industry_isic l JOIN isic i ON i.code = l.isic_code
+                                       WHERE i.revision = 4), '[]'::jsonb))::text
+                """, String.class);
+    }
+
+    private record BasisRecord(long id, String value) {}
 
     private void saveRules(CompanyWorkbookData.Rules rules) {
         rules.levelScores().forEach((code, score) ->
