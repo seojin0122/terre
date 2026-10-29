@@ -1,6 +1,7 @@
 package kr.terre.domain.site.infrastructure.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -8,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import kr.terre.domain.site.model.AreaHit;
+import kr.terre.domain.site.model.AreaLayerSummary;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
@@ -35,6 +37,7 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
     private static final String WETLAND = "POLYGON((127.078 36.9995,127.082 36.9995,127.082 37.0005,127.078 37.0005,127.078 36.9995))";
     private static final String PRIVATE_AREA = "POLYGON((126.9999 36.9999,127.0001 36.9999,127.0001 37.0001,126.9999 37.0001,126.9999 36.9999))";
     private static final String NEAR_AREA = "POLYGON((127.01 36.999,127.012 36.999,127.012 37.001,127.01 37.001,127.01 36.999))";
+    private static final String BUFFER_AREA = "POLYGON((126.993 36.999,126.995 36.999,126.995 37.001,126.993 37.001,126.993 36.999))";
 
     @Autowired JdbcTemplate jdbc;
     @Autowired SiteRepository sites;
@@ -87,6 +90,56 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
                 values (9001,'가상 사업장',ST_SetSRID(ST_MakePoint(127,37),4326),ST_Multi(ST_GeomFromText(?,4326)))
                 returning id
                 """, Long.class, SITE_BOUNDARY);
+        // 준비(Given): 저장된 사업장을 도메인 Site로 읽어 후속 공간 조회에 전달한다.
+        Site site = sites.findById(siteId).orElseThrow();
+        // 실행(When): 공개 보호지역 자료가 전혀 없는 상태의 레이어 요약을 읽는다.
+        AreaLayerSummary noData = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        // 검증(Then): 자료가 없다는 표시와 0㎡ 면적은 별개로 전달된다.
+        assertThat(noData.protectedLayer()).isFalse();
+        // 검증(Then): 민감지역 자료 역시 아직 없으므로 존재 표시가 거짓이다.
+        assertThat(noData.sensitiveLayer()).isFalse();
+        // 검증(Then): 공개 지정이 없을 때도 요청한 반경의 면적 키는 0으로 채워진다.
+        assertThat(noData.protectedUnionM2()).containsEntry(1000, 0.0).containsEntry(5000, 0.0);
+        // 준비(Given): 실제 지정이 아닌 공개 국립공원 참고 버퍼 종류를 만든다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "NATIONAL_PARK_3KM", "가상 참고 버퍼", false, true);
+        // 준비(Given): 대표점 1000m 원 안에 참고 버퍼 도형만 저장한다.
+        jdbc.update("""
+                insert into protected_area(kind,name,geom,source)
+                values ('NATIONAL_PARK_3KM','가상 버퍼',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                """, BUFFER_AREA);
+        // 실행(When): 공개 참고 버퍼 외에 실제 지정이 없는 상태의 요약을 읽는다.
+        AreaLayerSummary bufferOnly = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        // 검증(Then): 참고 버퍼만으로는 보호지역 자료 존재로 표시하지 않는다.
+        assertThat(bufferOnly.protectedLayer()).isFalse();
+        // 검증(Then): 참고 버퍼만으로는 민감지역 자료 존재로 표시하지 않는다.
+        assertThat(bufferOnly.sensitiveLayer()).isFalse();
+        // 검증(Then): 원 안의 참고 버퍼도 지정 합집합 면적에는 더하지 않는다.
+        assertThat(bufferOnly.protectedUnionM2()).containsEntry(1000, 0.0).containsEntry(5000, 0.0);
+        // 준비(Given): 뒤의 후보 조회에는 버퍼가 끼지 않도록 가상 자료를 제거한다.
+        jdbc.update("delete from protected_area where kind = ?", "NATIONAL_PARK_3KM");
+        // 준비(Given): 같은 종류 코드를 뒤에서 다시 사용할 수 있게 가상 종류도 제거한다.
+        jdbc.update("delete from protected_kind where code = ?", "NATIONAL_PARK_3KM");
+        // 준비(Given): 민감지역이 아닌 공개 보호지역 종류를 만든다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "TEST_NON_SENSITIVE", "가상 비민감 지정", false, true);
+        // 준비(Given): 비민감 지정 도형을 대표점 1000m 원 안에 저장한다.
+        jdbc.update("""
+                insert into protected_area(kind,name,geom,source)
+                values ('TEST_NON_SENSITIVE','가상 비민감',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                """, BUFFER_AREA);
+        // 실행(When): 공개 보호지역만 있고 민감지역은 없는 상태의 요약을 읽는다.
+        AreaLayerSummary nonSensitiveOnly = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        // 검증(Then): 비민감 지정도 실제 보호지역이므로 공개 자료 존재 표시가 참이다.
+        assertThat(nonSensitiveOnly.protectedLayer()).isTrue();
+        // 검증(Then): 민감 지정은 아직 없어 별도 자료 존재 표시가 거짓이다.
+        assertThat(nonSensitiveOnly.sensitiveLayer()).isFalse();
+        // 검증(Then): 비민감 지정도 실제 지정이므로 원과 겹친 면적을 센다.
+        assertThat(nonSensitiveOnly.protectedUnionM2().get(1000)).isGreaterThan(0.0);
+        // 준비(Given): 뒤의 민감 습지 후보 검증에는 비민감 가상 지정을 포함하지 않는다.
+        jdbc.update("delete from protected_area where kind = ?", "TEST_NON_SENSITIVE");
+        // 준비(Given): 가상 비민감 종류도 정리한다.
+        jdbc.update("delete from protected_kind where code = ?", "TEST_NON_SENSITIVE");
         // 준비(Given): 공개 민감 습지 지정의 종류를 추가한다.
         jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
                 "WETLAND", "습지보호지역", true, true);
@@ -105,14 +158,20 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
                 values ('TEST_PRIVATE','가상 비공개',ST_Multi(ST_GeomFromText(?,4326)),'비공개 출처')
                 returning id
                 """, Long.class, PRIVATE_AREA);
+        // 실행(When): 공개 습지 자료는 있지만 대표점 반경 안에 없을 때의 요약을 읽는다.
+        AreaLayerSummary zeroNearby = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        // 검증(Then): 공개 보호지역과 민감지역 자료 자체는 있으므로 존재 표시는 참이다.
+        assertThat(zeroNearby.protectedLayer()).isTrue();
+        // 검증(Then): 공개 습지는 민감 지정이므로 민감지역 자료 존재 표시도 참이다.
+        assertThat(zeroNearby.sensitiveLayer()).isTrue();
+        // 검증(Then): 자료가 있어도 지정이 원 밖이면 합집합 면적은 두 반경 모두 0㎡다.
+        assertThat(zeroNearby.protectedUnionM2()).containsEntry(1000, 0.0).containsEntry(5000, 0.0);
         // 준비(Given): 부지와 교차하지만 대표점 5000m 원 안에도 있는 공개 지정을 추가한다.
         Long nearAreaId = jdbc.queryForObject("""
                 insert into protected_area(kind,name,geom,source)
                 values ('WETLAND','가상 근접 습지',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
                 returning id
                 """, Long.class, NEAR_AREA);
-        // 준비(Given): DB에서 같은 사업장과 경계를 도메인 Site로 다시 읽는다.
-        Site site = sites.findById(siteId).orElseThrow();
         // 검증(Then): 저장된 사업장에는 실제 테스트 부지가 들어 있다.
         assertThat(site.boundary()).isNotNull();
         // 검증(Then): 대표점은 습지 밖이다.
@@ -165,6 +224,27 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         assertThat(hit.sensitiveArea()).isTrue();
         // 검증(Then): 출처는 가상 자료의 출처 그대로다.
         assertThat(hit.source()).isEqualTo("가상 출처");
+        // 준비(Given): 같은 근접 습지 도형을 다시 지정해 면적 중복 제거를 검사한다.
+        jdbc.update("""
+                insert into protected_area(kind,name,geom,source)
+                values ('WETLAND','중복 가상 습지',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                """, NEAR_AREA);
+        // 준비(Given): 국립공원 3km 참고 버퍼를 공개 종류로 추가한다.
+        jdbc.update("insert into protected_kind(code,name,sensitive_area,is_public) values (?,?,?,?)",
+                "NATIONAL_PARK_3KM", "가상 참고 버퍼", false, true);
+        // 준비(Given): 근접 습지와 떨어진 버퍼를 1000m 원 안에 추가한다.
+        jdbc.update("""
+                insert into protected_area(kind,name,geom,source)
+                values ('NATIONAL_PARK_3KM','가상 버퍼',ST_Multi(ST_GeomFromText(?,4326)),'가상 출처')
+                """, BUFFER_AREA);
+        // 실행(When): 중복 지정과 참고 버퍼가 있는 상태에서 합집합 면적을 다시 읽는다.
+        AreaLayerSummary withDuplicates = nearby.areaLayerSummary(site, List.of(1000, 5000));
+        // 검증(Then): 두 번 지정한 같은 습지는 합집합 면적에서 한 번만 센다.
+        assertThat(withDuplicates.protectedUnionM2().get(1000))
+                .isCloseTo(nearHit.overlapM2().get(1000), within(1.0));
+        // 검증(Then): 별도로 놓인 국립공원 참고 버퍼도 지정 합집합 면적에 더하지 않는다.
+        assertThat(withDuplicates.protectedUnionM2().get(5000))
+                .isCloseTo(nearHit.overlapM2().get(5000), within(1.0));
     }
 
     private static Path emptyDirectory() {
