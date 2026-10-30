@@ -1,6 +1,7 @@
 package kr.terre.domain.disclosure.application;
 
 import kr.terre.domain.disclosure.model.Framework;
+import kr.terre.domain.disclosure.model.FrameworkAlreadyExistsException;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.exception.CustomException;
@@ -40,8 +41,13 @@ public class AdminFrameworkService {
 		if (sameKeyExists) {
 			throw new CustomException(ErrorCode.FRAMEWORK_CODE_CONFLICT);
 		}
-		// 5) 새 코드이면 저장소에 그대로 저장한다.
-		frameworkRepository.save(framework);
+		// 5) 새 코드이면 INSERT 만 한다. 3) 확인 뒤 다른 요청이 같은 코드를 먼저 저장했으면 기존 값을 덮지 않고
+		//    저장소가 FrameworkAlreadyExistsException 을 던지므로, 그때도 409(FRAMEWORK_ALREADY_EXISTS)로 답한다.
+		try {
+			frameworkRepository.insert(framework);
+		} catch (FrameworkAlreadyExistsException e) {
+			throw new CustomException(ErrorCode.FRAMEWORK_ALREADY_EXISTS);
+		}
 		// 6) 등록 요청에 썼던 framework 값을 그대로 응답으로 돌려준다.
 		return framework;
 	}

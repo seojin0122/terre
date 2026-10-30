@@ -6,8 +6,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import kr.terre.domain.disclosure.infrastructure.entity.FrameworkEntity;
 import kr.terre.domain.disclosure.model.Framework;
+import kr.terre.domain.disclosure.model.FrameworkAlreadyExistsException;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
@@ -15,6 +18,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 class FrameworkRepositoryAdapter implements FrameworkRepository {
+
+	// 유니크 제약 위반의 표준 SQLState (제약 이름에 기대지 않으려고 이 값으로 구분한다). 23505 = unique_violation
+	private static final String UNIQUE_VIOLATION = "23505";
 
 	private final FrameworkJpaRepository frameworkJpaRepository;
 
@@ -40,6 +46,21 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 		return frameworkJpaRepository.findAll(Sort.by("sort")).stream()
 				.map(e -> new Framework(e.getCode(), e.getName(), e.getVersion(), e.getSort()))
 				.toList();
+	}
+
+	@Override
+	public void insert(Framework framework) {
+		try {
+			// 1) INSERT 만 한다. 같은 코드가 이미 있으면(동시에 먼저 등록된 경우 포함) 기존 값을 덮지 않고 기본키 위반으로 실패한다.
+			frameworkJpaRepository.insertOnly(framework.code(), framework.name(), framework.version(), framework.sort());
+		} catch (DataIntegrityViolationException e) {
+			// 2) 유니크(기본키) 위반이면 도메인 예외로 바꾼다. framework 의 유니크 제약은 기본키(code)뿐이다.
+			//    not null 같은 다른 제약 위반은 그대로 던진다.
+			if (e.getCause() instanceof ConstraintViolationException cve && UNIQUE_VIOLATION.equals(cve.getSQLState())) {
+				throw new FrameworkAlreadyExistsException();
+			}
+			throw e;
+		}
 	}
 
 	@Override

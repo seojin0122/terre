@@ -36,8 +36,10 @@ class AdminFrameworkServiceTest {
 		// 실행(When): ADMIN 이 새 공시 기준 등록을 요청한다
 		service.register(framework);
 
-		// 검증(Then): 요청한 값 그대로 저장소의 save 가 한 번 불려야 한다
-		verify(frameworkRepository).save(framework);
+		// 검증(Then): 등록은 기존 값을 덮지 않도록 INSERT 전용(insert)으로 요청한 값 그대로 한 번 저장해야 한다
+		verify(frameworkRepository).insert(framework);
+		// 검증(Then): 갱신까지 하는 save 는 등록에서 쓰면 안 된다
+		verify(frameworkRepository, never()).save(any());
 	}
 
 	@Test
@@ -55,8 +57,8 @@ class AdminFrameworkServiceTest {
 						// 검증(Then): 이미 존재하는 공시 기준이므로 오류 코드가 FRAMEWORK_ALREADY_EXISTS(409) 여야 한다
 						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_ALREADY_EXISTS));
 
-		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
-		verify(frameworkRepository, never()).save(any());
+		// 검증(Then): 거절했으므로 저장소에 아무것도 추가하면 안 된다
+		verify(frameworkRepository, never()).insert(any());
 	}
 
 	@Test
@@ -71,8 +73,8 @@ class AdminFrameworkServiceTest {
 				.isInstanceOfSatisfying(CustomException.class,
 						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_CODE_INVALID));
 
-		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
-		verify(frameworkRepository, never()).save(any());
+		// 검증(Then): 거절했으므로 저장소에 아무것도 추가하면 안 된다
+		verify(frameworkRepository, never()).insert(any());
 	}
 
 	@Test
@@ -92,8 +94,8 @@ class AdminFrameworkServiceTest {
 				.isInstanceOfSatisfying(CustomException.class,
 						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_CODE_CONFLICT));
 
-		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
-		verify(frameworkRepository, never()).save(any());
+		// 검증(Then): 거절했으므로 저장소에 아무것도 추가하면 안 된다
+		verify(frameworkRepository, never()).insert(any());
 	}
 
 	@Test

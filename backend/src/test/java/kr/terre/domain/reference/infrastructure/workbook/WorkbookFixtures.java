@@ -50,6 +50,7 @@ final class WorkbookFixtures {
             }
             @Override public boolean existsByCode(String code) { return fixedCodes.contains(code); }
             @Override public List<Framework> findAll() { return fixed; }
+            @Override public void insert(Framework framework) { throw new UnsupportedOperationException(); }
             @Override public void save(Framework framework) { throw new UnsupportedOperationException(); }
         };
     }

@@ -16,6 +16,13 @@ public interface FrameworkRepository {
 	/** 모든 공시 기준을 정렬 순서(sort) 순으로 돌려준다. 하나도 없으면 빈 목록이다. */
 	List<Framework> findAll();
 
-	/** 공시 기준 한 줄을 저장한다. 코드가 이미 있으면 갱신, 없으면 추가한다. */
+	/**
+	 * 새 공시 기준 한 줄을 추가만 한다(기존 값을 갱신하지 않는다). 등록에서 쓴다.
+	 *
+	 * @throws FrameworkAlreadyExistsException 같은 코드가 이미 있어(DB 기본키 위반) 추가할 수 없을 때
+	 */
+	void insert(Framework framework);
+
+	/** 공시 기준 한 줄을 저장한다. 코드가 이미 있으면 갱신, 없으면 추가한다. 수정에서 쓴다. */
 	void save(Framework framework);
 }
