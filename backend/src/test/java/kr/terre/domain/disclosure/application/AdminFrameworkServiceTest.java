@@ -1,0 +1,68 @@
+package kr.terre.domain.disclosure.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Set;
+import kr.terre.domain.disclosure.model.Framework;
+import kr.terre.domain.disclosure.model.FrameworkRepository;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.actor.Actor;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class AdminFrameworkServiceTest {
+
+	// 공시 기준 기준표 저장소 포트를 가짜로 대체한다.
+	@Mock
+	FrameworkRepository frameworkRepository;
+
+	@Test
+	void ADMIN이_새_기준코드로_등록하면_저장소에_그대로_저장된다() {
+		// 준비(Given): ADMIN 권한의 사용자(Actor)
+		Actor admin = new Actor(1L, MemberRole.ADMIN, null);
+		// 준비(Given): 새로 등록할 공시 기준(아직 기준표에 없는 코드 "ISSB")
+		Framework framework = new Framework("ISSB", "ISSB 기준", "2023", 5);
+		// 준비(Given): "ISSB" 코드는 기준표에 아직 없다고 가짜 포트가 답하게 한다
+		when(frameworkRepository.findExistingCodes(List.of("ISSB"))).thenReturn(Set.of());
+		// 준비(Given): 테스트 대상 서비스를 가짜 포트로 만든다
+		AdminFrameworkService service = new AdminFrameworkService(frameworkRepository);
+
+		// 실행(When): ADMIN 이 새 공시 기준 등록을 요청한다
+		service.register(admin, framework);
+
+		// 검증(Then): 요청한 값 그대로 저장소의 save 가 한 번 불려야 한다
+		verify(frameworkRepository).save(framework);
+	}
+
+	@Test
+	void 이미_있는_기준코드로_등록하면_저장하지_않고_409로_거절한다() {
+		// 준비(Given): ADMIN 권한의 사용자(Actor)
+		Actor admin = new Actor(1L, MemberRole.ADMIN, null);
+		// 준비(Given): 이미 기준표에 있는 코드("TNFD")로 등록을 시도하는 요청
+		Framework framework = new Framework("TNFD", "TNFD 기준", "1.0", 1);
+		// 준비(Given): "TNFD" 코드가 이미 기준표에 있다고 가짜 포트가 답하게 한다
+		when(frameworkRepository.findExistingCodes(List.of("TNFD"))).thenReturn(Set.of("TNFD"));
+		// 준비(Given): 테스트 대상 서비스를 가짜 포트로 만든다
+		AdminFrameworkService service = new AdminFrameworkService(frameworkRepository);
+
+		// 실행(When)+검증(Then): 이미 있는 코드이므로 업무 예외(CustomException)로 거절돼야 한다
+		assertThatThrownBy(() -> service.register(admin, framework))
+				.isInstanceOfSatisfying(CustomException.class,
+						// 검증(Then): 이미 존재하는 공시 기준이므로 오류 코드가 FRAMEWORK_ALREADY_EXISTS(409) 여야 한다
+						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_ALREADY_EXISTS));
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(frameworkRepository, never()).save(any());
+	}
+}

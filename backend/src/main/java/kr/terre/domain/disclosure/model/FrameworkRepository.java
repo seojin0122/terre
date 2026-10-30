@@ -12,4 +12,7 @@ public interface FrameworkRepository {
 
 	/** 모든 공시 기준을 정렬 순서(sort) 순으로 돌려준다. 하나도 없으면 빈 목록이다. */
 	List<Framework> findAll();
+
+	/** 공시 기준 한 줄을 저장(추가)한다. */
+	void save(Framework framework);
 }

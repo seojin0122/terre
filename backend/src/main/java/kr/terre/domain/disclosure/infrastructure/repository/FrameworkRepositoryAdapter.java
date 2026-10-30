@@ -35,4 +35,17 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 				.map(e -> new Framework(e.getCode(), e.getName(), e.getVersion(), e.getSort()))
 				.toList();
 	}
+
+	@Override
+	public void save(Framework framework) {
+		// 1) 도메인 값(Framework)을 JPA 엔티티(FrameworkEntity)로 바꾼다.
+		FrameworkEntity entity = FrameworkEntity.builder()
+				.code(framework.code())
+				.name(framework.name())
+				.version(framework.version())
+				.sort(framework.sort())
+				.build();
+		// 2) 바꾼 엔티티를 저장한다. 기본키(code)가 이미 있으면 갱신, 없으면 새로 추가된다.
+		frameworkJpaRepository.save(entity);
+	}
 }

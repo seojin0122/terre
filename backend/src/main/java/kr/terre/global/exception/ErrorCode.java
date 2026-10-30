@@ -27,6 +27,7 @@ public enum ErrorCode {
 	FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
 	EMAIL_TAKEN(HttpStatus.CONFLICT, "이미 가입된 이메일입니다."),
 	ALREADY_ONBOARDED(HttpStatus.CONFLICT, "이미 첫 설정을 마쳤습니다."),
+	FRAMEWORK_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 등록된 공시 기준 코드입니다."),
 	// Redis·DB 같은 저장소 장애일 때 쓰는 코드 (뼈대: 아직 어떤 핸들러도 이 코드로 바꾸지 않는다)
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 뒤에 다시 시도해 주세요.");
 
