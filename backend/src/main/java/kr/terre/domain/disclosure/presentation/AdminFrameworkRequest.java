@@ -8,7 +8,7 @@ import kr.terre.domain.disclosure.model.Framework;
 
 /**
  * POST /api/v1/admin/frameworks 요청 본문. 새 공시 기준 한 줄을 등록할 때 쓴다.
- * frontend/src/lib/api.ts 의 Framework 와 칸 이름을 맞춘다(version · sort 포함).
+ * DB framework 표의 칸(code · name · version · sort)과 이름을 맞춘다.
  */
 public record AdminFrameworkRequest(
 		@NotBlank(message = "공시 기준 코드를 입력해 주세요.")

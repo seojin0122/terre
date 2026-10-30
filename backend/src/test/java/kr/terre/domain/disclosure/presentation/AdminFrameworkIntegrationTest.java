@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import jakarta.persistence.EntityManager;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,7 @@ class AdminFrameworkIntegrationTest {
 
 	@Autowired MockMvc mvc;
 	@Autowired JdbcTemplate jdbc;
+	@Autowired EntityManager em;
 	@Autowired ObjectMapper mapper;
 
 	// ADMIN 역할로 로그인한 것처럼 흉내 내는 토큰.
@@ -82,6 +84,8 @@ class AdminFrameworkIntegrationTest {
 				.andReturn();
 
 		// DB 에도 실제로 한 줄이 저장돼야 한다(응답만 맞고 저장이 안 되면 안 되므로).
+		// JPA 가 아직 flush 를 안 했을 수 있으니, JdbcTemplate 순수 SQL 로 조회하기 전에 직접 flush 한다.
+		em.flush();
 		Map<String, Object> row = jdbc.queryForMap("select code, name, version, sort from framework where code = ?",
 				NEW_CODE);
 		assertThat(row.get("name")).isEqualTo("새 공시 기준");
@@ -117,6 +121,7 @@ class AdminFrameworkIntegrationTest {
 				.andExpect(jsonPath("$.sort").value(7));
 
 		// DB 의 그 코드 행도 수정된 값으로 바뀌어 있어야 한다.
+		em.flush();
 		Map<String, Object> row = jdbc.queryForMap("select name, version, sort from framework where code = ?",
 				EXISTING_CODE);
 		assertThat(row.get("name")).isEqualTo("수정된 이름");

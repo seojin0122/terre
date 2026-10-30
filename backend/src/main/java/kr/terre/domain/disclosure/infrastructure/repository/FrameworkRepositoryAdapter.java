@@ -51,8 +51,7 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 				.version(framework.version())
 				.sort(framework.sort())
 				.build();
-		// 2) 바꾼 엔티티를 저장하고 즉시 DB 에 반영(flush)한다. 기본키(code)가 이미 있으면 갱신, 없으면 새로 추가된다.
-		//    flush 를 안 하면 같은 트랜잭션에서 JdbcTemplate 같은 순수 SQL 조회가 아직 DB 에 안 간 변경을 못 볼 수 있다.
-		frameworkJpaRepository.saveAndFlush(entity);
+		// 2) 바꾼 엔티티를 저장한다. 기본키(code)가 이미 있으면 갱신, 없으면 새로 추가된다.
+		frameworkJpaRepository.save(entity);
 	}
 }
