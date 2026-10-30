@@ -14,6 +14,8 @@ export function ActionInquiry({ siteId, groups, group, initialMessage, contactNa
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<InquiryCreated | null>(null);
+  // 취소뿐 아니라 ×·Esc도 같은 요청 잠금을 확인해, 재열기로 중복 전송을 우회하지 못하게 한다.
+  const requestClose = () => { if (!pending.current) onClose(); };
   const set = <K extends keyof InquiryInput>(key: K, value: InquiryInput[K]) => setForm(f => ({ ...f, [key]: value }));
   const send = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -25,11 +27,11 @@ export function ActionInquiry({ siteId, groups, group, initialMessage, contactNa
     finally { pending.current = false; setSending(false); }
   };
   const options = [...new Map(groups.map(g => [g.code, g.name])).entries()];
-  return <Modal title={receipt ? '문의가 접수되었습니다' : '프로젝트 문의'} onClose={onClose}>
+  return <Modal title={receipt ? '문의가 접수되었습니다' : '프로젝트 문의'} onClose={requestClose}>
     {receipt ? <div className="action-inquiry">
       <p>담당 컨설턴트가 확인하고 적어 주신 이메일로 연락드립니다. 비용과 기간은 상담에서 안내합니다.</p>
       <p role="status">접수번호 <strong>{receipt.ticketNo}</strong></p>
-      <button type="button" className="btn primary" onClick={onClose}>확인</button>
+      <button type="button" className="btn primary" onClick={requestClose}>확인</button>
     </div> : <form className="action-inquiry" onSubmit={send}>
       <p>남겨 주신 내용은 담당 컨설턴트에게 전달됩니다. 비용과 기간은 상담에서 안내합니다.</p>
       <fieldset disabled={sending}>
@@ -44,7 +46,7 @@ export function ActionInquiry({ siteId, groups, group, initialMessage, contactNa
         <label className="action-consent"><input type="checkbox" checked={form.agree} onChange={e => set('agree', e.target.checked)} />문의 처리를 위한 개인정보 수집·이용에 동의합니다</label>
       </fieldset>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="action-buttons"><button type="button" className="btn" disabled={sending} onClick={onClose}>취소</button>
+      <div className="action-buttons"><button type="button" className="btn" disabled={sending} onClick={requestClose}>취소</button>
         <button type="submit" className="btn primary" disabled={sending}>{sending ? '보내는 중…' : '문의 보내기'}</button></div>
     </form>}
   </Modal>;
