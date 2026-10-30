@@ -11,6 +11,9 @@ import kr.terre.domain.disclosure.model.FrameworkRepository;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
@@ -22,7 +25,12 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 	// 유니크 제약 위반의 표준 SQLState (제약 이름에 기대지 않으려고 이 값으로 구분한다). 23505 = unique_violation
 	private static final String UNIQUE_VIOLATION = "23505";
 
+	// 공시 기준 등록 전용 권고 잠금 번호. 다른 권고 잠금(대조표 적용 8_045_107_080)과 겹치지 않게 이슈 번호(16)로 끝낸다.
+	private static final long REGISTRATION_LOCK_KEY = 8_045_107_016L;
+
 	private final FrameworkJpaRepository frameworkJpaRepository;
+	// 권고 잠금 SQL 한 줄을 부르는 데만 쓴다(JPA 트랜잭션과 같은 연결을 쓴다).
+	private final JdbcTemplate jdbcTemplate;
 
 	@Override
 	public Set<String> findExistingCodes(Collection<String> codes) {
@@ -46,6 +54,14 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 		return frameworkJpaRepository.findAll(Sort.by("sort")).stream()
 				.map(e -> new Framework(e.getCode(), e.getName(), e.getVersion(), e.getSort()))
 				.toList();
+	}
+
+	@Override
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void lockForRegistration() {
+		// 1) 트랜잭션 단위 권고 잠금을 건다. 다른 등록이 같은 잠금을 쥐고 있으면 그 트랜잭션이 끝날 때까지 기다린다.
+		// 2) 트랜잭션이 끝나면(커밋 · 롤백) DB 가 알아서 푼다. 트랜잭션 밖에서 부르면 바로 풀려 의미가 없으므로 MANDATORY 로 막는다.
+		jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?)", Object.class, REGISTRATION_LOCK_KEY);
 	}
 
 	@Override
