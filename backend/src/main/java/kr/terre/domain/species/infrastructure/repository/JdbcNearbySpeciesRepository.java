@@ -17,7 +17,7 @@ public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
                 select unnest(?::integer[]) as radius_m
             ), scoped as not materialized (
                 select o.ktsn, o.geom
-                from species_observation o
+                from species_observation o join species s on s.ktsn=o.ktsn
             ), dataset as (
                 select exists(select 1 from scoped where geom is not null) as present
             ), eligible as (

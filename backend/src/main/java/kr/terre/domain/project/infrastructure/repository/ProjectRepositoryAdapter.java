@@ -3,6 +3,7 @@ package kr.terre.domain.project.infrastructure.repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Optional;
 import kr.terre.domain.project.infrastructure.entity.CustomerProjectEntity;
 import kr.terre.domain.project.model.Project;
 import kr.terre.domain.project.model.ProjectCustomer;
@@ -29,6 +30,11 @@ class ProjectRepositoryAdapter implements ProjectRepository {
 
     private final JdbcTemplate jdbc;
     private final CustomerProjectJpaRepository entities;
+
+    @Override
+    public Optional<Project> find(long projectId) {
+        return jdbc.query(PROJECT_SELECT + " WHERE p.id = ?", ProjectRepositoryAdapter::project, projectId).stream().findFirst();
+    }
 
     @Override
     public List<Project> findActiveProjects() {

@@ -17,6 +17,8 @@ public enum ErrorCode {
 	MAP_TILE_NOT_FOUND(HttpStatus.NOT_FOUND, "없는 타일입니다."),
 	REGION_NOT_FOUND(HttpStatus.NOT_FOUND, "지역을 찾을 수 없습니다."),
 	CUSTOMER_NOT_ACTIVE(HttpStatus.BAD_REQUEST, "존재하는 실행 계약 고객사를 골라 주세요."),
+	PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "프로젝트를 찾을 수 없습니다."),
+	OBSERVATION_FILE_INVALID(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CSV 파일만 올릴 수 있습니다."),
 	INVALID_MONTH(HttpStatus.BAD_REQUEST, "시작월은 올바른 yyyy-MM 형식으로 적어 주세요."),
 	COMPANY_WORKBOOK_UNREADABLE(HttpStatus.BAD_REQUEST, "대조표 엑셀(.xlsx)을 읽지 못했습니다."),
 	COMPANY_WORKBOOK_ACCESS_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "대조표 파일에 접근하지 못했습니다."),
