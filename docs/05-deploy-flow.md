@@ -72,6 +72,32 @@ docker compose --env-file ~/app/.env logs -f screening
 docker compose --env-file ~/app/.env logs -f web
 ```
 
+## 컨테이너 안전장치 (S15P31C107-130)
+docker-compose.yml 에만 있는 설정. 데이터 볼륨엔 영향 없음. 머지 → develop 자동 배포 때 컨테이너 5개가 재생성되며 적용된다.
+
+| 설정 | 값 | 이유 |
+| --- | --- | --- |
+| 로그 상한 (`x-logging` 앵커, 5개 공통) | json-file, 10MB × 5개 = 컨테이너당 최대 50MB | 평소엔 하루 1MB 미만이지만 부하 테스트(-126) 땐 시간당 수십 MB. 상한이 없으면 `docker logs` 파일이 디스크를 계속 먹는다 |
+| backend healthcheck | `/actuator/health` 를 bash `/dev/tcp` 로 요청, 본문에 `"status"` 가 있으면 통과. 15초마다, 4번 연속 실패면 unhealthy, 처음 60초는 안 센다 | JRE 이미지에 curl 이 없어 bash 로 HTTP 를 친다. 200 만 인정하지 않는 이유: health 에 screening 연결 상태가 포함돼 screening 이 늦게 뜨면 503 이 나는데, 그때도 backend 자체는 요청을 받는 상태다 |
+| web `depends_on: backend: service_healthy` | web 은 backend 헬스체크 통과 뒤에 뜬다 | 전에는 backend 가 켜지기만 하면 web 이 떠서 배포 직후 JVM 기동 중 짧은 502 가 날 수 있었다 |
+| mem_limit | backend 2g · db 2g · screening 1g · redis 512m · web 256m | 넘으면 그 컨테이너만 OOM 으로 재시작되고(restart: unless-stopped) 서버·다른 컨테이너는 영향 없다. 실측(backend 450~935MB, db 180MB, screening 45MB, redis 20MB, web 12MB)의 2~10 배 여유. backend JVM 은 Dockerfile 의 `-XX:MaxRAMPercentage=60` 으로 2g 의 60%(약 1.2GB)까지만 힙으로 쓴다 |
+
+주의: unhealthy 가 돼도 Docker 는 컨테이너를 자동 재시작하지 않는다(재시작은 프로세스가 죽었을 때만). unhealthy 는 `docker ps` 의 STATUS 에서 보이므로 확인 뒤 `docker compose ... restart backend` 로 살린다.
+
+로컬 검증 (2026-10-30, Docker Desktop 29.7.2, `docker compose --env-file .env --profile app up -d --build`):
+
+| 확인 | 결과 |
+| --- | --- |
+| `docker compose config` | 통과. mem_limit · logging · healthcheck · depends_on 조건이 5개 서비스에 펼쳐짐 |
+| 기동 순서 | db · redis Healthy → backend Started → **backend Healthy(20초) → web Starting**. web 이 backend 헬스 통과를 기다림 |
+| `docker inspect` | 5개 모두 `LogConfig = json-file {max-file 5, max-size 10m}`, Memory 상한 = 설정값. backend · db · redis · screening Health = healthy |
+| `docker stats` | backend 450MiB / 2GiB, db 76MiB / 2GiB, screening 34MiB / 1GiB, redis 18MiB / 512MiB, web 12MiB / 256MiB |
+| JVM 최대 힙 | `MaxHeapSize = 1289748480`(약 1.2GB, 2g 의 60%) |
+| 헬스체크 명령 | 8080 응답 있음 → 종료코드 0, 아무도 안 듣는 포트 → 1. 기동 직후 첫 검사는 실패(JVM 기동 전), 5초 뒤 통과 |
+| 외부 응답 | `/` 200, `/api/v1/me` 401(로그인 필요, 정상), `/api/actuator/health` UP |
+
+배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io:8088/` 200.
+
 ## DB 백업 (S15P31C107-124)
 `scripts/backup-db.sh` 가 실행 중인 db 컨테이너(`terre-service-db-1`)에서 `pg_dump --no-owner | gzip` 으로 `~/app/backups/<DB>_<날짜>.sql.gz` 를 만들고 7일 지난 파일을 지운다. 쓰는 중에는 실행마다 다른 임시 파일(`.partial.XXXXXX`)에 받았다가 끝나면 이름을 바꾸므로 중간에 끊긴 파일이 백업으로 남지 않고, `flock` 으로 한 번에 하나만 실행되므로 cron 과 수동 실행이 겹쳐도 같은 파일을 두 번 쓰지 않는다(겹치면 두 번째는 "이미 실행 중" 으로 종료 코드 1). 서버의 `~/app/scripts/backup-db.sh` 는 저장소 파일을 복사한 것이라 바꾸면 다시 복사한다.
 
