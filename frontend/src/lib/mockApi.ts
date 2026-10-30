@@ -37,6 +37,7 @@
 // | GET  /projects/{id}, GET /projects/{id}/observations/points | #103 이성훈 | 미협의 |
 // | POST /projects/{id}/observations | #62 백승학 | 미협의 |
 
+import { mockHexParams, mockHexResult } from './mockHex';
 import {
   PASSWORD_MIN_LENGTH,
   UPLOAD_EXTENSIONS,
@@ -1021,6 +1022,16 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
   // 저장한 값을 화면이 바꾸지 못하게 복사본을 준다
   const sites = loadSites();
   const visible = sites.filter(x => me.role !== 'CORP' || x.orgId === me.org?.id);
+  const hexPath = pathname.match(/^\/sites\/(\d+)\/hex$/);
+  if (hexPath) {
+    const site = visible.find(x => x.id === Number(hexPath[1]));
+    if (!site) return fail(404, '찾는 사업장이 없습니다.');
+    if (method === 'GET') return ok(mockHexParams(site));
+    if (method === 'POST') {
+      const result = mockHexResult(body, site);
+      return result ? ok(result) : fail(400, '표시할 지도 칸을 확인해 주세요.');
+    }
+  }
   if (route === 'GET /sites') return ok(visible.map(x => ({ ...x, boundary: undefined })));
   if (route === 'POST /sites') {
     const b = (body ?? {}) as Partial<SiteBody>;

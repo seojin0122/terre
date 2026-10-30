@@ -5,6 +5,7 @@
 
 import { AttributionControl, Map as MlMap, Marker, Popup, type GeoJSONSource, type VectorTileSource } from 'maplibre-gl';
 import type { Area, BBox, MapLayers, RegionLevel, Site } from '../api';
+import type { FeatureCollection, Polygon } from 'geojson';
 import { circle, off, type LngLat } from './geo';
 import { addSiteLayers, addTileLayers, baseStyle, colorOf, demSource, KOREA_BOUNDS, MAX_BOUNDS } from './style';
 
@@ -57,6 +58,10 @@ export class MapCtl {
   private siteMks: Marker[] = [];
   private ringMks: Marker[] = [];
   private moved = false;
+  private hexShown: FeatureCollection | null = null;
+  private hexAnimation = 0;
+  private hexVersion = 0;
+  private hexTip: Popup | null = null;
   /** 지도에서 패널 · 검색줄에 가리지 않게 비워 둘 자리(화면이 알려 준다) */
   private padding: () => Padding = () => ({ top: 90, bottom: 40, left: 40, right: 460 });
 
@@ -78,7 +83,79 @@ export class MapCtl {
   }
 
   destroy() {
+    this.hexVersion++;
+    cancelAnimationFrame(this.hexAnimation);
+    this.hexTip?.remove();
     this.map.remove();
+  }
+
+  /** 거리 기둥과 고정 종 격자. 끄면 평면으로 돌아가며 기본 지도 레이어는 보존한다. */
+  showHex(features: FeatureCollection | null, padding?: Padding, outline?: FeatureCollection | null) {
+    const version = ++this.hexVersion;
+    this.whenReady(() => {
+      if (version !== this.hexVersion) return;
+      const m = this.map;
+      const previous = this.hexShown;
+      const next = features?.features.length ? features : null;
+      if (!next && !previous) {
+        // 끄는 애니메이션 중 이탈·사업장 변경으로 정리가 반복되면 남은 소스도 즉시 비운다.
+        cancelAnimationFrame(this.hexAnimation);
+        this.hexAnimation = 0;
+        this.hexTip?.remove();
+        const source = m.getSource('hex') as GeoJSONSource | undefined;
+        source?.setData({ type: 'FeatureCollection', features: [] });
+        (m.getSource('hex-outline') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+        if (source) {
+          m.setPaintProperty('hex-ext', 'fill-extrusion-height', 0);
+          m.easeTo({ pitch: 0, bearing: 0, duration: 0 });
+        }
+        return;
+      }
+      this.hexTip?.remove();
+      if (!m.getSource('hex')) {
+        m.addSource('hex', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        m.addLayer({ id: 'hex-ext', type: 'fill-extrusion', source: 'hex', paint: {
+          'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'h'],
+          'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.88,
+        } });
+        m.addSource('hex-outline', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        m.addLayer({ id: 'hex-outline', type: 'line', source: 'hex-outline', paint: {
+          'line-color': '#6d28d9', 'line-width': 2.2, 'line-dasharray': [2, 1.4], 'line-opacity': 0.9,
+        } });
+        const tip = new Popup({ closeButton: false, closeOnClick: false, offset: 10, maxWidth: '240px' });
+        this.hexTip = tip;
+        m.on('mousemove', 'hex-ext', e => {
+          const text = e.features?.[0]?.properties?.tip;
+          if (text && this.hexShown) tip.setLngLat(e.lngLat).setHTML(esc(String(text)).replace(/\n/g, '<br>')).addTo(m);
+        });
+        m.on('mouseleave', 'hex-ext', () => tip.remove());
+      }
+      const before = new Map((previous?.features ?? []).map(f => [String(f.properties?.id), Number(f.properties?.h ?? 0)]));
+      const data: FeatureCollection = next
+        ? { ...next, features: next.features.map(f => ({ ...f, properties: { ...f.properties, h0: before.get(String(f.properties?.id)) ?? 0 } })) }
+        : { ...previous!, features: previous!.features.map(f => ({ ...f, properties: { ...f.properties, h0: f.properties?.h ?? 0, h: 0 } })) };
+      this.hexShown = next;
+      cancelAnimationFrame(this.hexAnimation);
+      const source = m.getSource('hex') as GeoJSONSource;
+      source.setData(data);
+      (m.getSource('hex-outline') as GeoJSONSource).setData((next && outline) || { type: 'FeatureCollection', features: [] });
+      m.setPaintProperty('hex-ext', 'fill-extrusion-height', ['get', 'h0']);
+      const start = performance.now(), duration = next ? 1100 : 450;
+      const animate = (now: number) => {
+        if (version !== this.hexVersion) return;
+        const t = Math.min(1, (now - start) / duration), eased = 1 - Math.pow(1 - t, 3);
+        m.setPaintProperty('hex-ext', 'fill-extrusion-height', ['+', ['get', 'h0'], ['*', ['-', ['get', 'h'], ['get', 'h0']], eased]]);
+        if (t < 1) this.hexAnimation = requestAnimationFrame(animate);
+        else if (!next) source.setData({ type: 'FeatureCollection', features: [] });
+      };
+      this.hexAnimation = requestAnimationFrame(animate);
+      if (next && !previous) {
+        const pts = next.features.flatMap(f => (f.geometry as Polygon).coordinates[0]);
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const camera = m.cameraForBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding, bearing: 24 });
+        m.easeTo({ center: camera?.center, zoom: camera?.zoom === undefined ? undefined : camera.zoom + 0.2, pitch: 57, bearing: 24, duration: 1200 });
+      } else if (!next) m.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+    });
   }
 
   setHandlers(h: MapHandlers) {
