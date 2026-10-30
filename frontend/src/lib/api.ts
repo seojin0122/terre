@@ -288,6 +288,8 @@ export interface Me {
   // TODO(API 협의): onboarded 필드 이름과 의미(첫 설정을 저장했거나 건너뛰었으면 true. DB 의 member.onboarded_at 이 있으면 true)
   /** 첫 설정을 마쳤는지. false 인 기업 담당자는 /welcome 으로 간다 */
   onboarded: boolean;
+  /** 완성본 /me의 선택 공시 기준. 이전 응답에는 없을 수 있다. */
+  frameworks?: string[];
 }
 
 /** POST /auth/login 의 요청 */
@@ -916,6 +918,9 @@ export interface Pressure {
  */
 export interface Assessment {
   id: number;
+  /** 완성본 AssessmentView. 누락된 예전 응답은 액션 전달 대상으로 쓰지 않는다. */
+  actionSnapshotAvailable?: boolean;
+  site?: { id: number; orgId: number; name: string };
   createdAt: string;
   /** 진단한 뒤 사업장 정보(업종 · 발전원 · 위치 · 영역 등)가 바뀌었으면 true. 결과는 볼 수 있지만 지금 사업장 결과는 아니다 */
   stale: boolean;

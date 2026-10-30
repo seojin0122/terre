@@ -13,6 +13,7 @@ import { Legal } from './pages/Legal';
 import { NotFound } from './pages/NotFound';
 import { AnalysisPage } from './analysis/AnalysisPage';
 import { Diagnosis } from './pages/Diagnosis';
+import { Action } from './pages/Action';
 import { Report } from './pages/Report';
 import { Projects, ProjectsDenied } from './pages/Projects';
 import { ProjectDetailPage } from './pages/ProjectDetail';
@@ -21,9 +22,6 @@ import { ProjectDetailPage } from './pages/ProjectDetail';
  * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
  * 오른쪽 패널로 열린다. 고른 사업장 · 고객사는 ?site=&org= 로 넘긴다.
  */
-const STEP_PAGES: { path: string; title: string; desc: string }[] = [
-  { path: 'action', title: '액션', desc: '진단 결과에 맞는 대응 활동을 고릅니다.' },
-];
 
 export function App() {
   return (
@@ -42,9 +40,7 @@ export function App() {
             <Route element={<AnalysisPage />}>
               {/* 지도 단계의 패널은 AnalysisPage 가 직접 그린다 */}
               <Route path="map" element={null} />
-              {STEP_PAGES.map(p => (
-                <Route key={p.path} path={p.path} element={<Blank title={p.title} desc={p.desc} />} />
-              ))}
+              <Route path="action" element={<Action />} />
               <Route path="diagnosis" element={<Diagnosis />} />
               <Route path="report" element={<Report />} />
             </Route>

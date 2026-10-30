@@ -90,6 +90,8 @@ import {
   type UploadedFile,
 } from './api';
 import { mockDiagnosisIssues } from './mockDiagnosisIssues';
+import { mockActionPlan, sortMockActions } from './mockActions';
+import type { ActionPlan, ActionPreparation, ActionSort, InquiryInput } from './actionPanel';
 import { decodeCsv, parseObservationCsv, type ObservationCsvRow, type ObservedPrecision } from './observationCsv';
 
 /** 처음부터 있는 계정. 첫 설정을 이미 마쳤다 */
@@ -296,7 +298,7 @@ function mockPressures(industryCode: string, energySource: string | null): Press
 
 const ASSESS_KEY = 'terre.mock.assessments';
 /** 진단 한 번: 결과와, 그때의 사업장 정보(바뀌었는지 비교용) */
-type MockAssessment = Assessment & { siteId: number; snapshot: string; invalidated?: boolean };
+type MockAssessment = Assessment & { siteId: number; snapshot: string; invalidated?: boolean; actionPlan?: ActionPlan };
 
 function loadAssessments(): MockAssessment[] {
   try {
@@ -326,6 +328,7 @@ function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
   return structuredClone({
     id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, issues: a.issues, tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
+    site: { id: site.id, orgId: site.orgId, name: site.name }, actionSnapshotAvailable: a.actionPlan != null,
   });
 }
 
@@ -349,6 +352,7 @@ function runAssessment(site: SiteDetail): MockAssessment | string {
     issues: mockDiagnosisIssues(),
     tableVersions: [{ label: '가짜 대조표' }],
   };
+  a.actionPlan = mockActionPlan(a);
   saveAssessments([...all, a]);
   return a;
 }
@@ -1031,6 +1035,42 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
       const result = mockHexResult(body, site);
       return result ? ok(result) : fail(400, '표시할 지도 칸을 확인해 주세요.');
     }
+  }
+  // #69 합성 계약: 완성본 AssessmentController.actions / InquiryService / ReportController.summary.
+  const actionId = method === 'GET' ? pathname.match(/^\/assessments\/(\d+)\/actions$/)?.[1] : undefined;
+  if (actionId) {
+    const assessment = loadAssessments().find(a => a.id === Number(actionId));
+    if (!assessment || !visible.some(s => s.id === assessment.siteId)) return fail(404, '진단 결과가 없습니다.');
+    const requested = params.get('sort') ?? 'priority';
+    const sort: ActionSort = requested === 'effect' || requested === 'difficulty' ? requested : 'priority';
+    return ok(sortMockActions(assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null }, sort));
+  }
+  if (route === 'POST /inquiries') {
+    if (me.role !== 'CORP') return fail(403, '기업 담당자만 문의할 수 있습니다.');
+    const f = (body ?? {}) as Partial<InquiryInput>;
+    if (!f.agree) return fail(400, '개인정보 수집·이용에 동의해 주세요.');
+    if (!['PROJECT', 'PLAN', 'CONSULTING'].includes(f.type ?? '')) return fail(400, '문의 유형을 확인해 주세요.');
+    if (!f.contactName?.trim() || f.contactName.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email ?? '')
+      || (f.wishPeriod?.length ?? 0) > 60 || (f.message?.length ?? 0) > 3000) return fail(400, '입력한 연락처와 문의 내용을 확인해 주세요.');
+    if (f.siteId != null && !visible.some(s => s.id === f.siteId)) return fail(404, '찾는 사업장이 없습니다.');
+    // 개인정보를 브라우저 저장소에 남기지 않고 합성 접수번호만 반환한다.
+    return ok({ id: 1, ticketNo: 'SYNTHETIC-0001', status: 'NEW' }, 201);
+  }
+  if (route === 'GET /reports/summary') {
+    const framework = params.get('framework') ?? '';
+    if (!FRAMEWORKS.some(f => f.code === framework)) return fail(404, '공시 기준이 없습니다.');
+    if (me.role === 'CORP' && params.has('orgId') && Number(params.get('orgId')) !== me.org?.id) return fail(403, '다른 기업의 자료는 볼 수 없습니다.');
+    const orgId = me.role === 'CORP' ? me.org!.id : Number(params.get('orgId'));
+    if (!orgId) return fail(400, '기업을 먼저 골라 주세요.');
+    const siteRows = visible.filter(s => s.orgId === orgId);
+    const result: ActionPreparation = { framework, indicators: framework === 'CDSB' ? [] : [
+      { indicatorId: 6901, name: '합성 현장 모니터링 자료', disclosureCode: 'SYN-1', state: 'OBTAINABLE', rule: 'monitor',
+        hint: '현장 관측 기록을 준비합니다.', guide: null, inputType: 'file', supplyChannel: null, mvpScope: 'MVP', status: 'OPEN', siteScoped: true,
+        sites: siteRows.map(s => ({ siteId: s.id, siteName: s.name, status: 'OPEN' })) },
+      { indicatorId: 6902, name: '합성 기업 목표 문서', disclosureCode: 'SYN-2', state: 'CORP_INPUT', rule: 'corp',
+        hint: null, guide: '담당자가 목표와 이행 계획을 준비합니다.', inputType: 'text', supplyChannel: null, mvpScope: 'MVP', status: 'OPEN', siteScoped: false, sites: [] },
+    ] };
+    return ok(result);
   }
   if (route === 'GET /sites') return ok(visible.map(x => ({ ...x, boundary: undefined })));
   if (route === 'POST /sites') {
