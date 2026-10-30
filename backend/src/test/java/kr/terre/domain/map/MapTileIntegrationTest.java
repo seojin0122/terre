@@ -112,6 +112,7 @@ class MapTileIntegrationTest {
                 insert into data_source (code, name, provider, license, as_of, used_for)
                 values (?, ?, ?, ?, ?, ?)
                 """, "NP_BUFFER", "가상 버퍼 자료", "가상 제공 기관", "가상 이용 조건", "2026-03-03", "가상 지도 테스트");
+        prepareProtectedDisplay();
     }
 
     @AfterAll
@@ -239,6 +240,110 @@ class MapTileIntegrationTest {
         // MVT는 외곽을 시계방향, 구멍을 반시계방향으로 기록한다. 외곽 두 개와 구멍 한 개를 구별한다.
         assertThat(signedAreas.stream().filter(area -> area > 0).count()).isEqualTo(2);
         assertThat(signedAreas.stream().filter(area -> area < 0).count()).isEqualTo(1);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 단일_유효_MultiPolygon의_여러_섬과_구멍을_안정적으로_보존한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        long representative = area(PUBLIC, "가상 다도해", "가상 섬 출처", "2026-01-01", islandsWithHoles(0, 31));
+        assertThat(jdbc.queryForObject("select ST_IsValid(geom,0) from protected_area where id=?",
+                Boolean.class, representative)).isTrue();
+        assertThat(jdbc.queryForObject("select ST_NumGeometries(geom) from protected_area where id=?",
+                Integer.class, representative)).isEqualTo(32);
+        String original = originalAreasHash();
+
+        prepareProtectedDisplay();
+
+        byte[] first = tileResponse("protected").getResponse().getContentAsByteArray();
+        List<MvtFeature> features = decodeTile(first).get(0).features();
+        assertThat(features).hasSize(1);
+        MvtFeature feature = features.get(0);
+        assertPolygon(feature);
+        assertThat(((Number) feature.properties().get("id")).longValue()).isEqualTo(representative);
+        List<Long> areas = polygonSignedDoubleAreas(feature);
+        assertThat(areas.stream().filter(value -> value > 0).count()).as("섬 외곽").isEqualTo(32);
+        assertThat(areas.stream().filter(value -> value < 0).count()).as("섬 안의 구멍").isEqualTo(32);
+        assertThat(polygonRingSizes(feature)).hasSize(64);
+        assertThat(tileResponse("protected").getResponse().getContentAsByteArray()).isEqualTo(first);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 여러_원본을_모은_유효한_분리_MultiPolygon도_한_표시항목으로_모든_섬을_보존한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        long representative = area(PUBLIC, "가상 여러 원본 섬", "가상 섬 출처", "2026-01-01", islandsWithHoles(0, 15));
+        area(PUBLIC, "가상 여러 원본 섬", "가상 섬 출처", "2026-02-01", islandsWithHoles(16, 31));
+        assertThat(jdbc.queryForObject("select ST_IsValid(ST_CollectionExtract(ST_Collect(geom),3),0) from protected_area",
+                Boolean.class)).isTrue();
+        String original = originalAreasHash();
+
+        prepareProtectedDisplay();
+
+        MvtLayer layer = tile("protected");
+        assertThat(layer.features()).hasSize(1);
+        MvtFeature feature = layer.features().get(0);
+        assertThat(((Number) feature.properties().get("id")).longValue()).isEqualTo(representative);
+        List<Long> areas = polygonSignedDoubleAreas(feature);
+        assertThat(areas.stream().filter(value -> value > 0).count()).isEqualTo(32);
+        assertThat(areas.stream().filter(value -> value < 0).count()).isEqualTo(32);
+        assertThat(polygonRingSizes(feature)).hasSize(64);
+        assertThat(tile("protected").features().get(0).geometry()).isEqualTo(feature.geometry());
+        assertThat(jdbc.queryForObject("select count(*) from protected_area", Integer.class)).isEqualTo(2);
+        assertThat(originalAreasHash()).isEqualTo(original);
+    }
+
+    @Test
+    void 단일_원본의_겹침과_공유선_MultiPolygon도_합집합으로_내부경계를_없앤다() throws Exception {
+        // 원본이 한 행이어도 그 안의 여러 폴리곤이 겹치거나 선을 공유하면 그대로 보낼 수 없다.
+        for (String second : List.of(rectangle(126.995, 127.01), rectangle(127, 127.01))) {
+            jdbc.update("delete from protected_area");
+            String multi = jdbc.queryForObject("""
+                    select ST_AsText(ST_Collect(ST_GeomFromText(?,4326),ST_GeomFromText(?,4326)))
+                    """, String.class, rectangle(126.99, 127), second);
+            long representative = area(PUBLIC, "가상 단일 원본 내부 경계", "가상 출처", "2026-01-01", multi);
+            assertThat(jdbc.queryForObject("select ST_IsValid(geom,0) from protected_area where id=?",
+                    Boolean.class, representative)).as(second).isFalse();
+            String original = originalAreasHash();
+
+            prepareProtectedDisplay();
+
+            MvtLayer layer = tile("protected");
+            assertThat(layer.features()).as(second).hasSize(1);
+            MvtFeature feature = layer.features().get(0);
+            assertThat(((Number) feature.properties().get("id")).longValue()).isEqualTo(representative);
+            assertThat(polygonRingSizes(feature)).as("겹침/공유선 대신 사각 외곽 하나: " + second).containsExactly(4);
+            assertThat(polygonSignedDoubleAreas(feature)).hasSize(1).allMatch(value -> value > 0);
+            assertThat(tile("protected").features().get(0).geometry()).isEqualTo(feature.geometry());
+            assertThat(originalAreasHash()).isEqualTo(original);
+        }
+    }
+
+    @Test
+    void 문자_정규화와_대소문자가_다른_이름과_출처는_정확한_문자열별로_구분한다() throws Exception {
+        jdbc.update("delete from protected_area");
+        List<Long> representatives = new ArrayList<>();
+        // 화면 밖의 더 작은 원본 번호도 같은 바이트의 이름·출처에만 대표 번호로 적용한다.
+        long outside = area(PUBLIC, "가상 같은 이름", "\u00e9 출처", "2026-01-01", rectangle(125, 125.01));
+        area(PUBLIC, "가상 같은 이름", "\u00e9 출처", "2026-02-01", POLYGON);
+        representatives.add(outside);
+        representatives.add(area(PUBLIC, "가상 같은 이름", "e\u0301 출처", "2026-01-01", POLYGON));
+        representatives.add(area(PUBLIC, "가상 같은 이름", "\u00c9 출처", "2026-01-01", POLYGON));
+        for (String name : List.of("\u00e9 구역", "e\u0301 구역", "\u00c9 구역")) {
+            representatives.add(area(PUBLIC, name, "가상 고정 출처", "2026-01-01", POLYGON));
+        }
+        String original = originalAreasHash();
+
+        prepareProtectedDisplay();
+
+        List<MvtFeature> features = tile("protected").features();
+        assertThat(features).hasSize(6);
+        assertThat(features).extracting(feature -> ((Number) feature.properties().get("id")).longValue())
+                .containsExactlyElementsOf(representatives);
+        assertThat(features).extracting(feature -> feature.properties().get("name"))
+                .contains("\u00e9 구역", "e\u0301 구역", "\u00c9 구역");
+        assertThat(tile("protected").features()).isEqualTo(features);
+        assertThat(jdbc.queryForObject("select count(*) from protected_area", Integer.class)).isEqualTo(7);
         assertThat(originalAreasHash()).isEqualTo(original);
     }
 
@@ -445,10 +550,29 @@ class MapTileIntegrationTest {
                 + west + " 37.01," + west + " 36.99))";
     }
 
+    private String islandsWithHoles(int first, int last) {
+        // 타일 안에서 서로 충분히 떨어진 유효한 섬 32개까지 만든다. 시간 제한 대신 실제 ring 보존을 검사한다.
+        return jdbc.queryForObject("""
+                select ST_AsText(ST_Multi(ST_Collect(
+                    ST_Difference(ST_Buffer(center,0.003,32),ST_Buffer(center,0.001,32)) order by n)))
+                from (
+                    select n, ST_SetSRID(ST_MakePoint(126.99+(n%8)*0.01,37.0+(n/8)*0.01),4326) center
+                    from generate_series(?,?) n
+                ) islands
+                """, String.class, first, last);
+    }
+
     private String originalAreasHash() {
         return jdbc.queryForObject("""
                 select md5(coalesce(string_agg(row_to_json(p)::text,'' order by p.id),'')) from protected_area p
                 """, String.class);
+    }
+
+    private void prepareProtectedDisplay() {
+        assertThat(jdbc.queryForObject("select refresh_protected_area_display()", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject("""
+                select generation=built_generation from protected_area_display_state where singleton
+                """, Boolean.class)).isTrue();
     }
 
     private void region(String code, String name, String fullName, String level) {

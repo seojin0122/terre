@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import MagicMock
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
@@ -144,6 +145,70 @@ def test_cli_rejects_unknown_step_before_connection(loader, monkeypatch, target)
         assert error.code != 0
     else:
         assert result != 0
+
+
+def stub_cli_steps(loader, monkeypatch, prepared=(True,)):
+    """외부 자료 없이 단계 순서와 연결 컨텍스트의 커밋/롤백 경계를 기록한다."""
+    events = []
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+
+    def finish(exc_type, *_):
+        events.append("rollback" if exc_type else "commit")
+        return False
+
+    connection.__exit__.side_effect = finish
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.execute.side_effect = lambda statement: events.append("refresh")
+    cursor.fetchone.return_value = prepared
+    monkeypatch.setattr(loader, "_settings", lambda path: {"VWORLD_API_KEY": "fixture-key"})
+    monkeypatch.setattr(loader, "connect", lambda settings: connection)
+    for step, function in [("regions", "load_regions"), ("coast", "load_coastline"),
+                           ("parks3km", "load_park_buffers"), ("vworld", "load_vworld"),
+                           ("species", "load_species")]:
+        monkeypatch.setattr(loader, function, lambda *args, _step=step, **kwargs: events.append(_step))
+    return connection, cursor, events
+
+
+@pytest.mark.parametrize("targets", [[], ["all"], ["parks3km"], ["vworld"], ["vworld:NATIONAL_PARK"],
+                                    ["parks3km", "vworld:NATIONAL_PARK", "vworld:PROVINCIAL_PARK", "species"]])
+def test_main_prepares_protected_display_once_after_all_selected_steps(loader, monkeypatch, tmp_path, targets):
+    connection, cursor, events = stub_cli_steps(loader, monkeypatch)
+    assert loader.main([*targets, "--env-file", str(tmp_path / "missing.env")]) == 0
+    expected = list(loader.STEPS) if not targets or targets == ["all"] else [t.partition(":")[0] for t in targets]
+    assert events == [*expected, "refresh", "commit"]
+    cursor.execute.assert_called_once_with("SELECT refresh_protected_area_display()")
+    cursor.fetchone.assert_called_once_with()
+    connection.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("targets", [["regions"], ["coast"], ["species"], ["regions", "coast", "species"]])
+def test_main_does_not_prepare_display_for_unrelated_targets(loader, monkeypatch, tmp_path, targets):
+    connection, _, events = stub_cli_steps(loader, monkeypatch)
+    assert loader.main([*targets, "--env-file", str(tmp_path / "missing.env")]) == 0
+    assert events == [*targets, "commit"]
+    connection.cursor.assert_not_called()
+
+
+@pytest.mark.parametrize("prepared", [(False,), None])
+def test_main_does_not_commit_unprepared_display(loader, monkeypatch, tmp_path, capsys, prepared):
+    _, _, events = stub_cli_steps(loader, monkeypatch, prepared)
+    assert loader.main(["vworld:NATIONAL_PARK", "--env-file", str(tmp_path / "missing.env")]) == 1
+    assert events == ["vworld", "refresh", "rollback"]
+    output = capsys.readouterr()
+    assert "보호지역 표시 자료 준비를 완료하지 못했습니다" in output.err
+    assert "커밋했습니다" not in output.out
+
+
+def test_main_rolls_back_and_hides_display_preparation_exception(loader, monkeypatch, tmp_path, capsys):
+    _, cursor, events = stub_cli_steps(loader, monkeypatch)
+    cursor.execute.side_effect = RuntimeError("fixture-internal-connection-detail")
+    assert loader.main(["parks3km", "--env-file", str(tmp_path / "missing.env")]) == 1
+    assert events == ["parks3km", "rollback"]
+    output = capsys.readouterr()
+    assert "fixture-internal-connection-detail" not in output.err
+    assert "이번 실행은 롤백했습니다" in output.err
+    assert "커밋했습니다" not in output.out
 
 
 def test_regions_rerun_preserves_referenced_region(loader, db, raw_dir):
@@ -391,6 +456,51 @@ def test_main_vworld_rolls_back_previous_layer_and_preserves_existing_data(loade
     assert cli_db.execute("SELECT code FROM protected_kind ORDER BY code").fetchall() == [("NATIONAL_PARK",)]
 
 
+@pytest.mark.parametrize("failure", ["busy", "exception"])
+def test_main_display_preparation_failure_rolls_back_loaded_data_and_previous_cache(
+        loader, cli_db, raw_dir, monkeypatch, capsys, failure):
+    monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature()])
+    options = ["--raw-dir", str(raw_dir), "--env-file", str(raw_dir / "missing.env")]
+    assert loader.main(["vworld:NATIONAL_PARK", *options]) == 0
+    snapshots = {table: cli_db.execute(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1").fetchall()
+                 for table in ["protected_area", "protected_kind", "data_source",
+                               "protected_area_display_cache", "protected_area_display_state"]}
+    cli_db.execute("ALTER FUNCTION refresh_protected_area_display() RENAME TO refresh_display_actual")
+    result = "RETURN FALSE;" if failure == "busy" else "RAISE EXCEPTION 'fixture display preparation failure';"
+    cli_db.execute("""CREATE FUNCTION refresh_protected_area_display() RETURNS boolean
+                      LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+                      BEGIN PERFORM refresh_display_actual(); """ + result + " END; $$")
+    cli_db.commit()
+    monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature(x=127.02)])
+    capsys.readouterr()
+    assert loader.main(["regions", "vworld:NATIONAL_PARK,PROVINCIAL_PARK", "species", *options]) == 1
+    for table, original in snapshots.items():
+        assert cli_db.execute(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1").fetchall() == original
+    assert cli_db.execute("SELECT count(*) FROM admin_region").fetchone()[0] == 0
+    assert cli_db.execute("SELECT count(*) FROM species").fetchone()[0] == 0
+    output = capsys.readouterr()
+    assert "커밋했습니다" not in output.out
+    assert "fixture display preparation failure" not in output.err
+
+
+def test_main_vworld_prepares_current_generation_and_replaces_changed_cached_geometry(loader, cli_db, raw_dir, monkeypatch):
+    monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature()])
+    options = ["--env-file", str(raw_dir / "missing.env")]
+    assert loader.main(["vworld:NATIONAL_PARK", *options]) == 0
+    original = cli_db.execute("SELECT id,ST_AsEWKB(geom) FROM protected_area_display_cache").fetchone()
+    generation, built = cli_db.execute("SELECT generation,built_generation FROM protected_area_display_state").fetchone()
+    assert generation == built
+    cli_db.commit()
+    monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature(x=127.02)])
+    assert loader.main(["vworld:NATIONAL_PARK", *options]) == 0
+    changed = cli_db.execute("SELECT id,ST_AsEWKB(geom) FROM protected_area_display_cache").fetchone()
+    assert changed[0] == original[0]
+    assert changed[1] != original[1]
+    new_generation, new_built = cli_db.execute("SELECT generation,built_generation FROM protected_area_display_state").fetchone()
+    assert new_generation > generation
+    assert new_generation == new_built
+
+
 def test_main_all_loads_empty_schema_and_can_be_repeated(loader, cli_db, raw_dir, monkeypatch):
     monkeypatch.setenv("VWORLD_DOMAIN", "https://terre.example")
 
@@ -403,6 +513,17 @@ def test_main_all_loads_empty_schema_and_can_be_repeated(loader, cli_db, raw_dir
         return [feature]
 
     monkeypatch.setattr(loader, "_vworld_features", features)
+    cli_db.execute("CREATE TABLE preparation_calls (regions integer, species integer, protected integer)")
+    cli_db.execute("ALTER FUNCTION refresh_protected_area_display() RENAME TO refresh_display_actual")
+    cli_db.execute("""CREATE FUNCTION refresh_protected_area_display() RETURNS boolean
+                      LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+                      BEGIN
+                        INSERT INTO preparation_calls
+                        SELECT (SELECT count(*) FROM admin_region), (SELECT count(*) FROM species),
+                               (SELECT count(*) FROM protected_area);
+                        RETURN refresh_display_actual();
+                      END; $$""")
+    cli_db.commit()
     arguments = ["all", "--raw-dir", str(raw_dir), "--env-file", str(raw_dir / "missing.env")]
     assert loader.main(arguments) == 0
     tables = ["admin_region", "coastline", "protected_kind", "protected_area", "species", "data_source"]
@@ -412,7 +533,13 @@ def test_main_all_loads_empty_schema_and_can_be_repeated(loader, cli_db, raw_dir
     assert first_counts["admin_region"] == 4
     assert first_counts["species"] == 3
     assert cli_db.execute("SELECT count(*) FROM active_protected_area").fetchone()[0] == first_counts["protected_area"]
+    assert cli_db.execute("SELECT regions,species,protected FROM preparation_calls").fetchall() == [
+        (first_counts["admin_region"], first_counts["species"], first_counts["protected_area"])]
+    assert cli_db.execute("SELECT generation=built_generation FROM protected_area_display_state").fetchone() == (True,)
+    assert cli_db.execute("SELECT count(*) FROM protected_area_display_cache").fetchone()[0] > 0
     cli_db.commit()
     assert loader.main(arguments) == 0
     assert {table: cli_db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in tables} == first_counts
     assert cli_db.execute("SELECT kind, ext_id, id FROM protected_area ORDER BY kind, ext_id").fetchall() == first_ids
+    assert cli_db.execute("SELECT count(*) FROM preparation_calls").fetchone()[0] == 2
+    assert cli_db.execute("SELECT generation=built_generation FROM protected_area_display_state").fetchone() == (True,)

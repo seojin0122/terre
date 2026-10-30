@@ -16,7 +16,7 @@ public final class ProtectedAreaDisplaySql {
                        max(source_date) OVER display_group source_date
                 FROM active_protected_area
                 WINDOW display_group AS (
-                    PARTITION BY kind, name, source,
+                    PARTITION BY kind COLLATE "C", name COLLATE "C", source COLLATE "C",
                         CASE WHEN btrim(name) = '' OR btrim(source) = ''
                                   OR name LIKE '이름 미제공 %' OR name LIKE '이름 없는 %'
                              THEN id END
