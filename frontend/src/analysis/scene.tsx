@@ -8,6 +8,7 @@ import { useAuth } from '../lib/auth';
 import type { Layers, MapCtl, PickedRegion } from '../lib/map';
 import { useLoad } from '../lib/useLoad';
 import { MAP_LAYER_TEXT } from '../copy/map';
+import type { HexLegend } from '../lib/hexView';
 import { pad } from './layout';
 import { useSiteState } from './site/sites';
 
@@ -42,6 +43,7 @@ function combined(list: PickedRegion[]): PickedRegion | null {
 }
 
 function useMapState(map: MapCtl) {
+  const [hexLegend, setHexLegend] = useState<HexLegend | null>(null);
   const [layers, setLayersState] = useState<Layers>(INITIAL_LAYERS);
   // 공개 레이어 설정을 다시 확인하는 동안에는 이전 설정을 지도의 정답으로 남기지 않는다.
   const registryRequest = useRef<Promise<MapLayers> | null>(null);
@@ -153,7 +155,7 @@ function useMapState(map: MapCtl) {
     applyLayers({ ...layers, kinds: { ...layers.kinds, ...Object.fromEntries(registry.layers.map(l => [l.code, on])) } });
 
   return {
-    map, layers, setLayer, mapLayers: registry.layers, kindOn, setKind, setAllKinds,
+    map, layers, setLayer, mapLayers: registry.layers, kindOn, setKind, setAllKinds, hexLegend, setHexLegend,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers,
     /** 고른 지역(여러 곳이면 합친 하나) */
     region: combined(picked),

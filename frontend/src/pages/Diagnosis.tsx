@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { LoadError } from '../components/LoadError';
+import { HexCard } from '../components/HexCard';
 import { DIAGNOSIS_TEXT as T } from '../copy/diagnosis';
 import { diagnosisApi } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -104,6 +105,7 @@ function DiagnosisFor() {
       ) : (
         <div className="empty-note">{T.notYet}</div>
       )}
+      <HexCard siteId={site.id} scopeKey={`${version}:${detail?.lat}:${detail?.lng}:${a?.id}:${a?.stale}`} />
     </>
   );
 }

@@ -90,9 +90,8 @@ function Legend() {
   const kinds = s.mapLayers.filter(l => s.kindOn(l.code));
   // 사업장 반경은 고른 사업장의 집계가 왔을 때만(원이 그려졌을 때)
   const rings = s.layers.rings && !!s.sites.nearby.data?.radiiM.length;
-  if (!s.layers.admin && !s.layers.relief && !kinds.length && !rings) return null;
-  return (
-    <div className="legend" aria-label="범례">
+  if (!s.hexLegend && !s.layers.admin && !s.layers.relief && !kinds.length && !rings) return null;
+  const layers = <>
       {s.layers.admin && <div><i style={{ border: '1.5px dashed #6b7280' }} />행정경계</div>}
       {kinds.map(l => (
         <div key={l.code}>
@@ -102,8 +101,14 @@ function Legend() {
       ))}
       {s.layers.relief && <div><i style={{ background: 'linear-gradient(135deg,#8b929c,#e3e6eb)' }} />고도(음영기복)</div>}
       {rings && <div><i style={{ border: '1.5px dashed #1e80fd', borderRadius: '50%' }} />사업장 반경 {s.sites.nearby.data?.radiiM.map(r => r / 1000).join(' · ')} km</div>}
-    </div>
-  );
+  </>;
+  return <div className="legend" aria-label="범례">
+    {s.hexLegend ? <>
+      <strong className="hex-legend-title">{s.hexLegend.title}</strong>
+      {s.hexLegend.rows.map((row, i) => <div key={i}><i style={row.dashed ? { border: '2px dashed #6d28d9' } : { background: row.color }} />{row.label}</div>)}
+      <details className="hex-base-legend"><summary>기본 지도 레이어 범례</summary>{layers}</details>
+    </> : layers}
+  </div>;
 }
 
 /** 패널을 접고 펼 때 지금 보던 곳이 보이는 자리의 가운데에 오도록 지도를 옆으로만 옮긴다 */
