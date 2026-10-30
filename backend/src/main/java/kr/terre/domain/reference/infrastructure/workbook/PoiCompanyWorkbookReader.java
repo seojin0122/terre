@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.reference.infrastructure.workbook.parser.CodeRulesSheetParser;
 import kr.terre.domain.reference.infrastructure.workbook.parser.EnergySourceSheetParser;
 import kr.terre.domain.reference.infrastructure.workbook.parser.IndicatorSheetParser;
@@ -21,9 +22,14 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Component;
+import lombok.RequiredArgsConstructor;
 
 @Component
+@RequiredArgsConstructor
 public class PoiCompanyWorkbookReader implements CompanyWorkbookReader {
+    // 등록된 공시 기준 코드를 읽어오는 서비스. 엑셀의 framework 칸을 검사할 때 쓴다.
+    private final FrameworkService frameworkService;
+
     @Override
     public WorkbookValidationResult read(InputStream input) {
         try (Workbook workbook = WorkbookFactory.create(input)) {
@@ -46,7 +52,7 @@ public class PoiCompanyWorkbookReader implements CompanyWorkbookReader {
                     industry == null ? null : industry.firstDate("ref_date"), parsedCodes.pressures(),
                     new IndustryPressureSheetParser().parse(industry), parsedLinks.isics(), parsedLinks.links(),
                     new EnergySourceSheetParser().parse(energy), parsedIssues.issues(), parsedIssues.activities(),
-                    new IndicatorSheetParser().parse(indicators), parsedCodes.rules());
+                    new IndicatorSheetParser(frameworkService.allCodes()).parse(indicators), parsedCodes.rules());
             if (industry != null && rowCounts.get(industry.name()) == 0) {
                 errors.add(new WorkbookValidationError(industry.name(), 0, 0, "", "EMPTY_SHEET", "업종 데이터가 없습니다"));
             }

@@ -51,7 +51,6 @@ public class AdminIndustryMappingService {
 
     @RequireRole(MemberRole.ADMIN)
     public UploadResult upload(Actor actor, InputStream input, String fileName, long size, String label, boolean apply) {
-        requireAdmin(actor);
         String safeName = safeFileName(fileName);
         String safeLabel = label == null || label.isBlank() ? DEFAULT_LABEL : label.trim();
         if (safeLabel.length() > 200 || safeLabel.chars().anyMatch(Character::isISOControl)
@@ -103,13 +102,11 @@ public class AdminIndustryMappingService {
 
     @RequireRole(MemberRole.ADMIN)
     public List<IndustryMappingVersion> versions(Actor actor) {
-        requireAdmin(actor);
         return safe(repository::mappingVersions);
     }
 
     @RequireRole(MemberRole.ADMIN)
     public IndustryMappingVersion activate(Actor actor, long id) {
-        requireAdmin(actor);
         return safe(() -> applyService.activateMapping(id));
     }
 
@@ -137,10 +134,6 @@ public class AdminIndustryMappingService {
             throw new CustomException(ErrorCode.INDUSTRY_MAPPING_INVALID);
         }
         return name;
-    }
-
-    private static void requireAdmin(Actor actor) {
-        if (actor == null || actor.role() != MemberRole.ADMIN) throw new CustomException(ErrorCode.FORBIDDEN);
     }
 
     private static <T> T safe(Supplier<T> operation) {

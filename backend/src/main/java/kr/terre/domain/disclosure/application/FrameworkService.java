@@ -1,6 +1,8 @@
 package kr.terre.domain.disclosure.application;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
 import lombok.RequiredArgsConstructor;
@@ -18,5 +20,20 @@ public class FrameworkService {
 	public List<Framework> findAll() {
 		// 1) 저장소가 정렬 순서대로 준 목록을 그대로 돌려준다
 		return frameworkRepository.findAll();
+	}
+
+	/** 등록된 모든 공시 기준 코드. 엑셀 지표 검사처럼 코드만 필요한 곳에서 쓴다. */
+	public Set<String> allCodes() {
+		// 1) 저장소의 모든 기준을 가져와 코드만 꺼내 집합으로 만든다
+		return frameworkRepository.findAll().stream().map(Framework::code).collect(Collectors.toSet());
+	}
+
+	/**
+	 * 코드 비교용 키(공백 · 밑줄 · 가운뎃점 제거, 대문자). 엑셀 지표 검사가 등록 검사와 같은 규칙으로 코드를 맞추도록
+	 * 다른 도메인에는 이 공개 메서드로 내보낸다(규칙 원본은 model 의 Framework.normalizeCode).
+	 */
+	public static String normalizeCode(String code) {
+		// 1) 도메인 규칙을 그대로 쓴다
+		return Framework.normalizeCode(code);
 	}
 }

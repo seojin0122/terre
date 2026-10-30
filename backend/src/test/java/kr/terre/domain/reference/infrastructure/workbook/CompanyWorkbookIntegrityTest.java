@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CompanyWorkbookIntegrityTest {
-    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader());
+    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(WorkbookFixtures.reader());
 
     private WorkbookValidationResult validate(XSSFWorkbook workbook) throws Exception {
         return service.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
@@ -239,6 +239,61 @@ class CompanyWorkbookIntegrityTest {
                 assertThat(error.code()).isEqualTo("UNKNOWN_FRAMEWORK");
                 assertThat(error.location()).isEqualTo("07_프레임워크지표!A2 (framework)");
                 assertThat(error.message()).doesNotContain(framework);
+            });
+        }
+    }
+
+    @Test
+    void 등록된_새_코드도_받아들인다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 엑셀의 첫 지표 행 공시기준을 기존 4개(TNFD·GRI101·ESRS_E4·CDSB)에는 없는 "ISSB" 로 바꾼다.
+            //    공유 service(그 4개만 아는 기준표)로는 ISSB 가 미등록이라, 이 시험 전용으로 ISSB 까지 등록된 저장소를 따로 만든다.
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue("ISSB");
+            var serviceWithIssb = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("ISSB"));
+            // 실행(When): ISSB 가 등록된 기준표로 대조표 전체를 검증한다.
+            var result = serviceWithIssb.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): ISSB 도 등록된 기준코드이므로 하드코딩 없이 그대로 허용돼야 한다.
+            assertThat(result.data().indicators()).hasSize(2);
+            assertThat(result.data().indicators()).anySatisfy(i -> assertThat(i.framework()).isEqualTo("ISSB"));
+            assertThat(result.warnings()).isEmpty();
+        }
+    }
+
+    @Test
+    void 정규화하면_같아지는_두_코드가_등록되면_모호해서_거절한다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 이미 등록된 "ESRS_E4"와 정규화하면 똑같이 "ESRSE4"가 되는 "esrs_e4"를 하나 더 등록한다.
+            //    등록 API 는 모양(대소문자·구분자)을 제한하지 않아 이런 상황이 실제로 생길 수 있다.
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue("ESRS_E4");
+            var serviceWithAmbiguity = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("esrs_e4"));
+            // 실행(When): "ESRS_E4" 행을 검증한다.
+            var result = serviceWithAmbiguity.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): 어느 쪽 코드인지 정할 수 없으므로, 조용히 아무 쪽으로 단정하지 말고 거절해야 한다
+            //    (경고 없이 엉뚱한 기준에 지표가 붙으면 안 된다).
+            assertThat(result.data().indicators()).hasSize(1);
+            assertThat(result.data().indicators()).noneMatch(i -> i.framework().replace("_", "").equalsIgnoreCase("ESRSE4"));
+            assertThat(result.warnings()).singleElement().satisfies(warning -> {
+                assertThat(warning.code()).isEqualTo("UNKNOWN_FRAMEWORK");
+                assertThat(warning.location()).isEqualTo("07_프레임워크지표!A2 (framework)");
+            });
+        }
+    }
+
+    @Test
+    void 모호한_코드는_더_짧은_다른_등록코드로_넘어가_조용히_붙지_않는다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 기본 4개(GRI101 포함)에 "GRI"(짧은 별개 코드)와 "gri_101"(GRI101과 정규화하면 같아짐)을 더 등록한다.
+            //    고정 픽스처의 A3 행은 이미 "GRI 101"이다.
+            var serviceWithAmbiguity = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("GRI", "gri_101"));
+            // 실행(When): 기본 워크북(TNFD 행 + GRI 101 행)을 검증한다.
+            var result = serviceWithAmbiguity.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): "GRI 101"은 GRI101 키가 모호해서 거절돼야 한다. 더 짧은 "GRI" 코드로 조용히
+            //    넘어가 붙으면 안 된다(그러면 경고 없이 TNFD + GRI 두 건이 남는 잘못된 결과가 된다).
+            assertThat(result.data().indicators()).hasSize(1);
+            assertThat(result.data().indicators()).noneMatch(i -> i.framework().equals("GRI"));
+            assertThat(result.warnings()).singleElement().satisfies(warning -> {
+                assertThat(warning.code()).isEqualTo("UNKNOWN_FRAMEWORK");
+                assertThat(warning.location()).isEqualTo("07_프레임워크지표!A3 (framework)");
             });
         }
     }

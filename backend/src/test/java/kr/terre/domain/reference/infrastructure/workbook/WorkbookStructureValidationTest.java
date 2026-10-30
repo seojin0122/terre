@@ -16,7 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class WorkbookStructureValidationTest {
-    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader());
+    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(WorkbookFixtures.reader());
 
     private WorkbookValidationResult validate(XSSFWorkbook workbook) throws Exception {
         return service.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));

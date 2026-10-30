@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PoiCompanyWorkbookReaderTest {
-    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader());
+    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(WorkbookFixtures.reader());
 
     private WorkbookValidationResult validate(XSSFWorkbook workbook) throws Exception {
         return service.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));

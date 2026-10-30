@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -137,18 +136,6 @@ class AdminIndustryMappingServiceTest {
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).hasSize(1);
         verifyNoInteractions(apply);
-    }
-
-    @Test
-    void 관리자가_아니면_파일_읽기와_조회와_활성화를_모두_거절한다() {
-        var corp = new Actor(8, MemberRole.CORP, 3L);
-        for (Runnable action : List.<Runnable>of(
-                () -> service.upload(corp, null, null, 0, null, true),
-                () -> service.versions(corp), () -> service.activate(corp, 4))) {
-            assertThatThrownBy(action::run).isInstanceOfSatisfying(CustomException.class,
-                    error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
-        }
-        verifyNoInteractions(repository, apply);
     }
 
     @Test

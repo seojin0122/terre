@@ -27,6 +27,12 @@ public enum ErrorCode {
 	FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
 	EMAIL_TAKEN(HttpStatus.CONFLICT, "이미 가입된 이메일입니다."),
 	ALREADY_ONBOARDED(HttpStatus.CONFLICT, "이미 첫 설정을 마쳤습니다."),
+	FRAMEWORK_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 등록된 공시 기준 코드입니다."),
+	FRAMEWORK_NOT_FOUND(HttpStatus.NOT_FOUND, "공시 기준을 찾을 수 없습니다."),
+	// 공백 · 밑줄 · 가운뎃점만으로 된 코드는 지표 엑셀 검사가 어떤 칸과도 맞출 수 없어 등록 단계에서 막는다.
+	FRAMEWORK_CODE_INVALID(HttpStatus.BAD_REQUEST, "공시 기준 코드에는 공백 · 밑줄(_) · 가운뎃점(·) 말고 다른 글자가 하나 이상 있어야 합니다."),
+	// 지표 엑셀 검사는 대소문자 · 공백 · 밑줄 · 가운뎃점을 무시하고 코드를 맞추므로, 그것만 다른 코드는 같은 코드로 본다.
+	FRAMEWORK_CODE_CONFLICT(HttpStatus.CONFLICT, "이미 등록된 공시 기준 코드와 대소문자 · 공백 · 밑줄(_) · 가운뎃점(·)만 다른 코드는 등록할 수 없습니다."),
 	// Redis·DB 같은 저장소 장애일 때 쓰는 코드 (뼈대: 아직 어떤 핸들러도 이 코드로 바꾸지 않는다)
 	SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 뒤에 다시 시도해 주세요.");
 
