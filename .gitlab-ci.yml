@@ -107,6 +107,11 @@ backend-integration-test:
     REDIS_HOST: redis
     REDIS_PORT: "6379"
     JWT_SECRET: ci-only-secret-change-me-ci-only-secret-change-me
+    # 통합 검사는 테스트마다 별도 Spring 컨텍스트(DB 커넥션 풀)를 띄운다. 기본 풀 크기(10)로 여러 컨텍스트가
+    # 동시에 열리면 DB 연결 상한(100)에 붙어 "sorry, too many clients already"로 무관한 테스트가 깨진다.
+    # 통합 검사 job에만 풀 상한을 낮춘다(S15P31C107-16 MR 리뷰에서 재현·검증).
+    SPRING_APPLICATION_JSON: >-
+      {"spring":{"datasource":{"hikari":{"maximum-pool-size":5,"minimum-idle":0}}}}
   cache:
     key: gradle-$CI_COMMIT_REF_SLUG
     paths:
