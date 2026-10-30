@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, referenceApi, type Site } from '../lib/api';
 import { actionApi } from '../lib/actionApi';
 import { ACTION_GROUP_NAME, ACTION_SORTS, canUseActions, clearActionSelection, inquiryMessage, openActionIssues, resolveActionSelection, visibleActionGroups, type ActionGroup, type ActionSort } from '../lib/actionPanel';
 import { useAuth } from '../lib/auth';
 import { useLoad } from '../lib/useLoad';
+import { changeJourneySite, journeyUrl } from '../lib/journey';
 import { ActionInquiry } from '../components/ActionInquiry';
 import { LoadError } from '../components/LoadError';
 import { PreparationGuide } from '../components/PreparationGuide';
@@ -17,18 +18,16 @@ export function Action() {
   const [sp, setSp] = useSearchParams();
   const list = useLoad(`action-sites:${me?.id}`, () => api.get<Site[]>('/sites'), '사업장 목록을 불러오지 못했습니다.');
   const sites = list.data ?? [];
-  const site = sites.find(s => String(s.id) === sp.get('site'))
-    ?? (sp.get('org') ? sites.find(s => String(s.orgId) === sp.get('org')) : sites[0]);
+  const site = sp.has('site') ? sites.find(s => String(s.id) === sp.get('site') && (!sp.has('org') || String(s.orgId) === sp.get('org')))
+    : sp.has('org') ? sites.find(s => String(s.orgId) === sp.get('org')) : sites[0];
   const chooseSite = (id: number) => setSp(prev => {
-    const next = clearActionSelection(new URLSearchParams(prev));
     const selected = sites.find(s => s.id === id);
-    if (selected) { next.set('site', String(id)); next.set('org', String(selected.orgId)); }
-    return next;
+    return selected ? changeJourneySite(new URLSearchParams(prev), selected) : prev;
   });
   return <section className="page action-page">
     <h1 className="page-title">액션</h1><p className="page-desc">이슈에 맞는 활동을 검토하고 공시에 필요한 자료를 준비합니다.</p>
     {list.loading ? <p className="empty-note">사업장을 불러오는 중…</p> : list.error ? <LoadError message={list.error} retryLabel="다시 시도" onRetry={list.retry} />
-      : !site ? <p className="empty-note">사업장을 먼저 등록해 주세요. <Link className="linkbtn" to="/map">지도로</Link></p> : <>
+      : !site ? <p className="empty-note">{sites.length ? '선택한 기업과 사업장을 확인할 수 없습니다. 지도에서 다시 골라 주세요.' : '사업장을 먼저 등록해 주세요.'} <Link className="linkbtn" to="/map">지도로</Link></p> : <>
         <label className="action-site">사업장<select className="sel" value={site.id} onChange={e => chooseSite(Number(e.target.value))}>
           {sites.map(s => <option key={s.id} value={s.id}>{me?.role === 'CORP' ? '' : `${s.orgName} / `}{s.name}</option>)}</select></label>
         <ActionFor key={`${me?.id}:${site.id}:${site.orgId}`} site={site} />
@@ -40,6 +39,7 @@ function ActionFor({ site }: { site: Site }) {
   const { me } = useAuth();
   const corp = me?.role === 'CORP';
   const [sp, setSp] = useSearchParams();
+  const navigate = useNavigate();
   const [sort, setSort] = useState<ActionSort>('priority');
   const latest = useLoad(`action-latest:${site.id}`, () => actionApi.latest(site.id), '진단을 불러오지 못했습니다.');
   const a = latest.data;
@@ -56,6 +56,8 @@ function ActionFor({ site }: { site: Site }) {
   }, '공시 기준을 불러오지 못했습니다.');
   const fw = frameworks.data?.find(f => f.code === sp.get('framework')) ?? frameworks.data?.[0];
   const activity = selected?.activity;
+  const context = { siteId: site.id, orgId: site.orgId, assessmentId: a?.id,
+    issueCode: selected?.issue?.code, activityCode: activity?.code, framework: fw?.code };
   const selectedActivityCode = activity?.code;
   const preparation = useLoad(`action-preparation:${site.id}:${fw?.code}:${activity?.code}:${current}`, () =>
     current && activity && fw ? actionApi.preparation(fw.code, corp ? undefined : site.orgId) : Promise.resolve(null), '공시 준비 항목을 불러오지 못했습니다.');
@@ -110,8 +112,9 @@ function ActionFor({ site }: { site: Site }) {
       {corp && <button type="button" className="btn" onClick={() => contextualInquiry()}>선택한 이슈·활동으로 상담 준비</button>}
       {frameworks.loading ? <p>공시 기준을 불러오는 중…</p> : frameworks.error ? <LoadError message={frameworks.error} retryLabel="다시 시도" onRetry={frameworks.retry} /> : !fw ? <p>준비할 공시 기준이 없습니다.</p> : <>
         <label>준비할 공시 기준<select className="sel" value={fw.code} onChange={e => setSp(prev => { const next = new URLSearchParams(prev); next.set('framework', e.target.value); next.delete('evidence'); return next; })}>{frameworks.data?.map(f => <option key={f.code} value={f.code}>{f.name}</option>)}</select></label>
-        {preparation.loading ? <p>공시 준비 항목을 불러오는 중…</p> : preparation.error ? <LoadError message={preparation.error} retryLabel="다시 시도" onRetry={preparation.retry} /> : preparation.data && <PreparationGuide key={`${fw.code}:${site.id}`} report={preparation.data} siteId={site.id} />}
-        <Link className="linkbtn" to={`/report?${new URLSearchParams({ ...Object.fromEntries(baseParams()), framework: fw.code })}`}>공시 근거 목록 열기 →</Link>
+        {preparation.loading ? <p>공시 준비 항목을 불러오는 중…</p> : preparation.error ? <LoadError message={preparation.error} retryLabel="다시 시도" onRetry={preparation.retry} /> : preparation.data && <PreparationGuide key={`${fw.code}:${site.id}`} report={preparation.data} siteId={site.id}
+          onOpenEvidence={row => navigate(journeyUrl('/report', { ...context, evidenceId: row.indicatorId }))} />}
+        <Link className="linkbtn" to={journeyUrl('/report', context)}>공시 근거 목록 열기 →</Link>
       </>}
     </section>}
   </>;

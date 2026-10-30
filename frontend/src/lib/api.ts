@@ -645,13 +645,13 @@ export type ReportFormat = 'PDF' | 'XLSX';
 /** 내보내기 상태(report_snapshot.status) — 대기 · 만드는 중 · 완료 · 실패 */
 export type ReportExportStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
 
-// TODO(API 협의): 범위. 화면명세 S-16 은 기업 전체만, Jira #66 은 사업장별 · 기업 전체 둘 다. siteId null 이면 기업 전체(report_snapshot.site_id)
+// 보고서 집계는 완성본처럼 기업 전체다. 사업장별 대응률은 별도 coverage 계약에서 다룬다.
 /** POST /report/exports 의 요청 */
 export interface ExportInput {
   format: ReportFormat;
   /** 공시 기준 코드(report_snapshot.framework_code). 보고서 탭에서 고른 기준 */
   framework: string;
-  /** 사업장 번호. null 이면 기업 전체 */
+  /** 첨부 지도에서 표시할 사업장 번호. 집계 필터가 아니며 현재 보고서 화면은 null을 보낸다. */
   siteId: number | null;
 }
 

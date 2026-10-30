@@ -1,10 +1,10 @@
 // 완성본의 IssueGroups/IssueCard 표시 규칙. 계산·순위는 서버 값을 사용한다.
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Modal } from '../components/Modal';
 import { DIAGNOSIS_TEXT as T, ISSUE_GROUP_NAME, PRESSURE_LEVEL_NAME } from '../copy/diagnosis';
 import { readDiagnosisIssues, type IssueView } from '../lib/diagnosisIssues';
 
-function IssueCard({ issue, detailLocked, onInquiry }: { issue: IssueView; detailLocked: boolean; onInquiry: () => void }) {
+function IssueCard({ issue, detailLocked, onInquiry, action }: { issue: IssueView; detailLocked: boolean; onInquiry: () => void; action?: ReactNode }) {
   if (issue.locked) return (
     <li className="dg-issue dg-issue-locked">
       <div className="dg-issue-head"><b><span aria-hidden="true">🔒 </span>{T.issueLocked}</b></div>
@@ -32,11 +32,12 @@ function IssueCard({ issue, detailLocked, onInquiry }: { issue: IssueView; detai
         ? <><p className="dg-evidence-title">{T.issueEvidence}</p>
           <ul className="dg-evidence">{issue.evidence.map((line, index) => <li key={index}>{line}</li>)}</ul></>
         : detailLocked && <p className="hint">{T.issueDetailsRestricted}</p>}
+      {action}
     </li>
   );
 }
 
-export function DiagnosisIssues({ issues, detailLocked = false }: { issues: unknown; detailLocked?: boolean }) {
+export function DiagnosisIssues({ issues, detailLocked = false, renderAction }: { issues: unknown; detailLocked?: boolean; renderAction?: (issue: IssueView) => ReactNode }) {
   const headingId = useId();
   const [inquiryOpen, setInquiryOpen] = useState(false);
   const result = readDiagnosisIssues(issues);
@@ -55,7 +56,7 @@ export function DiagnosisIssues({ issues, detailLocked = false }: { issues: unkn
                 {result.groups.map(group => (
                   <section key={group.code} className={`dg-issue-group dg-group-${group.code.toLowerCase()}`}>
                     <h3>{ISSUE_GROUP_NAME[group.code]} <span>{T.issuesCount(group.items.length)}</span></h3>
-                    <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} detailLocked={detailLocked} onInquiry={() => setInquiryOpen(true)} />)}</ul>
+                    <ul className="dg-issue-list">{group.items.map(issue => <IssueCard key={issue.key} issue={issue} detailLocked={detailLocked} onInquiry={() => setInquiryOpen(true)} action={!issue.locked && issue.code ? renderAction?.(issue) : undefined} />)}</ul>
                   </section>
                 ))}
                 {result.groups.length > 0 && <p className="hint">{T.issueConfidenceHint}</p>}

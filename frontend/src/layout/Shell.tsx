@@ -6,6 +6,7 @@ import type { Role } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { OpenProjectProvider, openProjectLabel, useOpenProject } from '../lib/openProject';
 import { ROLE_NAME } from '../lib/roles';
+import { journeySearch } from '../lib/journey';
 
 interface MenuItem {
   to: string;
@@ -13,9 +14,6 @@ interface MenuItem {
   /** 지도 · 진단 · 액션 · 보고서 단계 번호(TNFD LEAP 순서). 단계끼리 옮겨도 고른 사업장 · 고객사(?site=&org=)를 이어 간다 */
   step?: number;
 }
-
-/** 단계를 옮길 때 이어 가는 주소 값 */
-const KEEP_PARAMS = ['site', 'org'];
 
 const STEP_MENU: MenuItem[] = [
   { to: '/map', label: '지도', step: 1 },
@@ -88,13 +86,7 @@ function MenuLink({ item, onClick }: { item: MenuItem; onClick: () => void }) {
   let to: string = item.to;
   if (item.step) {
     const current = new URLSearchParams(search);
-    const keep = new URLSearchParams();
-    KEEP_PARAMS.forEach(k => {
-      const v = current.get(k);
-      if (v) keep.set(k, v);
-    });
-    const query = keep.toString();
-    if (query) to += `?${query}`;
+    to += journeySearch(current, item.to);
   }
   return (
     <NavLink to={to} onClick={onClick} className={({ isActive }) => (isActive ? 'on' : undefined)}>

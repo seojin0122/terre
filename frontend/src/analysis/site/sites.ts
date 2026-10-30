@@ -7,12 +7,13 @@ import { api, ApiError, type Site, type SiteDetail, type SiteNearby } from '../.
 import type { LngLat, MapCtl } from '../../lib/map';
 import { useOpenProject } from '../../lib/openProject';
 import { useLoad } from '../../lib/useLoad';
+import { changeJourneySite, positiveId } from '../../lib/journey';
 import { pad } from '../layout';
 
 /** enabled 가 아니면(기업 담당자가 아니면) 목록을 받지 않는다 */
 export function useSiteState(map: MapCtl, enabled: boolean) {
   const [sp, setSp] = useSearchParams();
-  const siteId = Number(sp.get('site')) || null;
+  const siteId = positiveId(sp.get('site'));
   // 이 값을 올리면 목록 · 고른 사업장의 상세 · 주변 집계를 다시 받는다(등록 · 수정 · 삭제 뒤)
   const [version, setVersion] = useState(0);
   // 목록은 다시 받는 동안에도 예전 것을 보여 준다(지도의 사업장 점이 깜빡이지 않게)
@@ -43,15 +44,15 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
   const flyTo = useRef<number | null>(siteId);
 
   /** 사업장 고르기(null 이면 고르지 않음). 지도는 주변 집계가 오면 가장 큰 반경이 다 보이게 옮긴다 */
-  const chooseSite = useCallback((id: number | null) => {
+  const chooseSite = useCallback((id: number | null, saved?: Pick<Site, 'id' | 'orgId'>) => {
     flyTo.current = id;
     setSp(prev => {
       const next = new URLSearchParams(prev);
-      if (id) next.set('site', String(id));
-      else next.delete('site');
-      return next;
+      // 새 등록 응답은 목록 재조회보다 먼저 도착한다. 그 응답의 소속을 사용해 바로 선택한다.
+      const chosen = id == null ? null : saved?.id === id ? saved : sites?.find(s => s.id === id);
+      return chosen === undefined ? prev : changeJourneySite(next, chosen);
     }, { replace: true });
-  }, [setSp]);
+  }, [setSp, sites]);
 
   const reload = useCallback(() => setVersion(v => v + 1), []);
 

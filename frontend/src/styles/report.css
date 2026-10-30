@@ -708,3 +708,14 @@
 .export-line.error {
   color: var(--crit);
 }
+/* 단계에서 검토하던 활동과 공시 근거항목을 이어 보는 표시 */
+.report-journey {
+  border: 1px solid var(--line, #dce2e6);
+  border-radius: 10px;
+  background: var(--surface, #f6f9fa);
+  margin: 0 0 16px;
+  padding: 14px 16px;
+}
+.report-journey p { margin: 8px 0; }
+.report-preparing { outline: 2px solid var(--primary, #267d65); outline-offset: 2px; scroll-margin-top: 14px; }
+.report-preparing-label { color: var(--primary, #267d65); font-weight: 700; }

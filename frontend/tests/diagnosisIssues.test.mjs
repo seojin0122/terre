@@ -59,7 +59,7 @@ test('locked의 잘못된 자료형은 이름이 있어도 invalid이다', () =>
 
 test('잠금 항목은 이름이 없어도 그룹 자리만 유지한다', () => {
   assert.deepEqual(first([{ locked: true, group: 'CHECK' }]), {
-    key: 'issue-0', name: null, locked: true, group: 'CHECK', pressureLevel: null,
+    key: 'issue-0', code: null, name: null, locked: true, group: 'CHECK', pressureLevel: null,
     pressureLevelLabel: null, noLocation: null, verification: 'UNKNOWN', evidence: [],
   });
 });
