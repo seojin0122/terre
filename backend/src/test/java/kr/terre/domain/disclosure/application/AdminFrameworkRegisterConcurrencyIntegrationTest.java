@@ -41,6 +41,9 @@ class AdminFrameworkRegisterConcurrencyIntegrationTest {
 
 	// 어떤 DB 에도 없는 시험 전용 코드. 같은 코드 동시 등록에 쓴다.
 	private static final String RACE_CODE = "ZZRACE1";
+	// 원문은 다르지만 정규화하면 같은 "ZZRACE2"가 되는 시험 전용 코드 두 개. 키 충돌 동시 등록에 쓴다.
+	private static final String SIMILAR_CODE_A = "ZZ_RACE2";
+	private static final String SIMILAR_CODE_B = "zz race2";
 	// 두 스레드가 "확인 단계"를 모두 지날 때까지 서로 기다리는 최대 시간(초). 잠금으로 줄을 세우면 여기서 풀린다.
 	private static final long CHECK_WAIT_SECONDS = 3;
 
@@ -53,7 +56,7 @@ class AdminFrameworkRegisterConcurrencyIntegrationTest {
 	@AfterEach
 	void 시험_코드를_지운다() {
 		// 테스트가 커밋한 시험 코드를 앞뒤에서 지워 다른 테스트 · 개발 DB 에 남지 않게 한다.
-		jdbc.update("delete from framework where code = ?", RACE_CODE);
+		jdbc.update("delete from framework where code in (?, ?, ?)", RACE_CODE, SIMILAR_CODE_A, SIMILAR_CODE_B);
 	}
 
 	@Test
@@ -88,6 +91,37 @@ class AdminFrameworkRegisterConcurrencyIntegrationTest {
 		assertThat(row.get("name")).isEqualTo(succeeded.get(0).name());
 		assertThat(row.get("version")).isEqualTo(succeeded.get(0).version());
 		assertThat(row.get("sort")).isEqualTo(succeeded.get(0).sort());
+	}
+
+	@Test
+	void 정규화하면_같아지는_두_코드를_동시에_등록하면_하나만_남고_나머지는_409이다() throws Exception {
+		// 준비(Given): 두 스레드가 모두 "키가 겹치는 코드가 없다"고 기준표를 읽은 뒤에야 저장으로 넘어가게 맞물린다.
+		//    원문 코드가 달라 기본키로는 막히지 않으므로, 확인과 저장 사이를 줄 세우지 않으면 둘 다 들어간다.
+		CountDownLatch bothRead = new CountDownLatch(2);
+		doAnswer(invocation -> {
+			// 1) 실제 DB 의 기준표를 읽고
+			Object frameworks = invocation.callRealMethod();
+			// 2) 다른 스레드도 읽기를 마칠 때까지 잠깐 기다린다(줄을 세우는 구현이면 시간이 지나 풀린다)
+			bothRead.countDown();
+			bothRead.await(CHECK_WAIT_SECONDS, TimeUnit.SECONDS);
+			return frameworks;
+		}).when(frameworkRepository).findAll();
+
+		// 실행(When): 엑셀 검사에서 같은 코드로 읽히는 "ZZ_RACE2"와 "zz race2"를 두 스레드에서 동시에 등록한다.
+		List<Object> outcomes = runConcurrently(
+				() -> adminFrameworkService.register(new Framework(SIMILAR_CODE_A, "underscore", "1", 93)),
+				() -> adminFrameworkService.register(new Framework(SIMILAR_CODE_B, "space", "2", 94)));
+
+		// 검증(Then): 하나만 성공하고, 나머지는 409(FRAMEWORK_CODE_CONFLICT)여야 한다.
+		assertThat(outcomes).filteredOn(Framework.class::isInstance).as("두 요청의 결과: %s", outcomes).hasSize(1);
+		assertThat(outcomes).filteredOn(CustomException.class::isInstance)
+				.as("두 요청의 결과: %s", outcomes)
+				.singleElement()
+				.satisfies(error -> assertThat(((CustomException) error).getErrorCode())
+						.isEqualTo(ErrorCode.FRAMEWORK_CODE_CONFLICT));
+		// 검증(Then): DB 에도 둘 중 하나만 남아야 한다(둘 다 남으면 엑셀 검사가 그 키의 행을 모두 건너뛴다).
+		assertThat(jdbc.queryForObject("select count(*) from framework where code in (?, ?)", Integer.class,
+				SIMILAR_CODE_A, SIMILAR_CODE_B)).isEqualTo(1);
 	}
 
 	/** 작업들을 각자의 스레드에서 ADMIN 으로 동시에 실행하고, 결과(반환값 또는 던진 예외)를 순서대로 모은다. */
