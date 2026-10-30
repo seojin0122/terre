@@ -140,11 +140,12 @@ public class SiteEntity extends BaseTimeEntity {
 	private long inputRevision;
 
 	/**
-	 * 수정할 때 바뀌는 칸만 덮어쓴다. 읍면동 코드, 위치 민감도, 이슈 수 같은 칸은 건드리지 않는다.
+	 * 수정할 때 바뀌는 칸과 대표 위치로 확인한 읍면동 코드를 덮어쓴다. 위치 민감도·이슈 수는 DB 트리거가 관리한다.
 	 * (필드 대입만 하는 단순 메서드이고, 번호 · 기업 · 만든 시각은 바꾸지 않는다)
 	 */
 	public void apply(String name, Point geom, String industryCode, BigDecimal areaHa, MultiPolygon boundary,
-			String energySource, String activityNote, String processText, String scaleText, String materialText) {
+			String energySource, String activityNote, String processText, String scaleText, String materialText,
+			String regionCode) {
 		this.name = name;
 		this.geom = geom;
 		this.industryCode = industryCode;
@@ -155,5 +156,6 @@ public class SiteEntity extends BaseTimeEntity {
 		this.processText = processText;
 		this.scaleText = scaleText;
 		this.materialText = materialText;
+		this.regionCode = regionCode;
 	}
 }

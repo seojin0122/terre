@@ -2,6 +2,8 @@ package kr.terre.domain.site.application;
 
 import java.math.BigDecimal;
 import java.util.List;
+import kr.terre.domain.region.application.RegionReference;
+import kr.terre.domain.region.application.RegionReferenceService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.site.model.EnergyMode;
@@ -36,6 +38,7 @@ public class SiteService {
 	private final EnergySourceCatalog energySources;
 	// 기업 도메인의 공개 서비스 (등록 · 수정 결과의 기업 이름을 기업 번호로 찾는 데 쓴다).
 	private final OrganizationService organizations;
+	private final RegionReferenceService regions;
 
 	/** 사업장을 등록한다. 기업 담당자(CORP)이면서 소속 기업이 있는 회원만 부를 수 있다(권한은 AOP 가 확인한다). */
 	@RequireRole(MemberRole.CORP)
@@ -65,9 +68,10 @@ public class SiteService {
 		// 2) 기업 이름은 모든 사업장이 같으므로 한 번만 찾는다 (예: 기업 3 이면 "테르전자", 못 찾으면 null)
 		String orgName = orgNameOf(actor);
 		// 3) 사업장마다 업종 이름을 찾아 (사업장, 기업 이름, 업종 이름) 으로 묶는다
+		var regionRows = regions.hierarchies(sites.stream().map(Site::regionCode).toList());
 		return sites.stream()
 				.map(site -> viewOf(site, orgName, lookupIndustryName(site.industryCode()),
-						lookupEnergyMode(site.industryCode())))
+						lookupEnergyMode(site.industryCode()), site.regionCode() == null ? null : regionRows.get(site.regionCode())))
 				.toList();
 	}
 
@@ -168,10 +172,17 @@ public class SiteService {
 
 	// 저장할 입력은 바꾸지 않고 같은 조회에서 얻은 압력 근거와 현재 분류를 응답에만 붙인다.
 	private SiteView viewOf(Site site, String orgName, String industryName, EnergyMode energyMode) {
+		var region = site.regionCode() == null ? null
+				: regions.hierarchies(List.of(site.regionCode())).get(site.regionCode());
+		return viewOf(site, orgName, industryName, energyMode, region);
+	}
+
+	private SiteView viewOf(Site site, String orgName, String industryName, EnergyMode energyMode,
+			RegionReference region) {
 		var classification = site.industryCode() == null ? IndustryClassification.empty()
 				: industries.classificationOf(site.industryCode()).orElseGet(IndustryClassification::empty);
 		return new SiteView(site, orgName, industryName, energyMode,
-				classification.pressureIsics(), classification.industryMapping());
+				classification.pressureIsics(), classification.industryMapping(), region);
 	}
 
 	// 저장과 응답에 같은 처리 방식을 쓴다. 업종 미선택이면 처리 방식도 없다.
@@ -203,11 +214,16 @@ public class SiteService {
 				areaHa = metrics.areaHa();
 			}
 		}
+		var region = regions.locate(lat, lng).orElse(null);
+		if ((command.sidoCode() != null && (region == null || !command.sidoCode().equals(region.sidoCode())))
+				|| (command.sggCode() != null && (region == null || !command.sggCode().equals(region.sggCode())))) {
+			throw new CustomException(ErrorCode.INVALID_REQUEST, "선택한 시도·시군구가 사업장 위치와 일치하지 않습니다.");
+		}
 		// 3) 값을 묶어 사업장을 만든다
 		try {
 			return new Site(id, orgId, command.name(), lat, lng, command.industryCode(), areaHa,
 					command.boundary(), energySource, command.activityNote(), command.processText(),
-					command.scaleText(), command.materialText());
+					command.scaleText(), command.materialText(), region == null ? null : region.regionCode());
 		} catch (IllegalArgumentException e) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, e.getMessage());
 		}

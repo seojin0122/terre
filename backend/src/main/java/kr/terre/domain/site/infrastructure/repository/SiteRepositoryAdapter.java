@@ -41,6 +41,7 @@ class SiteRepositoryAdapter implements SiteRepository {
 					.orgId(site.orgId())
 					.name(site.name())
 					.geom(geom)
+					.regionCode(site.regionCode())
 					.industryCode(site.industryCode())
 					.areaHa(site.areaHa())
 					.boundary(boundary)
@@ -55,14 +56,14 @@ class SiteRepositoryAdapter implements SiteRepository {
 			//    (새로 만들어 덮으면 읍면동 코드 · 이슈 수 · 만든 시각이 null 로 지워질 수 있다)
 			entity = jpa.findById(site.id()).orElseThrow();
 			entity.apply(site.name(), geom, site.industryCode(), site.areaHa(), boundary, site.energySource(),
-					site.activityNote(), site.processText(), site.scaleText(), site.materialText());
+					site.activityNote(), site.processText(), site.scaleText(), site.materialText(), site.regionCode());
 		}
 		// 4) 저장한다
 		SiteEntity saved = jpa.save(entity);
 		// 5) 번호(id)가 붙은 도메인 값으로 돌려준다. 나머지 값은 저장 전 그대로다
 		return new Site(saved.getId(), site.orgId(), site.name(), site.lat(), site.lng(), site.industryCode(),
 				site.areaHa(), site.boundary(), site.energySource(), site.activityNote(), site.processText(),
-				site.scaleText(), site.materialText());
+				site.scaleText(), site.materialText(), saved.getRegionCode());
 	}
 
 	@Override
@@ -90,7 +91,7 @@ class SiteRepositoryAdapter implements SiteRepository {
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),
 				e.getIndustryCode(), e.getAreaHa(), e.getBoundary() == null ? null : toBoundary(e.getBoundary()),
-				e.getEnergySource(), e.getActivityNote(), e.getProcessText(), e.getScaleText(), e.getMaterialText());
+				e.getEnergySource(), e.getActivityNote(), e.getProcessText(), e.getScaleText(), e.getMaterialText(), e.getRegionCode());
 	}
 
 	// JTS MultiPolygon 을 폴리곤 → 고리 → 위치(경도, 위도) 구조의 SiteBoundary 로 바꾼다
