@@ -80,7 +80,7 @@ docker-compose.yml 에만 있는 설정. 데이터 볼륨엔 영향 없음. 머�
 | 로그 상한 (`x-logging` 앵커, 5개 공통) | json-file, 10MB × 5개 = 컨테이너당 최대 50MB | 평소엔 하루 1MB 미만이지만 부하 테스트(-126) 땐 시간당 수십 MB. 상한이 없으면 `docker logs` 파일이 디스크를 계속 먹는다 |
 | backend healthcheck | `/actuator/health` 를 bash `/dev/tcp` 로 요청, 본문에 `"status"` 가 있으면 통과. 15초마다, 4번 연속 실패면 unhealthy, 처음 60초는 안 센다 | JRE 이미지에 curl 이 없어 bash 로 HTTP 를 친다. 200 만 인정하지 않는 이유: health 에 screening 연결 상태가 포함돼 screening 이 늦게 뜨면 503 이 나는데, 그때도 backend 자체는 요청을 받는 상태다 |
 | web `depends_on: backend: service_healthy` | web 은 backend 헬스체크 통과 뒤에 뜬다 | 전에는 backend 가 켜지기만 하면 web 이 떠서 배포 직후 JVM 기동 중 짧은 502 가 날 수 있었다 |
-| mem_limit | backend 2g · db 2g · screening 1g · redis 512m · web 256m | 넘으면 그 컨테이너만 OOM 으로 재시작되고(restart: unless-stopped) 서버·다른 컨테이너는 영향 없다. 실측(backend 450~935MB, db 180MB, screening 45MB, redis 20MB, web 12MB)의 2~10 배 여유. backend JVM 은 Dockerfile 의 `-XX:MaxRAMPercentage=60` 으로 2g 의 60%(약 1.2GB)까지만 힙으로 쓴다 |
+| mem_limit | backend 2g · db 2g · screening 1g · redis 512m · web 256m | 컨테이너별 메모리 사용을 제한해 호스트 메모리 고갈 위험을 줄인다. 상한을 넘어 컨테이너가 종료되면 restart: unless-stopped 정책이 적용된다. DB·Redis 등 의존 서비스가 중단·재시작되는 동안 API 에 영향이 있을 수 있다. 실측(backend 450~935MB, db 180MB, screening 45MB, redis 20MB, web 12MB)의 2~10 배 여유. backend JVM 은 Dockerfile 의 `-XX:MaxRAMPercentage=60` 으로 2g 의 60%(약 1.2GB)까지만 힙으로 쓴다 |
 
 주의: unhealthy 가 돼도 Docker 는 컨테이너를 자동 재시작하지 않는다(재시작은 프로세스가 죽었을 때만). unhealthy 는 `docker ps` 의 STATUS 에서 보이므로 확인 뒤 `docker compose ... restart backend` 로 살린다.
 
@@ -94,7 +94,7 @@ docker-compose.yml 에만 있는 설정. 데이터 볼륨엔 영향 없음. 머�
 | `docker stats` | backend 450MiB / 2GiB, db 76MiB / 2GiB, screening 34MiB / 1GiB, redis 18MiB / 512MiB, web 12MiB / 256MiB |
 | JVM 최대 힙 | `MaxHeapSize = 1289748480`(약 1.2GB, 2g 의 60%) |
 | 헬스체크 명령 | 8080 응답 있음 → 종료코드 0, 아무도 안 듣는 포트 → 1. 기동 직후 첫 검사는 실패(JVM 기동 전), 5초 뒤 통과 |
-| 외부 응답 | `/` 200, `/api/v1/me` 401(로그인 필요, 정상), `/api/actuator/health` UP |
+| 외부 응답 | `/` 200, `/api/v1/me` 401(미로그인 정상). 외부 `/api/actuator/health` 는 401(nginx 가 /api/ 를 그대로 backend 에 넘기고 인증이 필요). 컨테이너 내부 `http://backend:8080/actuator/health` 는 200·UP 확인 |
 
 배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io:8088/` 200.
 

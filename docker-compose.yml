@@ -32,7 +32,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    # 메모리 상한 (-130). 넘으면 그 컨테이너만 재시작되고 서버의 다른 컨테이너는 영향 없다. 실측 사용량 ×5~10 배로 여유 있게
+    # 메모리 상한 (-130). 컨테이너별 사용량을 제한해 호스트 메모리 고갈을 막는다. 넘어서 종료되면 restart 정책으로 다시 뜨지만,
+    # db·redis 가 재시작되는 동안 이를 쓰는 API 는 영향을 받을 수 있다. 값은 실측 사용량 ×5~10 배로 여유 있게
     mem_limit: 2g
     logging: *default-logging
     restart: unless-stopped
