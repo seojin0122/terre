@@ -623,6 +623,13 @@ def main(argv=None):
                     kinds = target.partition(":")[2].split(",") if ":" in target else None
                     load_vworld(conn, settings["VWORLD_API_KEY"], kinds,
                                 domain=settings.get("VWORLD_DOMAIN", "localhost"))
+            # 종류마다 큰 합집합을 반복하지 않고 모든 적재를 마친 뒤 같은 트랜잭션에서 한 번 준비한다.
+            if any(target in {"parks3km", "vworld"} or target.startswith("vworld:") for target in targets):
+                with conn.cursor() as cur:
+                    cur.execute("SELECT refresh_protected_area_display()")
+                    prepared = cur.fetchone()
+                    if prepared is None or prepared[0] is not True:
+                        raise LoadError("보호지역 표시 자료 준비를 완료하지 못했습니다. 이번 적재는 롤백합니다")
         log("선택한 기준 데이터 적재를 커밋했습니다")
         return 0
     except LoadError as exc:

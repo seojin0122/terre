@@ -29,7 +29,7 @@ public class JdbcTileRepository implements TileRepository {
 			FROM (SELECT * FROM m WHERE geom IS NOT NULL ORDER BY %s) q
 			""";
 
-	private static final String PROTECTED_SQL = """
+	private static final String RAW_PROTECTED_SQL = """
 			WITH b AS (SELECT ST_TileEnvelope(?, ?, ?) AS env),
 			""" + ProtectedAreaDisplaySql.IDENTITIES + """
 			, candidates AS (
@@ -53,6 +53,29 @@ public class JdbcTileRepository implements TileRepository {
 			SELECT ST_AsMVT(q.*, ?, 4096, 'geom')
 			FROM (SELECT * FROM m WHERE geom IS NOT NULL ORDER BY id) q
 			""";
+
+	private static final String CACHED_PROTECTED_SQL = """
+			WITH b AS (SELECT ST_TileEnvelope(?, ?, ?) AS env),
+			m AS (
+			  SELECT c.id, c.name, c.kind, k.name kind_name,
+			         ST_AsMVTGeom(ST_Simplify(c.geom, ?), b.env, 4096, 64, true) geom
+			  FROM protected_area_display_cache c
+			  JOIN protected_kind k ON k.code = c.kind AND k.is_public
+			  CROSS JOIN b
+			  WHERE c.geom && ST_Intersection(
+			    ST_Expand(b.env, (ST_XMax(b.env) - ST_XMin(b.env)) * 64.0 / 4096),
+			    ST_TileEnvelope(0, 0, 0))
+			)
+			SELECT ST_AsMVT(q.*, ?, 4096, 'geom')
+			FROM (SELECT * FROM m WHERE geom IS NOT NULL ORDER BY id) q
+			""";
+
+	// 같은 SQL 스냅샷에서 세대를 확인한다. 빈 타일도 유효한 bytea라 COALESCE로 경로를 고르지 않는다.
+	private static final String PROTECTED_SQL = """
+			SELECT CASE WHEN COALESCE((SELECT generation = built_generation
+			  FROM protected_area_display_state WHERE singleton), FALSE)
+			THEN (%s) ELSE (%s) END
+			""".formatted(CACHED_PROTECTED_SQL, RAW_PROTECTED_SQL);
 	private static final String REGION_SQL = SQL.formatted(
 			"SELECT code, name, full_name, geom FROM admin_region WHERE level = ?",
 			"s.code, s.name, s.full_name", "code");
@@ -65,6 +88,7 @@ public class JdbcTileRepository implements TileRepository {
 		// 세계 범위를 넘는 부분은 잘라 4326 변환 시 경도가 반대쪽 반구로 감기지 않게 한다.
 		if (layer == TileLayer.PROTECTED) {
 			return db.queryForObject(PROTECTED_SQL, byte[].class,
+					coords.z(), coords.x(), coords.y(), coords.simplifyMeters(), layer.id(),
 					coords.z(), coords.x(), coords.y(), coords.simplifyMeters(), layer.id());
 		}
 		return db.queryForObject(REGION_SQL, byte[].class,
