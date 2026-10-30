@@ -9,14 +9,15 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "test": "npm run test:scale && npm run test:isic && npm run test:diagnosis && npm run test:map && npm run test:projects && npm run test:hex && npm run test:action",
+    "test": "npm run test:scale && npm run test:isic && npm run test:diagnosis && npm run test:map && npm run test:projects && npm run test:hex && npm run test:action && npm run test:isic5",
     "test:action": "node --experimental-strip-types --test tests/actionPanel*.test.mjs",
     "test:scale": "node --experimental-strip-types --test tests/activityScale.test.mjs tests/activityScale.mock.test.mjs",
     "test:isic": "node --experimental-strip-types --test tests/siteIsic.test.mjs",
     "test:diagnosis": "node --experimental-strip-types --test tests/diagnosisIssues*.test.mjs",
     "test:map": "node --experimental-strip-types --test tests/mapLayers*.test.mjs",
     "test:projects": "node --experimental-strip-types --test tests/projectObservationCsv.test.mjs tests/projects.mock.test.mjs",
-    "test:hex": "node --experimental-strip-types --test tests/hexMap*.test.mjs"
+    "test:hex": "node --experimental-strip-types --test tests/hexMap*.test.mjs",
+    "test:isic5": "node --experimental-strip-types --test tests/isic5Mappings.mock.test.mjs tests/isic5Mappings.render.test.mjs"
   },
   "dependencies": {
     "h3-js": "^4.5.0",
