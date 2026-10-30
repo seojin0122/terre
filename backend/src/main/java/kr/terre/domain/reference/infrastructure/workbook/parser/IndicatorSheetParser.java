@@ -29,11 +29,13 @@ public final class IndicatorSheetParser {
 
     // 등록된 기준코드를 "구분자 없이·대문자"로 바꾼 꼴 → 원래 코드 로 찾을 수 있게 미리 모아 둔다.
     private final Map<String, String> byNormalizedCode;
+    // 정규화하면 같아지는 코드가 둘 이상 등록된 키. resolveFramework 가 이 키를 만나면 더 짧은
+    // 자를 위치로 넘어가지 않고 바로 거절해야, 모호한 코드가 조용히 다른(더 짧은) 코드로 둔갑하지 않는다.
+    private final Set<String> ambiguousNormalizedCodes;
 
     public IndicatorSheetParser(Set<String> knownFrameworkCodes) {
         // 생성자에서 받은 기준코드 목록을 정규화한 키로 다시 모은다.
         Map<String, String> byNormalized = new HashMap<>();
-        // 정규화하면 같아지는 코드가 둘 이상 나온 키. 어느 쪽인지 정할 수 없으니 매칭에서 아예 뺀다.
         Set<String> ambiguous = new HashSet<>();
         // knownFrameworkCodes 에 들어 있는 코드마다 정규화한 키를 만들어 원래 코드와 짝지어 담는다.
         for (String code : knownFrameworkCodes) {
@@ -44,15 +46,16 @@ public final class IndicatorSheetParser {
                 continue;
             }
             String existing = byNormalized.put(key, code);
-            if (existing != null && !existing.equals(code)) {
-                // 이미 이 키로 다른 코드(existing)가 들어 있었다. 둘 중 하나를 조용히 고르지 않고,
-                // 이 키는 모호하다고 표시해 이후로는 아무 코드와도 매칭되지 않게 한다.
+            if (existing != null) {
+                // 이미 이 키로 다른 코드(existing)가 들어 있었다(Set 이라 code 와 같을 수는 없다).
+                // 둘 중 하나를 조용히 고르지 않고, 이 키는 모호하다고 표시해 매칭에서 뺀다.
                 byNormalized.remove(key);
                 ambiguous.add(key);
             }
         }
         // 필드에 완성된 표를 담아 parse() 에서 계속 쓸 수 있게 한다.
         this.byNormalizedCode = byNormalized;
+        this.ambiguousNormalizedCodes = ambiguous;
     }
 
     public List<Indicator> parse(WorkbookTable table) {
@@ -116,8 +119,14 @@ public final class IndicatorSheetParser {
         for (int cut : cuts) {
             // 앞부분을 코드 후보로 잘라낸다.
             String candidate = trimmed.substring(0, cut);
+            String key = normalize(candidate);
+            // 이 자를 위치가 모호한 코드(둘 이상의 등록 코드가 겹치는 키)와 같으면, 더 짧은 자를 위치로
+            // 넘어가 엉뚱한 코드로 둔갑하지 않도록 바로 거절한다.
+            if (ambiguousNormalizedCodes.contains(key)) {
+                return null;
+            }
             // 정규화한 후보가 등록된 코드 표에 있는지 찾는다. 없으면 null.
-            String code = byNormalizedCode.get(normalize(candidate));
+            String code = byNormalizedCode.get(key);
             if (code == null) {
                 continue;
             }

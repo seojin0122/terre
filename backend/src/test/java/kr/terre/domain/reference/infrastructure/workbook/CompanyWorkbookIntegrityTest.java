@@ -272,7 +272,29 @@ class CompanyWorkbookIntegrityTest {
             //    (경고 없이 엉뚱한 기준에 지표가 붙으면 안 된다).
             assertThat(result.data().indicators()).hasSize(1);
             assertThat(result.data().indicators()).noneMatch(i -> i.framework().replace("_", "").equalsIgnoreCase("ESRSE4"));
-            assertThat(result.warnings()).anyMatch(w -> w.code().equals("UNKNOWN_FRAMEWORK"));
+            assertThat(result.warnings()).singleElement().satisfies(warning -> {
+                assertThat(warning.code()).isEqualTo("UNKNOWN_FRAMEWORK");
+                assertThat(warning.location()).isEqualTo("07_프레임워크지표!A2 (framework)");
+            });
+        }
+    }
+
+    @Test
+    void 모호한_코드는_더_짧은_다른_등록코드로_넘어가_조용히_붙지_않는다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 기본 4개(GRI101 포함)에 "GRI"(짧은 별개 코드)와 "gri_101"(GRI101과 정규화하면 같아짐)을 더 등록한다.
+            //    고정 픽스처의 A3 행은 이미 "GRI 101"이다.
+            var serviceWithAmbiguity = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("GRI", "gri_101"));
+            // 실행(When): 기본 워크북(TNFD 행 + GRI 101 행)을 검증한다.
+            var result = serviceWithAmbiguity.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): "GRI 101"은 GRI101 키가 모호해서 거절돼야 한다. 더 짧은 "GRI" 코드로 조용히
+            //    넘어가 붙으면 안 된다(그러면 경고 없이 TNFD + GRI 두 건이 남는 잘못된 결과가 된다).
+            assertThat(result.data().indicators()).hasSize(1);
+            assertThat(result.data().indicators()).noneMatch(i -> i.framework().equals("GRI"));
+            assertThat(result.warnings()).singleElement().satisfies(warning -> {
+                assertThat(warning.code()).isEqualTo("UNKNOWN_FRAMEWORK");
+                assertThat(warning.location()).isEqualTo("07_프레임워크지표!A3 (framework)");
+            });
         }
     }
 
