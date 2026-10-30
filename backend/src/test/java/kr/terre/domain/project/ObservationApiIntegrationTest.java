@@ -1,6 +1,7 @@
 package kr.terre.domain.project;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -11,10 +12,12 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.project.application.ObservationService;
+import kr.terre.domain.project.model.ObservationRepository;
 import kr.terre.domain.species.application.NearbySpeciesService;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
@@ -36,6 +39,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -59,6 +63,7 @@ class ObservationApiIntegrationTest {
     @Autowired NearbySpeciesService nearby;
     @Autowired ObjectMapper json;
     @MockitoBean TokenStore tokenStore;
+    @MockitoSpyBean ObservationRepository observationRepository;
 
     @DynamicPropertySource static void isolate(DynamicPropertyRegistry properties) {
         String url = System.getenv("SPRING_DATASOURCE_URL");
@@ -224,6 +229,30 @@ class ObservationApiIntegrationTest {
         assertThat(points.path("points")).hasSize(20_000);
         upload(STAFF,10,"b.csv",HEADER+"합성보호종,,,2024\n".repeat(50_001),400);
         assertThat(count("species_observation")).isEqualTo(50_000);
+    }
+    @Test void 상세를_읽는_중_업로드가_완료돼도_프로젝트와_건수와_최근행은_같은_시점이다() throws Exception {
+        var countsReached = new CountDownLatch(1);
+        var resumeRead = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            countsReached.countDown();
+            if (!resumeRead.await(15, TimeUnit.SECONDS)) throw new AssertionError("상세 읽기 재개 신호가 없습니다.");
+            return invocation.callRealMethod();
+        }).when(observationRepository).counts(10);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var read = executor.submit(() -> getAs(STAFF,"/api/v1/projects/10",200));
+            assertThat(countsReached.await(10, TimeUnit.SECONDS)).isTrue();
+            upload(ADMIN,10,"concurrent.csv",HEADER+"합성보호종,35,127,2024\n",201);
+            resumeRead.countDown();
+            var before = read.get(20, TimeUnit.SECONDS);
+            assertThat(before.path("project").path("records").asInt()).isZero();
+            assertThat(before.path("records").asInt()).isZero();
+            assertThat(before.path("recent")).isEmpty();
+            var after = getAs(STAFF,"/api/v1/projects/10",200);
+            assertThat(after.path("project").path("records").asInt()).isOne();
+            assertThat(after.path("records").asInt()).isOne();
+            assertThat(after.path("recent")).hasSize(1);
+        } finally { resumeRead.countDown(); executor.shutdownNow(); }
     }
     private long count(String table) { return db.queryForObject("SELECT count(*) FROM " + table,Long.class); }
     private MockMultipartFile file(String name,String text) { return new MockMultipartFile("file",name,"text/csv",text.getBytes(StandardCharsets.UTF_8)); }
