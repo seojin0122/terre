@@ -3,7 +3,7 @@
 // 거르기는 받은 목록을 화면에서 한다. 항목을 펼치면 근거 · 이유 · 필요한 자료가 보이고,
 // 그 아래 버튼 자리(renderAction)에 근거 입력(S-17) · 못 채운 이유 적기(S-18) 버튼(#82)이 붙는다.
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { reportApi, type EvidenceClass, type ItemStatus, type ReportItem } from '../lib/api';
 import { useKeep } from '../lib/useKeep';
@@ -34,6 +34,9 @@ export function ReportEvidenceList({
   org,
   rev = 0,
   renderAction,
+  preparingEvidence = null,
+  focusReady = true,
+  evidenceRequested = false,
 }: {
   framework: string;
   org: number | null;
@@ -41,6 +44,10 @@ export function ReportEvidenceList({
   rev?: number;
   /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
   renderAction?: (item: ReportItem) => ReactNode;
+  /** 같은 공시 기준·유효한 단계 연결을 확인한 뒤 전달하는 근거항목 ID */
+  preparingEvidence?: number | null;
+  focusReady?: boolean;
+  evidenceRequested?: boolean;
 }) {
   const scope = `items:${framework}:${org}`;
   const items = useLoad(`${scope}:${rev}`, () => reportApi.items(framework, { org }), T.loadError);
@@ -50,6 +57,16 @@ export function ReportEvidenceList({
   const rawClass = sp.get('class');
   const status = ITEM_STATUSES.find(s => s.key === rawStatus)?.key ?? null;
   const cls = EVIDENCE_CLASSES.find(c => c.key === rawClass)?.key ?? null;
+  const selected = focusReady && !items.error ? data?.find(item => item.id === preparingEvidence) : undefined;
+  const revealed = useRef<string | null>(null);
+  // 준비할 항목이 기존 필터에 가려져 있으면 전체 목록에서 먼저 보여 준다.
+  useEffect(() => {
+    const key = `${scope}:${selected?.id}`;
+    if (!selected || revealed.current === key) return;
+    revealed.current = key;
+    if (!rawStatus && !rawClass) return;
+    setSp(prev => { const next = new URLSearchParams(prev); next.delete('status'); next.delete('class'); return next; }, { replace: true });
+  }, [selected, scope, rawStatus, rawClass, setSp]);
 
   const setParam = (key: 'status' | 'class', value: string | null) =>
     setSp(prev => {
@@ -66,6 +83,10 @@ export function ReportEvidenceList({
         {data && <small className="report-h-count"> · {T.count(data.length)}</small>}
       </h2>
       <p className="report-meta">{T.itemsNote}</p>
+      {focusReady && !items.loading && !items.error && evidenceRequested && !selected && <p className="notebox" role="status">
+        고른 근거항목이 이 공시 기준에는 없습니다.{' '}
+        <button type="button" className="linkbtn" onClick={() => setSp(prev => { const next = new URLSearchParams(prev); next.delete('evidence'); return next; }, { replace: true })}>항목 선택 해제</button>
+      </p>}
       {items.loading && !data ? (
         <div className="empty-note">{T.itemsLoading}</div>
       ) : items.error || !data ? (
@@ -80,6 +101,8 @@ export function ReportEvidenceList({
           onStatus={v => setParam('status', v)}
           onClass={v => setParam('class', v)}
           renderAction={renderAction}
+          preparingEvidence={selected?.id}
+          focusReady={focusReady}
         />
       )}
     </section>
@@ -93,6 +116,8 @@ function ItemBrowser({
   onStatus,
   onClass,
   renderAction,
+  preparingEvidence,
+  focusReady,
 }: {
   all: ReportItem[];
   status: ItemStatus | null;
@@ -100,6 +125,8 @@ function ItemBrowser({
   onStatus: (v: ItemStatus | null) => void;
   onClass: (v: EvidenceClass | null) => void;
   renderAction?: (item: ReportItem) => ReactNode;
+  preparingEvidence?: number;
+  focusReady: boolean;
 }) {
   // 상태 버튼 개수는 고른 근거 분류 안에서, 근거 분류 버튼 개수는 고른 상태 안에서 센다
   const inClass = cls ? all.filter(it => it.evidenceClass === cls) : all;
@@ -149,7 +176,7 @@ function ItemBrowser({
               </h3>
               <ul className="item-list">
                 {g.items.map(it => (
-                  <ItemCard key={it.id} it={it} action={renderAction?.(it)} />
+                  <ReportEvidenceCard key={`${it.id}:${preparingEvidence === it.id}`} it={it} action={renderAction?.(it)} preparing={preparingEvidence === it.id} focusReady={focusReady} />
                 ))}
               </ul>
             </section>
@@ -202,15 +229,26 @@ function groupByDisclosure(all: ReportItem[], shown: ReportItem[]): Group[] {
 }
 
 /** 근거항목 하나. 머리(이름 · 배지)를 누르면 펼친다 */
-function ItemCard({ it, action }: { it: ReportItem; action?: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function ReportEvidenceCard({ it, action, preparing = false, focusReady = true }: { it: ReportItem; action?: ReactNode; preparing?: boolean; focusReady?: boolean }) {
+  const [open, setOpen] = useState(preparing);
+  const card = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!preparing || !focusReady) return;
+    const frame = requestAnimationFrame(() => {
+      button.current?.focus({ preventScroll: true });
+      card.current?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [preparing, focusReady]);
   const bodyId = `item-${it.id}-body`;
   const inputName = it.inputType ? INPUT_TYPE_NAME[it.inputType] : undefined;
   return (
-    <li className={`item-card${open ? ' open' : ''}`}>
-      <button type="button" className="item-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
+    <li ref={card} className={`item-card${open ? ' open' : ''}${preparing ? ' report-preparing' : ''}`}>
+      <button ref={button} type="button" className="item-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
         <span className="item-title">
           <b>{it.name}</b>
+          {preparing && <small className="report-preparing-label">준비 중인 근거</small>}
           <small>{T.stateLine[it.status]}</small>
         </span>
         <span className="item-badges">

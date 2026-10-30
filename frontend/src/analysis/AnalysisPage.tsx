@@ -8,6 +8,7 @@ import { usePageTitle } from '../pages/usePageTitle';
 import { MapPanel } from './MapPanel';
 import { RegionSearch } from './RegionSearch';
 import { NARROW } from './layout';
+import { journeySearch } from '../lib/journey';
 import { MapProvider, useMapView } from './scene';
 import '../styles/map.css';
 
@@ -18,9 +19,6 @@ const STEPS = [
   { to: '/action', no: '03', label: '액션', leap: '' },
   { to: '/report', no: '04', label: '보고서', leap: 'P' },
 ];
-
-/** 단계를 옮길 때 이어 가는 주소 값(고른 사업장 · 고객사) */
-const KEEP_PARAMS = ['site', 'org'];
 
 export function AnalysisPage() {
   const { pathname } = useLocation();
@@ -65,16 +63,10 @@ export function AnalysisPage() {
 /** 단계 표시. 누르면 같은 지도 위에서 그 단계 패널로(고른 사업장 · 고객사는 그대로) */
 function StepBar({ step }: { step: number }) {
   const [sp] = useSearchParams();
-  const keep = new URLSearchParams();
-  KEEP_PARAMS.forEach(k => {
-    const v = sp.get(k);
-    if (v) keep.set(k, v);
-  });
-  const qs = keep.size ? `?${keep}` : '';
   return (
     <nav className="steps-mini" aria-label="단계">
       {STEPS.map((x, i) => (
-        <NavLink key={x.to} to={x.to + qs} className={i === step ? 'on' : i < step ? 'done' : undefined}>
+        <NavLink key={x.to} to={x.to + journeySearch(sp, x.to)} className={i === step ? 'on' : i < step ? 'done' : undefined}>
           <span className="no">{x.no}</span>
           {x.label}
           {x.leap && <small title="TNFD LEAP">{x.leap}</small>}

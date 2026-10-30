@@ -4,13 +4,15 @@
 // 진단할 사업장은 지도에서 고른 사업장(주소의 ?site=)이다.
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { LoadError } from '../components/LoadError';
 import { HexCard } from '../components/HexCard';
 import { DIAGNOSIS_TEXT as T } from '../copy/diagnosis';
 import { diagnosisApi } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useLoad } from '../lib/useLoad';
+import { canUseActions } from '../lib/actionPanel';
+import { clearJourney, journeyUrl } from '../lib/journey';
 import { useMapView } from '../analysis/scene';
 import { DiagnosisActivity } from './DiagnosisActivity';
 import { DiagnosisPressures } from './DiagnosisPressures';
@@ -60,15 +62,18 @@ export function Diagnosis() {
 function DiagnosisFor() {
   const st = useMapView().sites;
   const site = st.site!;
+  const [, setSp] = useSearchParams();
   // 이 값을 올리면 최근 진단을 다시 받는다
   const [version, setVersion] = useState(0);
   const latest = useLoad(`assessment:${site.id}:${version}`, () => diagnosisApi.latest(site.id), T.loadError);
   const a = latest.data;
+  const canContinue = canUseActions(a, site.id, site.orgId);
   const detail = st.detail.data;
   // 저장은 됐는데 진단이 실패한 이유. 저장 뒤 상세를 다시 받으며 입력 카드가 새로 그려져도 남게 여기에 둔다
   const [runError, setRunError] = useState<string | null>(null);
 
   const done = (error: string | null) => {
+    setSp(prev => clearJourney(new URLSearchParams(prev)), { replace: true });
     setRunError(error);
     setVersion(v => v + 1);
     st.reload(); // 목록 · 지도 · 사업장 카드도 바뀐 업종으로
@@ -77,9 +82,9 @@ function DiagnosisFor() {
   return (
     <>
       {/* #57 완료 조건: 예전 진단 안내는 한 화면에 한 번만 */}
-      {a?.stale && (
+      {a && !canContinue && (
         <div className="notebox warn" role="status">
-          <b>{T.staleTitle}</b> {a.staleReason ?? T.staleDefault} {T.staleAction}
+          <b>{a.stale === false ? '활동 추천을 보려면 다시 진단해 주세요.' : T.staleTitle}</b> {a.staleReason ?? (a.stale === false ? '이 진단에는 활동 추천 기록이 없습니다.' : T.staleDefault)} {T.staleAction}
         </div>
       )}
       {!detail ? (
@@ -90,7 +95,7 @@ function DiagnosisFor() {
         // 저장한 값이 바뀌면 입력칸도 새 값으로 다시 그린다
         <DiagnosisActivity
           key={[detail.industryCode, detail.energySource, detail.processText, detail.scaleText, detail.materialText].join('|')}
-          site={detail} hasResult={!!a} open={!a || a.stale} onStart={() => setRunError(null)} onDone={done} />
+          site={detail} hasResult={!!a} open={!a || !canContinue} onStart={() => setRunError(null)} onDone={done} />
       )}
       {runError && <p className="form-error" role="alert">{runError}</p>}
       {latest.loading ? (
@@ -100,7 +105,10 @@ function DiagnosisFor() {
       ) : a ? (
         <>
           <DiagnosisPressures a={a} />
-          <DiagnosisIssues issues={a.issues} detailLocked={a.issueLimit != null} />
+          <DiagnosisIssues issues={a.issues} detailLocked={a.issueLimit != null}
+            renderAction={canContinue ? issue => <Link className="linkbtn" to={journeyUrl('/action', {
+              siteId: site.id, orgId: site.orgId, assessmentId: a.id, issueCode: issue.code!,
+            })}>{issue.name} · 대응 활동과 준비 자료 보기 →</Link> : undefined} />
         </>
       ) : (
         <div className="empty-note">{T.notYet}</div>

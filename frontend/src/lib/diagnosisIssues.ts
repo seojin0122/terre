@@ -9,6 +9,7 @@ export type IssueGroup = typeof ISSUE_GROUPS[number];
 
 export interface IssueView {
   key: string;
+  code: string | null;
   name: string | null;
   locked: boolean;
   group: IssueGroup | 'UNKNOWN';
@@ -64,6 +65,7 @@ export function readDiagnosisIssues(value: unknown): DiagnosisIssuesView {
     }
     const base: IssueView = {
       key: `issue-${index}`,
+      code: null,
       name: null,
       locked: row.locked === true,
       group,
@@ -80,6 +82,7 @@ export function readDiagnosisIssues(value: unknown): DiagnosisIssuesView {
         continue;
       }
       base.name = name;
+      base.code = text(row.code);
       base.pressureLevel = text(row.pressureLevel);
       base.pressureLevelLabel = text(row.pressureLevelLabel);
       base.noLocation = typeof row.noLocation === 'boolean' ? row.noLocation : null;

@@ -4,8 +4,7 @@
 // 형식마다 따로 진행한다(PDF 를 만드는 중에도 Excel 은 요청할 수 있다). 전체 무료라 결제 · 잠금 표시는 없다.
 
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, reportApi, type Framework, type ReportExport as Snapshot, type ReportFormat, type Site } from '../lib/api';
-import { useLoad } from '../lib/useLoad';
+import { ApiError, reportApi, type Framework, type ReportExport as Snapshot, type ReportFormat } from '../lib/api';
 import { EXPORT_FORMAT_NAME, REPORT_TEXT as T } from '../copy/report';
 
 const FORMATS = Object.keys(EXPORT_FORMAT_NAME) as ReportFormat[];
@@ -46,12 +45,8 @@ function fromError(e: unknown, exp?: Snapshot): Job {
 
 /** 기업(org)이 바뀌면 key 로 다시 그려 다른 기업의 진행이 섞이지 않게 한다(Report.tsx) */
 export function ReportExport({ framework, org }: { framework: Framework; org: number | null }) {
-  // TODO(API 협의): 사업장별 내보내기. 화면명세 S-16 은 기업 전체만, Jira #66 은 사업장별 · 기업 전체. 기본은 기업 전체
-  // 사업장 목록을 못 받아도 기업 전체 내보내기는 그대로 쓸 수 있다. 다만 실패를 빈 목록처럼 숨기지 않고 오류와 다시 시도를 보인다
-  const sites = useLoad(`export-sites:${org}`, () => api.get<Site[]>('/sites'), T.exportSitesError);
-  // 컨설턴트는 고른 고객사(?org=)의 사업장만
-  const siteList = (sites.data ?? []).filter(s => org == null || s.orgId === org);
-  const [siteId, setSiteId] = useState<number | null>(null);
+  // 보고서 본문·요약과 같은 기업 전체 집계다. 지도에서 검토 중인 사업장으로 범위를 바꾸지 않는다.
+  const siteId = null;
   const [jobs, setJobs] = useState<Jobs>({});
   const live = useRef(true);
   useEffect(() => {
@@ -107,7 +102,7 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
     }
   };
 
-  const scopeName = siteId == null ? T.exportAll : siteList.find(s => s.id === siteId)?.name ?? T.exportAll;
+  const scopeName = T.exportAll;
   return (
     <section className="report-export" aria-labelledby="report-export-h">
       <div className="export-row">
@@ -121,25 +116,7 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
           ))}
         </div>
       </div>
-      {sites.loading ? (
-        <p className="report-meta">{T.exportSitesLoading}</p>
-      ) : sites.error ? (
-        <div className="export-line error" role="alert">
-          <p>{sites.error} {T.exportSitesFallback}</p>
-          <button type="button" className="btn" onClick={sites.retry}>{T.retry}</button>
-        </div>
-      ) : siteList.length === 0 ? (
-        <p className="report-meta">{T.exportNoSites}</p>
-      ) : (
-        <label className="export-scope">
-          <span>{T.exportScope}</span>
-          {/* 범위를 바꿔도 진행은 범위별로 남아 있어, 돌아오면 같은 번호로 이어서 확인한다 */}
-          <select className="inp" value={siteId ?? ''} onChange={e => setSiteId(e.target.value ? Number(e.target.value) : null)}>
-            <option value="">{T.exportAll}</option>
-            {siteList.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </label>
-      )}
+      <p className="report-meta">보고서 요약과 근거 목록에 표시된 기업 전체 범위로 내보냅니다.</p>
       <p className="report-meta">{T.exportFramework(framework.name)}</p>
       <div className="export-status" aria-live="polite">
         {FORMATS.map(f => {

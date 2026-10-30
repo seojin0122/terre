@@ -10,7 +10,7 @@ const CATEGORIES = [['corp', '직접 입력'], ['map', '위치·진단 자료'],
 const categoryOf = (row: PreparationRow) => row.rule === 'corp' ? 'corp' : ['map', 'diag', 'site'].includes(row.rule) ? 'map' : row.rule === 'monitor' ? 'monitor' : 'other';
 
 /** 활동별 근거 매핑을 새로 만들지 않고, 공시 대조표의 MVP 준비 범위를 보여 준다. */
-export function PreparationGuide({ report, siteId }: { report: ActionPreparation; siteId: number }) {
+export function PreparationGuide({ report, siteId, onOpenEvidence }: { report: ActionPreparation; siteId: number; onOpenEvidence?: (row: PreparationRow) => void }) {
   const [all, setAll] = useState(false);
   const [category, setCategory] = useState('all');
   const [visible, setVisible] = useState(6);
@@ -43,6 +43,7 @@ export function PreparationGuide({ report, siteId }: { report: ActionPreparation
           <div><dt>어디서 얻나요?</dt><dd>{row.supplyChannel?.trim() || SOURCE[row.state]}</dd></div>
           <div><dt>형식</dt><dd>{row.inputType ? INPUT[row.inputType] ?? row.inputType : '정해진 형식 없음'}</dd></div></dl>
         <p className="hint">근거 분류: {CLASS[row.state]}</p>
+        {onOpenEvidence && <button type="button" className="mini" onClick={() => onOpenEvidence(row)} aria-label={`${row.name} 해당 근거 열기`}>해당 근거 열기</button>}
       </li>)}</ul>
       {filtered.length > visible && <button type="button" className="btn" onClick={() => setVisible(n => n + 6)}>{Math.min(6, filtered.length - visible)}개 더 보기</button>}
     </>}

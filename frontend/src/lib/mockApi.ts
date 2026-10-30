@@ -483,8 +483,12 @@ function reportItems(framework: string): ReportItem[] {
 }
 
 // [가짜 API] 보고서에 저장한 근거 · 못 채운 이유. { 근거항목 id: 저장한 것 }. 근거항목 id 는 공시 기준마다 달라서 기준으로 나누지 않는다
-// TODO(API 협의): 기업마다 따로 저장해야 하지만 가짜 API 는 모든 기업이 같이 쓴다
 const REPORT_SAVED_KEY = 'terre.mock.reportSaved';
+const reportSavedKey = (orgId: number) => `${REPORT_SAVED_KEY}:${orgId}`;
+// 담당 계정이 아직 없어도 등록된 고객사·사업장의 보고서는 조회할 수 있다.
+const knownReportOrg = (orgId: number) => Number.isSafeInteger(orgId) && orgId > 0
+  && (allAccounts().some(a => a.org?.id === orgId) || MOCK_CONTRACTS.some(org => org.id === orgId)
+    || loadSites().some(site => site.orgId === orgId));
 /** [가짜 API] 올린 파일. { 번호: 이름 · 크기 } */
 const UPLOADS_KEY = 'terre.mock.uploads';
 type SavedItem = { evidence: ItemEvidence; explanation: null } | { evidence: null; explanation: ItemExplanation; savedAt: string };
@@ -498,8 +502,8 @@ function loadJson<T>(key: string, empty: T): T {
 }
 
 /** [가짜 API] 지어낸 목록 위에 저장한 근거 · 이유를 덮는다. 판정(충족 · 설명 완료)은 여기서만 흉내 낸다 */
-function savedReportItems(framework: string): ReportItem[] {
-  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+function savedReportItems(framework: string, orgId: number): ReportItem[] {
+  const saved = loadJson<Record<string, SavedItem>>(reportSavedKey(orgId), {});
   return reportItems(framework).map(it => {
     const s = saved[it.id];
     if (!s) return it;
@@ -508,12 +512,12 @@ function savedReportItems(framework: string): ReportItem[] {
 }
 
 /** [가짜 API] 덮은 목록으로 요약 숫자를 다시 센다(목록의 상태별 개수와 늘 같게) */
-function savedReportSummary(framework: Framework): ReportSummary | null {
+function savedReportSummary(framework: Framework, orgId: number): ReportSummary | null {
   const row = REPORT_SUMMARY[framework.code];
   if (!row) return null;
-  const items = savedReportItems(framework.code);
+  const items = savedReportItems(framework.code, orgId);
   const n = (st: ItemStatus) => items.filter(it => it.status === st).length;
-  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+  const saved = loadJson<Record<string, SavedItem>>(reportSavedKey(orgId), {});
   const times = [row.updatedAt, ...items.map(it => saved[it.id]).filter(Boolean).map(s => (s.evidence ? s.evidence.updatedAt : s.savedAt))]
     .filter((t): t is string => !!t);
   const latest = times.length ? times.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : null;
@@ -530,18 +534,18 @@ function savedReportSummary(framework: Framework): ReportSummary | null {
 }
 
 /** [가짜 API] 근거항목 id 로 항목을 찾는다 */
-function findReportItem(id: number): ReportItem | null {
+function findReportItem(id: number, orgId: number): ReportItem | null {
   for (const f of FRAMEWORKS) {
-    const item = savedReportItems(f.code).find(it => it.id === id);
+    const item = savedReportItems(f.code, orgId).find(it => it.id === id);
     if (item) return item;
   }
   return null;
 }
 
-function saveReportItem(id: number, value: SavedItem) {
-  const saved = loadJson<Record<string, SavedItem>>(REPORT_SAVED_KEY, {});
+function saveReportItem(id: number, value: SavedItem, orgId: number) {
+  const saved = loadJson<Record<string, SavedItem>>(reportSavedKey(orgId), {});
   saved[id] = value;
-  write(REPORT_SAVED_KEY, JSON.stringify(saved));
+  write(reportSavedKey(orgId), JSON.stringify(saved));
 }
 
 // [가짜 API] 보고서 내보내기(report_snapshot). { 번호: 요청 } 만 적어 두고, 상태는 요청한 뒤 지난 시간으로 흉내 낸다
@@ -1121,15 +1125,19 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     if (!FRAMEWORKS.some(f => f.code === framework)) return fail(404, '공시 기준이 없습니다.');
     if (me.role === 'CORP' && params.has('orgId') && Number(params.get('orgId')) !== me.org?.id) return fail(403, '다른 기업의 자료는 볼 수 없습니다.');
     const orgId = me.role === 'CORP' ? me.org!.id : Number(params.get('orgId'));
-    if (!orgId) return fail(400, '기업을 먼저 골라 주세요.');
+    if (!knownReportOrg(orgId)) return fail(400, '기업을 먼저 골라 주세요.');
     const siteRows = visible.filter(s => s.orgId === orgId);
-    const result: ActionPreparation = { framework, indicators: framework === 'CDSB' ? [] : [
-      { indicatorId: 6901, name: '합성 현장 모니터링 자료', disclosureCode: 'SYN-1', state: 'OBTAINABLE', rule: 'monitor',
-        hint: '현장 관측 기록을 준비합니다.', guide: null, inputType: 'file', supplyChannel: null, mvpScope: 'MVP', status: 'OPEN', siteScoped: true,
-        sites: siteRows.map(s => ({ siteId: s.id, siteName: s.name, status: 'OPEN' })) },
-      { indicatorId: 6902, name: '합성 기업 목표 문서', disclosureCode: 'SYN-2', state: 'CORP_INPUT', rule: 'corp',
-        hint: null, guide: '담당자가 목표와 이행 계획을 준비합니다.', inputType: 'text', supplyChannel: null, mvpScope: 'MVP', status: 'OPEN', siteScoped: false, sites: [] },
-    ] };
+    // 준비 자료와 보고서가 같은 공시 근거항목 ID를 사용한다. 활동별 근거 매핑을 만들지는 않는다.
+    const savedItems = savedReportItems(framework, orgId);
+    const result: ActionPreparation = { framework, indicators: framework === 'CDSB' ? [] : reportItems(framework)
+      .filter(row => row.status === 'unmet').slice(0, 2).map(base => {
+        const row = savedItems.find(item => item.id === base.id) ?? base;
+        const status = row.status === 'met' ? 'FULFILLED' : row.status === 'explained' ? 'EXPLAINED' : 'OPEN';
+        return { indicatorId: row.id, name: row.name, disclosureCode: row.disclosureCode, state: row.evidenceClass,
+          rule: row.evidenceClass === 'CORP_INPUT' ? 'corp' : 'monitor', hint: row.requiredData, guide: null,
+          inputType: row.inputType, supplyChannel: null, mvpScope: 'MVP', status, siteScoped: row.evidenceClass !== 'CORP_INPUT',
+          sites: row.evidenceClass === 'CORP_INPUT' ? [] : siteRows.map(s => ({ siteId: s.id, siteName: s.name, status: 'OPEN' as const })) };
+      }) };
     return ok(result);
   }
   if (route === 'GET /sites') return ok(visible.map(x => ({ ...x, boundary: undefined })));
@@ -1325,8 +1333,12 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   // 실제 담당: #59 이성훈 · 상태: 미협의
   // 가정: 기업이 첫 설정에서 고른 공시 기준(org_framework)을 framework.sort 순으로 200 [{ code, name }]. 건너뛰었으면 []
   //       기업 담당자는 자기 기업, 컨설턴트는 ?org= 의 기업
-  // TODO(API 협의): 컨설턴트가 org 없이 부르면 어떻게 할지. 지금은 예시 기업(테르전자)으로 본다
-  const reportOrg = me.org?.id ?? (Number(params.get('org')) || 10);
+  // 컨설턴트가 기업을 고르지 않으면 다른 고객사의 예시를 대신 보여 주지 않는다.
+  const reportOrg = me.org?.id ?? Number(params.get('org'));
+  if (pathname.startsWith('/report/')) {
+    if (!knownReportOrg(reportOrg)) return fail(400, '기업을 먼저 골라 주세요.');
+    if (me.role === 'CORP' && params.has('org') && Number(params.get('org')) !== me.org?.id) return fail(403, '다른 기업의 보고서는 볼 수 없습니다.');
+  }
   if (route === 'GET /report/frameworks') {
     const codes = orgFrameworks()[reportOrg] ?? [];
     return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
@@ -1340,7 +1352,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   //       저장한 근거 · 이유가 있으면 목록(GET /report/items)과 같은 값으로 다시 센다
   if (route === 'GET /report/summary') {
     const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
-    const summary = framework && savedReportSummary(framework);
+    const summary = framework && savedReportSummary(framework, reportOrg);
     if (!summary) return fail(404, '찾는 공시 기준이 없습니다.');
     return ok(summary);
   }
@@ -1353,7 +1365,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   if (route === 'GET /report/items') {
     const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
     if (!framework) return fail(404, '찾는 공시 기준이 없습니다.');
-    return ok(savedReportItems(framework.code));
+    return ok(savedReportItems(framework.code, reportOrg));
   }
 
   // [가짜 API] POST /uploads (multipart, 필드 이름 file)
@@ -1381,7 +1393,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   const itemSave = method === 'PUT' ? pathname.match(/^\/report\/items\/(\d+)\/(evidence|explanation)$/) : null;
   if (itemSave?.[2] === 'evidence') {
     if (me.role !== 'CORP') return fail(403, '기업 담당자만 근거를 입력할 수 있습니다.');
-    const item = findReportItem(Number(itemSave[1]));
+    const item = findReportItem(Number(itemSave[1]), reportOrg);
     if (!item) return fail(404, '찾는 근거항목이 없습니다.');
     const req = (body ?? {}) as Partial<EvidenceInput>;
     const valueText = textOrNull(req.valueText);
@@ -1400,7 +1412,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
       fileName: upload?.fileName ?? null,
       updatedAt: new Date().toISOString(),
     };
-    saveReportItem(item.id, { evidence, explanation: null });
+    saveReportItem(item.id, { evidence, explanation: null }, reportOrg);
     return ok({ ...item, status: 'met', evidence, explanation: null } satisfies ReportItem);
   }
 
@@ -1410,7 +1422,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   //       종류별 필수 칸(해당 없음: 사유 / 측정 불가: 사유 · 개선 계획 / 추정값: 추정값 · 산출 방법 · 가정)이 비면 400
   if (itemSave?.[2] === 'explanation') {
     if (me.role !== 'CORP') return fail(403, '기업 담당자만 못 채운 이유를 적을 수 있습니다.');
-    const item = findReportItem(Number(itemSave[1]));
+    const item = findReportItem(Number(itemSave[1]), reportOrg);
     if (!item) return fail(404, '찾는 근거항목이 없습니다.');
     const req = (body ?? {}) as Partial<ExplanationInput>;
     const kinds: ExplanationKind[] = ['NOT_MATERIAL', 'NOT_MEASURABLE', 'ESTIMATE'];
@@ -1428,7 +1440,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
       method: est ? textOrNull(req.method) : null,
       assumption: est ? textOrNull(req.assumption) : null,
     };
-    saveReportItem(item.id, { evidence: null, explanation, savedAt: new Date().toISOString() });
+    saveReportItem(item.id, { evidence: null, explanation, savedAt: new Date().toISOString() }, reportOrg);
     return ok({ ...item, status: 'explained', evidence: null, explanation } satisfies ReportItem);
   }
 
@@ -1440,8 +1452,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   // TODO(API 협의): 컨설턴트가 내보낼 수 있는지, 담당 기업을 어떻게 가리는지
   const exportPath = pathname.match(/^\/report\/exports(?:\/(\d+))?$/);
   if (exportPath && (route === 'POST /report/exports' || (method === 'GET' && exportPath[1]))) {
-    const knownOrg = allAccounts().some(a => a.org?.id === reportOrg);
-    if (me.role === 'ADMIN' || !knownOrg) return fail(403, '이 기업의 보고서를 내보낼 권한이 없습니다.');
+    if (me.role === 'ADMIN' || !knownReportOrg(reportOrg)) return fail(403, '이 기업의 보고서를 내보낼 권한이 없습니다.');
     const saved = loadJson<Record<string, MockExport>>(EXPORTS_KEY, {});
     if (method === 'GET') {
       const x = saved[exportPath[1]];

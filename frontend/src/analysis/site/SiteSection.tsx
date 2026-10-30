@@ -48,7 +48,7 @@ export function SiteSection() {
   const saved = (s: Site) => {
     setStatus(modal?.site ? `'${s.name}' 사업장을 저장했습니다.` : `'${s.name}' 사업장을 등록했습니다.`);
     // 새로 등록한 사업장은 바로 골라 지도에서 보여 준다
-    if (!modal?.site) st.chooseSite(s.id);
+    if (!modal?.site) st.chooseSite(s.id, s);
     setModal(null);
     st.reload();
   };
