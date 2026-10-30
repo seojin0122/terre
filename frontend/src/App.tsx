@@ -17,6 +17,7 @@ import { Action } from './pages/Action';
 import { Report } from './pages/Report';
 import { Projects, ProjectsDenied } from './pages/Projects';
 import { ProjectDetailPage } from './pages/ProjectDetail';
+import { AdminIsic5Mappings } from './pages/AdminIsic5Mappings';
 
 /**
  * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
@@ -66,6 +67,8 @@ export function App() {
               <Route path="accounts" element={<Blank title="계정" desc="계정과 권한을 관리합니다." />} />
               <Route path="layers" element={<Blank title="지도 레이어" desc="지도에 보일 레이어를 관리합니다." />} />
               <Route path="tables" element={<Blank title="대조표" desc="진단에 쓰는 대조표와 가중치를 관리합니다." />} />
+              {/* ISIC5 연계 파일(#128). 압력 대조표 · 공시 기준과 따로 둔다 */}
+              <Route path="isic5" element={<AdminIsic5Mappings />} />
               <Route path="uploads" element={<Blank title="업로드 현황" desc="올라온 파일과 분석 상태를 확인합니다." />} />
               <Route path="frameworks" element={<Blank title="공시 기준" desc="공시 기준과 지표를 관리합니다." />} />
             </Route>
