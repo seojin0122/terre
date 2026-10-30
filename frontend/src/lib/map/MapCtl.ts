@@ -97,7 +97,20 @@ export class MapCtl {
       const m = this.map;
       const previous = this.hexShown;
       const next = features?.features.length ? features : null;
-      if (!next && !previous) return;
+      if (!next && !previous) {
+        // 끄는 애니메이션 중 이탈·사업장 변경으로 정리가 반복되면 남은 소스도 즉시 비운다.
+        cancelAnimationFrame(this.hexAnimation);
+        this.hexAnimation = 0;
+        this.hexTip?.remove();
+        const source = m.getSource('hex') as GeoJSONSource | undefined;
+        source?.setData({ type: 'FeatureCollection', features: [] });
+        (m.getSource('hex-outline') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+        if (source) {
+          m.setPaintProperty('hex-ext', 'fill-extrusion-height', 0);
+          m.easeTo({ pitch: 0, bearing: 0, duration: 0 });
+        }
+        return;
+      }
       this.hexTip?.remove();
       if (!m.getSource('hex')) {
         m.addSource('hex', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
