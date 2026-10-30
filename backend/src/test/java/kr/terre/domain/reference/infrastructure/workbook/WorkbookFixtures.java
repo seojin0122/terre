@@ -5,7 +5,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import kr.terre.domain.disclosure.application.FrameworkService;
+import kr.terre.domain.disclosure.model.Framework;
+import kr.terre.domain.disclosure.model.FrameworkRepository;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -13,6 +18,37 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 /** 실제 회사 자료를 사용하지 않고 모든 값을 시험용으로 만든다. */
 final class WorkbookFixtures {
     private WorkbookFixtures() {}
+
+    /**
+     * 시험용 기준코드 4개(TNFD · GRI101 · ESRS_E4 · CDSB)가 등록된 PoiCompanyWorkbookReader 를 만든다.
+     * extraCodes 를 주면 그 코드들도 추가로 등록된 것처럼 만든다(새로 등록된 기준코드를 받아들이는지 보는 시험용).
+     */
+    static PoiCompanyWorkbookReader reader(String... extraCodes) {
+        // frameworkRepository() 가 돌려주는 가짜 저장소로 FrameworkService 를 만들고, 그걸로 리더를 만든다.
+        return new PoiCompanyWorkbookReader(new FrameworkService(fixedFrameworkRepository(extraCodes)));
+    }
+
+    /** 코드 4개(+extraCodes) 를 findAll() 로 돌려주는 가짜 FrameworkRepository. 다른 메서드는 이번 시험에서 쓰지 않는다. */
+    private static FrameworkRepository fixedFrameworkRepository(String... extraCodes) {
+        // 시험에서 늘 쓰는 공시 기준 4개를 정렬 순서대로 만들고, extraCodes 가 있으면 뒤에 더 붙인다.
+        List<Framework> frameworks = new ArrayList<>(List.of(
+                new Framework("TNFD", "TNFD", null, 1),
+                new Framework("GRI101", "GRI101", null, 2),
+                new Framework("ESRS_E4", "ESRS_E4", null, 3),
+                new Framework("CDSB", "CDSB", null, 4)));
+        int sort = frameworks.size() + 1;
+        for (String code : extraCodes) {
+            frameworks.add(new Framework(code, code, null, sort++));
+        }
+        List<Framework> fixed = List.copyOf(frameworks);
+        // 익명 클래스로 포트를 구현한다. findAll() 만 실제로 값을 돌려주고 나머지는 이번 시험에서 쓰지 않는다.
+        return new FrameworkRepository() {
+            @Override public Set<String> findExistingCodes(Collection<String> codes) { return Set.of(); }
+            @Override public boolean existsByCode(String code) { return false; }
+            @Override public List<Framework> findAll() { return fixed; }
+            @Override public void save(Framework framework) { throw new UnsupportedOperationException(); }
+        };
+    }
 
     static XSSFWorkbook workbook() {
         var workbook = new XSSFWorkbook();

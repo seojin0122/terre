@@ -22,7 +22,7 @@ class CompanyWorkbookApplyServiceTest {
 
     private WorkbookValidationResult workbook() throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
-            return new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader())
+            return new ValidateCompanyWorkbookService(WorkbookFixtures.reader())
                     .validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
         }
     }
@@ -30,7 +30,7 @@ class CompanyWorkbookApplyServiceTest {
     private WorkbookValidationResult workbookWithoutEnergy() throws Exception {
         try (var workbook = WorkbookFixtures.workbook()) {
             workbook.removeSheetAt(workbook.getSheetIndex("05_발전원(보조)"));
-            return new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader())
+            return new ValidateCompanyWorkbookService(WorkbookFixtures.reader())
                     .validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
         }
     }

@@ -19,4 +19,10 @@ public class FrameworkService {
 		// 1) 저장소가 정렬 순서대로 준 목록을 그대로 돌려준다
 		return frameworkRepository.findAll();
 	}
+
+	/** 등록된 모든 공시 기준 코드. 엑셀 지표 검사처럼 코드만 필요한 곳에서 쓴다. */
+	public java.util.Set<String> allCodes() {
+		// 1) 저장소의 모든 기준을 가져와 코드만 꺼내 집합으로 만든다
+		return frameworkRepository.findAll().stream().map(Framework::code).collect(java.util.stream.Collectors.toSet());
+	}
 }

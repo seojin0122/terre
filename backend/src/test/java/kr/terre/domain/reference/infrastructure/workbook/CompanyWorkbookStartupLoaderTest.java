@@ -8,8 +8,11 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import kr.terre.domain.disclosure.application.FrameworkService;
+import kr.terre.domain.disclosure.model.FrameworkRepository;
 import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyResult;
@@ -51,7 +54,7 @@ class CompanyWorkbookStartupLoaderTest {
     }
 
     private CompanyWorkbookStartupLoader loader(Path directory, ApplyCompanyWorkbookService apply, String mappingFile) {
-        return new CompanyWorkbookStartupLoader(new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader()),
+        return new CompanyWorkbookStartupLoader(new ValidateCompanyWorkbookService(WorkbookFixtures.reader()),
                 apply, directory.toString(), mappingFile);
     }
 
@@ -301,11 +304,20 @@ class CompanyWorkbookStartupLoaderTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @Import({CompanyWorkbookStartupLoader.class, ValidateCompanyWorkbookService.class, PoiCompanyWorkbookReader.class})
+    @Import({CompanyWorkbookStartupLoader.class, ValidateCompanyWorkbookService.class, PoiCompanyWorkbookReader.class,
+            FrameworkService.class})
     static class StartupConfiguration {
         @Bean
         ApplyCompanyWorkbookService applyCompanyWorkbookService() {
             return noopApply();
+        }
+
+        // PoiCompanyWorkbookReader 가 FrameworkService 를 거쳐 쓰는 저장소. DB 없이 빈 목록만 준다.
+        @Bean
+        FrameworkRepository frameworkRepository() {
+            var repository = mock(FrameworkRepository.class);
+            when(repository.findAll()).thenReturn(List.of());
+            return repository;
         }
     }
 }

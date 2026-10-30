@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CompanyWorkbookIntegrityTest {
-    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(new PoiCompanyWorkbookReader());
+    private final ValidateCompanyWorkbookService service = new ValidateCompanyWorkbookService(WorkbookFixtures.reader());
 
     private WorkbookValidationResult validate(XSSFWorkbook workbook) throws Exception {
         return service.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
@@ -240,6 +240,22 @@ class CompanyWorkbookIntegrityTest {
                 assertThat(error.location()).isEqualTo("07_프레임워크지표!A2 (framework)");
                 assertThat(error.message()).doesNotContain(framework);
             });
+        }
+    }
+
+    @Test
+    void 등록된_새_코드도_받아들인다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 엑셀의 첫 지표 행 공시기준을 기존 4개(TNFD·GRI101·ESRS_E4·CDSB)에는 없는 "ISSB" 로 바꾼다.
+            //    공유 service(그 4개만 아는 기준표)로는 ISSB 가 미등록이라, 이 시험 전용으로 ISSB 까지 등록된 저장소를 따로 만든다.
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue("ISSB");
+            var serviceWithIssb = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("ISSB"));
+            // 실행(When): ISSB 가 등록된 기준표로 대조표 전체를 검증한다.
+            var result = serviceWithIssb.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): ISSB 도 등록된 기준코드이므로 하드코딩 없이 그대로 허용돼야 한다.
+            assertThat(result.data().indicators()).hasSize(2);
+            assertThat(result.data().indicators()).anySatisfy(i -> assertThat(i.framework()).isEqualTo("ISSB"));
+            assertThat(result.warnings()).isEmpty();
         }
     }
 
