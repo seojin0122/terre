@@ -12,6 +12,7 @@ import jakarta.persistence.EntityManager;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
@@ -49,6 +50,8 @@ class AdminFrameworkIntegrationTest {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired EntityManager em;
 	@Autowired ObjectMapper mapper;
+	// 지표 엑셀 검사가 허용 코드를 읽어 오는 서비스. 등록 거절 뒤 그 목록이 그대로인지 본다.
+	@Autowired FrameworkService frameworkService;
 
 	// ADMIN 역할로 로그인한 것처럼 흉내 내는 토큰.
 	private ActorAuthenticationToken adminToken;
@@ -171,6 +174,41 @@ class AdminFrameworkIntegrationTest {
 		mvc.perform(put("/api/v1/admin/frameworks/{code}", EXISTING_CODE)
 				.contentType(MediaType.APPLICATION_JSON).content(updateBody("이름", "1", 1)))
 				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void 등록시_코드가_구분자로만_되어_있으면_400이고_저장하지_않는다() throws Exception {
+		// 준비(Given): 밑줄만 있는 코드("___"). 지표 엑셀 검사에서는 구분자를 지우면 빈 코드가 되어 쓸 수 없다.
+		String body = registerBody("___", "구분자만 있는 기준", "1", 1);
+
+		// 실행 + 검증: 등록 단계에서 400(FRAMEWORK_CODE_INVALID)으로 거절해야 한다.
+		mvc.perform(post("/api/v1/admin/frameworks").with(authentication(adminToken))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("FRAMEWORK_CODE_INVALID"));
+
+		// 검증(Then): DB 에도 저장되지 않아야 한다.
+		em.flush();
+		assertThat(jdbc.queryForObject("select count(*) from framework where code = ?", Integer.class, "___"))
+				.isZero();
+	}
+
+	@Test
+	void 기존_ESRS_E4와_대소문자만_다른_코드를_등록하면_409이고_기존_코드는_그대로_남는다() throws Exception {
+		// 준비(Given): V13 에 심어 둔 "ESRS_E4"와 정규화하면 같아지는 "esrs_e4"로 등록 요청 본문을 만든다.
+		String body = registerBody("esrs_e4", "소문자 ESRS", "1", 1);
+
+		// 실행 + 검증: 엑셀 검사에서 같은 코드로 읽히므로 409(FRAMEWORK_CODE_CONFLICT)로 거절해야 한다.
+		mvc.perform(post("/api/v1/admin/frameworks").with(authentication(adminToken))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("FRAMEWORK_CODE_CONFLICT"));
+
+		// 검증(Then): 엑셀 검사가 쓰는 기준코드 목록에 "esrs_e4"가 끼지 않고 "ESRS_E4"만 남아야 한다.
+		//    목록에 정규화 키가 겹치는 코드가 없으므로 기존 ESRS_E4 행은 계속 정상 인식된다
+		//    (등록 코드 그대로의 인식은 CompanyWorkbookIntegrityTest 의 "ESRS_E4, ESRS_E4" 사례가 확인한다).
+		em.flush();
+		assertThat(frameworkService.allCodes()).contains("ESRS_E4").doesNotContain("esrs_e4");
 	}
 
 	@Test

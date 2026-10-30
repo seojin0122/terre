@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
 import kr.terre.global.exception.CustomException;
@@ -53,6 +54,43 @@ class AdminFrameworkServiceTest {
 				.isInstanceOfSatisfying(CustomException.class,
 						// 검증(Then): 이미 존재하는 공시 기준이므로 오류 코드가 FRAMEWORK_ALREADY_EXISTS(409) 여야 한다
 						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_ALREADY_EXISTS));
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(frameworkRepository, never()).save(any());
+	}
+
+	@Test
+	void 구분자만으로_된_코드는_저장하지_않고_400으로_거절한다() {
+		// 준비(Given): 밑줄만으로 된 코드("___"). 엑셀 검사에서 구분자를 지우면 빈 코드가 되어 어떤 행과도 맞출 수 없다
+		Framework framework = new Framework("___", "구분자만 있는 기준", "1.0", 9);
+		// 준비(Given): 테스트 대상 서비스를 가짜 포트로 만든다
+		AdminFrameworkService service = new AdminFrameworkService(frameworkRepository);
+
+		// 실행(When)+검증(Then): 쓸 수 없는 코드이므로 FRAMEWORK_CODE_INVALID(400)로 거절돼야 한다
+		assertThatThrownBy(() -> service.register(framework))
+				.isInstanceOfSatisfying(CustomException.class,
+						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_CODE_INVALID));
+
+		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
+		verify(frameworkRepository, never()).save(any());
+	}
+
+	@Test
+	void 기존_코드와_대소문자_구분자만_다른_코드는_저장하지_않고_409로_거절한다() {
+		// 준비(Given): 이미 "ESRS_E4"가 있는데 대소문자만 다른 "esrs_e4"를 등록하려 한다.
+		//    엑셀 검사는 둘을 같은 코드로 보므로, 둘 다 있으면 기존 ESRS_E4 행까지 모호하다고 건너뛰게 된다
+		Framework framework = new Framework("esrs_e4", "소문자 ESRS", "1.0", 9);
+		// 준비(Given): 원문 그대로의 "esrs_e4"는 기준표에 없다고 가짜 포트가 답하게 한다
+		when(frameworkRepository.existsByCode("esrs_e4")).thenReturn(false);
+		// 준비(Given): 기준표에는 "ESRS_E4"가 이미 있다고 가짜 포트가 답하게 한다
+		when(frameworkRepository.findAll()).thenReturn(List.of(new Framework("ESRS_E4", "ESRS E4", "2023", 3)));
+		// 준비(Given): 테스트 대상 서비스를 가짜 포트로 만든다
+		AdminFrameworkService service = new AdminFrameworkService(frameworkRepository);
+
+		// 실행(When)+검증(Then): 정규화하면 같은 코드이므로 FRAMEWORK_CODE_CONFLICT(409)로 거절돼야 한다
+		assertThatThrownBy(() -> service.register(framework))
+				.isInstanceOfSatisfying(CustomException.class,
+						error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FRAMEWORK_CODE_CONFLICT));
 
 		// 검증(Then): 거절했으므로 저장소의 save 는 한 번도 불리면 안 된다
 		verify(frameworkRepository, never()).save(any());
