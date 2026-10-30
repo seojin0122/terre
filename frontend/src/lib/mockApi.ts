@@ -36,12 +36,14 @@
 // | GET  /projects, GET /projects/customers, POST /projects | #103 이성훈 | 미협의 |
 // | GET  /projects/{id}, GET /projects/{id}/observations/points | #103 이성훈 | 미협의 |
 // | POST /projects/{id}/observations | #62 백승학 | 미협의 |
+// | POST /admin/isic5-mappings, GET .../versions, POST .../{id}/activate | #107 백승학 | 반영(!81) |
 
 import { mockHexParams, mockHexResult } from './mockHex';
 import {
   PASSWORD_MIN_LENGTH,
   UPLOAD_EXTENSIONS,
   UPLOAD_MAX_BYTES,
+  ISIC5_MAPPING_MAX_BYTES,
   type Area,
   type Assessment,
   type DiagnosisReference,
@@ -57,6 +59,9 @@ import {
   type ProjectCreateRequest,
   type ProjectCustomer,
   type IndustryHit,
+  type IndustryMappingPreview,
+  type IndustryMappingUpload,
+  type IndustryMappingVersion,
   type LoginRequest,
   type MapLayers,
   type Me,
@@ -545,12 +550,52 @@ const EXPORTS_KEY = 'terre.mock.reportExports';
 const FAIL_ONCE_KEY = 'terre.mock.failOnce';
 /** [가짜 API] 느리게 응답할 요청(mockSend 의 slow) */
 const SLOW_KEY = 'terre.mock.slow';
+/** [가짜 API] 처리한 뒤 응답만 잃을 요청(mockSend 의 loseResponse) */
+const LOSE_RESPONSE_KEY = 'terre.mock.loseResponse';
 type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
 /** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
 const EXPORT_QUEUED_MS = 1500;
 const EXPORT_DONE_MS = 4500;
 // [가짜 API] 실패 확인용: CDSB 탭에서 내보내면 늘 실패한다
 const EXPORT_FAIL_FRAMEWORK = 'CDSB';
+
+// [가짜 API] ISIC5 연계 버전 이력(파일 내용은 저장하지 않는다)
+const ISIC5_VERSIONS_KEY = 'terre.mock.isic5Versions';
+const ISIC5_DEFAULT_LABEL = 'KSIC Rev.11–ISIC Rev.5 분류 연계';
+/** 합성 원본 행 수(업종 → ISIC4 → ISIC5 경로). 같은 후보로 가는 경로가 겹쳐 후보 수보다 많다 */
+const ISIC5_SYNTHETIC_ROWS = 9;
+/** 서버가 버전마다 붙이는 출처 이름표(JdbcCompanyWorkbookApplyRepository.MAPPING_SOURCES 와 같은 키) */
+const ISIC5_SOURCES: Record<string, string> = {
+  ksic: '[가짜] KSIC Rev.11 / 시행일 2000-01-01',
+  isic: '[가짜] ISIC Rev.5',
+  correspondence: '[가짜] ISIC Rev.4 → Rev.5 연계표 / 2000-01-01',
+  mappingMethod: '[가짜] KSIC → ISIC4 → ISIC5 연결',
+  dataset: '[가짜] 개발용 합성 매핑 데이터',
+};
+
+/** [가짜 API] 합성 업종의 ISIC5 후보. 단일 후보는 자동 연결, 복수 후보는 모두 두고 mappedCode=null, 없으면 미연결 */
+function isic5Previews(): IndustryMappingPreview[] {
+  const rows: [string, string, [string, string][]][] = [
+    ['90001', '[가짜] 합성 업종 가', [['Z001', 'Synthetic activity A']]],
+    ['90002', '[가짜] 합성 업종 나', [['Z002', 'Synthetic activity B']]],
+    ['90003', '[가짜] 합성 업종 다', [['Z003', 'Synthetic activity C'], ['Z004', 'Synthetic activity D']]],
+    ['90004', '[가짜] 합성 업종 라', [['Z005', 'Synthetic activity E']]],
+    ['90005', '[가짜] 합성 업종 마', [['Z006', 'Synthetic activity F'], ['Z007', 'Synthetic activity G'], ['Z008', 'Synthetic activity H']]],
+    ['90006', '[가짜] 합성 업종 바', []],
+  ];
+  return rows.map(([code, name, list]) => {
+    const status = list.length === 1 ? 'AUTO_MAPPED' : list.length > 1 ? 'REQUIRES_ACTIVITY_DETAIL' : 'UNMAPPED';
+    return {
+      code, name, edition: 'ISIC Rev.5', status, mappedCode: list.length === 1 ? list[0][0] : null,
+      requiresActivityDetail: list.length > 1, candidates: list.map(([c, title]) => ({ code: c, title })),
+    };
+  });
+}
+
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 function exportState(x: MockExport): ReportExport {
   const ms = Date.now() - Date.parse(x.createdAt);
@@ -876,7 +921,22 @@ const ok = (data: unknown, status = 200): RawResponse => ({ status, data });
 const fail = (status: number, message: string, code?: string): RawResponse => ({ status, data: { message, code } });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * [가짜 API] 처리한 뒤 응답만 잃기(결과 미확인 화면 확인용). sessionStorage['terre.mock.loseResponse'] 에
+ * "POST /admin/isic5-mappings" 처럼 경로 앞부분을 넣으면, 처음 맞는 요청 하나는 서버 쪽 처리(저장)를 다 한 뒤
+ * 연결이 끊긴 것처럼 status 0 을 돌려주고 스위치를 지운다
+ */
 export async function mockSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
+  const res = await mockRoute(method, path, body);
+  const lose = read(LOSE_RESPONSE_KEY);
+  if (lose && `${method} ${path.split('?')[0]}`.startsWith(lose)) {
+    write(LOSE_RESPONSE_KEY, null);
+    return { status: 0, data: undefined };
+  }
+  return res;
+}
+
+async function mockRoute(method: string, path: string, body?: unknown): Promise<RawResponse> {
   const [pathname, query = ''] = path.split('?');
   const params = new URLSearchParams(query);
   const route = `${method} ${pathname}`;
@@ -1402,6 +1462,70 @@ export async function mockSend(method: string, path: string, body?: unknown): Pr
     const x: MockExport = { id, orgId: reportOrg, format: req.format, framework: req.framework!, siteId, createdAt: new Date().toISOString() };
     write(EXPORTS_KEY, JSON.stringify({ ...saved, [id]: x }));
     return ok(exportState(x), 202);
+  }
+
+  // [가짜 API] POST /admin/isic5-mappings · GET /admin/isic5-mappings/versions · POST /admin/isic5-mappings/{id}/activate
+  // 실제 담당: #107 백승학 · 상태: 반영(!81, AdminIndustryMappingController 와 같은 경로 · 필드 · 응답 모양)
+  // 다른 점: 엑셀을 읽지 않는다. 미리보기 후보는 늘 아래 합성 업종이고, 지문만 올린 파일 바이트의 실제 SHA-256 이다
+  //       파일 이름에 invalid 가 있으면 검증 실패(200 valid=false), .xlsx 가 아니거나 비었거나 10MiB 를 넘으면 400
+  //       같은 지문을 다시 적용하면 서버처럼 기존 버전을 다시 쓴다(활성이면 그대로, 아니면 되살린다)
+  //       실패 화면은 sessionStorage['terre.mock.failOnce'] 에 "POST /admin/isic5-mappings" 처럼 넣어 본다
+  const isic5Path = pathname.match(/^\/admin\/isic5-mappings(?:\/(versions)|\/(\d+)\/(activate))?$/);
+  if (isic5Path) {
+    if (me.role !== 'ADMIN') return fail(403, '이 기능을 쓸 권한이 없습니다.', 'FORBIDDEN');
+    const versions = loadJson<IndustryMappingVersion[]>(ISIC5_VERSIONS_KEY, []);
+    if (route === 'GET /admin/isic5-mappings/versions') return ok([...versions].sort((a, b) => b.id - a.id));
+    if (method === 'POST' && isic5Path[3]) {
+      const target = versions.find(v => v.id === Number(isic5Path[2]));
+      if (!target) return fail(404, '국제 업종 연계 버전을 찾을 수 없습니다.', 'INDUSTRY_MAPPING_NOT_FOUND');
+      if (!target.canActivate) return fail(409, '현재 업종 목록 또는 복원할 연계 근거를 확인해 주세요.', 'INDUSTRY_MAPPING_CONFLICT');
+      const next = versions.map(v => ({ ...v, active: v.id === target.id }));
+      write(ISIC5_VERSIONS_KEY, JSON.stringify(next));
+      return ok(next.find(v => v.id === target.id));
+    }
+    if (route === 'POST /admin/isic5-mappings') {
+      const form = body instanceof FormData ? body : null;
+      const file = form?.get('file');
+      const name = file instanceof File ? file.name : '';
+      if (!(file instanceof File) || !name.toLowerCase().endsWith('.xlsx') || file.size < 1 || file.size > ISIC5_MAPPING_MAX_BYTES) {
+        return fail(400, '10MiB 이하의 올바른 ISIC5 연계 엑셀(.xlsx)을 확인해 주세요.', 'INDUSTRY_MAPPING_INVALID');
+      }
+      const rawLabel = form?.get('label');
+      let label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel.trim() : ISIC5_DEFAULT_LABEL;
+      if (label.length > 200) return fail(400, '10MiB 이하의 올바른 ISIC5 연계 엑셀(.xlsx)을 확인해 주세요.', 'INDUSTRY_MAPPING_INVALID');
+      const apply = form?.get('apply') === 'true';
+      const fileSha256 = await sha256Hex(await file.arrayBuffer());
+      const errors = name.toLowerCase().includes('invalid') ? ['행=3 열=C 종류=MISSING_ISIC5', '행=5 열=A 종류=UNKNOWN_KSIC'] : [];
+      const mappings = isic5Previews();
+      const counts = {
+        rowCount: ISIC5_SYNTHETIC_ROWS,
+        industryCount: mappings.length,
+        candidateCount: mappings.reduce((n, m) => n + m.candidates.length, 0),
+        autoMappedCount: mappings.filter(m => m.status === 'AUTO_MAPPED').length,
+        requiresActivityDetailCount: mappings.filter(m => m.status === 'REQUIRES_ACTIVITY_DETAIL').length,
+      };
+      let versionId: number | null = null;
+      if (apply && !errors.length) {
+        const known = versions.find(v => v.fileSha256 === fileSha256 && v.canActivate);
+        let next = versions;
+        if (known) {
+          versionId = known.id;
+          label = known.label;
+          if (!known.active) next = versions.map(v => ({ ...v, active: v.id === known.id }));
+        } else {
+          versionId = Math.max(0, ...versions.map(v => v.id)) + 1;
+          next = [...versions.map(v => ({ ...v, active: false })), {
+            id: versionId, label, fileName: name, fileSha256, uploadedAt: new Date().toISOString(), active: true,
+            sources: { ...ISIC5_SOURCES }, ...counts, canActivate: true,
+          }];
+        }
+        write(ISIC5_VERSIONS_KEY, JSON.stringify(next));
+      }
+      const res: IndustryMappingUpload = {
+        valid: !errors.length, applied: versionId != null, versionId, label, fileSha256, ...counts, errors, warnings: [], mappings,
+      };
+      return ok(res);
+    }
   }
 
   return fail(404, `가짜 API 에 없는 주소입니다: ${route}`);

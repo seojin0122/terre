@@ -1,0 +1,171 @@
+/* 관리자 ISIC5 연계(#128). 표 · 카드 · 창 모양은 projects.css 를 같이 쓴다 */
+
+.isic5-card {
+  margin-top: 16px;
+  padding: 16px;
+}
+.isic5-h {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.isic5-h3 {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.isic5-notice-error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--crit-soft);
+  color: var(--crit);
+  font-size: 13px;
+}
+
+.isic5-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.isic5-badge {
+  display: inline-block;
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.isic5-badge.preview {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.isic5-badge.invalid {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+.isic5-badge.active {
+  background: var(--nature-soft);
+  color: var(--nature);
+}
+
+.isic5-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.isic5-counts > div {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.isic5-counts dt {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.isic5-counts dd {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.isic5-meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.isic5-meta-row {
+  display: contents;
+}
+.isic5-meta dt {
+  color: var(--ink-3);
+}
+.isic5-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.isic5-sha {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.isic5-sha-short {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.isic5-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.isic5-warn {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  font-size: 13px;
+}
+.isic5-warn p {
+  margin: 0;
+}
+
+.isic5-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.isic5-filters .btn {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.isic5-status {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.isic5-status.AUTO_MAPPED {
+  color: var(--nature);
+}
+.isic5-status.REQUIRES_ACTIVITY_DETAIL {
+  color: var(--warn);
+}
+.isic5-status.UNMAPPED {
+  color: var(--ink-3);
+}
+.isic5-cands {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.isic5-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.isic5-current-name {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+.isic5-details {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.isic5-details summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.isic5-details .isic5-meta {
+  font-size: 12px;
+}

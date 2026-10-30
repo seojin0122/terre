@@ -31,6 +31,7 @@ const MENU: Record<Role, MenuItem[]> = {
     { to: '/admin/accounts', label: '계정' },
     { to: '/admin/layers', label: '지도 레이어' },
     { to: '/admin/tables', label: '대조표' },
+    { to: '/admin/isic5', label: 'ISIC5 연계' },
     { to: '/admin/uploads', label: '업로드 현황' },
     { to: '/admin/frameworks', label: '공시 기준' },
   ],
