@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
+import kr.terre.domain.region.application.RegionReferenceService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.GeometryMetrics;
@@ -59,6 +60,8 @@ class SiteServiceTest {
 	// 기업 공개 서비스를 가짜로 대체한다. 따로 정하지 않으면 nameOf 는 빈 Optional 을 돌려준다.
 	@Mock
 	OrganizationService organizations;
+	@Mock
+	RegionReferenceService regions;
 
 	// 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
 	@InjectMocks

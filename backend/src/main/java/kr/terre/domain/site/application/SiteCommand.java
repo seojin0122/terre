@@ -10,5 +10,11 @@ import kr.terre.domain.site.model.SiteBoundary;
  */
 public record SiteCommand(String name, Double lat, Double lng, String industryCode, BigDecimal areaHa,
 		SiteBoundary boundary, String energySource, String activityNote, String processText,
-		String scaleText, String materialText) {
+		String scaleText, String materialText, String sidoCode, String sggCode) {
+	public SiteCommand(String name, Double lat, Double lng, String industryCode, BigDecimal areaHa,
+			SiteBoundary boundary, String energySource, String activityNote, String processText,
+			String scaleText, String materialText) {
+		this(name, lat, lng, industryCode, areaHa, boundary, energySource, activityNote, processText,
+				scaleText, materialText, null, null);
+	}
 }

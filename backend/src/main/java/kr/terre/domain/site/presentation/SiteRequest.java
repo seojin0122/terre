@@ -4,6 +4,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import kr.terre.domain.site.application.SiteCommand;
@@ -46,7 +47,18 @@ public record SiteRequest(
 		String materialText,
 		// 받기만 하고 쓰지 않는다. 이번 범위는 기업 담당자(CORP)만이라 기업은 요청이 아니라 로그인한 사람의 소속 기업으로 정한다.
 		// (컨설턴트 · 관리자가 orgId 로 기업을 고르는 기능은 별도 작업에서 붙인다)
-		Long orgId) {
+		Long orgId,
+		@Pattern(regexp = "[0-9]{2,20}", message = "시도 코드는 2~20자리 숫자 문자열이어야 합니다.")
+		String sidoCode,
+		@Pattern(regexp = "[0-9]{2,20}", message = "시군구 코드는 2~20자리 숫자 문자열이어야 합니다.")
+		String sggCode) {
+
+	public SiteRequest(String name, Double lat, Double lng, String industryCode, BigDecimal areaHa,
+			JsonNode boundary, String energySource, String activityNote, String processText, String scaleText,
+			String materialText, Long orgId) {
+		this(name, lat, lng, industryCode, areaHa, boundary, energySource, activityNote, processText,
+				scaleText, materialText, orgId, null, null);
+	}
 
 	/**
 	 * 요청을 서비스가 받는 SiteCommand 로 바꾼다. 영역 모양이 틀리거나, 영역도 위치도 없으면
@@ -69,6 +81,6 @@ public record SiteRequest(
 		}
 		// 4) 명령을 만든다. lat · lng 는 Double 그대로 넘겨 비어 있음(null)을 서비스가 알 수 있게 한다
 		return new SiteCommand(name, lat, lng, industryCode, areaHa, siteBoundary, energySource, activityNote,
-				processText, scaleText, materialText);
+				processText, scaleText, materialText, sidoCode, sggCode);
 	}
 }

@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
+import kr.terre.domain.region.application.RegionReferenceService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;
 import kr.terre.domain.site.model.IndustryCatalog;
@@ -33,7 +34,7 @@ class SiteIndustryClassificationTest {
         var industries = mock(IndustryCatalog.class);
         var organizations = mock(OrganizationService.class);
         var service = new SiteService(mock(SiteGeometryCalculator.class), repository, industries,
-                mock(EnergySourceCatalog.class), organizations);
+                mock(EnergySourceCatalog.class), organizations, mock(RegionReferenceService.class));
         var actor = new Actor(7L, MemberRole.CORP, 3L);
         var site = new Site(50L, 3L, "합성 사업장", 37.5, 127, "01110", null, null,
                 null, "기존 활동", "기존 공정", "기존 규모", "기존 원료");
