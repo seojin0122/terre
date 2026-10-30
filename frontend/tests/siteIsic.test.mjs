@@ -13,6 +13,10 @@ let industryOf;
 let siteBody;
 let diagnosisApi;
 let IndustryPicker;
+let IndustryOption;
+let IndustryMappingInfo;
+let DiagnosisPressures;
+let mappingState;
 let DiagnosisActivity;
 let SiteModal;
 const storage = new Map();
@@ -35,7 +39,7 @@ const replaceStored = (id, change) => storage.set(SITES_KEY, JSON.stringify(stor
 const escapeHtml = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
 const assertSelectedIsic = (html, expected) => {
-  assert.ok(html.includes(`국제 업종(ISIC) ${escapeHtml(expected.isicCodes)}`));
+  assert.ok(html.includes(`압력 산정 근거(ISIC Rev.4) ${escapeHtml(expected.isicCodes)}`));
   assert.ok(html.includes(`title="${escapeHtml(expected.isicNames)}"`));
   assert.ok(!html.includes('placeholder="업종 이름이나 5자리 코드로 찾기'));
 };
@@ -54,7 +58,10 @@ before(async () => {
     define: { 'import.meta.env.VITE_MOCK_API': '"true"' },
   });
   ({ api, industryOf, siteBody, diagnosisApi } = await server.ssrLoadModule('/src/lib/api.ts'));
-  ({ IndustryPicker } = await server.ssrLoadModule('/src/analysis/site/IndustryPicker.tsx'));
+  ({ IndustryPicker, IndustryOption } = await server.ssrLoadModule('/src/analysis/site/IndustryPicker.tsx'));
+  ({ IndustryMappingInfo } = await server.ssrLoadModule('/src/analysis/site/IndustryMappingInfo.tsx'));
+  ({ DiagnosisPressures } = await server.ssrLoadModule('/src/pages/DiagnosisPressures.tsx'));
+  ({ mappingState } = await server.ssrLoadModule('/src/lib/industryMapping.ts'));
   ({ DiagnosisActivity } = await server.ssrLoadModule('/src/pages/DiagnosisActivity.tsx'));
   ({ SiteModal } = await server.ssrLoadModule('/src/analysis/site/SiteForm.tsx'));
   await api.post('/auth/login', { email: 'corp@terre.dev', password: 'synthetic-test' });
@@ -137,7 +144,7 @@ test('미연결·옛 응답으로 진단을 다시 열면 이전 국제 업종 �
   const site = await create();
   for (const blank of [{ ...site, ...emptyIsic }, (({ isicCodes: _codes, isicNames: _names, multiIsic: _multi, ...old }) => old)(site)]) {
     const html = render(DiagnosisActivity, { site: blank, hasResult: false, open: true, onStart: () => {}, onDone: () => {} });
-    assert.ok(!html.includes('국제 업종(ISIC)'));
+    assert.ok(!html.includes('압력 산정 근거(ISIC Rev.4)'));
   }
 });
 
@@ -280,4 +287,155 @@ test('저장 성공 후 진단 실패해도 새 업종 ISIC와 저장한 입력�
   const latest = await diagnosisApi.latest(site.id);
   assert.equal(latest.id, oldAssessment.id);
   assert.equal(latest.stale, true);
+});
+
+
+// #127: ISIC5의 현재 연결과 진단 당시 기록을 각각 검증한다.
+test('단일 ISIC5 검색→등록→목록·상세·새로고침은 자동 연결과 실제 조회 출처를 유지한다(mock)', async () => {
+  const hit = await search('20111');
+  const expected = structuredClone(hit.industryMapping);
+  assert.equal(expected.status, 'AUTO_MAPPED');
+  assert.equal(expected.mappedCode, expected.candidates[0].code);
+  const site = await create(hit.code);
+  for (const row of [site, (await api.get('/sites')).find(s => s.id === site.id), await reload(site.id), await reload(site.id)]) {
+    assert.deepEqual(row.industryMapping, expected);
+    const html = render(IndustryPicker, { id: 'single', value: industryOf(row), energy: null, onChange() {}, onEnergy() {} });
+    assert.ok(html.includes('현재 국제 업종 연결'));
+    assert.ok(html.includes('자동 연결'));
+    assert.ok(html.includes(expected.provenance.label));
+    for (const value of Object.values(expected.provenance.sources)) assert.ok(html.includes(escapeHtml(value)));
+  }
+  assert.deepEqual(hit.industryMapping, expected);
+});
+
+test('복수·19후보 검색 결과와 선택 화면에서 전체 후보·확인 대기 상태를 보이고 확정하지 않는다', async () => {
+  for (const [code, count] of [['01110', 3], ['99998', 19]]) {
+    const hit = await search(code);
+    const original = structuredClone(hit);
+    assert.equal(hit.industryMapping.candidates.length, count);
+    assert.equal(hit.industryMapping.mappedCode, null);
+    const option = render(IndustryOption, { hit, onPick() {} });
+    const selected = render(IndustryPicker, { id: code, value: hit, energy: null, onChange() {}, onEnergy() {} });
+    for (const html of [option, selected]) {
+      assert.ok(html.includes('사업활동 확인 필요'));
+      assert.ok(!html.includes('자동 연결'));
+      for (const c of hit.industryMapping.candidates) assert.ok(html.replace(/<[^>]*>/g, '').includes(`${c.code} — ${escapeHtml(c.title)}`));
+    }
+    let chosen;
+    IndustryOption({ hit, onPick: value => { chosen = value; } }).props.onClick();
+    assert.equal(chosen, hit);
+    const site = await reload((await create(code)).id);
+    assert.deepEqual(site.industryMapping, hit.industryMapping);
+    assert.deepEqual(hit, original);
+  }
+});
+
+test('후보 명칭의 쉼표와 HTML 문자는 하나의 후보 이름으로 안전하게 표시한다', async () => {
+  const mapping = structuredClone((await search('20111')).industryMapping);
+  mapping.candidates[0].title = 'Food, beverages <script>bad()</script> & tobacco';
+  const html = render(IndustryMappingInfo, { mapping });
+  assert.ok(html.includes('Food, beverages &lt;script&gt;bad()&lt;/script&gt; &amp; tobacco'));
+  assert.ok(!html.includes('<script>'));
+  assert.equal((html.match(/<li>/g) ?? []).length, 5, '후보 1개와 출처 4개이며 쉼표로 후보를 나누지 않는다');
+});
+
+test('미연결·이력 없음·잘못된 응답을 서로 구분하며 후보를 지어내지 않는다', async () => {
+  const unmapped = (await search('99999')).industryMapping;
+  assert.equal(mappingState(unmapped), 'ready');
+  assert.ok(render(IndustryMappingInfo, { mapping: unmapped }).includes('연결 자료 없음'));
+  assert.ok(render(IndustryMappingInfo, {}).includes('ISIC Rev.5 연계 자료가 없습니다.'));
+  assert.ok(render(IndustryMappingInfo, { historical: true }).includes('이 진단에는 국제 업종 연계 기록이 없습니다.'));
+  const valid = (await search('01110')).industryMapping;
+  for (const bad of [{}, { ...valid, status: 'AUTO_MAPPED', mappedCode: valid.candidates[0].code },
+    { ...valid, candidates: null }, { ...valid, provenance: null },
+    { ...valid, provenance: { ...valid.provenance, sources: { bad: {} } } }]) {
+    assert.equal(mappingState(bad), 'invalid');
+    const html = render(IndustryMappingInfo, { mapping: bad });
+    assert.ok(html.includes('국제 업종 연결 정보를 확인하지 못했습니다.'));
+    assert.ok(!html.includes('자동 연결'));
+  }
+});
+
+test('자료 없는 옛 응답에서 호환 별칭만으로 현재 ISIC5 출처나 자동 연결을 만들어내지 않는다', () => {
+  const hit = { ...industryOf(multi), candidates: [{ code: '0001', title: '별칭 후보' }], mappingStatus: 'AUTO_MAPPED', mappedCode: '0001' };
+  const html = render(IndustryPicker, { id: 'old', value: hit, energy: null, onChange() {}, onEnergy() {} });
+  assert.ok(html.includes('ISIC Rev.5 연계 자료가 없습니다.'));
+  assert.ok(!html.includes('자동 연결'));
+  assert.ok(!html.includes('별칭 후보'));
+});
+
+test('복수→단일→미연결→업종 해제 재조회에서는 이전 후보·출처를 물려받지 않는다(mock)', async () => {
+  let site = await create('01110');
+  for (const code of ['20111', '99999', null]) {
+    await api.put(`/sites/${site.id}`, siteBody(site, { industryCode: code }));
+    site = await reload(site.id);
+    const expected = code ? (await search(code)).industryMapping : null;
+    assert.deepEqual(site.industryMapping, expected);
+    assert.deepEqual(industryOf(site)?.industryMapping ?? null, expected);
+  }
+});
+
+test('현재 조회 참고값 교체는 진단 당시 후보·버전·압력·입력을 소급 변경하지 않는다(mock)', async () => {
+  const site = await create('01110');
+  const a = await diagnosisApi.run(site.id);
+  const assessments = JSON.parse(storage.get('terre.mock.assessments'));
+  const saved = assessments.find(x => x.id === a.id);
+  const historical = structuredClone(saved.summary.industry.industryMapping);
+  historical.provenance.versionId = 41;
+  historical.provenance.label = '진단 당시 합성 자료';
+  historical.candidates[0].title = '진단 당시 후보';
+  saved.summary.industry.industryMapping = historical;
+  storage.set('terre.mock.assessments', JSON.stringify(assessments));
+  replaceStored(site.id, row => ({ ...row, industryMapping: historical }));
+  const current = await reload(site.id);
+  assert.notDeepEqual(current.industryMapping, historical);
+  const result = await diagnosisApi.latest(site.id);
+  assert.deepEqual(result.summary.industry.industryMapping, historical);
+  assert.deepEqual(result.pressures, a.pressures);
+  assert.deepEqual(result.input, a.input);
+  assert.equal(result.stale, false);
+  const html = render(DiagnosisPressures, { a: result });
+  assert.ok(html.includes('진단 당시 국제 업종 연결'));
+  assert.ok(html.includes('진단 당시 합성 자료'));
+  assert.ok(!html.includes('합성 연결 자료 v1'));
+  assert.ok(html.includes('압력 산정 근거(ISIC Rev.4)'));
+});
+
+test('ISIC5 기록이 없는 과거 진단은 현재 사업장 연결로 채우지 않고 기록 없음으로 표시한다(mock)', async () => {
+  const site = await create();
+  const a = await diagnosisApi.run(site.id);
+  const assessments = JSON.parse(storage.get('terre.mock.assessments'));
+  delete assessments.find(x => x.id === a.id).summary.industry.industryMapping;
+  storage.set('terre.mock.assessments', JSON.stringify(assessments));
+  assert.ok((await reload(site.id)).industryMapping);
+  const result = await diagnosisApi.latest(site.id);
+  assert.equal(result.summary.industry.industryMapping, undefined);
+  const html = render(DiagnosisPressures, { a: result });
+  assert.ok(html.includes('이 진단에는 국제 업종 연계 기록이 없습니다.'));
+  assert.ok(!html.includes('합성 연결 자료 v1'));
+});
+
+test('현재 ISIC5를 표시하고 저장해도 기존 입력·압력 원본과 발전원·실패 흐름을 유지한다(mock)', async () => {
+  const site = await create('01110');
+  const a = await diagnosisApi.run(site.id);
+  await api.put(`/sites/${site.id}`, siteBody(site));
+  const unchanged = await diagnosisApi.latest(site.id);
+  assert.equal(unchanged.stale, false);
+  assert.deepEqual(unchanged.pressures, a.pressures);
+  assert.deepEqual(unchanged.summary.industry.industryMapping, a.summary.industry.industryMapping);
+  assert.deepEqual(isic(await reload(site.id)), isic(site));
+  await assert.rejects(() => api.put(`/sites/${site.id}`, siteBody(site, { name: '' })));
+  assert.deepEqual(await reload(site.id), site);
+  await api.put(`/sites/${site.id}`, siteBody(site, { industryCode: '35119', energySource: null }));
+  await assert.rejects(() => diagnosisApi.run(site.id), /발전원을/);
+  const after = await reload(site.id);
+  assert.deepEqual(after.industryMapping, (await search('35119')).industryMapping);
+  for (const key of ['areaHa', 'boundary', 'activityNote', 'processText', 'scaleText', 'materialText']) assert.deepEqual(after[key], site[key]);
+  assert.equal((await diagnosisApi.latest(site.id)).id, a.id);
+  assert.equal((await diagnosisApi.latest(site.id)).stale, true);
+  await api.put(`/sites/${site.id}`, siteBody(site));
+  assert.equal((await diagnosisApi.latest(site.id)).stale, true);
+  const rerun = await diagnosisApi.run(site.id);
+  assert.equal(rerun.stale, false);
+  assert.deepEqual(rerun.summary.industry.industryMapping, site.industryMapping);
 });

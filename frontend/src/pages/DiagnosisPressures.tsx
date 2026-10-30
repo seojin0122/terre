@@ -4,6 +4,7 @@
 import { DIAGNOSIS_TEXT as T, PRESSURE_LEVEL_NAME } from '../copy/diagnosis';
 import { api, type Assessment, type DiagnosisReference, type Pressure, type PressureLevel } from '../lib/api';
 import { useLoad } from '../lib/useLoad';
+import { IndustryMappingInfo } from '../analysis/site/IndustryMappingInfo';
 
 /** 꼬리표 색(.lvb 의 vh · hi · mid · lo · vl · na · nd) */
 const TONE: Record<PressureLevel, string> = { VH: 'vh', H: 'hi', M: 'mid', L: 'lo', VL: 'vl', NA: 'na', ND: 'nd' };
@@ -41,7 +42,7 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
       </div>
       <p className="dg-ind">
         {T.industry} <b>{ind.code} · {ind.name}</b>
-        {ind.isicCodes && <small> · ISIC {ind.isicCodes}</small>}
+        {ind.isicCodes && <small> · 압력 산정 근거(ISIC Rev.4) {ind.isicCodes}</small>}
       </p>
       {(ind.multiIsic || ind.multiActivity || energyName) && (
         <div className="chips">
@@ -75,6 +76,7 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
       <p className="src-line">
         {T.source}: {[...new Set(a.pressures.map(p => p.source).filter(Boolean))].join(' · ') || [...new Set(a.tableVersions.map(v => v.label))].join(' · ')}
       </p>
+      <IndustryMappingInfo mapping={ind.industryMapping} historical />
     </section>
   );
 }
