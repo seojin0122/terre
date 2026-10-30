@@ -259,6 +259,23 @@ class CompanyWorkbookIntegrityTest {
         }
     }
 
+    @Test
+    void 정규화하면_같아지는_두_코드가_등록되면_모호해서_거절한다() throws Exception {
+        try (var workbook = WorkbookFixtures.workbook()) {
+            // 준비(Given): 이미 등록된 "ESRS_E4"와 정규화하면 똑같이 "ESRSE4"가 되는 "esrs_e4"를 하나 더 등록한다.
+            //    등록 API 는 모양(대소문자·구분자)을 제한하지 않아 이런 상황이 실제로 생길 수 있다.
+            workbook.getSheet("07_프레임워크지표").getRow(1).getCell(0).setCellValue("ESRS_E4");
+            var serviceWithAmbiguity = new ValidateCompanyWorkbookService(WorkbookFixtures.reader("esrs_e4"));
+            // 실행(When): "ESRS_E4" 행을 검증한다.
+            var result = serviceWithAmbiguity.validate(new ByteArrayInputStream(WorkbookFixtures.bytes(workbook)));
+            // 검증(Then): 어느 쪽 코드인지 정할 수 없으므로, 조용히 아무 쪽으로 단정하지 말고 거절해야 한다
+            //    (경고 없이 엉뚱한 기준에 지표가 붙으면 안 된다).
+            assertThat(result.data().indicators()).hasSize(1);
+            assertThat(result.data().indicators()).noneMatch(i -> i.framework().replace("_", "").equalsIgnoreCase("ESRSE4"));
+            assertThat(result.warnings()).anyMatch(w -> w.code().equals("UNKNOWN_FRAMEWORK"));
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"TNFD, TNFD", "GRI 101, GRI101", "ESRS_E4, ESRS_E4", "CDSB, CDSB",
             "TNFD(시험 설명), TNFD", "GRI 101 (시험 설명), GRI101", "ESRS·E4(시험 설명), ESRS_E4", "cdsb (시험 설명), CDSB",

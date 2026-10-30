@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import kr.terre.domain.disclosure.application.FrameworkService;
+import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
 import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;
@@ -312,11 +313,16 @@ class CompanyWorkbookStartupLoaderTest {
             return noopApply();
         }
 
-        // PoiCompanyWorkbookReader 가 FrameworkService 를 거쳐 쓰는 저장소. DB 없이 빈 목록만 준다.
+        // PoiCompanyWorkbookReader 가 FrameworkService 를 거쳐 쓰는 저장소. DB 없이 WorkbookFixtures 와 같은 기본 4개만 준다
+        // (빈 목록이면 07 시트 지표가 전부 UNKNOWN_FRAMEWORK 로 건너뛰어져서 기동 실패를 못 잡아낸다).
         @Bean
         FrameworkRepository frameworkRepository() {
             var repository = mock(FrameworkRepository.class);
-            when(repository.findAll()).thenReturn(List.of());
+            when(repository.findAll()).thenReturn(List.of(
+                    new Framework("TNFD", "TNFD", null, 1),
+                    new Framework("GRI101", "GRI101", null, 2),
+                    new Framework("ESRS_E4", "ESRS_E4", null, 3),
+                    new Framework("CDSB", "CDSB", null, 4)));
             return repository;
         }
     }

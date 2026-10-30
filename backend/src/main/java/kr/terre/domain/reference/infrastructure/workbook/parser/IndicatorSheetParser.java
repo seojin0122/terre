@@ -1,13 +1,15 @@
 package kr.terre.domain.reference.infrastructure.workbook.parser;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.Comparator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
@@ -20,6 +22,8 @@ public final class IndicatorSheetParser {
     private static final Pattern TRAILING_PAREN = Pattern.compile("\\s*\\([^()]+\\)");
     // 코드 뒤에 괄호 없이 "공백+설명" 형태로 붙은 꼬리를 찾는 정규식.
     private static final Pattern TRAILING_TEXT = Pattern.compile("\\s+[^()]+");
+    // normalize() 에서 지울 구분자(공백·밑줄·가운뎃점). 호출마다 새로 컴파일하지 않도록 미리 만들어 둔다.
+    private static final Pattern SEPARATORS = Pattern.compile("[\\s_·]");
     // 근거 확보 상태 한글 표기를 코드 값으로 바꾸는 표.
     private static final Map<String, String> CLASSES = Map.of("확보완료", "SECURED", "확보가능", "OBTAINABLE", "기업입력", "CORP_INPUT");
 
@@ -27,12 +31,25 @@ public final class IndicatorSheetParser {
     private final Map<String, String> byNormalizedCode;
 
     public IndicatorSheetParser(Set<String> knownFrameworkCodes) {
-        // 생성자에서 받은 기준코드 목록을 정규화한 키로 다시 모은다(순서를 보존하려고 LinkedHashMap 사용).
-        Map<String, String> byNormalized = new LinkedHashMap<>();
+        // 생성자에서 받은 기준코드 목록을 정규화한 키로 다시 모은다.
+        Map<String, String> byNormalized = new HashMap<>();
+        // 정규화하면 같아지는 코드가 둘 이상 나온 키. 어느 쪽인지 정할 수 없으니 매칭에서 아예 뺀다.
+        Set<String> ambiguous = new HashSet<>();
         // knownFrameworkCodes 에 들어 있는 코드마다 정규화한 키를 만들어 원래 코드와 짝지어 담는다.
         for (String code : knownFrameworkCodes) {
             // 예: code = "ESRS_E4" 이면 normalize(code) = "ESRSE4" 가 키가 되고 값은 "ESRS_E4" 그대로 저장된다.
-            byNormalized.put(normalize(code), code);
+            String key = normalize(code);
+            // 정규화하면 빈 문자열이 되는 코드(구분자로만 이뤄진 코드)는 아무 칸이나 걸릴 수 있으니 등록하지 않는다.
+            if (key.isEmpty() || ambiguous.contains(key)) {
+                continue;
+            }
+            String existing = byNormalized.put(key, code);
+            if (existing != null && !existing.equals(code)) {
+                // 이미 이 키로 다른 코드(existing)가 들어 있었다. 둘 중 하나를 조용히 고르지 않고,
+                // 이 키는 모호하다고 표시해 이후로는 아무 코드와도 매칭되지 않게 한다.
+                byNormalized.remove(key);
+                ambiguous.add(key);
+            }
         }
         // 필드에 완성된 표를 담아 parse() 에서 계속 쓸 수 있게 한다.
         this.byNormalizedCode = byNormalized;
@@ -118,6 +135,6 @@ public final class IndicatorSheetParser {
 
     /** 공백 · 밑줄(_) · 가운뎃점(·) 을 지우고 대문자로 바꾼다. "GRI 101" 과 "GRI101", "ESRS_E4" 와 "ESRS·E4" 를 같게 본다. */
     private static String normalize(String value) {
-        return value.replaceAll("[\\s_·]", "").toUpperCase(Locale.ROOT);
+        return SEPARATORS.matcher(value).replaceAll("").toUpperCase(Locale.ROOT);
     }
 }

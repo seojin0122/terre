@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.disclosure.model.FrameworkRepository;
@@ -24,7 +25,7 @@ final class WorkbookFixtures {
      * extraCodes 를 주면 그 코드들도 추가로 등록된 것처럼 만든다(새로 등록된 기준코드를 받아들이는지 보는 시험용).
      */
     static PoiCompanyWorkbookReader reader(String... extraCodes) {
-        // frameworkRepository() 가 돌려주는 가짜 저장소로 FrameworkService 를 만들고, 그걸로 리더를 만든다.
+        // fixedFrameworkRepository() 가 돌려주는 가짜 저장소로 FrameworkService 를 만들고, 그걸로 리더를 만든다.
         return new PoiCompanyWorkbookReader(new FrameworkService(fixedFrameworkRepository(extraCodes)));
     }
 
@@ -41,10 +42,13 @@ final class WorkbookFixtures {
             frameworks.add(new Framework(code, code, null, sort++));
         }
         List<Framework> fixed = List.copyOf(frameworks);
-        // 익명 클래스로 포트를 구현한다. findAll() 만 실제로 값을 돌려주고 나머지는 이번 시험에서 쓰지 않는다.
+        Set<String> fixedCodes = fixed.stream().map(Framework::code).collect(Collectors.toSet());
+        // 익명 클래스로 포트를 구현한다. findAll() 과 같은 4(+extraCodes)개를 기준으로 나머지 조회 메서드도 답을 맞춘다.
         return new FrameworkRepository() {
-            @Override public Set<String> findExistingCodes(Collection<String> codes) { return Set.of(); }
-            @Override public boolean existsByCode(String code) { return false; }
+            @Override public Set<String> findExistingCodes(Collection<String> codes) {
+                return codes.stream().filter(fixedCodes::contains).collect(Collectors.toSet());
+            }
+            @Override public boolean existsByCode(String code) { return fixedCodes.contains(code); }
             @Override public List<Framework> findAll() { return fixed; }
             @Override public void save(Framework framework) { throw new UnsupportedOperationException(); }
         };
