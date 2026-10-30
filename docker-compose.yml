@@ -5,6 +5,14 @@
 #   바깥에 열리는 건 web 하나(기본 8088). backend·screening·db·redis 는 바깥에 열지 않아요.
 name: terre-service
 
+# 컨테이너 로그 상한 (S15P31C107-130). 컨테이너마다 10MB × 5개 = 최대 50MB 까지만 남기고 오래된 것부터 지운다.
+# 평소엔 하루 1MB 도 안 쌓이지만 부하 테스트(-126) 땐 시간당 수십 MB 라 상한이 없으면 디스크를 계속 먹는다.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     image: postgis/postgis:17-3.5
@@ -24,6 +32,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    # 메모리 상한 (-130). 컨테이너별 사용량을 제한해 호스트 메모리 고갈을 막는다. 넘어서 종료되면 restart 정책으로 다시 뜨지만,
+    # db·redis 가 재시작되는 동안 이를 쓰는 API 는 영향을 받을 수 있다. 값은 실측 사용량 ×5~10 배로 여유 있게
+    mem_limit: 2g
+    logging: *default-logging
     restart: unless-stopped
 
   redis:
@@ -41,6 +53,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    mem_limit: 512m
+    logging: *default-logging
     restart: unless-stopped
 
   backend:
@@ -75,6 +89,22 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # backend 가 살아 있는지 Docker 가 직접 확인한다 (-130). 이미지에 curl 이 없어 bash 의 /dev/tcp 로 HTTP 를 친다.
+    # 응답 본문에 "status" 가 있으면(UP 이든 DOWN 이든) 스프링이 떠서 요청을 받는 상태로 본다.
+    # 200 만 인정하면 screening 이 잠깐 늦게 뜰 때 backend 까지 unhealthy 가 돼 web 이 못 뜬다.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf ''GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && grep -q ''"status"'' <&3'
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s   # JVM 기동 + Flyway 마이그레이션 시간. 이 동안의 실패는 세지 않는다
+    # JVM 은 Dockerfile 의 -XX:MaxRAMPercentage=60 으로 이 상한의 60%(약 1.2GB)까지만 힙으로 쓴다
+    mem_limit: 2g
+    logging: *default-logging
     restart: unless-stopped
 
   screening:
@@ -90,6 +120,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
     volumes:
       - files:/data
+    mem_limit: 1g
+    logging: *default-logging
     restart: unless-stopped
 
   web:
@@ -99,7 +131,11 @@ services:
     ports:
       - "${WEB_PORT:-8088}:80"
     depends_on:
-      - backend
+      # backend 헬스체크가 통과한 뒤에 뜬다 (-130). 전에는 backend 가 켜지기만 하면 떠서 배포 직후 짧은 502 가 날 수 있었다
+      backend:
+        condition: service_healthy
+    mem_limit: 256m
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:
