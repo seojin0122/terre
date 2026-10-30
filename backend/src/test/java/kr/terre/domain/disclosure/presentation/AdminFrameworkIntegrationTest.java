@@ -2,6 +2,7 @@ package kr.terre.domain.disclosure.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -91,6 +92,12 @@ class AdminFrameworkIntegrationTest {
 		assertThat(row.get("name")).isEqualTo("새 공시 기준");
 		assertThat(row.get("version")).isEqualTo("2026");
 		assertThat(row.get("sort")).isEqualTo(99);
+
+		// 추가 검증(7단계): 새로 등록한 코드가 기업 첫 설정이 쓰는 목록(GET /api/v1/frameworks)에도
+		// 코드 수정 없이 바로 나와야 한다(그 API 는 같은 framework 표를 그대로 조회하기 때문).
+		mvc.perform(get("/api/v1/frameworks").with(authentication(adminToken)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.code == '" + NEW_CODE + "')].name").value("새 공시 기준"));
 	}
 
 	@Test
