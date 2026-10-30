@@ -26,7 +26,8 @@ export const ISIC5_TEXT = {
   apply: '적용',
   applying: '적용 중…',
   validateError: '파일을 검증하지 못했습니다.',
-  applyError: '적용하지 못했습니다. 현재 적용 상태는 바뀌지 않았습니다.',
+  applyError: '적용하지 못했습니다.',
+  applyUnknown: '적용 결과를 확인하지 못했습니다. 버전 이력을 다시 불러와 현재 상태를 확인해 주세요.',
   applyRejected: '다시 검증한 결과 오류가 있어 적용하지 않았습니다. 현재 적용 상태는 바뀌지 않았습니다.',
   applyNotApplied: '적용되지 않았습니다. 현재 적용 상태는 바뀌지 않았습니다.',
 
@@ -69,11 +70,14 @@ export const ISIC5_TEXT = {
   appliedSameRestored: (id: number) => `같은 파일의 기존 버전 #${id} 을 다시 적용했습니다. 새 버전을 만들지 않았습니다.`,
   appliedUnknown: (id: number) => `버전 #${id} 을 적용했습니다.`,
   activated: (id: number) => `버전 #${id} 을 활성화했습니다.`,
-  activateError: '활성화하지 못했습니다. 현재 적용 상태는 바뀌지 않았습니다.',
+  activateError: '활성화하지 못했습니다.',
+  activateUnknown: '활성화 결과를 확인하지 못했습니다. 버전 이력을 다시 불러와 현재 상태를 확인해 주세요.',
 
   // ③ 현재 적용 · 이력
   currentTitle: '현재 적용 중',
   currentNone: '아직 적용한 연계 자료가 없습니다.',
+  currentLoading: '현재 적용 상태를 확인하는 중…',
+  currentError: '현재 적용 상태를 확인하지 못했습니다. 다시 불러와 주세요.',
   historyTitle: '버전 이력',
   historyLoading: '버전 이력을 불러오는 중…',
   historyError: '버전 이력을 불러오지 못했습니다.',
@@ -85,6 +89,8 @@ export const ISIC5_TEXT = {
   colAction: '',
   uploadedAt: '올린 때',
   sources: '출처',
+  sourcesNone: '기록된 출처가 없습니다.',
+  detailsFor: (id: number) => `#${id} 출처와 파일 지문`,
   sourceName: {
     ksic: 'KSIC',
     isic: 'ISIC',

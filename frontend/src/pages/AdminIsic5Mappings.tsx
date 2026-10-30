@@ -1,7 +1,8 @@
 // 관리자 ISIC5 연계 파일(#128, API #107). 압력 대조표 · 공시 기준 · 종 정보 화면과 섞지 않는 전용 화면이다.
 //   ① 파일을 고르고 검증(apply=false, DB 변경 없음) → 수 · 지문 · 오류 · 전체 후보 미리보기 → 취소 또는 적용(apply=true)
 //   ② 현재 적용 중인 버전과 버전 이력. 이전 버전을 활성화한다
-// "적용됨"은 서버가 applied=true 를 준 뒤 다시 받은 버전 이력으로만 보인다. 미리보기 · 실패한 요청은 이력을 건드리지 않는다.
+// "적용됨"은 서버가 applied=true 를 준 뒤 다시 받은 버전 이력으로만 보인다. 미리보기 · 실패한 요청은 이력을 화면이 먼저 바꾸지 않는다.
+// 적용 · 활성화가 실패하면 서버에 반영됐을 수도 있어(응답만 잃은 경우) 이력을 다시 받는다. 다시 받기 전 · 실패하면 현재 상태를 단정하지 않는다.
 // 복수 후보는 서버가 준 그대로 모두 보이고 화면에서 하나로 정하지 않는다(mappedCode=null).
 // 요청 하나가 도는 동안에는 검증 · 적용 · 활성화 버튼을 모두 막는다(요청이 겹치지 않게).
 
@@ -14,7 +15,7 @@ import {
   type IndustryMappingVersion,
 } from '../lib/api';
 import { useLoad } from '../lib/useLoad';
-import { applyOutcome, fileProblem, type FileProblem } from '../lib/isic5Mapping';
+import { applyOutcome, failureIsKnown, fileProblem, type FileProblem } from '../lib/isic5Mapping';
 import { LoadError } from '../components/LoadError';
 import { ISIC5_TEXT as T } from '../copy/isic5';
 import { usePageTitle } from './usePageTitle';
@@ -108,7 +109,8 @@ export function AdminIsic5Mappings() {
         versions.retry();
       }
     } catch (err) {
-      setNotice({ tone: 'error', text: errMsg(err, T.applyError) });
+      setNotice({ tone: 'error', text: errMsg(err, failureIsKnown(err) ? T.applyError : T.applyUnknown) });
+      versions.retry();
     }
     setBusy(null);
   };
@@ -122,9 +124,8 @@ export function AdminIsic5Mappings() {
       setNotice({ tone: 'ok', text: T.activated(id) });
       versions.retry();
     } catch (err) {
-      setNotice({ tone: 'error', text: errMsg(err, T.activateError) });
-      // 409(복원 불가 · 업종 목록 불일치)는 이력이 이미 바뀌었을 수 있어 다시 받는다. 화면이 먼저 바꾸지는 않는다
-      if (err instanceof ApiError && err.status === 409) versions.retry();
+      setNotice({ tone: 'error', text: errMsg(err, failureIsKnown(err) ? T.activateError : T.activateUnknown) });
+      versions.retry();
     }
     setBusy(null);
   };
@@ -172,7 +173,7 @@ export function AdminIsic5Mappings() {
         )}
       </div>
 
-      <Current versions={versions.data} />
+      <Current versions={versions.data} error={versions.error} onRetry={versions.retry} />
 
       <div className="projects-card isic5-card">
         <h2 className="isic5-h">{T.historyTitle}</h2>
@@ -307,7 +308,7 @@ function Counts({ v }: { v: Pick<IndustryMappingUpload, 'rowCount' | 'industryCo
 
 function Sources({ sources }: { sources: Record<string, string> }) {
   const entries = Object.entries(sources);
-  if (!entries.length) return null;
+  if (!entries.length) return <p className="hint">{T.sourcesNone}</p>;
   return (
     <dl className="isic5-meta">
       {entries.map(([k, v]) => (
@@ -317,14 +318,24 @@ function Sources({ sources }: { sources: Record<string, string> }) {
   );
 }
 
-/** 현재 적용 중인 버전. 서버에서 다시 받은 이력만 보고 그린다(이력을 아직 못 받았으면 그리지 않는다) */
-export function Current({ versions }: { versions: IndustryMappingVersion[] | undefined }) {
-  if (!versions) return null;
-  const active = versions.find(v => v.active);
+/**
+ * 현재 적용 중인 버전. 서버에서 받은 이력만 보고 그린다. 다시 받는 중이거나 받지 못했으면
+ * 이전에 보던 버전을 적용 중으로 남기지 않고 확인 중 · 확인 필요로 보인다
+ */
+export function Current({ versions, error, onRetry }: {
+  versions: IndustryMappingVersion[] | undefined;
+  error?: string;
+  onRetry: () => void;
+}) {
+  const active = versions?.find(v => v.active);
   return (
     <div className="projects-card isic5-card">
       <h2 className="isic5-h">{T.currentTitle}</h2>
-      {!active ? (
+      {error ? (
+        <LoadError message={T.currentError} retryLabel={T.retry} onRetry={onRetry} />
+      ) : !versions ? (
+        <p className="projects-empty">{T.currentLoading}</p>
+      ) : !active ? (
         <p className="projects-empty">{T.currentNone}</p>
       ) : (
         <>
@@ -366,6 +377,14 @@ export function History({ versions, busy, onActivate }: {
               <td>
                 <b>#{v.id}</b> {v.label}
                 {v.fileName && <div className="muted">{v.fileName}</div>}
+                {/* 읽기 전용. 펼쳐도 요청을 보내지 않고 그 행의 sources 만 보인다(복원 불가 이력도 볼 수 있게) */}
+                <details className="isic5-details">
+                  <summary>{T.detailsFor(v.id)}</summary>
+                  <dl className="isic5-meta">
+                    <dt>{T.fileSha256}</dt><dd className="isic5-sha">{v.fileSha256}</dd>
+                  </dl>
+                  <Sources sources={v.sources} />
+                </details>
               </td>
               <td className="num">{when(v.uploadedAt)}</td>
               <td className="num r">{T.counts(v.autoMappedCount, v.requiresActivityDetailCount)}</td>

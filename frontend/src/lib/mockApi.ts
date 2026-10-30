@@ -550,6 +550,8 @@ const EXPORTS_KEY = 'terre.mock.reportExports';
 const FAIL_ONCE_KEY = 'terre.mock.failOnce';
 /** [가짜 API] 느리게 응답할 요청(mockSend 의 slow) */
 const SLOW_KEY = 'terre.mock.slow';
+/** [가짜 API] 처리한 뒤 응답만 잃을 요청(mockSend 의 loseResponse) */
+const LOSE_RESPONSE_KEY = 'terre.mock.loseResponse';
 type MockExport = Pick<ReportExport, 'id' | 'format' | 'framework' | 'siteId' | 'createdAt'> & { orgId: number };
 /** 대기 → 만드는 중 → 끝(ms). 진행 중 화면을 볼 수 있게 몇 초 걸리게 한다 */
 const EXPORT_QUEUED_MS = 1500;
@@ -919,7 +921,22 @@ const ok = (data: unknown, status = 200): RawResponse => ({ status, data });
 const fail = (status: number, message: string, code?: string): RawResponse => ({ status, data: { message, code } });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * [가짜 API] 처리한 뒤 응답만 잃기(결과 미확인 화면 확인용). sessionStorage['terre.mock.loseResponse'] 에
+ * "POST /admin/isic5-mappings" 처럼 경로 앞부분을 넣으면, 처음 맞는 요청 하나는 서버 쪽 처리(저장)를 다 한 뒤
+ * 연결이 끊긴 것처럼 status 0 을 돌려주고 스위치를 지운다
+ */
 export async function mockSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
+  const res = await mockRoute(method, path, body);
+  const lose = read(LOSE_RESPONSE_KEY);
+  if (lose && `${method} ${path.split('?')[0]}`.startsWith(lose)) {
+    write(LOSE_RESPONSE_KEY, null);
+    return { status: 0, data: undefined };
+  }
+  return res;
+}
+
+async function mockRoute(method: string, path: string, body?: unknown): Promise<RawResponse> {
   const [pathname, query = ''] = path.split('?');
   const params = new URLSearchParams(query);
   const route = `${method} ${pathname}`;

@@ -11,6 +11,7 @@ let isic5MappingApi;
 let ApiError;
 let applyOutcome;
 let fileProblem;
+let failureIsKnown;
 const storage = new Map();
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
 const VERSIONS_KEY = 'terre.mock.isic5Versions';
@@ -27,7 +28,7 @@ before(async () => {
     define: { 'import.meta.env.VITE_MOCK_API': '"true"' },
   });
   ({ api, isic5MappingApi, ApiError } = await server.ssrLoadModule('/src/lib/api.ts'));
-  ({ applyOutcome, fileProblem } = await server.ssrLoadModule('/src/lib/isic5Mapping.ts'));
+  ({ applyOutcome, fileProblem, failureIsKnown } = await server.ssrLoadModule('/src/lib/isic5Mapping.ts'));
 });
 
 beforeEach(async () => {
@@ -131,6 +132,33 @@ test('적용 요청이 실패하면 이전 활성 버전이 그대로다', async
   await rejected(isic5MappingApi.upload(xlsx('synthetic-b'), { apply: true }), 503);
   const list = await isic5MappingApi.versions();
   assert.deepEqual(list.map(v => [v.id, v.active]), [[a.versionId, true]]);
+});
+
+test('적용이 서버에 반영된 뒤 응답을 잃으면 결과 미확인이고, 다시 받은 이력에 새 활성 버전이 보인다', async () => {
+  const a = await isic5MappingApi.upload(xlsx('synthetic-a'), { apply: true });
+  storage.set('terre.mock.loseResponse', 'POST /admin/isic5-mappings');
+  const e = await rejected(isic5MappingApi.upload(xlsx('synthetic-b'), { apply: true }), 0);
+  assert.equal(failureIsKnown(e), false);
+  const list = await isic5MappingApi.versions();
+  assert.equal(list.length, 2);
+  assert.notEqual(list.find(v => v.active).id, a.versionId);
+});
+
+test('활성화가 서버에 반영된 뒤 응답을 잃으면 결과 미확인이고, 다시 받은 이력에 바뀐 활성 버전이 보인다', async () => {
+  const a = await isic5MappingApi.upload(xlsx('synthetic-a'), { apply: true });
+  await isic5MappingApi.upload(xlsx('synthetic-b'), { apply: true });
+  storage.set('terre.mock.loseResponse', 'POST /admin/isic5-mappings');
+  const e = await rejected(isic5MappingApi.activate(a.versionId), 0);
+  assert.equal(failureIsKnown(e), false);
+  assert.equal((await isic5MappingApi.versions()).find(v => v.active).id, a.versionId);
+});
+
+test('failureIsKnown: 4xx 거절만 미반영으로 보고, 연결 끊김 · 5xx · 응답 모양 오류는 결과를 모른다', () => {
+  assert.equal(failureIsKnown(new ApiError(400, 'x', 'INDUSTRY_MAPPING_INVALID')), true);
+  assert.equal(failureIsKnown(new ApiError(409, 'x', 'INDUSTRY_MAPPING_CONFLICT')), true);
+  assert.equal(failureIsKnown(new ApiError(0, 'x')), false);
+  assert.equal(failureIsKnown(new ApiError(503, 'x')), false);
+  assert.equal(failureIsKnown(new TypeError('응답 모양이 틀림')), false);
 });
 
 test('관리자가 아니면 세 주소 모두 403', async () => {

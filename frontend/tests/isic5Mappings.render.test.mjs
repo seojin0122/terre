@@ -69,15 +69,45 @@ test('적용 중에는 취소 · 적용을 모두 막고 처리 중 문구를 �
   assert.equal(btn(html, '취소').disabled, true);
 });
 
+const current = props => renderToStaticMarkup(createElement(Current, { onRetry: noop, ...props }));
+
 test('현재 적용 중은 active 버전과 출처를 보이고, 없으면 빈 상태', () => {
-  const html = renderToStaticMarkup(createElement(Current, { versions: [version(2, { active: true }), version(1)] }));
+  const html = current({ versions: [version(2, { active: true }), version(1)] });
   assert.ok(html.includes('합성 버전 2'));
   assert.ok(!html.includes('합성 버전 1'));
   assert.ok(html.includes('합성 KSIC / 2000-01-01'));
   assert.ok(html.includes('<dt>custom</dt>'), '모르는 출처 키는 이름 그대로 보인다');
-  const none = renderToStaticMarkup(createElement(Current, { versions: [version(1)] }));
+  const none = current({ versions: [version(1)] });
   assert.ok(none.includes('아직 적용한 연계 자료가 없습니다.'));
-  assert.equal(renderToStaticMarkup(createElement(Current, { versions: undefined })), '');
+});
+
+test('이력을 다시 받는 중 · 받지 못했으면 현재 적용 상태를 단정하지 않는다', () => {
+  const loading = current({ versions: undefined });
+  assert.ok(loading.includes('현재 적용 상태를 확인하는 중…'));
+  assert.ok(!loading.includes('적용 중</span>'));
+  const failed = current({ versions: undefined, error: '버전 이력을 불러오지 못했습니다.' });
+  assert.ok(failed.includes('현재 적용 상태를 확인하지 못했습니다.'));
+  assert.ok(!failed.includes('적용 중</span>'));
+  assert.ok(!failed.includes('바뀌지 않았습니다'));
+  assert.equal(btn(failed, '다시 시도').disabled, false);
+});
+
+test('이력의 행마다 그 버전의 출처 · 지문을 읽기 전용으로 보이고, 복원 불가 이력도 볼 수 있다', () => {
+  const list = [
+    version(3, { active: true, sources: { ksic: 'CURRENT_SOURCE / 2000-03-01' } }),
+    version(2, { sources: { ksic: 'HISTORICAL_SOURCE / 2000-02-01' } }),
+    version(1, { canActivate: false, sources: { ksic: 'LEGACY_SOURCE / 2000-01-01' } }),
+    version(4, { canActivate: false, sources: {} }),
+  ];
+  const html = renderToStaticMarkup(createElement(History, { versions: list, busy: null, onActivate: noop }));
+  const details = [...html.matchAll(/<details[^>]*>([\s\S]*?)<\/details>/g)].map(m => m[1]);
+  assert.equal(details.length, 4);
+  assert.ok(details[0].includes('CURRENT_SOURCE / 2000-03-01') && details[0].includes(list[0].fileSha256));
+  assert.ok(details[1].includes('HISTORICAL_SOURCE / 2000-02-01') && !details[1].includes('CURRENT_SOURCE'));
+  assert.ok(details[2].includes('LEGACY_SOURCE / 2000-01-01') && !details[2].includes('CURRENT_SOURCE'));
+  assert.ok(details[3].includes('기록된 출처가 없습니다.'));
+  // 펼치기 안에는 활성화 버튼 같은 조작이 없다
+  for (const d of details) assert.ok(!d.includes('<button'));
 });
 
 test('이력: 적용 중 · 활성화 · 복원 불가를 나누고, 처리 중이면 활성화 버튼을 막는다', () => {

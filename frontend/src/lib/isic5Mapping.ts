@@ -1,6 +1,6 @@
 // 관리자 ISIC5 연계 화면(#128)의 판단 규칙. 화면 없이 검사할 수 있게 여기에 둔다.
 
-import { ISIC5_MAPPING_MAX_BYTES, type IndustryMappingUpload, type IndustryMappingVersion } from './api';
+import { ApiError, ISIC5_MAPPING_MAX_BYTES, type IndustryMappingUpload, type IndustryMappingVersion } from './api';
 
 export type FileProblem = 'required' | 'notXlsx' | 'tooBig';
 
@@ -30,4 +30,13 @@ export function applyOutcome(res: IndustryMappingUpload, before: IndustryMapping
     return { kind: known.active ? 'sameActive' : 'sameRestored', versionId };
   }
   return res.valid ? { kind: 'notApplied' } : { kind: 'rejected' };
+}
+
+/**
+ * 적용 · 활성화 요청이 실패했을 때 서버에 반영되지 않았다고 볼 수 있는지.
+ * 4xx 는 서버가 쓰기 전에 거절했거나 트랜잭션을 되돌린 응답이다. 연결 끊김(0) · 5xx · 응답 모양이 틀린 경우는
+ * 서버가 이미 반영한 뒤 응답만 잃었을 수 있어 결과를 모른다(이때 화면은 "바뀌지 않았다"고 말하지 않는다)
+ */
+export function failureIsKnown(err: unknown): boolean {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500;
 }

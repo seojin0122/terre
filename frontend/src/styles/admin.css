@@ -158,3 +158,14 @@
   margin: 0 0 12px;
   font-size: 14px;
 }
+.isic5-details {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.isic5-details summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.isic5-details .isic5-meta {
+  font-size: 12px;
+}
