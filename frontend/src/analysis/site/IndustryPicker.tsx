@@ -3,6 +3,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type DiagnosisReference, type IndustryHit } from '../../lib/api';
+import { IndustryMappingInfo } from './IndustryMappingInfo';
+
+export function IndustryOption({ hit, onPick }: { hit: IndustryHit; onPick: (hit: IndustryHit) => void }) {
+  return <button type="button" role="option" aria-selected={false} onClick={() => onPick(hit)}>
+    <b>{hit.code} · {hit.name}</b>
+    <IndustryMappingInfo mapping={hit.industryMapping} compact />
+    {hit.isicCodes && <small title={hit.isicNames ?? undefined}>압력 산정 근거(ISIC Rev.4) {hit.isicCodes}</small>}
+    {hit.energyMode === 'select' && <small>발전원을 함께 고릅니다</small>}
+  </button>;
+}
 
 export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
   id: string;
@@ -73,7 +83,7 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
           <div className="ind-sel">
             <div>
               <b>{value.code} · {value.name}</b>
-              {value.isicCodes && <small title={value.isicNames ?? undefined}>국제 업종(ISIC) {value.isicCodes}</small>}
+              {value.isicCodes && <small title={value.isicNames ?? undefined}>압력 산정 근거(ISIC Rev.4) {value.isicCodes}</small>}
             </div>
             <button type="button" className="mini" onClick={() => { onChange(null); onEnergy(null); }}>다시 고르기</button>
           </div>
@@ -85,11 +95,7 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
             {!busy && hits && (hits.length ? (
               <div className="ind-hits" role="listbox" aria-label="업종 검색 결과">
                 {hits.map(h => (
-                  <button type="button" key={h.code} role="option" aria-selected={false} onClick={() => pick(h)}>
-                    <b>{h.code} · {h.name}</b>
-                    {h.isicCodes && <small title={h.isicNames ?? undefined}>국제 업종(ISIC) {h.isicCodes}</small>}
-                    {h.energyMode === 'select' && <small>발전원을 함께 고릅니다</small>}
-                  </button>
+                  <IndustryOption key={h.code} hit={h} onPick={pick} />
                 ))}
               </div>
             ) : (
@@ -98,6 +104,7 @@ export function IndustryPicker({ id, value, onChange, energy, onEnergy }: {
           </>
         )}
       </div>
+      {value && <IndustryMappingInfo mapping={value.industryMapping} />}
       {value?.energyMode === 'select' && (
         <div className="field">
           <label htmlFor={`${id}-energy`}>발전원</label>

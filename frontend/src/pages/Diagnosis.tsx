@@ -94,7 +94,7 @@ function DiagnosisFor() {
       ) : (
         // 저장한 값이 바뀌면 입력칸도 새 값으로 다시 그린다
         <DiagnosisActivity
-          key={[detail.industryCode, detail.energySource, detail.processText, detail.scaleText, detail.materialText].join('|')}
+          key={[detail.industryCode, detail.energySource, detail.processText, detail.scaleText, detail.materialText, JSON.stringify(detail.industryMapping ?? null)].join('|')}
           site={detail} hasResult={!!a} open={!a || !canContinue} onStart={() => setRunError(null)} onDone={done} />
       )}
       {runError && <p className="form-error" role="alert">{runError}</p>}

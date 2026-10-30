@@ -1,0 +1,9 @@
+.industry-mapping { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.industry-mapping > b { font-size: 12px; }
+.industry-mapping ul { margin: 8px 0; padding-left: 20px; font-size: 12px; }
+.industry-mapping li + li { margin-top: 5px; }
+.industry-mapping .hint { display: block; margin: 6px 0; }
+.industry-mapping details { font-size: 11.5px; }
+.industry-mapping summary { cursor: pointer; }
+.industry-mapping-compact { display: block; overflow-wrap: anywhere; }
+.industry-mapping-compact small { display: block; }

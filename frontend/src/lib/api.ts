@@ -961,6 +961,8 @@ export interface Assessment {
       /** 압력이 ENCORE 활동 여러 개의 최댓값 */
       multiActivity: boolean;
       energySource: string | null;
+      /** 진단 당시 저장된 ISIC5 연결. 누락된 과거 기록을 현재 업종 조회로 채우지 않는다. */
+      industryMapping?: IndustryMapping | null;
     };
   };
   /** 압력 13개(대조표 순서). 서로 다른 압력끼리 순위를 매기지 않는다 */
