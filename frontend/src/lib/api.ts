@@ -236,6 +236,30 @@ export const projectApi = {
   },
 };
 
+// ── ISIC5 연계 파일 관리(#128 화면, #107 백승학 API 반영) ───────────────
+// 관리자만 쓴다(다른 역할은 403). 기준: AdminIndustryMappingController · IndustryMapping*Details
+// 미리보기와 적용을 잇는 값이 없어서, 적용할 때도 같은 파일을 apply=true 로 다시 보내고 서버가 다시 검증한다.
+// 검증 실패는 200 + valid=false + errors 로 오고, 읽을 수 없는 파일(.xlsx 아님 · 10MiB 초과)만 400 INDUSTRY_MAPPING_INVALID.
+// 업종 목록이 바뀌었거나 복원할 수 없는 버전은 409 INDUSTRY_MAPPING_CONFLICT, 없는 버전은 404
+
+/** 서버가 받는 연계 파일 크기 상한(AdminIndustryMappingService.MAX_BYTES) */
+export const ISIC5_MAPPING_MAX_BYTES = 10 * 1024 * 1024;
+
+export const isic5MappingApi = {
+  /** POST /admin/isic5-mappings (multipart file · label · apply). apply=false 는 DB 를 바꾸지 않는 미리보기 */
+  upload: (file: File, opts: { label?: string; apply: boolean }) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (opts.label?.trim()) form.append('label', opts.label.trim());
+    form.append('apply', String(opts.apply));
+    return api.post<IndustryMappingUpload>('/admin/isic5-mappings', form);
+  },
+  /** GET /admin/isic5-mappings/versions → 최근 버전부터 */
+  versions: () => api.get<IndustryMappingVersion[]>('/admin/isic5-mappings/versions'),
+  /** POST /admin/isic5-mappings/{id}/activate → 활성화한 버전. canActivate=false 면 409 */
+  activate: (id: number) => api.post<IndustryMappingVersion>(`/admin/isic5-mappings/${id}/activate`),
+};
+
 /** 종 관측 기록 업로드에서 가정한 계약(#62). 정해지면 이 묶음과 아래 타입만 바꾼다 */
 // TODO(API 협의): 경로 · 필드 이름 · 행 수 상한 · 틀린 행 응답 모양(#62 Jira 에 없음. 완성본 ProjectController 를 따름)
 //   POST /projects/{projectId}/observations (multipart, 필드 이름 file)
