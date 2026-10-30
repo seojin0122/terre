@@ -28,6 +28,12 @@ class FrameworkRepositoryAdapter implements FrameworkRepository {
 	}
 
 	@Override
+	public boolean existsByCode(String code) {
+		// 기본키(code)로 있는지만 확인한다. 엔티티 전체를 읽지 않는다.
+		return frameworkJpaRepository.existsById(code);
+	}
+
+	@Override
 	public List<Framework> findAll() {
 		// 1) 정렬 순서(sort) 오름차순으로 모든 공시 기준을 읽는다
 		// 2) 엔티티를 도메인 Framework 로 바꿔 돌려준다 (하나도 없으면 빈 목록)
