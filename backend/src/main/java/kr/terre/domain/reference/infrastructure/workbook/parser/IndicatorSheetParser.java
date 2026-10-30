@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.reference.infrastructure.workbook.WorkbookTable;
 import kr.terre.domain.reference.model.CompanyWorkbookData.Indicator;
 
@@ -22,8 +23,6 @@ public final class IndicatorSheetParser {
     private static final Pattern TRAILING_PAREN = Pattern.compile("\\s*\\([^()]+\\)");
     // 코드 뒤에 괄호 없이 "공백+설명" 형태로 붙은 꼬리를 찾는 정규식.
     private static final Pattern TRAILING_TEXT = Pattern.compile("\\s+[^()]+");
-    // normalize() 에서 지울 구분자(공백·밑줄·가운뎃점). 호출마다 새로 컴파일하지 않도록 미리 만들어 둔다.
-    private static final Pattern SEPARATORS = Pattern.compile("[\\s_·]");
     // 근거 확보 상태 한글 표기를 코드 값으로 바꾸는 표.
     private static final Map<String, String> CLASSES = Map.of("확보완료", "SECURED", "확보가능", "OBTAINABLE", "기업입력", "CORP_INPUT");
 
@@ -142,8 +141,11 @@ public final class IndicatorSheetParser {
         return null;
     }
 
-    /** 공백 · 밑줄(_) · 가운뎃점(·) 을 지우고 대문자로 바꾼다. "GRI 101" 과 "GRI101", "ESRS_E4" 와 "ESRS·E4" 를 같게 본다. */
+    /**
+     * 공백 · 밑줄(_) · 가운뎃점(·) 을 지우고 대문자로 바꾼다. "GRI 101" 과 "GRI101", "ESRS_E4" 와 "ESRS·E4" 를 같게 본다.
+     * 공시 기준 등록 검사와 규칙이 어긋나지 않도록 disclosure 의 공개 규칙을 그대로 쓴다.
+     */
     private static String normalize(String value) {
-        return SEPARATORS.matcher(value).replaceAll("").toUpperCase(Locale.ROOT);
+        return FrameworkService.normalizeCode(value);
     }
 }
