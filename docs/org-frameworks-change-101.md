@@ -7,9 +7,11 @@
 | 주소 | 요청 | 성공 | 오류 |
 |---|---|---|---|
 | `PUT /api/v1/me/frameworks` | `{ "frameworkCodes": ["TNFD", "GRI101"] }` | 200 `[{ code, name, version }]` 바뀐 목록, 정렬 순서(sort) | 403 `FORBIDDEN` 기업 담당자(소속 기업 있음)가 아님 · 400 `INVALID_REQUEST` 빈 목록 · 필드 없음 · null 원소 · 없는 코드 · 깨진 JSON |
-| `GET /api/v1/report/frameworks?org=` | 기업 담당자는 `org` 생략(자기 기업), 컨설턴트 · 관리자는 `org` 필수 | 200 `[{ code, name, version }]` 정렬 순서, 고른 것이 없으면 `[]` | 403 `FORBIDDEN` 기업 담당자가 다른 기업 번호를 줌 · 400 `INVALID_REQUEST` 직원이 기업을 안 고름 · 없는 기업 |
+| `GET /api/v1/report/frameworks?org=` | 기업 담당자는 `org` 를 쓰지 않고 늘 자기 기업, 컨설턴트 · 관리자는 `org` 필수 | 200 `[{ code, name, version }]` 정렬 순서. 고른 기준이 없거나 없는 기업이면 `[]` | 400 `INVALID_REQUEST` 직원이 `org` 를 안 줌 · 403 `FORBIDDEN` 소속 기업이 없는 기업 담당자 · 401 로그인 안 함 |
 
 - 응답 항목은 `GET /api/v1/frameworks` 와 같은 `FrameworkResponse` 다(`frontend/src/lib/api.ts` 의 `Framework`).
+- 조회에서 기업 담당자가 다른 기업이나 없는 기업 번호를 줘도 거절하지 않고 자기 기업 목록을 준다. 다른 기업 자료는 나가지 않는다.
+- 직원이 준 기업 번호는 있는지 따로 확인하지 않는다. 없는 기업이면 고른 기준이 없으므로 `[]` 다.
 - 오류 본문은 `{ message, code }` 다. 저장소 장애는 503 `SERVICE_UNAVAILABLE` 이다.
 - 첫 설정(`PUT /me/onboarding`)을 다시 부르는 것으로 바꾸기를 대신하지 않는다. 첫 설정은 한 번만(409) 할 수 있다.
 
@@ -24,7 +26,8 @@
 ## 검사
 
 - 단위: `OrgFrameworkServiceTest`(잠금 → 바꾸기 → 다시 읽기 순서, 거절 시 저장소 미호출), `OrgFrameworkSelectionServiceTest`(권한 · 대상 기업).
-- 통합(`@Tag("integration")`, 실제 DB): `OrgFrameworkIntegrationTest`(바꾸기 → 응답 · DB · 재조회, 입력 오류 400 과 목록 보존, 저장 중 실패 시 전체 롤백, 권한 403 · 401, 조회 권한, 예전 스냅샷 보존), `OrgFrameworkChangeConcurrencyIntegrationTest`(동시 바꾸기 20회, 목록이 섞이지 않음. 잠금을 빼면 실패한다).
+- 통합(`@Tag("integration")`, 실제 DB): `OrgFrameworkIntegrationTest`(바꾸기 → 응답 · DB · 재조회, 입력 오류 400 과 목록 보존, 저장 중 실패 시 전체 롤백, 바꾸기 권한 403 · 401, 예전 스냅샷 보존, 조회의 역할 · 상황별 결과), `OrgFrameworkChangeConcurrencyIntegrationTest`(동시 바꾸기 20회, 목록이 섞이지 않음. 잠금을 빼면 실패한다).
+- 조회의 역할 · 상황별 결과: 직원 `org` 생략 400 · 없는 기업 `[]` · 고른 기준 없는 기업 `[]` · 고른 기업 목록(정렬 순서), 기업 담당자 `org` 생략 · 자기 · 다른 · 없는 기업 모두 자기 기업 목록, 소속 기업 없는 기업 담당자 403, 로그인 안 함 401.
 
 ## 연결
 
