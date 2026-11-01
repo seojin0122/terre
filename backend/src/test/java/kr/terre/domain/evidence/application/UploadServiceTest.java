@@ -11,7 +11,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
 import kr.terre.domain.evidence.model.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
@@ -90,5 +93,54 @@ class UploadServiceTest {
 				.isInstanceOf(DataIntegrityViolationException.class);
 		// 검증(Then): 표에 없는 파일이 디스크에 남지 않게 지운다
 		verify(fileStore).delete("/up/3/a.pdf");
+	}
+
+	@Test
+	void 같은_기업_담당자와_직원은_첨부_파일을_내려받는다() {
+		// 준비(Given): 3번 기업이 올린 파일이 표와 디스크에 있다
+		Path stored = Path.of("/up/3/a.pdf");
+		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "근거.pdf",
+				"application/pdf", "/up/3/a.pdf")));
+		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.of(stored));
+
+		// 실행(When)+검증(Then): 같은 기업 담당자 · 컨설턴트 · 관리자 모두 원래 이름과 형식으로 받는다
+		for (Actor actor : List.of(corp, new Actor(20L, MemberRole.CONSULTANT, null),
+				new Actor(30L, MemberRole.ADMIN, null))) {
+			UploadService.Download download = service.download(actor, 7L);
+			assertThat(download.path()).isEqualTo(stored);
+			assertThat(download.fileName()).isEqualTo("근거.pdf");
+			assertThat(download.mime()).isEqualTo("application/pdf");
+		}
+	}
+
+	@Test
+	void 다른_기업_담당자와_소속_기업_없는_담당자에게는_파일이_있어도_404다() {
+		// 준비(Given): 9번 기업이 올린 파일
+		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 9L, "b.pdf",
+				"application/pdf", "/up/9/b.pdf")));
+
+		// 실행(When)+검증(Then): 3번 기업 담당자와 소속 기업 없는 담당자는 UPLOAD_NOT_FOUND 여야 한다
+		for (Actor actor : List.of(corp, new Actor(40L, MemberRole.CORP, null))) {
+			assertThatThrownBy(() -> service.download(actor, 7L))
+					.isInstanceOf(CustomException.class)
+					.hasFieldOrPropertyWithValue("errorCode", ErrorCode.UPLOAD_NOT_FOUND);
+		}
+		// 검증(Then): 권한이 없으면 디스크를 들여다보지 않는다
+		verifyNoInteractions(fileStore);
+	}
+
+	@Test
+	void 없는_번호나_디스크에서_사라진_파일은_404다() {
+		when(uploadRepository.find(70L)).thenReturn(Optional.empty());
+		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "a.pdf",
+				"application/pdf", "/up/3/a.pdf")));
+		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.download(corp, 70L))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.UPLOAD_NOT_FOUND);
+		assertThatThrownBy(() -> service.download(corp, 7L))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.UPLOAD_NOT_FOUND);
 	}
 }

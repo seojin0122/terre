@@ -33,6 +33,8 @@ public enum ErrorCode {
 	FRAMEWORK_NOT_FOUND(HttpStatus.NOT_FOUND, "공시 기준을 찾을 수 없습니다."),
 	// 근거 입력(#60): 없는 지표이거나 지금 쓰지 않는 지표
 	INDICATOR_NOT_FOUND(HttpStatus.NOT_FOUND, "찾는 근거항목이 없습니다."),
+	// 근거 첨부 파일(#60): 없는 번호 · 볼 수 없는 기업의 파일 · 디스크에서 사라진 파일
+	UPLOAD_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없습니다."),
 	// 근거 첨부 파일(#60): 30 MB 상한(application.yml 의 multipart 상한과 같다)
 	UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "30 MB 이하 파일만 올릴 수 있습니다."),
 	// 근거 첨부 파일(#60): 받을 수 있는 형식이 아니거나 내용이 확장자와 맞지 않음

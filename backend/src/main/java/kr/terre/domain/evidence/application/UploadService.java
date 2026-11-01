@@ -3,6 +3,7 @@ package kr.terre.domain.evidence.application;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import kr.terre.domain.evidence.model.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * 근거 파일 첨부. 파일은 서버 저장소에만 두고, 근거 입력(PUT /report/items/{id}/evidence)에서 uploadId 로 연결한다.
- * 파일 내용을 읽어 근거를 찾지는 않는다(기업이 근거항목에 직접 연결한다).
+ * 파일 내용을 읽어 근거를 찾지는 않는다(기업이 근거항목에 직접 연결한다). 올린 기업과 직원만 내려받을 수 있다.
  */
 @Slf4j
 @Service
@@ -35,6 +36,31 @@ public class UploadService {
 
 	/** 올린 결과: 번호 · 원래 파일 이름 · 크기 · 올린 시각 */
 	public record Uploaded(long id, String fileName, long sizeBytes, OffsetDateTime uploadedAt) {
+	}
+
+	/** 내려받을 파일: 저장 위치(응답으로 내보내지 않는다) · 원래 파일 이름 · 파일 형식 */
+	public record Download(Path path, String fileName, String mime) {
+	}
+
+	/**
+	 * 첨부 파일을 내려받는다. 기업 담당자는 자기 기업 파일만, 컨설턴트 · 관리자는 모든 기업 파일을 받을 수 있다.
+	 * 없는 번호 · 다른 기업 파일 · 디스크에서 사라진 파일은 구분하지 않고 404 다(다른 기업 파일이 있는지 알려 주지 않는다).
+	 */
+	public Download download(Actor actor, long uploadId) {
+		// 1) 표에서 찾고, 볼 수 있는 기업의 파일인지 본다
+		UploadRepository.StoredUpload upload = uploadRepository.find(uploadId)
+				.filter(found -> canSee(actor, found.orgId()))
+				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
+		// 2) 디스크에 파일이 남아 있어야 한다
+		Path path = fileStore.find(upload.storagePath())
+				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
+		// 3) 위치와 원래 이름 · 형식을 돌려준다
+		return new Download(path, upload.fileName(), upload.mime());
+	}
+
+	/** 기업 담당자는 자기 기업 것만, 직원(컨설턴트 · 관리자)은 모든 기업 것을 볼 수 있다. */
+	private static boolean canSee(Actor actor, long orgId) {
+		return actor.role() != MemberRole.CORP || (actor.orgId() != null && actor.orgId() == orgId);
 	}
 
 	/**

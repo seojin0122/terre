@@ -8,6 +8,7 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.UUID;
 import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.FileStore;
@@ -49,6 +50,13 @@ class LocalFileStore implements FileStore {
 			// 지우지 못해도 요청 결과(실패)는 바꾸지 않는다. 남은 파일은 로그로 알 수 있게 한다
 			log.warn("첨부 파일을 지우지 못했습니다 path={}", storagePath, e);
 		}
+	}
+
+	@Override
+	public Optional<Path> find(String storagePath) {
+		// 저장 위치에 일반 파일이 있을 때만 돌려준다(사라졌거나 폴더면 빈 값)
+		Path path = Path.of(storagePath);
+		return Files.isRegularFile(path) ? Optional.of(path) : Optional.empty();
 	}
 
 	private static MessageDigest sha256() {
