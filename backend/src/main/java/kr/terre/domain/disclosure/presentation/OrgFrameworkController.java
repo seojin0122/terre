@@ -32,7 +32,7 @@ public class OrgFrameworkController {
 				.toList();
 	}
 
-	/** 보고서에서 볼 기업의 공시 기준. 기업 담당자는 자기 기업, 컨설턴트 · 관리자는 ?org= 의 기업이다. */
+	/** 보고서에서 볼 기업의 공시 기준. 기업 담당자는 ?org= 와 상관없이 자기 기업, 컨설턴트 · 관리자는 ?org= 의 기업이다. */
 	@GetMapping("/report/frameworks")
 	public List<FrameworkResponse> frameworks(@CurrentActor Actor actor,
 			@RequestParam(name = "org", required = false) Long org) {

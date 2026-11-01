@@ -162,22 +162,88 @@ class OrgFrameworkIntegrationTest {
 	}
 
 	@Test
-	void 보고서_공시_기준_조회는_다른_기업이면_403이고_직원이_기업을_고르지_않았거나_없는_기업이면_400이다() throws Exception {
-		// 실행(When)+검증(Then): 기업 담당자가 다른 기업 번호를 주면 403 FORBIDDEN 이어야 한다
-		mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(otherOrgId))
-				.with(authentication(token(MemberRole.CORP, orgId))))
+	void 직원이_기업을_고르지_않고_조회하면_400_INVALID_REQUEST_다() throws Exception {
+		for (MemberRole role : List.of(MemberRole.CONSULTANT, MemberRole.ADMIN)) {
+			// 실행(When)+검증(Then): 컨설턴트 · 관리자가 org 없이 조회하면 400 과 {message, code=INVALID_REQUEST} 여야 한다
+			mvc.perform(get("/api/v1/report/frameworks").with(authentication(token(role, null))))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+					.andExpect(jsonPath("$.message").value("기업을 먼저 골라 주세요."));
+		}
+	}
+
+	@Test
+	void 직원이_없는_기업_번호로_조회하면_200과_빈_목록이다() throws Exception {
+		// 준비(Given): 어떤 기업에도 쓰이지 않은 번호
+		long missingOrgId = 없는_기업_번호();
+
+		for (MemberRole role : List.of(MemberRole.CONSULTANT, MemberRole.ADMIN)) {
+			// 실행(When)+검증(Then): 거절하지 않고 200 과 빈 배열이어야 한다
+			mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(missingOrgId))
+					.with(authentication(token(role, null))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.length()").value(0));
+		}
+	}
+
+	@Test
+	void 직원이_고른_기업에_고른_기준이_없으면_200과_빈_목록이다() throws Exception {
+		// 준비(Given): 첫 설정을 건너뛰어 공시 기준을 하나도 고르지 않은 기업
+		long emptyOrgId = 새_기업을_만든다();
+
+		for (MemberRole role : List.of(MemberRole.CONSULTANT, MemberRole.ADMIN)) {
+			// 실행(When)+검증(Then): 200 과 빈 배열이어야 한다
+			mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(emptyOrgId))
+					.with(authentication(token(role, null))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.length()").value(0));
+		}
+	}
+
+	@Test
+	void 직원이_고른_기업의_목록을_정렬_순서대로_본다() throws Exception {
+		// 준비(Given): 바꿀 기업이 고른 [TNFD, GRI101] 을 정렬 순서(sort)대로 놓은 기대 목록
+		List<String> expected = 정렬_순서대로("TNFD", "GRI101");
+
+		for (MemberRole role : List.of(MemberRole.CONSULTANT, MemberRole.ADMIN)) {
+			// 실행(When)+검증(Then): 그 기업의 목록이 정렬 순서대로 와야 한다(다른 기업의 [GRI101] 이 아니다)
+			mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(orgId))
+					.with(authentication(token(role, null))))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$[*].code").value(contains(expected.toArray())));
+		}
+	}
+
+	@Test
+	void 기업_담당자는_org_를_생략하든_다른_기업이나_없는_기업을_주든_자기_기업_목록만_본다() throws Exception {
+		// 준비(Given): 자기 기업이 고른 [TNFD, GRI101] 의 정렬 순서 목록. 다른 기업은 [GRI101] 이라 섞이면 구분된다
+		List<String> expected = 정렬_순서대로("TNFD", "GRI101");
+		// 준비(Given): org 생략 · 자기 기업 · 다른 기업 · 없는 기업
+		List<String> orgParams = List.of("", String.valueOf(orgId), String.valueOf(otherOrgId),
+				String.valueOf(없는_기업_번호()));
+
+		for (String org : orgParams) {
+			var request = get("/api/v1/report/frameworks").with(authentication(token(MemberRole.CORP, orgId)));
+			if (!org.isEmpty()) {
+				request.param("org", org);
+			}
+			// 실행(When)+검증(Then): 받은 org 와 상관없이 늘 자기 기업 목록이어야 한다(다른 기업 자료가 나가면 안 된다)
+			mvc.perform(request)
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$[*].code").value(contains(expected.toArray())));
+		}
+	}
+
+	@Test
+	void 소속_기업이_없는_기업_담당자의_조회는_403이고_로그인하지_않은_조회는_401이다() throws Exception {
+		// 실행(When)+검증(Then): 소속 기업이 없는 기업 담당자는 org 를 주어도 403 FORBIDDEN 이어야 한다
+		mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(orgId))
+				.with(authentication(token(MemberRole.CORP, null))))
 				.andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
-		// 실행(When)+검증(Then): 컨설턴트가 기업을 고르지 않으면 400 INVALID_REQUEST 여야 한다
-		mvc.perform(get("/api/v1/report/frameworks").with(authentication(token(MemberRole.CONSULTANT, null))))
-				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-		// 실행(When)+검증(Then): 관리자가 없는 기업 번호를 주어도 400 INVALID_REQUEST 여야 한다
-		long missingOrgId = jdbc.queryForObject("select coalesce(max(id), 0) + 1000 from organization", Long.class);
-		mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(missingOrgId))
-				.with(authentication(token(MemberRole.ADMIN, null))))
-				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		// 실행(When)+검증(Then): 로그인하지 않은 조회는 401 이어야 한다
+		mvc.perform(get("/api/v1/report/frameworks").param("org", String.valueOf(orgId)))
+				.andExpect(status().isUnauthorized());
 	}
 
 	@Test
@@ -210,6 +276,11 @@ class OrgFrameworkIntegrationTest {
 				Long.class, "it-" + UUID.randomUUID());
 		orgIds.add(id);
 		return id;
+	}
+
+	/** 지금 어떤 기업에도 쓰이지 않은 기업 번호. */
+	private long 없는_기업_번호() {
+		return jdbc.queryForObject("select coalesce(max(id), 0) + 1000 from organization", Long.class);
 	}
 
 	/** 그 역할 · 소속 기업으로 로그인한 것처럼 흉내 내는 인증 토큰. 회원 번호는 이 API 가 쓰지 않으므로 임의 값이다. */
