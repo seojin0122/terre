@@ -1,0 +1,61 @@
+package kr.terre.domain.evidence.infrastructure;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.UUID;
+import kr.terre.TerreProperties;
+import kr.terre.domain.evidence.model.FileStore;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+/**
+ * 근거 첨부 파일을 서버 디스크(terre.upload-dir, 컨테이너에서는 /data/uploads)에 두는 구현.
+ * 기업마다 폴더를 나누고 파일 이름은 겹치지 않게 새로 짓는다(원래 이름은 DB 에 둔다).
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+class LocalFileStore implements FileStore {
+
+	private final TerreProperties properties;
+
+	@Override
+	public Stored save(long orgId, String extension, InputStream content) throws IOException {
+		// 1) 기업별 폴더를 만든다. 예: ./uploads/3
+		Path dir = Path.of(properties.uploadDir()).toAbsolutePath().normalize().resolve(String.valueOf(orgId));
+		Files.createDirectories(dir);
+		// 2) 겹치지 않는 새 이름으로 내용을 옮겨 적으면서 SHA-256 을 함께 센다
+		Path target = dir.resolve(UUID.randomUUID() + "." + extension);
+		MessageDigest digest = sha256();
+		long size;
+		try (DigestInputStream in = new DigestInputStream(content, digest)) {
+			size = Files.copy(in, target);
+		}
+		return new Stored(target.toString(), HexFormat.of().formatHex(digest.digest()), size);
+	}
+
+	@Override
+	public void delete(String storagePath) {
+		try {
+			Files.deleteIfExists(Path.of(storagePath));
+		} catch (IOException e) {
+			// 지우지 못해도 요청 결과(실패)는 바꾸지 않는다. 남은 파일은 로그로 알 수 있게 한다
+			log.warn("첨부 파일을 지우지 못했습니다 path={}", storagePath, e);
+		}
+	}
+
+	private static MessageDigest sha256() {
+		try {
+			return MessageDigest.getInstance("SHA-256");
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+}

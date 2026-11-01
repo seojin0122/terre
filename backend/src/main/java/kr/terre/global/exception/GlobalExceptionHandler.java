@@ -7,6 +7,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /** 컨트롤러에서 던져진 예외를 HTTP 오류 본문 {message, code} 로 바꾼다. */
 @Slf4j // log 변수(서버 로그 기록기)를 자동으로 만들어 준다
@@ -34,6 +35,14 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException e) {
 		ErrorCode errorCode = ErrorCode.INVALID_REQUEST;
+		return ResponseEntity.status(errorCode.getStatus())
+				.body(ErrorResponse.of(errorCode, errorCode.getMessage()));
+	}
+
+	/** 올린 파일이 서버의 multipart 상한(30 MB)을 넘으면 컨트롤러에 닿기 전에 막히므로, 같은 {message, code} 로 413 을 준다. */
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+		ErrorCode errorCode = ErrorCode.UPLOAD_TOO_LARGE;
 		return ResponseEntity.status(errorCode.getStatus())
 				.body(ErrorResponse.of(errorCode, errorCode.getMessage()));
 	}
