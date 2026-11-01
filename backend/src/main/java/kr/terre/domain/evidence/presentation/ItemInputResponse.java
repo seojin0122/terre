@@ -22,7 +22,7 @@ public record ItemInputResponse(long id, Long siteId, Evidence evidence, Explana
 	/**
 	 * 기업 입력 근거(ItemEvidence 와 같은 이름).
 	 *
-	 * @param verification POTENTIAL 검증 전 · VERIFIED 검증 완료. 기업 입력은 저장할 때마다 POTENTIAL 이다
+	 * @param verification POTENTIAL 검증 전 · VERIFIED 검증 완료. 새 기업 입력은 POTENTIAL 이고, 이미 있는 근거를 고쳐도 그대로다
 	 * @param filled       입력 방식에 맞게 채웠는지(근거 분류 SECURED). 내용을 모두 비우면 false
 	 */
 	public record Evidence(String valueText, BigDecimal valueNum, String unit, String sourceKind, String sourceLabel,

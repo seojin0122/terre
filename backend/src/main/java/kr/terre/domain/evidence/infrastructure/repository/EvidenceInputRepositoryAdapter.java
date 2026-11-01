@@ -41,7 +41,7 @@ class EvidenceInputRepositoryAdapter implements EvidenceInputRepository {
 	@Override
 	public void upsertManual(long orgId, Long siteId, long indicatorId, CorpEvidence evidence, String sourceLabel) {
 		// 새 파일이 있으면 바꾸고, 없으면 removeFile 일 때만 떼고, 아니면 전에 붙인 파일을 그대로 둔다.
-		// 기업 입력은 검증 전 자기 보고이므로 고칠 때마다 신뢰도를 PREDICTED(Potential)로 되돌린다.
+		// 신뢰도는 새 줄을 넣을 때만 PREDICTED(Potential)로 정한다. 이미 있는 줄을 고칠 때는 신뢰도 칸을 건드리지 않는다.
 		jdbc.update("""
 				insert into evidence (org_id, site_id, indicator_id, value_text, value_num, unit, source_kind, source_label,
 				                      upload_id, confidence, verification, class, origin_key, updated_at)
@@ -50,10 +50,10 @@ class EvidenceInputRepositoryAdapter implements EvidenceInputRepository {
 				  value_text = excluded.value_text, value_num = excluded.value_num, unit = excluded.unit,
 				  upload_id = case when excluded.upload_id is not null then excluded.upload_id
 				                   when ?::boolean then null else evidence.upload_id end,
-				  source_label = excluded.source_label, verification = excluded.verification,
-				  class = excluded.class, updated_at = now()""",
+				  source_label = excluded.source_label, class = excluded.class, updated_at = now()""",
 				orgId, siteId, indicatorId, evidence.valueText(), evidence.valueNum(), evidence.unit(), sourceLabel,
-				evidence.uploadId(), CorpEvidence.VERIFICATION, evidence.evidenceClass(), MANUAL, evidence.removeFile());
+				evidence.uploadId(), CorpEvidence.INITIAL_VERIFICATION, evidence.evidenceClass(), MANUAL,
+				evidence.removeFile());
 	}
 
 	@Override

@@ -13,7 +13,7 @@ public interface EvidenceInputRepository {
 
 	/**
 	 * 기업 입력 근거를 넣거나 바꾼다(한 줄). 새 파일을 주지 않으면 전에 붙인 파일을 그대로 두고, removeFile 이면 뗀다.
-	 * 신뢰도는 저장할 때마다 검증 전(PREDICTED)으로 둔다.
+	 * 신뢰도는 새 줄을 넣을 때만 검증 전(PREDICTED)으로 정하고, 이미 있는 줄을 고칠 때는 그대로 둔다.
 	 */
 	void upsertManual(long orgId, Long siteId, long indicatorId, CorpEvidence evidence, String sourceLabel);
 

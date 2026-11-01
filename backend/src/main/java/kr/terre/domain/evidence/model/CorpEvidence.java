@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /**
  * 기업이 직접 넣는 근거 한 건(글 · 숫자 · 첨부 파일). 지표의 입력 방식(input_type)에 맞는지 검사하고, 충족 여부를 정한다.
- * 기업이 넣은 근거는 검증하지 않은 자기 보고라, 파일을 붙여도 신뢰도는 늘 예측(Potential)이다.
+ * 새로 넣는 근거는 검증하지 않은 자기 보고라 신뢰도가 예측(Potential)이고, 파일을 붙여도 올라가지 않는다.
  *
  * @param valueText 저장할 글. 숫자 근거면 "숫자 단위" 로 함께 적는다. 비었으면 null
  * @param valueNum  숫자 근거의 값. 아니면 null
@@ -21,8 +21,8 @@ public record CorpEvidence(String valueText, BigDecimal valueNum, String unit, L
 	public static final String CLASS_FILLED = "SECURED";
 	/** 아직 입력 방식에 맞게 채우지 못한 기업 입력 근거의 분류 */
 	public static final String CLASS_OPEN = "CORP_INPUT";
-	/** 기업 입력 근거의 신뢰도. 검증 전(Potential)이다 */
-	public static final String VERIFICATION = "PREDICTED";
+	/** 기업 입력 근거를 새로 넣을 때의 신뢰도. 검증 전(Potential)이다. 이미 있는 근거를 고칠 때는 바꾸지 않는다 */
+	public static final String INITIAL_VERIFICATION = "PREDICTED";
 
 	// 숫자 근거로 받을 수 있는 글: 천 단위 쉼표 · 소수 · 뒤에 붙인 단위를 허용한다(예: "1,200 m³", "3.5t")
 	private static final Pattern NUMBER = Pattern.compile("^[-+]?(\\d{1,3}(,\\d{3})+|\\d+)(\\.\\d+)?\\s*([^\\d\\s.,].*)?$");

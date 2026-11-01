@@ -70,8 +70,8 @@ class CorpEvidenceTest {
 	}
 
 	@Test
-	void 기업_입력_근거의_신뢰도는_파일을_붙여도_검증_전이다() {
-		// 검증(Then): 저장할 신뢰도는 늘 PREDICTED(Potential)다(첨부만으로 Verified 가 되지 않는다)
-		assertThat(CorpEvidence.VERIFICATION).isEqualTo("PREDICTED");
+	void 새로_넣는_기업_입력_근거의_신뢰도는_검증_전이다() {
+		// 검증(Then): 새 근거의 신뢰도는 PREDICTED(Potential)다. 기존 근거의 보존은 ReportItemInputIntegrationTest 가 본다
+		assertThat(CorpEvidence.INITIAL_VERIFICATION).isEqualTo("PREDICTED");
 	}
 }

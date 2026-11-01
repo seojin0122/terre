@@ -384,6 +384,66 @@ class ReportItemInputIntegrationTest {
 		assertThat(설명(orgA, textItem)).isEqualTo(explanationBefore);
 	}
 
+	// ── 신뢰도 보존 ───────────────────────────────────────────
+
+	@Test
+	void 새_근거는_검증_전이고_파일을_붙여_다시_저장해도_검증_완료가_되지_않는다() throws Exception {
+		// 실행(When)+검증(Then): 새 입력은 PREDICTED(응답 POTENTIAL)다
+		evidence(corpA, textItem, "{\"valueText\":\"초안\",\"uploadId\":null}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.evidence.verification").value("POTENTIAL"));
+		assertThat(근거(orgA, textItem)).containsEntry("verification", "PREDICTED");
+		// 실행(When)+검증(Then): 파일을 붙여 다시 저장해도 그대로 PREDICTED 다
+		long uploadId = 올린_파일_번호(corpA, "근거.pdf", pdf());
+		evidence(corpA, textItem, "{\"valueText\":\"초안\",\"uploadId\":" + uploadId + "}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.evidence.uploadId").value(uploadId))
+				.andExpect(jsonPath("$.evidence.verification").value("POTENTIAL"));
+		assertThat(근거(orgA, textItem)).containsEntry("verification", "PREDICTED");
+	}
+
+	@Test
+	void 검증_완료된_근거는_같은_내용이나_다른_내용으로_다시_저장해도_검증_완료를_유지한다() throws Exception {
+		// 준비(Given): 저장한 뒤 검증 완료(VERIFIED)가 된 근거
+		evidence(corpA, textItem, "{\"valueText\":\"검증된 정책\",\"uploadId\":null}").andExpect(status().isOk());
+		검증_완료로_바꾼다(orgA, textItem);
+
+		// 실행(When)+검증(Then): 같은 내용으로 다시 저장해도 VERIFIED 를 유지한다
+		evidence(corpA, textItem, "{\"valueText\":\"검증된 정책\",\"uploadId\":null}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.evidence.verification").value("VERIFIED"));
+		assertThat(근거(orgA, textItem)).containsEntry("verification", "VERIFIED");
+
+		// 실행(When)+검증(Then): 내용을 바꿔 저장해도 신뢰도는 건드리지 않고 내용만 바뀐다
+		evidence(corpA, textItem, "{\"valueText\":\"고친 정책\",\"uploadId\":null}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.evidence.valueText").value("고친 정책"))
+				.andExpect(jsonPath("$.evidence.verification").value("VERIFIED"));
+		assertThat(근거(orgA, textItem)).containsEntry("value_text", "고친 정책").containsEntry("verification", "VERIFIED");
+	}
+
+	@Test
+	void 검증_완료된_근거의_저장이_실패하면_내용과_검증_상태가_그대로_남는다() throws Exception {
+		// 준비(Given): 검증 완료된 근거와, 기업 A 의 근거를 고치는 순간 실패하게 하는 시험용 트리거
+		evidence(corpA, textItem, "{\"valueText\":\"검증된 정책\",\"uploadId\":null}").andExpect(status().isOk());
+		검증_완료로_바꾼다(orgA, textItem);
+		Map<String, Object> before = 근거(orgA, textItem);
+		String fn = "it_fail_verified_" + orgA;
+		jdbc.execute("create function " + fn + "() returns trigger language plpgsql as $$ begin "
+				+ "if new.org_id = " + orgA + " then raise exception 'it forced failure'; end if; return new; end $$");
+		jdbc.execute("create trigger " + fn + " before update on evidence for each row execute function " + fn + "()");
+		try {
+			// 실행(When)+검증(Then): 저장소 실패는 503 이다
+			evidence(corpA, textItem, "{\"valueText\":\"바꾼 값\",\"uploadId\":null}")
+					.andExpect(status().isServiceUnavailable());
+		} finally {
+			jdbc.execute("drop trigger if exists " + fn + " on evidence");
+			jdbc.execute("drop function if exists " + fn + "()");
+		}
+		// 검증(Then): 내용 · 검증 상태 · 고친 시각이 그대로다
+		assertThat(근거(orgA, textItem)).isEqualTo(before).containsEntry("verification", "VERIFIED");
+	}
+
 	// ── 첨부 파일 ─────────────────────────────────────────────
 
 	@Test
@@ -550,6 +610,12 @@ class ReportItemInputIntegrationTest {
 				select value_text, value_num, unit, source_kind, source_label, upload_id, verification, class,
 				       origin_key, site_id, updated_at
 				from evidence where org_id = ? and indicator_id = ?""", org, item);
+	}
+
+	/** 검증 절차(#61 등)를 거친 것처럼 저장된 기업 입력 근거를 VERIFIED 로 바꾼다. */
+	private void 검증_완료로_바꾼다(long org, long item) {
+		assertThat(jdbc.update("update evidence set verification = 'VERIFIED' where org_id = ? and indicator_id = ?", org,
+				item)).isEqualTo(1);
 	}
 
 	private int 근거_수(long org, long item) {
