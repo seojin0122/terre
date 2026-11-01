@@ -1,0 +1,378 @@
+package kr.terre.domain.evidence.presentation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import kr.terre.domain.member.model.PasswordHasher;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.ContentDisposition;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 근거 첨부를 실제 HTTP 로 확인한다(내장 서버 · 실제 가입 · 로그인 쿠키). MockMvc 의 multipart() 는 이미 나뉜 파일을 넘겨 서블릿의
+ * multipart 해석을 거치지 않으므로, boundary 누락 · 깨진 본문 · 크기 초과는 여기서 본다.
+ * 합성 자료만 쓰고, 이 테스트가 만든 행과 임시 업로드 폴더만 지운다.
+ */
+@Tag("integration")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class UploadHttpIntegrationTest {
+
+	private static final String BOUNDARY = "it-boundary-60";
+
+	// 첨부 파일을 둘 임시 폴더(테스트가 끝나면 지워진다)
+	@TempDir
+	static Path uploadDir;
+
+	@DynamicPropertySource
+	static void 업로드_폴더(DynamicPropertyRegistry registry) {
+		registry.add("terre.upload-dir", () -> uploadDir.toString());
+	}
+
+	@Value("${local.server.port}")
+	int port;
+	@Autowired JdbcTemplate jdbc;
+	@Autowired ObjectMapper mapper;
+	@Autowired PasswordHasher passwordHasher;
+
+	private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+	private final List<Long> orgIds = new ArrayList<>();
+	private final List<Long> memberIds = new ArrayList<>();
+	private final List<Long> indicatorIds = new ArrayList<>();
+
+	// 로그인 쿠키: 기업 A 담당자 · 기업 B 담당자 · 컨설턴트 · 관리자
+	private String corpA;
+	private String corpB;
+	private String consultant;
+	private String admin;
+	private long orgA;
+
+	@BeforeEach
+	void 실제_가입과_로그인으로_세션을_준비한다() throws Exception {
+		String emailA = 새_이메일();
+		corpA = 가입(emailA);
+		corpB = 가입(새_이메일());
+		orgA = jdbc.queryForObject("select org_id from member where email = ?", Long.class, emailA);
+		consultant = 직원_로그인("CONSULTANT");
+		admin = 직원_로그인("ADMIN");
+	}
+
+	@AfterEach
+	void 만든_행만_지운다() {
+		for (Long org : orgIds) {
+			jdbc.update("delete from evidence where org_id = ?", org);
+			jdbc.update("delete from upload where org_id = ?", org);
+		}
+		for (Long id : indicatorIds) {
+			jdbc.update("delete from indicator where id = ?", id);
+		}
+		for (Long id : memberIds) {
+			jdbc.update("delete from member where id = ?", id);
+		}
+		for (Long id : orgIds) {
+			jdbc.update("delete from organization where id = ?", id);
+		}
+	}
+
+	// ── multipart 해석 ───────────────────────────────────────
+
+	@Test
+	void boundary_가_없는_multipart_요청은_400_과_팀_오류_본문이다() throws Exception {
+		HttpResponse<String> response = postUploads(corpA, "multipart/form-data", "이건 multipart 가 아닙니다".getBytes(StandardCharsets.UTF_8));
+
+		assertThat(response.statusCode()).isEqualTo(400);
+		assertThat(json(response).get("code").asString()).isEqualTo("INVALID_REQUEST");
+		assertThat(json(response).get("message").asString()).isEqualTo("업로드 요청을 읽지 못했습니다. 파일을 다시 골라 올려 주세요.");
+		assertThat(디스크_파일_수()).isZero();
+	}
+
+	@Test
+	void 본문이_깨진_multipart_요청은_400_과_팀_오류_본문이다() throws Exception {
+		// 준비(Given): 파일 칸을 시작했지만 닫는 boundary 없이 끝나는 본문 · boundary 가 전혀 없는 본문
+		byte[] truncated = ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n"
+				+ "Content-Type: application/pdf\r\n\r\n%PDF-1.7 끊긴 내용").getBytes(StandardCharsets.UTF_8);
+		byte[] noParts = "boundary 가 하나도 없는 본문".getBytes(StandardCharsets.UTF_8);
+
+		for (byte[] body : List.of(truncated, noParts)) {
+			HttpResponse<String> response = postUploads(corpA, "multipart/form-data; boundary=" + BOUNDARY, body);
+
+			// 검증(Then): 500 이 아니라 400 과 {message, code} 다
+			assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+			assertThat(json(response).get("code").asString()).isEqualTo("INVALID_REQUEST");
+			assertThat(json(response).get("message").asString()).isNotBlank();
+		}
+		assertThat(디스크_파일_수()).isZero();
+	}
+
+	@Test
+	void 제한_크기를_넘으면_서블릿_해석에서_막혀_413_과_팀_오류_본문이다() throws Exception {
+		// 준비(Given): 30 MB 를 조금 넘는 파일을 끊어 보내기(chunked)로 보낸다. 서버가 실제로 30 MB 까지 읽다가 거절한다
+		byte[] head = 파일_칸_머리("큰 파일.pdf", "application/pdf");
+		byte[] tail = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+		long size = 30L * 1024 * 1024 + 512 * 1024;
+		InputStream body = new SequenceInputStream(Collections.enumeration(List.of(new ByteArrayInputStream(head),
+				영으로_채운_스트림(size), new ByteArrayInputStream(tail))));
+		HttpRequest request = 요청("/api/v1/uploads", corpA)
+				.header("Content-Type", "multipart/form-data; boundary=" + BOUNDARY)
+				.POST(BodyPublishers.ofInputStream(() -> body)).build();
+
+		HttpResponse<String> response = http.send(request, BodyHandlers.ofString());
+
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(413);
+		assertThat(json(response).get("code").asString()).isEqualTo("UPLOAD_TOO_LARGE");
+		assertThat(디스크_파일_수()).isZero();
+	}
+
+	@Test
+	void 브라우저처럼_길이를_밝힌_크기_초과_요청도_413_본문을_끝까지_받는다() throws Exception {
+		// 준비(Given): Content-Length 를 붙여 30 MB 를 넘는 요청. 서버는 본문을 읽기 전에 길이만 보고 거절한다.
+		// 앞단 nginx 상한(32 MB) 바로 아래까지 거절된 본문을 읽고 버려야 응답이 끊기지 않는다
+		for (long size : new long[] { 30L * 1024 * 1024 + 512 * 1024, 32L * 1024 * 1024 - 1024 }) {
+			byte[] body = new byte[(int) size];
+			byte[] head = 파일_칸_머리("큰 파일.pdf", "application/pdf");
+			byte[] tail = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+			System.arraycopy(head, 0, body, 0, head.length);
+			System.arraycopy(tail, 0, body, body.length - tail.length, tail.length);
+
+			// 실행(When): 응답 본문까지 끝까지 읽는다(끊기면 여기서 IOException 이 난다)
+			HttpResponse<String> response = postUploads(corpA, "multipart/form-data; boundary=" + BOUNDARY, body);
+
+			// 검증(Then): 413 과 {message, code} 를 온전히 받고, 저장된 파일은 없다
+			assertThat(response.statusCode()).as(response.body()).isEqualTo(413);
+			assertThat(json(response).get("code").asString()).isEqualTo("UPLOAD_TOO_LARGE");
+		}
+		assertThat(디스크_파일_수()).isZero();
+	}
+
+	// ── 올리기 · 내려받기 ────────────────────────────────────
+
+	@Test
+	void 한글_이름_파일을_올리고_근거에_붙여_다시_저장한_뒤_같은_이름_형식_바이트로_내려받는다() throws Exception {
+		// 준비(Given): 파일을 받는 기업 입력 근거항목
+		long fileItem = 파일_근거항목();
+		byte[] content = pdf();
+
+		// 실행(When)+검증(Then): 실제 multipart 로 올리면 201 과 원래 이름을 돌려준다
+		HttpResponse<String> uploaded = 올린다(corpA, "한글 근거 자료.pdf", "application/pdf", content);
+		assertThat(uploaded.statusCode()).as(uploaded.body()).isEqualTo(201);
+		long id = json(uploaded).get("id").asLong();
+		assertThat(json(uploaded).get("fileName").asString()).isEqualTo("한글 근거 자료.pdf");
+		assertThat(json(uploaded).get("sizeBytes").asLong()).isEqualTo(content.length);
+
+		// 실행(When)+검증(Then): 근거에 붙여 저장 · 다시 저장해도 같은 파일 이름이 남는다
+		for (int i = 0; i < 2; i++) {
+			HttpResponse<String> saved = http.send(요청("/api/v1/report/items/" + fileItem + "/evidence", corpA)
+					.header("Content-Type", "application/json")
+					.PUT(BodyPublishers.ofString("{\"valueText\":\"첨부 근거\",\"uploadId\":" + id + "}")).build(),
+					BodyHandlers.ofString());
+			assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+			assertThat(json(saved).get("evidence").get("fileName").asString()).isEqualTo("한글 근거 자료.pdf");
+			assertThat(json(saved).get("evidence").get("verification").asString()).isEqualTo("POTENTIAL");
+		}
+
+		// 실행(When)+검증(Then): 내려받으면 원래 이름 · 형식 · 바이트가 같고, 내부 저장 위치는 어디에도 없다
+		HttpResponse<byte[]> download = 내려받는다(corpA, id);
+		assertThat(download.statusCode()).isEqualTo(200);
+		assertThat(download.body()).isEqualTo(content);
+		assertThat(download.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/pdf");
+		String disposition = download.headers().firstValue("Content-Disposition").orElseThrow();
+		assertThat(ContentDisposition.parse(disposition).isAttachment()).isTrue();
+		assertThat(ContentDisposition.parse(disposition).getFilename()).isEqualTo("한글 근거 자료.pdf");
+		String storagePath = jdbc.queryForObject("select storage_path from upload where id = ?", String.class, id);
+		assertThat(download.headers().map().toString()).doesNotContain(storagePath).doesNotContain(uploadDir.toString());
+		assertThat(uploaded.body()).doesNotContain("storage").doesNotContain(uploadDir.getFileName().toString());
+	}
+
+	@Test
+	void 다른_기업은_404이고_컨설턴트와_관리자는_내려받으며_로그인하지_않으면_401이다() throws Exception {
+		byte[] content = pdf();
+		long id = json(올린다(corpA, "근거.pdf", "application/pdf", content)).get("id").asLong();
+
+		// 검증(Then): 다른 기업 담당자는 파일이 있어도 404 UPLOAD_NOT_FOUND 다
+		HttpResponse<byte[]> other = 내려받는다(corpB, id);
+		assertThat(other.statusCode()).isEqualTo(404);
+		assertThat(mapper.readTree(other.body()).get("code").asString()).isEqualTo("UPLOAD_NOT_FOUND");
+		// 검증(Then): 컨설턴트 · 관리자는 받는다(기업 담당자가 아니면 모든 기업 파일을 본다)
+		for (String staff : List.of(consultant, admin)) {
+			HttpResponse<byte[]> download = 내려받는다(staff, id);
+			assertThat(download.statusCode()).isEqualTo(200);
+			assertThat(download.body()).isEqualTo(content);
+		}
+		// 검증(Then): 로그인하지 않으면 401 이다
+		assertThat(내려받는다(null, id).statusCode()).isEqualTo(401);
+	}
+
+	@Test
+	void 없는_번호나_디스크에서_사라진_파일은_404다() throws Exception {
+		// 검증(Then): 없는 번호는 404 UPLOAD_NOT_FOUND 다
+		long missing = jdbc.queryForObject("select coalesce(max(id), 0) + 1000 from upload", Long.class);
+		HttpResponse<byte[]> none = 내려받는다(corpA, missing);
+		assertThat(none.statusCode()).isEqualTo(404);
+		assertThat(mapper.readTree(none.body()).get("code").asString()).isEqualTo("UPLOAD_NOT_FOUND");
+
+		// 준비(Given): 올린 뒤 디스크에서 파일이 사라졌다
+		long id = json(올린다(corpA, "근거.pdf", "application/pdf", pdf())).get("id").asLong();
+		String storagePath = jdbc.queryForObject("select storage_path from upload where id = ?", String.class, id);
+		Files.delete(Path.of(storagePath));
+
+		// 실행(When)+검증(Then): 표에 줄이 있어도 404 이고, 응답에 내부 저장 위치가 없다
+		HttpResponse<byte[]> gone = 내려받는다(corpA, id);
+		assertThat(gone.statusCode()).isEqualTo(404);
+		assertThat(new String(gone.body(), StandardCharsets.UTF_8)).doesNotContain(storagePath);
+	}
+
+	// ── 도우미 ───────────────────────────────────────────────
+
+	private HttpRequest.Builder 요청(String path, String cookie) {
+		HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+		return cookie == null ? builder : builder.header("Cookie", cookie);
+	}
+
+	private HttpResponse<String> postUploads(String cookie, String contentType, byte[] body) throws Exception {
+		return http.send(요청("/api/v1/uploads", cookie).header("Content-Type", contentType)
+				.POST(BodyPublishers.ofByteArray(body)).build(), BodyHandlers.ofString());
+	}
+
+	private HttpResponse<String> 올린다(String cookie, String fileName, String mime, byte[] content) throws Exception {
+		ByteArrayOutputStream body = new ByteArrayOutputStream();
+		body.write(파일_칸_머리(fileName, mime));
+		body.write(content);
+		body.write(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
+		return postUploads(cookie, "multipart/form-data; boundary=" + BOUNDARY, body.toByteArray());
+	}
+
+	private HttpResponse<byte[]> 내려받는다(String cookie, long id) throws Exception {
+		return http.send(요청("/api/v1/uploads/" + id + "/file", cookie).GET().build(), BodyHandlers.ofByteArray());
+	}
+
+	/** 브라우저처럼 파일 이름을 UTF-8 그대로 싣는다. */
+	private static byte[] 파일_칸_머리(String fileName, String mime) {
+		return ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName + "\"\r\n"
+				+ "Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static byte[] pdf() {
+		return "%PDF-1.7\n시험용 근거 파일\n".getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static String 새_이메일() {
+		return UUID.randomUUID() + "@it.test";
+	}
+
+	/** 실제 가입 API 로 기업과 담당자를 만들고 로그인 쿠키를 돌려준다. */
+	private String 가입(String email) throws Exception {
+		String password = "it-" + UUID.randomUUID();
+		String body = mapper.writeValueAsString(Map.of("email", email, "password", password, "name", "시험 담당자",
+				"orgName", "시험 기업 " + UUID.randomUUID(), "agreedTerms", true));
+		HttpResponse<String> response = http.send(요청("/api/v1/auth/signup", null)
+				.header("Content-Type", "application/json").POST(BodyPublishers.ofString(body)).build(),
+				BodyHandlers.ofString());
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+		memberIds.add(jdbc.queryForObject("select id from member where email = ?", Long.class, email));
+		orgIds.add(jdbc.queryForObject("select org_id from member where email = ?", Long.class, email));
+		return 쿠키(response);
+	}
+
+	/** 직원 회원을 만들고 실제 로그인 API 로 로그인 쿠키를 받는다. */
+	private String 직원_로그인(String role) throws Exception {
+		String email = 새_이메일();
+		String password = "it-" + UUID.randomUUID();
+		memberIds.add(jdbc.queryForObject("insert into member (org_id, email, password_hash, name, role, status) "
+				+ "values (null, ?, ?, 'it-staff', ?, 'ACTIVE') returning id", Long.class, email,
+				passwordHasher.hash(password), role));
+		String body = mapper.writeValueAsString(Map.of("email", email, "password", password));
+		HttpResponse<String> response = http.send(요청("/api/v1/auth/login", null)
+				.header("Content-Type", "application/json").POST(BodyPublishers.ofString(body)).build(),
+				BodyHandlers.ofString());
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+		return 쿠키(response);
+	}
+
+	/** Set-Cookie 헤더들에서 이름=값만 모아 Cookie 헤더로 만든다. */
+	private static String 쿠키(HttpResponse<?> response) {
+		return response.headers().allValues("Set-Cookie").stream()
+				.map(value -> value.split(";", 2)[0])
+				.collect(Collectors.joining("; "));
+	}
+
+	private long 파일_근거항목() {
+		Long id = jdbc.queryForObject("""
+				insert into indicator (framework_code, code, name, evidence_rule, input_type, sort, active, site_scoped)
+				values ('TNFD', ?, '시험 파일 근거항목', 'corp', 'file', 9999, true, false) returning id""", Long.class,
+				"IT60H-" + UUID.randomUUID().toString().substring(0, 8));
+		indicatorIds.add(id);
+		return id;
+	}
+
+	private JsonNode json(HttpResponse<String> response) {
+		return mapper.readTree(response.body());
+	}
+
+	private long 디스크_파일_수() throws IOException {
+		Path dir = uploadDir.toAbsolutePath().normalize().resolve(String.valueOf(orgA));
+		if (!Files.exists(dir)) {
+			return 0;
+		}
+		try (Stream<Path> files = Files.list(dir)) {
+			return files.count();
+		}
+	}
+
+	/** 메모리에 올리지 않고 size 바이트를 0 으로 채워 읽히는 스트림. */
+	private static InputStream 영으로_채운_스트림(long size) {
+		return new InputStream() {
+			private long left = size;
+
+			@Override
+			public int read() {
+				if (left <= 0) {
+					return -1;
+				}
+				left--;
+				return 0;
+			}
+
+			@Override
+			public int read(byte[] buffer, int offset, int length) {
+				if (left <= 0) {
+					return -1;
+				}
+				int n = (int) Math.min(length, left);
+				Arrays.fill(buffer, offset, offset + n, (byte) 0);
+				left -= n;
+				return n;
+			}
+		};
+	}
+}
