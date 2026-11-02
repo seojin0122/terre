@@ -260,7 +260,7 @@ export const isic5MappingApi = {
   activate: (id: number) => api.post<IndustryMappingVersion>(`/admin/isic5-mappings/${id}/activate`),
 };
 
-// 관리자 공시 기준(#17, API #16). 관리자만 쓴다(다른 역할은 403 FORBIDDEN). 기준: AdminFrameworkController · AdminFramework*
+// 관리자 공시 기준(#17, API #16). 관리자만 쓴다(다른 역할은 보안 필터가 본문 검사보다 먼저 403). 기준: AdminFrameworkController · AdminFramework*
 // 입력 검증은 400 INVALID_REQUEST(첫 필드 오류 문구), 코드 규칙은 400 FRAMEWORK_CODE_INVALID · 409 FRAMEWORK_ALREADY_EXISTS ·
 // 409 FRAMEWORK_CODE_CONFLICT, 없는 코드 수정은 404 FRAMEWORK_NOT_FOUND
 
@@ -270,13 +270,15 @@ export const FRAMEWORK_LIMITS = { code: 20, name: 100, version: 40, sortMax: 2_1
 export const adminFrameworkApi = {
   /**
    * TODO(API 협의): GET /admin/frameworks → AdminFramework[](sort 순). 아직 백엔드에 없어 요청할 예정이다.
-   * 그 주소가 없는 동안(서버 오류 코드 없는 404)은 공용 GET /frameworks 를 대신 받는다. 그때는 sort 가 없다
+   * 그 주소가 없는 동안은 공용 GET /frameworks 를 대신 받는다. 그때는 sort 가 없다.
+   * 지금 서버는 같은 경로에 POST 만 있어 GET 이 405, 경로째 없으면 404 다. 둘 다 업무 오류 코드가 없을 때만 대신 받고,
+   * 403 · 5xx · 업무 코드가 있는 오류는 그대로 던진다(실패를 공용 목록으로 덮지 않는다)
    */
   list: async (): Promise<AdminFramework[]> => {
     try {
       return await api.get<AdminFramework[]>('/admin/frameworks');
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 404 || e.code) throw e;
+      if (!(e instanceof ApiError) || ![404, 405].includes(e.status) || e.code) throw e;
       const all = await referenceApi.frameworks();
       return all.map(f => ({ code: f.code, name: f.name, version: f.version ?? null }));
     }

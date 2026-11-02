@@ -526,7 +526,7 @@ function publicFrameworks(): Framework[] {
   return loadFrameworks().map(({ code, name, version }) => ({ code, name, version }));
 }
 
-/** [가짜 API] 이 값이 있으면 GET /admin/frameworks 가 오류 코드 없는 404(아직 그 주소가 없는 실제 서버처럼) */
+/** [가짜 API] 이 값이 있으면 GET /admin/frameworks 가 오류 코드 없는 405("404" 면 404). 아직 그 주소가 없는 실제 서버처럼 */
 const NO_ADMIN_FRAMEWORK_LIST_KEY = 'terre.mock.noAdminFrameworkList';
 
 /**
@@ -1536,15 +1536,18 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   // [가짜 API] POST /admin/frameworks · PUT /admin/frameworks/{code} · GET /admin/frameworks
   // 실제 담당: #16 이성훈 · 상태: 등록 · 수정은 반영(!99, AdminFrameworkController 와 같은 경로 · 필드 · 검증 문구 · 오류 코드)
   //       GET /admin/frameworks 는 아직 백엔드에 없다(#17 에서 요청). 가정: 200 AdminFramework[](sort 순)
-  //       sessionStorage['terre.mock.noAdminFrameworkList'] 에 아무 값이나 넣으면 그 GET 을 오류 코드 없는 404 로 답한다
-  //       (지금 실제 서버처럼). 그러면 화면은 공용 GET /frameworks 를 대신 받고 sort 가 빈다
-  //       서버처럼 입력 검증(@Valid)이 권한 확인(@RequireRole, 서비스)보다 먼저다. 값은 자르지 않고 받은 그대로 저장한다
+  //       sessionStorage['terre.mock.noAdminFrameworkList'] 에 값을 넣으면 그 GET 을 오류 코드 없이 답한다. 값이 "404" 면 404
+  //       (경로째 없는 서버), 그 밖의 값이면 405(지금 실제 서버: 같은 경로에 POST 만 있음). 그러면 화면은 공용 GET /frameworks 를
+  //       대신 받고 sort 가 빈다
+  //       서버처럼 권한 확인(SecurityConfig 의 /api/v1/admin/** → ADMIN, 보안 필터)이 입력 검증(@Valid)과 주소 · 메서드 판단보다 먼저다.
+  //       값은 자르지 않고 받은 그대로 저장한다
   //       실패 화면은 failOnce · loseResponse 에 "POST /admin/frameworks" 처럼 넣어 본다
   const fwPath = pathname.match(/^\/admin\/frameworks(?:\/([^/]+))?$/);
   if (fwPath) {
+    if (me.role !== 'ADMIN') return fail(403, '권한이 없습니다.', 'FORBIDDEN');
     if (route === 'GET /admin/frameworks') {
-      if (read(NO_ADMIN_FRAMEWORK_LIST_KEY)) return fail(404, '');
-      if (me.role !== 'ADMIN') return fail(403, '권한이 없습니다.', 'FORBIDDEN');
+      const missing = read(NO_ADMIN_FRAMEWORK_LIST_KEY);
+      if (missing) return fail(missing === '404' ? 404 : 405, '');
       return ok(loadFrameworks());
     }
     const registering = route === 'POST /admin/frameworks';
@@ -1553,7 +1556,6 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
       const req = (body ?? {}) as Partial<Record<keyof FrameworkRegisterRequest, unknown>>;
       const invalid = frameworkBodyProblem(req, registering);
       if (invalid) return invalid;
-      if (me.role !== 'ADMIN') return fail(403, '권한이 없습니다.', 'FORBIDDEN');
       const list = loadFrameworks();
       const next: AdminFramework = {
         code: registering ? (req.code as string) : decodeURIComponent(fwPath[1] ?? ''),
