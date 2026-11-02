@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.model;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,14 +14,20 @@ import java.util.Map;
 public final class PressureAssessmentRules {
     private PressureAssessmentRules() {}
 
-    /** 대조표 한 행: 국제 업종(ISIC4) 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수. */
-    public record IsicPressureRow(String isic4Code, String pressureCode, String level, Integer score) {}
+    /**
+     * 대조표 한 행: 국제 업종(ISIC4) 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수.
+     * score 는 DB industry_pressure.score(NUMERIC(4,3))를 그대로 담는다(소수, 예: 0.800). 데이터없음·연관없음이면 null.
+     */
+    public record IsicPressureRow(String isic4Code, String pressureCode, String level, BigDecimal score) {}
 
-    /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. */
-    public record PressureResult(String pressureCode, String level, Integer score) {}
+    /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. score 는 API 응답에 안 나가고 내부 비교에만 쓴다. */
+    public record PressureResult(String pressureCode, String level, BigDecimal score) {}
 
-    /** 발전원(에너지원) 압력 대조표 한 행: 발전원 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수. */
-    public record EnergySourceRow(String energySourceCode, String pressureCode, String level, Integer score) {}
+    /**
+     * 발전원(에너지원) 압력 대조표 한 행: 발전원 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수.
+     * DB energy_source_pressure 표엔 점수 칼럼이 없어서, score 는 level 로 pressure_level.score 를 조인해서 채운다.
+     */
+    public record EnergySourceRow(String energySourceCode, String pressureCode, String level, BigDecimal score) {}
 
     /**
      * 업종에 연결된 국제 업종(ISIC4) 코드 목록과 대조표 행을 받아 업종의 압력 결과를 계산한다.
@@ -69,11 +76,13 @@ public final class PressureAssessmentRules {
                 shouldReplace = false;
             } else {
                 // 여기 오면 둘 다 점수가 있고 같은 값이거나, 둘 다 점수가 없는(null) 경우다.
-                boolean isTie = row.score() == null || row.score().equals(existing.score());
+                // BigDecimal 은 스케일(소수 자릿수)이 달라도 값이 같으면 동점으로 봐야 하므로 compareTo 를 쓴다
+                // (equals 는 "0.80"과 "0.800"을 다르다고 본다).
+                boolean isTie = row.score() == null || row.score().compareTo(existing.score()) == 0;
                 if (isTie) {
                     shouldReplace = row.isic4Code().compareTo(existing.isic4Code()) < 0;
                 } else {
-                    shouldReplace = row.score() > existing.score();
+                    shouldReplace = row.score().compareTo(existing.score()) > 0;
                 }
             }
             if (shouldReplace) {

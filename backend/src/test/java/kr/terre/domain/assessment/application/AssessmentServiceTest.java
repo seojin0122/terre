@@ -3,6 +3,7 @@ package kr.terre.domain.assessment.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.assessment.model.AssessmentRepository;
@@ -51,21 +52,21 @@ class AssessmentServiceTest {
         IndustryMatch match = new IndustryMatch("35112", "기타 발전업",
                 List.of(new Isic("3510", "전기 발전·송전·배전")), null, null);
         given(industries.findByCode("35112")).willReturn(Optional.of(match));
-        // 준비(Given): 업종-압력 대조표에는 "3510" 이 CLIMATE(L1,20) 와 WATER(L2,30) 두 압력에 대한 행이 있다
+        // 준비(Given): 업종-압력 대조표에는 "3510" 이 CLIMATE(L1,0.200) 와 WATER(L2,0.300) 두 압력에 대한 행이 있다
         given(repository.industryPressureRows(List.of("3510"))).willReturn(List.of(
-                new IsicPressureRow("3510", "CLIMATE", "L1", 20),
-                new IsicPressureRow("3510", "WATER", "L2", 30)));
-        // 준비(Given): 발전원 "COAL" 의 대조표에는 CLIMATE 압력을 H4(80) 로 덮어쓰는 행만 있다
+                new IsicPressureRow("3510", "CLIMATE", "L1", new BigDecimal("0.200")),
+                new IsicPressureRow("3510", "WATER", "L2", new BigDecimal("0.300"))));
+        // 준비(Given): 발전원 "COAL" 의 대조표에는 CLIMATE 압력을 H4(0.800) 로 덮어쓰는 행만 있다
         given(repository.energySourceRows("COAL")).willReturn(List.of(
-                new EnergySourceRow("COAL", "CLIMATE", "H4", 80)));
+                new EnergySourceRow("COAL", "CLIMATE", "H4", new BigDecimal("0.800"))));
 
         // 실행(When): 9번 사업장의 압력 13단계를 계산한다
         List<PressureResult> results = service.pressures(actor, 9L);
 
-        // 검증(Then): 발전원이 CLIMATE 를 덮어쓰므로 CLIMATE 는 업종 값(L1,20) 이 아니라 발전원 값(H4,80) 이어야 한다
-        assertThat(results).contains(new PressureResult("CLIMATE", "H4", 80));
-        // 검증(Then): WATER 는 발전원 대조표에 없는 압력이므로 업종 계산값(L2,30) 그대로 남아야 한다
-        assertThat(results).contains(new PressureResult("WATER", "L2", 30));
+        // 검증(Then): 발전원이 CLIMATE 를 덮어쓰므로 CLIMATE 는 업종 값(L1,0.200) 이 아니라 발전원 값(H4,0.800) 이어야 한다
+        assertThat(results).contains(new PressureResult("CLIMATE", "H4", new BigDecimal("0.800")));
+        // 검증(Then): WATER 는 발전원 대조표에 없는 압력이므로 업종 계산값(L2,0.300) 그대로 남아야 한다
+        assertThat(results).contains(new PressureResult("WATER", "L2", new BigDecimal("0.300")));
         // 검증(Then): 두 압력 코드만 결과에 있어야 한다(대조표에 없던 압력이 끼어들면 안 된다)
         assertThat(results).hasSize(2);
     }
