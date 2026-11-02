@@ -169,3 +169,26 @@
 .isic5-details .isic5-meta {
   font-size: 12px;
 }
+
+/* 관리자 공시 기준(#17). 카드 · 표 · 알림은 위 isic5 와 projects.css 를 같이 쓴다 */
+
+.fw-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 12px;
+}
+.fw-tbl .inp {
+  min-width: 80px;
+}
+.fw-tbl .field-error {
+  margin: 4px 0 0;
+}
+.fw-editing td {
+  vertical-align: top;
+}
+.fw-actions {
+  white-space: nowrap;
+}
+.fw-actions .btn + .btn {
+  margin-left: 6px;
+}
