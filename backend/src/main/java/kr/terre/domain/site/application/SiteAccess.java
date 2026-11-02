@@ -1,6 +1,7 @@
 package kr.terre.domain.site.application;
 
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class SiteAccess {
     private final SiteRepository sites;
+    private final IndustryCatalog industries;
 
     public Point readPoint(Actor actor, long id) {
         var site = findOwned(actor, id);
@@ -29,7 +31,15 @@ public class SiteAccess {
      */
     public IndustryProfile industryProfile(Actor actor, long id) {
         var site = findOwned(actor, id);
-        return new IndustryProfile(site.id(), site.industryCode(), site.energySource());
+        // 업종의 발전원 처리 방식(auto/select/none)에 따라 실제로 쓸 발전원을 고른다. auto 는 업종의
+        // 자동 발전원을, select 는 사업장이 고른 값을, 그 외(none)는 사업장에 예전 값이 남아 있어도 쓰지 않는다.
+        var mode = industries.energyModeOf(site.industryCode());
+        String energySource = switch (mode) {
+            case AUTO -> industries.energySourceOf(site.industryCode()).orElse(null);
+            case SELECT -> site.energySource();
+            case NONE -> null;
+        };
+        return new IndustryProfile(site.id(), site.industryCode(), energySource);
     }
 
     /** 사업장을 읽고 소유권(다른 기업 데이터면 404)까지 확인한 뒤 돌려준다. readPoint·industryProfile 이 같이 쓴다. */

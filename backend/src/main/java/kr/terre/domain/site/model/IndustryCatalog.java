@@ -11,6 +11,9 @@ public interface IndustryCatalog {
 	/** 업종의 발전원 처리 방식. 기준표에 처리 방식이 없으면 NONE. */
 	EnergyMode energyModeOf(String code);
 
+	/** 업종의 기본(자동) 발전원 코드. 처리 방식이 auto인 업종의 압력 계산에 쓴다. 없으면 빈 Optional. */
+	Optional<String> energySourceOf(String code);
+
 	/** 기존 ISIC4 압력 근거와 현재 ISIC5 후보·출처를 같은 조회 결과로 돌려준다. */
 	Optional<IndustryClassification> classificationOf(String code);
 }
