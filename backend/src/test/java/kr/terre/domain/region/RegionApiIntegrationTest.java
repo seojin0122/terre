@@ -472,13 +472,16 @@ class RegionApiIntegrationTest {
     }
 
     @Test
-    void 무료잠금은_카드뿐_아니라_개수와_연도도_제거하고_유료는_유지한다() throws Exception {
+    void 이슈무료범위와_과거종무료flag는_지도종전체를_잠그지않는다() throws Exception {
         setting("species.free_access", "false");
+        setting("plan.paywall_enabled", "true");
+        setting("plan.free.issue_groups", "FIRST");
+        setting("plan.free.issue_limit", "0");
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.species.status").value("LOCKED"))
-                .andExpect(jsonPath("$.species.endangeredCount").isEmpty()).andExpect(jsonPath("$.species.lastObservedYear").isEmpty());
+                .andExpect(jsonPath("$.species.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.species.endangeredCount").value(7)).andExpect(jsonPath("$.species.lastObservedYear").value(2026));
         mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0)).andExpect(header().string("X-Terre-Observation-Status", "LOCKED"));
+                .andExpect(jsonPath("$.length()").value(5)).andExpect(header().string("X-Terre-Observation-Status", "AVAILABLE"));
         assertThat(JsonPath.<List<?>>read(body(OTHER, "/api/v1/regions/species?codes=" + A), "$")).hasSize(1);
     }
 

@@ -3,6 +3,8 @@ package kr.terre.domain.species.infrastructure.repository;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import kr.terre.domain.species.model.RegionSpecies;
 import kr.terre.domain.species.model.RegionSpeciesRepository;
 import lombok.RequiredArgsConstructor;
@@ -47,23 +49,30 @@ public class JdbcRegionSpeciesRepository implements RegionSpeciesRepository {
         return new RegionSpecies.Observations(summary.datasetPresent(),summary.matchingRecords(),summary.total(),summary.grade1(),
                 summary.grade2(),summary.lastYear(),summary.source(),cards);
     }
-    @Override public boolean isFreeOrganization(long orgId) {
-        return !db.query("SELECT plan FROM organization WHERE id=?",(rs,n)->rs.getString(1),orgId).contains("PRO");
-    }
-    private Map<String,String> sourceValues(String raw) {
+    Map<String,String> sourceValues(String raw) {
         if (raw == null) return Map.of();
         try {
             var payload = json.readTree(raw);
+            if (!payload.path("keyVersion").isInt() || payload.path("keyVersion").asInt()!=2) return Map.of();
             var keys = payload.path("fieldKeys"); var values = payload.path("values");
+            var allowed = payload.path("displayAllowedKeys");
             if (!keys.isArray() || !values.isArray() || keys.size()!=values.size()) return Map.of();
+            if (!allowed.isArray()) return Map.of();
+            Set<String> allowedKeys = new HashSet<>();
+            for (var key : allowed) {
+                if (!key.isString() || !key.asString().matches("source\\.[a-f0-9]{20}") || !allowedKeys.add(key.asString())) return Map.of();
+            }
+            Set<String> seen = new HashSet<>();
             Map<String,String> result = new LinkedHashMap<>();
             for (int i=0;i<keys.size();i++) {
                 if (!keys.get(i).isString()) return Map.of();
                 String key=keys.get(i).asString(); var value=values.get(i);
-                if (!key.matches("source\\.[a-f0-9]{20}")) continue;
-                if (result.containsKey(key)) return Map.of();
+                if (!key.matches("source\\.[a-f0-9]{20}") || !seen.add(key)) return Map.of();
+                // 현재 열 목록이 바뀌어도 이전 원본에서 비공개였던 값은 되살리지 않는다.
+                if (!allowedKeys.contains(key)) continue;
                 if (value.isValueNode() || value.isNull()) result.put(key,value.isNull()?null:value.asString());
             }
+            if (!seen.containsAll(allowedKeys)) return Map.of();
             return result;
         } catch (RuntimeException ex) { return Map.of(); }
     }

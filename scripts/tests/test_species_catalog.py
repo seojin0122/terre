@@ -52,6 +52,8 @@ def test_all_original_columns_nulls_types_spaces_and_cell_metadata_are_preserved
     assert original["hyperlinks"]["32"]["target"] == "https://species.example.test/detail/1"
     assert original["fileName"] == SPECIES_FILE and original["sheetName"] == "62,604종" and original["sourceRow"] == 3
     assert original["fileSha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert original["keyVersion"] == 2
+    assert original["displayAllowedKeys"] == [column["key"] for column in columns if column["allowed"]]
     assert columns[30]["allowed"] and columns[31]["allowed"] and columns[32]["allowed"]
     assert not columns[35]["allowed"]
     assert rows["100000000003"][4]["values"][29] is None
@@ -129,6 +131,55 @@ def test_exact_duplicate_ktsn_rows_preserve_first_original_row(loader, raw_dir):
     assert len(rows) == 1 and rows["00001"][4]["sourceRow"] == 3
 
 
+def partial_catalog(directory, identifier, *, parent=None, value=None, author=None):
+    directory.mkdir()
+    write_species(directory, rows=[(identifier, "조류", "Testus alpha", "가상종")])
+
+    def change(ws):
+        if parent is not None:
+            ws.cell(1, 4, parent); ws.cell(2, 4, "설명"); ws.cell(2, 5, "Name")
+            ws.merge_cells("D1:E1"); ws.cell(3, 5, value)
+        if author is not None:
+            ws.cell(2, 31, "명명자"); ws.cell(3, 31, author)
+
+    return edit_workbook(directory, change)
+
+
+def test_field_keys_include_inherited_parent_without_modifying_original_headers(loader, tmp_path):
+    first = partial_catalog(tmp_path / "private", "100000000001", parent="관측", value="private-original")
+    second = partial_catalog(tmp_path / "public", "100000000002", parent="Genus", value="Publicus")
+    old_columns, old_rows = catalog(loader).read_catalog(first)
+    new_columns, new_rows = catalog(loader).read_catalog(second)
+    old, new = old_columns[4], new_columns[4]
+    assert old["headers"] == new["headers"] == [None, "Name"]
+    assert old["key"] != new["key"]
+    assert not old["allowed"] and new["allowed"]
+    previous = old_rows["100000000001"][4]
+    current = new_rows["100000000002"][4]
+    assert previous["headers"][0][3:5] == ["관측", None]
+    assert current["headers"][0][3:5] == ["Genus", None]
+    assert previous["values"][4] == "private-original" and current["values"][4] == "Publicus"
+    assert old["key"] not in previous["displayAllowedKeys"]
+    assert new["key"] in current["displayAllowedKeys"]
+
+
+@pytest.mark.parametrize("unsafe_value,cell_type", [("=1+2", "f"), ("#DIV/0!", "e")])
+def test_final_file_permission_mask_blocks_earlier_rows_when_later_row_has_formula_or_error(loader, raw_dir, unsafe_value, cell_type):
+    def change(ws):
+        ws.cell(2, 31, "명명자"); ws.cell(3, 31, "Scalar author"); ws.cell(4, 31, unsafe_value)
+    path = edit_workbook(raw_dir, change)
+    columns, rows = catalog(loader).read_catalog(path)
+    key = columns[30]["key"]
+    assert not columns[30]["allowed"]
+    assert rows["100000000001"][4]["values"][30] == "Scalar author"
+    assert rows["100000000002"][4]["values"][30] == unsafe_value
+    assert rows["100000000002"][4]["cellTypes"]["30"] == cell_type
+    for row in rows.values():
+        assert row[4]["keyVersion"] == 2
+        assert key not in row[4]["displayAllowedKeys"]
+        assert row[4]["displayAllowedKeys"] == [c["key"] for c in columns if c["allowed"]]
+
+
 def snapshots(db):
     return {table: db.execute(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1").fetchall()
             for table in ("species", "species_source_column", "species_observation", "species_candidate", "data_source")}
@@ -182,6 +233,49 @@ def test_source_only_import_rejects_unknown_ktsn_and_changes_no_existing_rows(lo
         loader.load_species_source(db, raw_dir)
     db.rollback()
     assert snapshots(db) == baseline
+
+
+def test_partial_backfills_do_not_relabel_old_private_source_as_new_public_context(loader, db, raw_dir, tmp_path):
+    loader.load_species(db, raw_dir)
+    baseline = db.execute("SELECT to_jsonb(s)-'source_fields' FROM species s ORDER BY ktsn").fetchall()
+    first, second = tmp_path / "private", tmp_path / "public"
+    partial_catalog(first, "100000000001", parent="관측", value="private-original")
+    partial_catalog(second, "100000000002", parent="Genus", value="Publicus")
+    loader.load_species_source(db, first)
+    previous = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000001'").fetchone()[0]
+    old_key = previous["fieldKeys"][4]
+    assert old_key not in previous["displayAllowedKeys"]
+    loader.load_species_source(db, second)
+    unchanged = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000001'").fetchone()[0]
+    current = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000002'").fetchone()[0]
+    new_key = current["fieldKeys"][4]
+    assert unchanged == previous
+    assert old_key != new_key
+    assert unchanged["headers"][0][3:5] == ["관측", None]
+    assert unchanged["values"][4] == "private-original"
+    assert new_key in current["displayAllowedKeys"]
+    assert db.execute("SELECT active,display_allowed FROM species_source_column WHERE field_key=%s", (new_key,)).fetchone() == (True, True)
+    assert db.execute("SELECT active FROM species_source_column WHERE field_key=%s", (old_key,)).fetchone() == (False,)
+    assert db.execute("SELECT to_jsonb(s)-'source_fields' FROM species s ORDER BY ktsn").fetchall() == baseline
+
+
+@pytest.mark.parametrize("unsafe_value,cell_type", [("=1+2", "f"), ("#DIV/0!", "e")])
+def test_partial_backfill_cannot_retroactively_allow_old_formula_or_error_source(loader, db, raw_dir, tmp_path, unsafe_value, cell_type):
+    loader.load_species(db, raw_dir)
+    first, second = tmp_path / "unsafe", tmp_path / "scalar"
+    partial_catalog(first, "100000000001", author=unsafe_value)
+    partial_catalog(second, "100000000002", author="Safe author")
+    loader.load_species_source(db, first)
+    previous = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000001'").fetchone()[0]
+    key = previous["fieldKeys"][30]
+    assert key not in previous["displayAllowedKeys"]
+    loader.load_species_source(db, second)
+    unchanged = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000001'").fetchone()[0]
+    current = db.execute("SELECT source_fields FROM species WHERE ktsn='100000000002'").fetchone()[0]
+    assert unchanged == previous
+    assert unchanged["values"][30] == unsafe_value and unchanged["cellTypes"]["30"] == cell_type
+    assert key == current["fieldKeys"][30] and key in current["displayAllowedKeys"]
+    assert db.execute("SELECT active,display_allowed FROM species_source_column WHERE field_key=%s", (key,)).fetchone() == (True, True)
 
 
 def test_mid_update_failure_rolls_back_columns_originals_and_earlier_steps(loader, cli_db, raw_dir, capsys):

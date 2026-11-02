@@ -26,6 +26,7 @@ SENSITIVE_HEADERS = re.compile(r"위도|경도|좌표|관측|위치|거리|latit
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+KEY_VERSION = 2
 
 
 def normalized_header(value):
@@ -48,14 +49,26 @@ def safe_header(headers):
             or bool(re.fullmatch(r"(아계|아문|아강|아목|아과|아속|아종|변종|품종|계|문|강|목|과|속|종)(명|국명|학명|영문명)", normalized)))
 
 
-def display_columns(header_rows):
-    result, previous_parent = [], None
-    for index, (top, child) in enumerate(zip(*header_rows)):
+def _header_contexts(header_rows):
+    previous_parent = None
+    for top, child in zip(*header_rows):
         if top is not None and str(top).strip():
             previous_parent = top
         context = top
         if (top is None or not str(top).strip()) and child is not None and str(child).strip():
             context = previous_parent
+        yield top, child, context
+
+
+def display_columns(header_rows):
+    result, repeats = [], {}
+    for index, (top, child, context) in enumerate(_header_contexts(header_rows)):
+        # 빈 상단 셀의 하위 제목도 상위 분류/비공개 문맥이 달라지면 다른 필드다.
+        original = [top, child]
+        encoded = json.dumps([KEY_VERSION, original, context], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        occurrence = repeats.get(encoded, 0)
+        repeats[encoded] = occurrence + 1
+        key = "source." + hashlib.sha256((encoded + ":" + str(occurrence)).encode()).hexdigest()[:20]
         rank = RANK_LABELS.get(normalized_header(context))
         if rank and child is not None and str(child).strip():
             term = {"name": "학명", "subsp": "표기 (subsp.)", "var": "표기 (var.)", "f": "표기 (f.)"}.get(
@@ -64,7 +77,8 @@ def display_columns(header_rows):
         else:
             parts = dict.fromkeys(str(v).strip() for v in (context, child) if v is not None and str(v).strip())
             label = " · ".join(parts) or f"열 {index + 1}"
-        result.append({"label": label, "allowed": safe_header([context, child])})
+        result.append({"key": key, "index": index, "headers": original,
+                       "label": label, "allowed": safe_header([context, child])})
     counts = {}
     for column in result:
         counts[column["label"]] = counts.get(column["label"], 0) + 1
@@ -112,15 +126,9 @@ def read_catalog(path, sheet_name="62,604종"):
             raise ValueError("국가생물종목록에 필요한 열이 없습니다")
         header_cells = list(worksheet.iter_rows(min_row=1, max_row=2, max_col=width))
         headers = [[cell_value(c) for c in row] for row in header_cells]
-        columns, repeats = display_columns(headers), {}
+        columns = display_columns(headers)
         for index, column in enumerate(columns):
-            original = [row[index] for row in headers]
-            encoded = json.dumps(original, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            occurrence = repeats.get(encoded, 0)
-            repeats[encoded] = occurrence + 1
-            column.update(key="source." + hashlib.sha256((encoded + ":" + str(occurrence)).encode()).hexdigest()[:20],
-                          index=index, headers=original)
-            if any(row[index].data_type == "f" for row in header_cells):
+            if any(row[index].data_type in {"f", "e"} for row in header_cells):
                 column["allowed"] = False
         links, rows = _hyperlinks(path, sheet_name), {}
         for row_no, cells in enumerate(worksheet.iter_rows(min_row=3, max_col=width), start=3):
@@ -133,7 +141,7 @@ def read_catalog(path, sheet_name="62,604종"):
             scientific = str(scientific).strip() if scientific is not None and str(scientific).strip() else None
             if ktsn is None or not str(ktsn).strip() or not (korean or scientific):
                 raise ValueError("국가생물종목록의 종 번호 또는 종 이름이 없습니다")
-            payload = {"fileName": path.name, "sheetName": sheet_name, "fileSha256": fingerprint, "sourceRow": row_no,
+            payload = {"keyVersion": KEY_VERSION, "fileName": path.name, "sheetName": sheet_name, "fileSha256": fingerprint, "sourceRow": row_no,
                        "headers": headers, "fieldKeys": [c["key"] for c in columns], "values": values}
             cell_types, number_formats, hyperlinks = {}, {}, {}
             for i, cell in enumerate(cells):
@@ -156,6 +164,10 @@ def read_catalog(path, sheet_name="62,604종"):
                     raise ValueError("같은 KTSN에 서로 다른 원본 행이 있습니다")
             else:
                 rows[ktsn] = value
+        # 뒤쪽 행의 수식/오류로 금지된 열도 앞쪽 모든 행에 같은 원본별 허용 목록을 남긴다.
+        allowed_keys = [column["key"] for column in columns if column["allowed"]]
+        for row in rows.values():
+            row[4]["displayAllowedKeys"] = allowed_keys
         with path.open("rb") as stream:
             if fingerprint != hashlib.file_digest(stream, "sha256").hexdigest():
                 raise ValueError("읽는 동안 국가생물종목록 파일이 변경됐습니다")

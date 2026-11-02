@@ -42,10 +42,18 @@ class SpeciesDisplaySelectionTest {
                 .project(card,SpeciesCardPolicy.read("",null).display(card),true).fields()).isEmpty();
     }
     @Test void 선택한_원본_빈값은_null로_반환한다() {
-        var noValue=new RegionSpecies.Card("101","가상종","Testus alpha","조류","I",null,null,null);
+        Map<String,String> source = new java.util.LinkedHashMap<>();
+        source.put(EXTRA,null);
+        var noValue=new RegionSpecies.Card("101","가상종","Testus alpha","조류","I",null,null,null,source);
         var visible=new SpeciesDisplaySelection(List.of(EXTRA),AVAILABLE,true)
                 .project(noValue,SpeciesCardPolicy.read(null,null).display(noValue),true).fields();
         var field=(Map<?,?>)((List<?>)visible.get("displayFields")).get(0);
         assertThat(field.get("value")).isNull();
+    }
+    @Test void 해당_원본에서_허용되지않은_항목은_현재목록에있어도_제외한다() {
+        var oldOriginal=new RegionSpecies.Card("101","가상종","Testus alpha","조류","I",null,null,null);
+        var visible=new SpeciesDisplaySelection(List.of("ktsn",EXTRA),AVAILABLE,true)
+                .project(oldOriginal,SpeciesCardPolicy.read(null,null).display(oldOriginal),true).fields();
+        assertThat(visible.get("displayFields")).isEqualTo(List.of(Map.of("key","ktsn","label","종 번호","value","101")));
     }
 }

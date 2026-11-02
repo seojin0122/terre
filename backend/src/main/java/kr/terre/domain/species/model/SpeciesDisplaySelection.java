@@ -42,6 +42,7 @@ public record SpeciesDisplaySelection(List<String> selected, List<Field> availab
             for (String key : selected) {
                 // 이전 카드 정책에서 숨긴 기본 항목을 새 표시 목록으로 되살리지 않는다.
                 if (DEFAULT.contains(key) && !legacy.fields().containsKey(key)) continue;
+                if (!DEFAULT.contains(key) && !original.sourceFields().containsKey(key)) continue;
                 Map<String,String> field = new LinkedHashMap<>();
                 field.put("key", key); field.put("label", labels.get(key));
                 field.put("value", DEFAULT.contains(key) ? basic.get(key) : original.sourceFields().get(key));

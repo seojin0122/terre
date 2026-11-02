@@ -13,13 +13,23 @@
 
 작업 경로는 `C:/Users/SSAFY/.codex/worktrees/species-settings-97/S15P31C107`, 브랜치는 `feature/S15P31C107-97-species-settings`다. 푸시·MR 생성은 요청받은 뒤 진행한다.
 
+## 비교 검토 후 수정 계획 (2026-11-02)
+
+사용자가 레퍼런스와 동일한 무료 열람 범위와 발견된 노출 결함의 수정을 요청했다. 관리자 API를 `paywallEnabled`, `freeIssueGroups`, `freeIssueLimit`, `speciesFieldsByRole` 계약으로 맞춘다. 기본은 전체 무료이며, 제한을 켠 FREE 기업에만 선택 그룹·순위·건수 정책을 적용한다. PRO 기업·직원은 전체를 열람한다. 종 카드의 전체 잠금 스위치는 이슈 그룹 제한과 구분한다.
+
+현재 develop에는 진단 결과·추천·보고서 결과 조회 API가 아직 없고 관련 엔티티만 있다. 이번 작업은 관리자 설정 저장과 공통 열람 정책을 제공하며, 없는 결과 API를 새로 만들지 않는다. 이후 해당 API들은 같은 정책으로 공개 이슈를 선별해야 한다. 기존 Actor·Settings 공개 메서드와 과거 진단·보고서 저장값을 변경하지 않는다.
+
+원본 열 키는 병합된 상위 헤더 문맥을 포함해 생성한다. 각 원본 JSON에 `keyVersion: 2`와 그 파일에서 표시를 허용했던 `displayAllowedKeys`를 함께 저장한다. 조회는 원본의 허용 목록과 현재 관리자 선택 목록을 모두 만족하는 값만 반환한다. 이전 형식에 허용 근거가 없으면 추가 원본 값은 숨기고 기본 분류 정보·사진은 유지한다. 부분 보완, 같은 헤더의 수식/오류 열이 다른 파일에서 일반 값으로 바뀌는 경우와 기존 KTSN·사진·보호속성 보존을 회귀 검증한다.
+
 ## 관리자 API·조회 계약
 
 `GET /api/v1/admin/service-settings`, `PUT /api/v1/admin/service-settings`는 ADMIN 전용이며 응답은 `Cache-Control: no-store`다. 관리자 외에는 403, 로그인하지 않으면 401이다. PUT은 전체 설정 한 묶음을 한 트랜잭션으로 저장한다.
 
 ```json
 {
-  "speciesFreeAccess": true,
+  "paywallEnabled": false,
+  "freeIssueGroups": ["FIRST"],
+  "freeIssueLimit": 3,
   "speciesFieldsByRole": {
     "CORP": ["ktsn", "koreanName", "scientificName", "taxonGroup"],
     "CONSULTANT": ["ktsn", "koreanName", "scientificName", "taxonGroup"],
@@ -28,13 +38,17 @@
 }
 ```
 
-GET·PUT 응답에는 위 두 항목과 `availableSpeciesFields: [{key,label}]`, `status: "AVAILABLE" | "INVALID"`가 있다. 표시 후보는 기본 4개와 `species_source_column`에서 활성·표시 허용인 `source.<20자리 hex>` 열뿐이다. 역할 세 개가 모두 필요하며, 중복·알 수 없는 키·비공개·비활성 열은 400으로 거절한다. 역할의 빈 배열은 분류 정보 숨김이다. 사진·보호등급 표시는 기존 카드 정책과 별개로 유지한다.
+GET·PUT 응답에는 위 네 항목과 `availableSpeciesFields: [{key,label}]`, `status: "AVAILABLE" | "INVALID"`가 있다. 무료 그룹은 `FIRST`, `CHECK`, `REFERENCE`, `INCALCULABLE` 중 중복 없이 고르거나 `ALL` 하나만 쓴다. `NOT_RELEVANT`는 선택할 수 없다. 건수는 0~1,000 범위의 정수이며 0이면 무료 허용 이슈가 없다. 표시 후보는 기본 4개와 `species_source_column`에서 활성·표시 허용인 `source.<20자리 hex>` 열뿐이다. 역할 세 개가 모두 필요하며, 중복·알 수 없는 키·비공개·비활성 열은 400으로 거절한다. 역할의 빈 배열은 분류 정보 숨김이다. 사진·보호등급 표시는 기존 카드 정책과 별개로 유지한다.
 
-저장 키는 `species.free_access`와 `species.display_fields.CORP/CONSULTANT/ADMIN`이다. 후자는 JSON 배열이다. 설정이 없으면 기본 4개·전체 무료이며, 손상되거나 이제 허용되지 않는 열을 선택한 설정은 카드 전체를 숨기고 `INVALID`로 알린다. 열 정의·설정·관측은 지역 조회의 같은 반복 가능 읽기 스냅샷으로 읽는다. 별도 메모리 캐시가 없어 저장 후 다음 요청에 반영된다.
+저장 키는 `plan.paywall_enabled`, `plan.free.issue_groups`, `plan.free.issue_limit`와 `species.display_fields.CORP/CONSULTANT/ADMIN`이다. 역할별 표시 값은 JSON 배열이다. 설정이 없으면 기본 4개·전체 무료이며, 제한을 켰을 때의 기본 범위는 FIRST 상위 3건이다. 손상되거나 이제 허용되지 않는 표시 열 설정은 카드 전체를 숨기고 `INVALID`로 알린다. 열 정의·설정·관측은 지역 조회의 같은 반복 가능 읽기 스냅샷으로 읽는다. 별도 메모리 캐시가 없어 저장 후 다음 요청에 반영된다.
 
-`speciesFreeAccess=false`이면 FREE 기업의 지역 종 요약과 카드를 서버에서 제거하고 `LOCKED`로 반환한다. PRO 기업·직원 권한은 기존대로다. 진단 이슈 그룹·추천 결과의 유료화 산식은 이번 API의 범위가 아니다. 따라서 레퍼런스 관리자 화면의 `paywallEnabled/freeIssueGroups/freeIssueLimit` 요청을 그대로 보내지 않으며, 98번 화면은 위 `speciesFreeAccess` 계약을 사용해야 한다.
+`IssueAccessService.select(actor, issues)`가 한 진단의 이슈 `{id,rank,group}`를 받아 `Selection{context,openIssueIds}`를 제공한다. `context`에는 `paywallEnabled`, 현재 DB의 `organizationPlan`, `limited`, `status`, `freeIssueGroups`, `freeIssueLimit`가 있다. 정책 세 값과 기업 플랜은 같은 SQL·반복 가능 읽기 스냅샷으로 조회한다. 잠금을 켠 CORP/FREE만 `NOT_RELEVANT`를 제외하고 선택 그룹에 속하는 이슈를 rank 순으로 지정 건수만 연다. 잠금 해제·PRO·직원은 원래 목록 전체를 열며 해당 없음 행도 제거하지 않는다. 손상된 정책은 FREE 기업의 허용 목록을 비워 닫는다. 입력 목록과 과거 진단·보고서 저장값은 변경하지 않는다.
 
-지역 종 카드 GET에는 선택 순서를 유지한 `displayFields: [{key,label,value}]`를 추가한다. 선택하지 않은 기본 분류 정보는 기존 평면 필드에서도 제외한다. 숫자·날짜는 원본 표현의 문자열, 빈 값은 null이며, `source_fields` 전체·원본 헤더·파일명·지문·행 번호와 표시 금지 열은 반환하지 않는다. 사진은 기존 HTTPS·촬영자·허용 라이선스·출처 세 필드 동시 노출 검증을 유지한다.
+현재 develop에는 실제 진단 결과·추천·보고서 결과 조회 API가 없으므로 위 공통 서비스의 DB 플랜·설정·선별 동작까지만 검증한다. 후속 API는 한 진단 단위로 이 서비스를 호출하고, 열린 이슈와 관련된 상세 내용만 응답해야 한다. 화면에서 가리는 것으로 대체하지 않는다. Me 응답의 `org.plan`·`paywall` 시그널도 현재 API에 추가하지 않았으므로 후속 소비자에서 같은 Context로 연결해야 한다. 새 결과 API나 Actor 확장은 만들지 않는다.
+
+기존 임의 `speciesFreeAccess` 요청 계약은 제거했다. 이슈 그룹 무료 범위는 지도 종 목록 전체 잠금이 아니며, 과거 `species.free_access=false`가 남아 있어도 종 요약·사진 카드 전체를 숨기지 않는다. 98번 관리자 화면은 레퍼런스와 같은 네 요청 필드를 사용한다.
+
+지역 종 카드 GET에는 선택 순서를 유지한 `displayFields: [{key,label,value}]`를 추가한다. 선택하지 않은 기본 분류 정보는 기존 평면 필드에서도 제외한다. 원본 `keyVersion:2`의 `displayAllowedKeys`와 현재 공개 열의 교집합만 반환하며, 허용 근거 없는 이전 원본 열은 응답에서 생략한다. 숫자·날짜는 원본 표현의 문자열, 키가 존재하는 빈 값은 null이며, `source_fields` 전체·원본 헤더·파일명·지문·행 번호와 표시 금지 열은 반환하지 않는다. 사진은 기존 HTTPS·촬영자·허용 라이선스·출처 세 필드 동시 노출 검증을 유지한다.
 
 기존 `species.card_fields.<역할>`의 숨김 정책은 계속 적용한다. 새 표시 설정이 없는 기존 명시적 카드 설정에는 `displayFields`를 추가하지 않아 기존 응답 모양을 보존하며, 그 정책에서 숨긴 기본 필드는 새 목록으로 복구하지 않는다. 새 역할별 표시 설정이 있거나 기존 카드 설정도 없으면 `displayFields`를 제공한다.
 
@@ -59,7 +73,7 @@ V20은 기존 종 행을 수정하지 않고 nullable `source_fields`와 `specie
 
 검토 중 병합된 민감 상단 헤더 아래 `year` 같은 하위 열이 표시 허용 목록에 들어가던 문제를 보완했다. 원본 헤더는 수정하지 않고 표시 판정에 부모 문맥을 유지한다. 실제 병합 셀을 만든 관측/year·관측위치/국명·location/name·coordinate/author 회귀를 추가했고 별도 검토에서도 4/4 차단을 확인했다.
 
-## 자체 검증 (2026-11-02)
+## 최초 구현 검증 (2026-11-02, 후속 보완 전)
 
 JDK 17·Python 3.12·별도 로컬 PostgreSQL 17/PostGIS 3.5·Redis를 사용했다. 운영 DB·회사 원본·실제 배포는 사용하지 않았다.
 
@@ -90,3 +104,25 @@ JDK 17·Python 3.12·별도 로컬 PostgreSQL 17/PostGIS 3.5·Redis를 사용했
 | 보완 실행 시간 | 47.94초, 재적용 53.11초 — 이 로컬 환경의 측정값 |
 
 검증 후 해당 임시 스키마와 실제 HTTP용 합성 스키마를 정리했다. 원본과 실행 환경·접속값·상세 결과는 Git 제외 경로에만 두었다. 운영에 전체 원본이 저장됐다는 결과로 해석하지 않으며, 운영 반영은 V20 배포와 별도 `species-source` 실행 후 다시 확인해야 한다.
+
+## 비교 검토 후 수정 검증 (2026-11-02)
+
+위 최초 구현의 무료 열람 요청 계약과 원본 열 키 정책을 보완한 결과다. 현재 계약은 이 문서 상단의 관리자 API와 원본별 v2 허용 목록이다. 기준 develop은 계속 `f4307f0a`이며 기존 회사 파일·운영 DB·과거 진단·보고서는 읽거나 변경하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| 전체 적재 스크립트 | 388/388 통과, 실패·오류·건너뜀 0 |
+| 원본 보관·보완 관련 묶음 | 신규 30개 + 기존 65개, 95/95 통과 |
+| 백엔드 전체 단위 | 814개 중 811개 통과, 실패·오류 0, 기존 3개 건너뜀 |
+| 설정·지역·사업장·프로젝트 관련 PostGIS 통합 | 162/162 통과, 실패·오류·건너뜀 0 |
+| 위 검사 중 관리자 설정·공통 정책 통합 | 13/13 통과 |
+| 실제 적재기→격리 DB→실행 JAR·로그인 쿠키 HTTP | 20/20 요청의 기대 상태·본문·DB 조건 통과 |
+| `bootJar`, `git diff --check` | 통과 |
+
+공개 원본도 v2 코드로 재검증했다. 62,604행×31열과 null 65,631칸이 모두 일치하고 모든 payload의 `keyVersion:2`·원본별 허용 목록을 확인했다. 기존 종 전체 컬럼·사진 165종·보호등급 265종·합성 관측 참조가 유지됐으며 같은 파일 재적용 후 전체 행 해시도 일치했다. 이 로컬 실행에서 원본 보완 44.72초·재적용 58.69초였다.
+
+비공개 열의 상위 제목이 관측에서 Genus로 바뀌는 부분 보완과, 같은 헤더의 수식 열이 후속 파일에서 일반 값이 되는 경우를 실제 적재기로 검증했다. 두 경우 모두 과거 원본 값이 기업용 응답에서 제외됐다. 레퍼런스의 네 필드 요청은 200으로 저장됐고 ALL 혼합·음수·1,000 초과·소수 건수는 400으로 거절됐다. 거절 후 기존 설정은 유지됐다. 제한을 켜고 무료 이슈를 0건으로 정해도 지도 종 목록은 계속 제공됐다.
+
+공통 정책의 실제 DB 통합에서는 FIRST 상위 3건·그룹 선택·ALL·0·1,000·해당 없음 제외·FREE/PRO/직원 구분, 기업 플랜 변경 즉시 반영과 설정 세 값의 동시 갱신 중 일관된 조회를 확인했다. 입력 목록·저장된 과거 결과를 다시 쓰지 않는다. 별도 읽기 전용 검토에서도 추가 확정 결함은 없었으며 원본 관련 단위 3개를 독립 실행해 통과했다.
+
+진단·추천·보고서 결과 API와 Me의 플랜/제한 신호, 실제 관리자 화면 연결·운영 배포는 이번 검증에 포함하지 않았다. 없는 결과 API를 이번 티켓에 새로 만들지 않았으며, 해당 기능의 담당 작업은 `IssueAccessService`를 연결해야 한다. 공통 정책 검증 통과를 그 API들의 실제 연결 완료로 기록하지 않는다.

@@ -43,18 +43,12 @@ public class RegionSpeciesService {
             case CONSULTANT -> new RegionSpecies.Scope(false, null, actor.memberId());
         };
         String legacyFields = settings.get("species.card_fields." + actor.role().name());
-        SpeciesCardPolicy policy = SpeciesCardPolicy.read(legacyFields,
-                settings.get("species.free_access"));
+        // 이슈 그룹별 무료 범위는 결과 열람 정책이며 종 목록 전체 숨김과 연결하지 않는다.
+        SpeciesCardPolicy policy = SpeciesCardPolicy.read(legacyFields,null);
         var selection = displaySettings.selection(actor.role().name());
         var settingsStatus = selection.valid() ? policy.status() : SpeciesCardPolicy.Status.INVALID;
         if (settingsStatus != SpeciesCardPolicy.Status.INVALID && settings.get(SpeciesDisplaySettings.key(actor.role().name())) != null)
             settingsStatus = SpeciesCardPolicy.Status.CONFIGURED;
-        if (scope.orgId() != null && !policy.freeAccess() && repository.isFreeOrganization(scope.orgId())) {
-            var summary = new RegionSpecies.Summary(null, null, null, null, null,
-                    "현재 무료 열람 범위에서 잠긴 자료입니다.", Status.LOCKED);
-            return new RegionSpecies(summary, List.of(), PhotoStatus.HIDDEN, settingsStatus);
-        }
-
         var data = repository.find(codes, scope);
         Status status = !data.datasetPresent() ? Status.NO_DATA
                 : !data.matchingRecords() ? Status.NO_RECORDS : Status.AVAILABLE;
