@@ -26,9 +26,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
  * 같은 기업의 공시 기준 바꾸기가 동시에 들어와도 두 목록이 섞이지 않는지 실제 DB 로 확인하는 통합 테스트.
- * 경합을 확실히 만들려고, "지우고 넣기(replaceAll)"를 일부러 늦춰(REPLACE_DELAY_MS) 두 요청이 그 구간에서 겹치게 한다.
- * 기업 단위 잠금이 있으면 먼저 잠근 요청만 그 지점에 오므로(상대는 lockOrg 에서 기다림) 늦추는 시간이 그냥 더해질 뿐이다.
- * 잠금이 빠지면 두 요청이 함께 지우고 넣어, 한쪽이 넣은 코드를 다른 쪽이 못 지워 목록이 섞인다(이 테스트가 실패한다).
+ * 경합을 확실히 만들려고, "지우고 넣기(replaceAll)"를 실제로 실행한 직후 커밋 전에 일부러 REPLACE_DELAY_MS 만큼
+ * 멈춰서 상대 요청이 그 틈에 끼어들게 한다.
+ * 기업 단위 잠금이 있으면 먼저 잠근 요청의 커밋이 끝나야 상대가 lockOrg 를 통과하므로, 멈추는 시간이 그냥 더해질 뿐이다.
+ * 잠금이 빠지면 상대가 그 틈에 지우고 넣어, 한쪽이 넣은 코드를 다른 쪽이 못 지워 목록이 섞인다(이 테스트가 실패한다).
  * 주의: 폐기 가능한 격리 테스트 DB에서만 실행한다. 이 테스트가 만든 행만 지운다.
  */
 @Tag("integration")
@@ -38,7 +39,7 @@ class OrgFrameworkChangeConcurrencyIntegrationTest {
 	// 경합을 반복해서 겪어 볼 횟수(새 기업으로 매번 처음부터)
 	private static final int ROUNDS = 20;
 
-	// replaceAll(지우고 넣기)을 일부러 늦추는 시간. 두 요청의 start 간격(스레드 스케줄링 오차)보다 넉넉히 커야 한다
+	// replaceAll(지우고 넣기) 실행 직후 커밋 전에 일부러 버티는 시간. 상대 요청이 그 사이 끼어들 만큼 넉넉해야 한다
 	private static final long REPLACE_DELAY_MS = 50;
 
 	@Autowired
@@ -55,9 +56,12 @@ class OrgFrameworkChangeConcurrencyIntegrationTest {
 
 	@BeforeEach
 	void 지우고_넣기를_늦춘다() {
+		// 지우고 넣기를 먼저 실제로 실행한 뒤(커밋 전) 멈춰야, 그 사이 상대 요청이 끼어들 틈이 생긴다.
+		// 먼저 멈추면 둘 다 똑같이 늦게 들어가는 것뿐이라 간격이 안 벌어진다(경합을 재현하지 못한다).
 		Mockito.doAnswer(invocation -> {
+			Object result = invocation.callRealMethod();
 			Thread.sleep(REPLACE_DELAY_MS);
-			return invocation.callRealMethod();
+			return result;
 		}).when(orgFrameworkRepository).replaceAll(Mockito.anyLong(), Mockito.anyList());
 	}
 
