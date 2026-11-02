@@ -12,7 +12,7 @@
 // | POST /auth/refresh      | #30 이성훈    | 반영(!32) |
 // | GET  /me                | #30 이성훈    | 미협의   |
 // | POST /auth/signup       | #30 이성훈    | 미협의   |
-// | GET  /frameworks        | 미정          | 미협의   |
+// | GET  /frameworks        | #79 이성훈    | 반영(FrameworkController) |
 // | PUT  /me/onboarding     | #30 이성훈    | 미협의   |
 // | PUT  /me/frameworks     | #101 이성훈   | 미협의   |
 // | GET  /regions           | #44 이성훈    | 미협의   |
@@ -37,6 +37,8 @@
 // | GET  /projects/{id}, GET /projects/{id}/observations/points | #103 이성훈 | 미협의 |
 // | POST /projects/{id}/observations | #62 백승학 | 미협의 |
 // | POST /admin/isic5-mappings, GET .../versions, POST .../{id}/activate | #107 백승학 | 반영(!81) |
+// | POST /admin/frameworks, PUT /admin/frameworks/{code} | #16 이성훈 | 반영(!99) |
+// | GET  /admin/frameworks  | 미정(#16 후속 요청) | 미협의 |
 
 import { mockHexParams, mockHexResult } from './mockHex';
 import { mockIndustryMapping } from './mockIndustryMapping';
@@ -49,7 +51,9 @@ import {
   type Assessment,
   type DiagnosisReference,
   OBSERVATION_UPLOAD,
+  type AdminFramework,
   type Framework,
+  type FrameworkRegisterRequest,
   type FrameworksRequest,
   type ObservationGrade,
   type ObservationPoints,
@@ -376,12 +380,14 @@ const SITES_KEY = 'terre.mock.sites';
 const SITE_SEQ_KEY = 'terre.mock.siteSeq';
 
 // 공시 기준 목록: 기능명세 16·20행. 코드는 기준 데이터(framework.code)와 같다. ISSB · KSSB 는 확인 후 추가
-const FRAMEWORKS: Framework[] = [
-  { code: 'TNFD', name: 'TNFD 자연 관련 재무 공시' },
-  { code: 'GRI101', name: 'GRI 101 생물다양성' },
-  { code: 'ESRS_E4', name: 'ESRS E4 생물다양성과 생태계' },
-  { code: 'CDSB', name: 'CDSB 생물다양성 적용 지침' },
+// 관리자 공시 기준 화면(#17)이 등록 · 수정하므로 sessionStorage 에 둔다. 처음에는 아래 예시 값이다
+const DEFAULT_FRAMEWORKS: AdminFramework[] = [
+  { code: 'TNFD', name: 'TNFD 자연 관련 재무 공시', version: '2023', sort: 1 },
+  { code: 'GRI101', name: 'GRI 101 생물다양성', version: '2024', sort: 2 },
+  { code: 'ESRS_E4', name: 'ESRS E4 생물다양성과 생태계', version: '2023', sort: 3 },
+  { code: 'CDSB', name: 'CDSB 생물다양성 적용 지침', version: '2021', sort: 4 },
 ];
+const FRAMEWORKS_KEY = 'terre.mock.frameworks';
 
 const SESSION_KEY = 'terre.mock.email';
 /** 접속 토큰이 끝나는 시각(ms). 지나면 일반 API 가 401 → api.ts 가 /auth/refresh 로 다시 받는다 */
@@ -401,6 +407,10 @@ const REPORT_SUMMARY: Record<string, Omit<ReportSummary, 'framework' | 'response
   GRI101: { totalItems: 12, met: 3, explained: 1, unmet: 8, evidenceClass: { SECURED: 4, OBTAINABLE: 3, CORP_INPUT: 5 }, updatedAt: '2026-10-15T14:10:00+09:00' },
   ESRS_E4: { totalItems: 16, met: 2, explained: 0, unmet: 14, evidenceClass: { SECURED: 3, OBTAINABLE: 6, CORP_INPUT: 7 }, updatedAt: '2026-10-12T11:00:00+09:00' },
   CDSB: { totalItems: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null },
+};
+/** 관리자가 새로 등록한 공시 기준(#17)처럼 예시 값이 없는 기준은 근거항목 0개로 본다 */
+const EMPTY_REPORT_ROW: Omit<ReportSummary, 'framework' | 'responseRate'> = {
+  totalItems: 0, met: 0, explained: 0, unmet: 0, evidenceClass: { SECURED: 0, OBTAINABLE: 0, CORP_INPUT: 0 }, updatedAt: null,
 };
 
 // [가짜 API] 예시 값: 근거항목 이름 · 영역 · 필요한 자료 · 충족일 때 보여 줄 근거. 공시 기준마다 앞에서부터 totalItems 개를 쓴다
@@ -452,7 +462,8 @@ function reportItems(framework: string): ReportItem[] {
   if (!row) return [];
   const classes = CLASS_ORDER.flatMap(c => Array<EvidenceClass>(row.evidenceClass[c]).fill(c));
   const statuses = STATUS_ORDER.flatMap(st => Array<ItemStatus>(row[st]).fill(st));
-  const fwIndex = FRAMEWORKS.findIndex(f => f.code === framework);
+  // 근거항목 id 는 처음 목록의 자리로 정한다(관리자가 정렬을 바꿔도 저장한 근거와 id 가 어긋나지 않게)
+  const fwIndex = DEFAULT_FRAMEWORKS.findIndex(f => f.code === framework);
   return classes.map((evidenceClass, i): ReportItem => {
     const base = ITEM_BASE[i % ITEM_BASE.length];
     const status = statuses[i];
@@ -504,6 +515,50 @@ function loadJson<T>(key: string, empty: T): T {
   }
 }
 
+/** [가짜 API] 지금 공시 기준 목록. 서버처럼 sort 순(같으면 코드 순으로 고정) */
+function loadFrameworks(): AdminFramework[] {
+  return [...loadJson<AdminFramework[]>(FRAMEWORKS_KEY, DEFAULT_FRAMEWORKS)]
+    .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.code.localeCompare(b.code));
+}
+
+/** [가짜 API] 공용 목록 모양(FrameworkResponse: code · name · version, sort 없음) */
+function publicFrameworks(): Framework[] {
+  return loadFrameworks().map(({ code, name, version }) => ({ code, name, version }));
+}
+
+/** [가짜 API] 이 값이 있으면 GET /admin/frameworks 가 오류 코드 없는 405("404" 면 404). 아직 그 주소가 없는 실제 서버처럼 */
+const NO_ADMIN_FRAMEWORK_LIST_KEY = 'terre.mock.noAdminFrameworkList';
+
+/**
+ * [가짜 API] 서버 Framework.normalizeCode 를 따라 적은 코드 비교 키. 화면 규칙(frameworkAdmin.ts)을 가져다 쓰지 않고 따로 둔다
+ * (둘이 같은지는 검사가 본다). Java 정규식 \s 는 ASCII 공백만이고, toUpperCase(Locale.ROOT) 는 JS toUpperCase 와 같다
+ */
+function serverCodeKey(code: string): string {
+  return code.replace(/[ \t\n\v\f\r_·]/g, '').toUpperCase();
+}
+
+/**
+ * [가짜 API] 등록 · 수정 본문 검사(AdminFrameworkRequest · AdminFrameworkUpdateRequest 의 @Valid). 문제가 없으면 null.
+ * 읽을 수 없는 값(정수가 아닌 sort, 문자열이 아닌 글자 칸)은 HttpMessageNotReadable 처럼 고정 문구 400.
+ * @NotBlank 는 Java String.trim(U+0020 이하 글자 제거) 기준이다. 서버는 첫 필드 오류만 주며 순서는 정해져 있지 않아, 여기서는 칸 순서로 준다
+ */
+function frameworkBodyProblem(req: Partial<Record<keyof FrameworkRegisterRequest, unknown>>, withCode: boolean): RawResponse | null {
+  const text = (v: unknown) => v == null || typeof v === 'string';
+  const sortOk = req.sort == null || (typeof req.sort === 'number' && Number.isInteger(req.sort) && Math.abs(req.sort) <= 2_147_483_647);
+  if (!text(req.code) || !text(req.name) || !text(req.version) || !sortOk) return fail(400, '요청 값이 올바르지 않습니다.', 'INVALID_REQUEST');
+  const javaBlank = (v: unknown) => typeof v !== 'string' || [...v].every(c => c.charCodeAt(0) <= 0x20);
+  const long = (v: unknown, max: number) => typeof v === 'string' && v.length > max;
+  const problem =
+    (withCode && javaBlank(req.code) && '공시 기준 코드를 입력해 주세요.') ||
+    (withCode && long(req.code, 20) && '공시 기준 코드는 20자 이하여야 합니다.') ||
+    (javaBlank(req.name) && '공시 기준 이름을 입력해 주세요.') ||
+    (long(req.name, 100) && '공시 기준 이름은 100자 이하여야 합니다.') ||
+    (long(req.version, 40) && '판(version)은 40자 이하여야 합니다.') ||
+    (req.sort == null && '정렬 순서를 입력해 주세요.') ||
+    ((req.sort as number) < 0 && '정렬 순서는 0 이상이어야 합니다.');
+  return problem ? fail(400, problem, 'INVALID_REQUEST') : null;
+}
+
 /** [가짜 API] 지어낸 목록 위에 저장한 근거 · 이유를 덮는다. 판정(충족 · 설명 완료)은 여기서만 흉내 낸다 */
 function savedReportItems(framework: string, orgId: number): ReportItem[] {
   const saved = loadJson<Record<string, SavedItem>>(reportSavedKey(orgId), {});
@@ -515,9 +570,8 @@ function savedReportItems(framework: string, orgId: number): ReportItem[] {
 }
 
 /** [가짜 API] 덮은 목록으로 요약 숫자를 다시 센다(목록의 상태별 개수와 늘 같게) */
-function savedReportSummary(framework: Framework, orgId: number): ReportSummary | null {
-  const row = REPORT_SUMMARY[framework.code];
-  if (!row) return null;
+function savedReportSummary(framework: Framework, orgId: number): ReportSummary {
+  const row = REPORT_SUMMARY[framework.code] ?? EMPTY_REPORT_ROW;
   const items = savedReportItems(framework.code, orgId);
   const n = (st: ItemStatus) => items.filter(it => it.status === st).length;
   const saved = loadJson<Record<string, SavedItem>>(reportSavedKey(orgId), {});
@@ -538,7 +592,7 @@ function savedReportSummary(framework: Framework, orgId: number): ReportSummary 
 
 /** [가짜 API] 근거항목 id 로 항목을 찾는다 */
 function findReportItem(id: number, orgId: number): ReportItem | null {
-  for (const f of FRAMEWORKS) {
+  for (const f of loadFrameworks()) {
     const item = savedReportItems(f.code, orgId).find(it => it.id === id);
     if (item) return item;
   }
@@ -1126,7 +1180,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   }
   if (route === 'GET /reports/summary') {
     const framework = params.get('framework') ?? '';
-    if (!FRAMEWORKS.some(f => f.code === framework)) return fail(404, '공시 기준이 없습니다.');
+    if (!loadFrameworks().some(f => f.code === framework)) return fail(404, '공시 기준이 없습니다.');
     if (me.role === 'CORP' && params.has('orgId') && Number(params.get('orgId')) !== me.org?.id) return fail(403, '다른 기업의 자료는 볼 수 없습니다.');
     const orgId = me.role === 'CORP' ? me.org!.id : Number(params.get('orgId'));
     if (!knownReportOrg(orgId)) return fail(400, '기업을 먼저 골라 주세요.');
@@ -1202,9 +1256,9 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   }
 
   // [가짜 API] GET /frameworks
-  // 실제 담당: 미정 · 상태: 미협의
-  // 가정: 로그인한 사람이면 누구나, 200 [{ code, name }] (정렬 순서대로)
-  if (route === 'GET /frameworks') return ok(FRAMEWORKS);
+  // 실제 담당: #79 이성훈 · 상태: 반영(FrameworkController)
+  // 로그인한 사람이면 누구나, 200 [{ code, name, version }] (sort 순, sort 는 주지 않는다). 관리자 화면(#17)이 등록한 기준도 나온다
+  if (route === 'GET /frameworks') return ok(publicFrameworks());
 
   // [가짜 API] PUT /me/onboarding
   // 실제 담당: #30 이성훈 · 상태: 미협의
@@ -1215,7 +1269,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
       const codes = req.frameworkCodes ?? [];
       if (!req.userType) return fail(400, '사용자 유형을 골라 주세요.');
       if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
-      if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
+      if (codes.some(c => !loadFrameworks().some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
     }
     // 고른 공시 기준은 기업 단위로 저장한다(보고서 탭). 건너뛰면 그대로 둔다
     if (!req.skipped && me.org) saveOrgFrameworks(me.org.id, req.frameworkCodes ?? []);
@@ -1233,9 +1287,9 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const req = (body ?? {}) as Partial<FrameworksRequest>;
     const codes = Array.isArray(req.frameworkCodes) ? [...new Set(req.frameworkCodes)] : [];
     if (codes.length === 0) return fail(400, '공시 기준을 하나 이상 골라 주세요.');
-    if (codes.some(c => !FRAMEWORKS.some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
+    if (codes.some(c => !loadFrameworks().some(f => f.code === c))) return fail(400, '없는 공시 기준입니다.');
     saveOrgFrameworks(me.org.id, codes);
-    return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
+    return ok(publicFrameworks().filter(f => codes.includes(f.code)));
   }
 
   // [가짜 API] GET /projects · GET /projects/customers · POST /projects
@@ -1345,7 +1399,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   }
   if (route === 'GET /report/frameworks') {
     const codes = orgFrameworks()[reportOrg] ?? [];
-    return ok(FRAMEWORKS.filter(f => codes.includes(f.code)));
+    return ok(publicFrameworks().filter(f => codes.includes(f.code)));
   }
 
   // [가짜 API] GET /report/summary?framework=&org=
@@ -1355,7 +1409,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   // TODO(API 협의): 기업마다 숫자가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
   //       저장한 근거 · 이유가 있으면 목록(GET /report/items)과 같은 값으로 다시 센다
   if (route === 'GET /report/summary') {
-    const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
+    const framework = publicFrameworks().find(f => f.code === params.get('framework'));
     const summary = framework && savedReportSummary(framework, reportOrg);
     if (!summary) return fail(404, '찾는 공시 기준이 없습니다.');
     return ok(summary);
@@ -1367,7 +1421,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
   //       상태(met · explained · unmet)별 개수는 GET /report/summary 와 같다. 상태 거르기는 화면이 한다
   // TODO(API 협의): 기업마다 근거가 달라야 하지만 가짜 API 는 모든 기업에 같은 예시 값을 준다
   if (route === 'GET /report/items') {
-    const framework = FRAMEWORKS.find(f => f.code === params.get('framework'));
+    const framework = publicFrameworks().find(f => f.code === params.get('framework'));
     if (!framework) return fail(404, '찾는 공시 기준이 없습니다.');
     return ok(savedReportItems(framework.code, reportOrg));
   }
@@ -1467,7 +1521,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const req = (body ?? {}) as Partial<ExportInput>;
     const formats: ReportFormat[] = ['PDF', 'XLSX'];
     if (!req.format || !formats.includes(req.format)) return fail(400, '내보낼 파일 형식을 골라 주세요.');
-    if (!FRAMEWORKS.some(f => f.code === req.framework)) return fail(404, '찾는 공시 기준이 없습니다.');
+    if (!loadFrameworks().some(f => f.code === req.framework)) return fail(404, '찾는 공시 기준이 없습니다.');
     const siteId = req.siteId ?? null;
     if (siteId != null && !loadSites().some(s => s.id === siteId && s.orgId === reportOrg)) return fail(404, '찾는 사업장이 없습니다.');
     const busy = Object.values(saved).some(x => x.orgId === reportOrg && x.format === req.format && x.framework === req.framework
@@ -1477,6 +1531,52 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const x: MockExport = { id, orgId: reportOrg, format: req.format, framework: req.framework!, siteId, createdAt: new Date().toISOString() };
     write(EXPORTS_KEY, JSON.stringify({ ...saved, [id]: x }));
     return ok(exportState(x), 202);
+  }
+
+  // [가짜 API] POST /admin/frameworks · PUT /admin/frameworks/{code} · GET /admin/frameworks
+  // 실제 담당: #16 이성훈 · 상태: 등록 · 수정은 반영(!99, AdminFrameworkController 와 같은 경로 · 필드 · 검증 문구 · 오류 코드)
+  //       GET /admin/frameworks 는 아직 백엔드에 없다(#17 에서 요청). 가정: 200 AdminFramework[](sort 순)
+  //       sessionStorage['terre.mock.noAdminFrameworkList'] 에 값을 넣으면 그 GET 을 오류 코드 없이 답한다. 값이 "404" 면 404
+  //       (경로째 없는 서버), 그 밖의 값이면 405(지금 실제 서버: 같은 경로에 POST 만 있음). 그러면 화면은 공용 GET /frameworks 를
+  //       대신 받고 sort 가 빈다
+  //       서버처럼 권한 확인(SecurityConfig 의 /api/v1/admin/** → ADMIN, 보안 필터)이 입력 검증(@Valid)과 주소 · 메서드 판단보다 먼저다.
+  //       값은 자르지 않고 받은 그대로 저장한다
+  //       실패 화면은 failOnce · loseResponse 에 "POST /admin/frameworks" 처럼 넣어 본다
+  const fwPath = pathname.match(/^\/admin\/frameworks(?:\/([^/]+))?$/);
+  if (fwPath) {
+    if (me.role !== 'ADMIN') return fail(403, '권한이 없습니다.', 'FORBIDDEN');
+    if (route === 'GET /admin/frameworks') {
+      const missing = read(NO_ADMIN_FRAMEWORK_LIST_KEY);
+      if (missing) return fail(missing === '404' ? 404 : 405, '');
+      return ok(loadFrameworks());
+    }
+    const registering = route === 'POST /admin/frameworks';
+    const updating = method === 'PUT' && fwPath[1] != null;
+    if (registering || updating) {
+      const req = (body ?? {}) as Partial<Record<keyof FrameworkRegisterRequest, unknown>>;
+      const invalid = frameworkBodyProblem(req, registering);
+      if (invalid) return invalid;
+      const list = loadFrameworks();
+      const next: AdminFramework = {
+        code: registering ? (req.code as string) : decodeURIComponent(fwPath[1] ?? ''),
+        name: req.name as string,
+        version: (req.version as string | null | undefined) ?? null,
+        sort: req.sort as number,
+      };
+      if (registering) {
+        const key = serverCodeKey(next.code);
+        if (!key) return fail(400, '공시 기준 코드에는 공백 · 밑줄(_) · 가운뎃점(·) 말고 다른 글자가 하나 이상 있어야 합니다.', 'FRAMEWORK_CODE_INVALID');
+        if (list.some(f => f.code === next.code)) return fail(409, '이미 등록된 공시 기준 코드입니다.', 'FRAMEWORK_ALREADY_EXISTS');
+        if (list.some(f => serverCodeKey(f.code) === key)) {
+          return fail(409, '이미 등록된 공시 기준 코드와 대소문자 · 공백 · 밑줄(_) · 가운뎃점(·)만 다른 코드는 등록할 수 없습니다.', 'FRAMEWORK_CODE_CONFLICT');
+        }
+        write(FRAMEWORKS_KEY, JSON.stringify([...list, next]));
+        return ok(next, 201);
+      }
+      if (!list.some(f => f.code === next.code)) return fail(404, '공시 기준을 찾을 수 없습니다.', 'FRAMEWORK_NOT_FOUND');
+      write(FRAMEWORKS_KEY, JSON.stringify(list.map(f => (f.code === next.code ? next : f))));
+      return ok(next);
+    }
   }
 
   // [가짜 API] POST /admin/isic5-mappings · GET /admin/isic5-mappings/versions · POST /admin/isic5-mappings/{id}/activate
