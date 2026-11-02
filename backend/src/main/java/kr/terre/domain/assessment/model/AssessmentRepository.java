@@ -30,4 +30,13 @@ public interface AssessmentRepository {
      * @return 그 발전원에 해당하는 발전원-압력 대조표 행
      */
     List<PressureAssessmentRules.EnergySourceRow> energySourceRows(String energySourceCode);
+
+    /**
+     * 이슈 종류 전체를 정렬 순서(issue_type.sort)대로 읽는다. 이슈 하나가 걸려 있는 압력 코드 목록
+     * (issue_type.pressure_codes)까지 같이 돌려줘서, 호출하는 쪽이 압력별 판정 결과를 모아
+     * {@link IssuePriorityRules#classify}에 넘길 수 있게 한다.
+     *
+     * @return 이슈 종류 전체(정렬 순서대로)
+     */
+    List<IssuePriorityRules.IssueDefinition> issueDefinitionsInOrder();
 }

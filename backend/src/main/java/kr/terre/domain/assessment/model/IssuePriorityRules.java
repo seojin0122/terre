@@ -16,6 +16,9 @@ public final class IssuePriorityRules {
     /** 이슈에 걸린 압력 하나. HexMapRules.group 이 받는 level·score 그대로다. */
     public record PressureInput(String pressureCode, String level, int score) {}
 
+    /** 이슈 하나의 정의: 코드·이름·이어진 압력 코드들(issue_type.pressure_codes, 이미 순서가 있는 배열). */
+    public record IssueDefinition(String issueCode, String name, List<String> pressureCodes) {}
+
     /**
      * 이슈의 확인 우선 그룹 판정 결과. pressureLevel 은 그 그룹을 만든(채택된) 압력의 수준이라서,
      * 여러 압력 중 어떤 압력이 이 그룹을 만들었는지 나중에 추적할 수 있다.

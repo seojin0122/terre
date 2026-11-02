@@ -2,6 +2,7 @@ package kr.terre.domain.assessment.infrastructure.repository;
 
 import java.util.List;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import lombok.RequiredArgsConstructor;
@@ -67,5 +68,22 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 						rs.getString("source_code"), rs.getString("pressure_code"),
 						rs.getString("level"), rs.getBigDecimal("score")),
 				energySourceCode, INDUSTRY_PRESSURE_KIND);
+	}
+
+	@Override
+	public List<IssuePriorityRules.IssueDefinition> issueDefinitionsInOrder() {
+		// 1) issue_type 표를 정렬 순서(sort)대로 읽는다. pressure_codes 는 varchar(40)[] 배열 칼럼이라
+		// JDBC 로는 평범한 String 으로 못 받고 rs.getArray(...) 로 받아야 한다.
+		return jdbc.query("""
+				SELECT code, name, pressure_codes
+				FROM issue_type
+				ORDER BY sort
+				""", (rs, rowNum) -> {
+					// 2) java.sql.Array 를 String[] 로 꺼낸 뒤 List<String> 으로 바꾼다.
+					// 예: pressure_codes 가 {"CLIMATE","WATER"} 면 List.of("CLIMATE","WATER") 가 된다.
+					String[] pressureCodes = (String[]) rs.getArray("pressure_codes").getArray();
+					return new IssuePriorityRules.IssueDefinition(
+							rs.getString("code"), rs.getString("name"), List.of(pressureCodes));
+				});
 	}
 }
