@@ -56,6 +56,20 @@ class HexMapRulesTest {
         assertThat(HexMapRules.groups(rules,cells).get("D")).containsEntry(HexMapRules.Group.INCALCULABLE,2);
     }
 
+    @Test void 위치민감도는_거리0이거나_종기록이있으면_HIGH_근접이면_MID_나머지는_ND다() {
+        var s=settings();
+        // 보호지역 안(거리 0)이면 종 기록과 무관하게 HIGH
+        assertThat(HexMapRules.location(0d,false,true,s)).isEqualTo(HexMapRules.Location.HIGH);
+        // 종 기록이 있으면 거리가 없어도(null) HIGH
+        assertThat(HexMapRules.location(null,true,true,s)).isEqualTo(HexMapRules.Location.HIGH);
+        // nearKm(1km) 이내면 MID
+        assertThat(HexMapRules.location(900d,false,true,s)).isEqualTo(HexMapRules.Location.MID);
+        // nearKm 밖이면 ND
+        assertThat(HexMapRules.location(1000.001,false,true,s)).isEqualTo(HexMapRules.Location.ND);
+        // 보호지역 레이어 자체가 없으면(protectedLayer=false) 거리값이 있어도 ND
+        assertThat(HexMapRules.location(0d,false,false,s)).isEqualTo(HexMapRules.Location.ND);
+    }
+
     @Test void 격자는_음수도_floor를_쓰며_경계는_다음격자에_속한다() {
         assertThat(HexMapRepository.Square.of(5999.999,12000,6000)).isEqualTo(new HexMapRepository.Square(0,2));
         assertThat(HexMapRepository.Square.of(6000,12000,6000)).isEqualTo(new HexMapRepository.Square(1,2));

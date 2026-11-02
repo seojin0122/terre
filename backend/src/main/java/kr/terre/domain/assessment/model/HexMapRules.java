@@ -15,10 +15,19 @@ public final class HexMapRules {
     public record CellResult(String id, Location location, Reason reason, Distance distance, Integer band, Integer nearM, boolean species) {}
     public record PressureRule(String code, String name, String level, String levelLabel, Integer score, Map<Location, Grouping> byLocation) {}
 
+    /**
+     * 보호지역까지 거리(nearestM)·종 기록 유무(species)로 위치 민감도(HIGH/MID/ND)를 정한다. 사업장 하나짜리
+     * 판정(IssuePriorityRules 등)과 핵사곤 칸 판정({@link #cell})이 이 규칙을 같이 쓴다.
+     */
+    public static Location location(Double nearestM, boolean species, boolean protectedLayer, HexSettings settings) {
+        Double d = protectedLayer ? nearestM : null;
+        return d != null && d == 0 || species ? Location.HIGH
+                : d != null && d <= settings.nearKm() * 1000 ? Location.MID : Location.ND;
+    }
+
     public static CellResult cell(String id, Double nearestM, boolean species, boolean protectedLayer, HexSettings settings) {
         Double d = protectedLayer ? nearestM : null;
-        Location loc = d != null && d == 0 || species ? Location.HIGH
-                : d != null && d <= settings.nearKm() * 1000 ? Location.MID : Location.ND;
+        Location loc = location(nearestM, species, protectedLayer, settings);
         Reason reason = d != null && d == 0 ? Reason.INSIDE : species ? Reason.SPECIES
                 : loc == Location.MID ? Reason.NEAR : protectedLayer ? Reason.NONE : Reason.NO_LAYER;
         if (!protectedLayer) return new CellResult(id, loc, reason, Distance.NO_DATA, null, null, species);
@@ -39,7 +48,11 @@ public final class HexMapRules {
         }).toList();
     }
 
-    private static Grouping group(String level, int score, Location loc, int locationScore,
+    /**
+     * 압력 하나의 수준(level)·점수(score)와 위치 민감도(loc)를 대조표(matrix)·설정(s)에 맞춰 확인 우선 그룹으로 바꾼다.
+     * 이슈의 확인 우선 그룹을 구할 때(IssuePriorityRules)도 압력 하나씩 이 로직을 그대로 재사용한다.
+     */
+    public static Grouping group(String level, int score, Location loc, int locationScore,
                                   Map<String, Map<String, String>> matrix, HexSettings s) {
         if ("NA".equals(level)) return new Grouping(Group.NOT_RELEVANT, null, false);
         if (level == null || "ND".equals(level)) return new Grouping(Group.INCALCULABLE, null, false);
