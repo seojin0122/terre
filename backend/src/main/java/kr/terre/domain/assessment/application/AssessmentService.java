@@ -2,6 +2,10 @@ package kr.terre.domain.assessment.application;
 
 import java.util.List;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.HexMapRepository;
+import kr.terre.domain.assessment.model.HexMapRules;
+import kr.terre.domain.assessment.model.HexSettings;
+import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.member.model.MemberRole;
@@ -13,13 +17,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 사업장 하나의 압력 13개 수준을 계산하는 유스케이스. */
+/** 사업장 하나의 압력 13개 수준과 이슈별 확인 우선 그룹을 계산하는 유스케이스. */
 @Service
 @RequiredArgsConstructor
 public class AssessmentService {
 
     private final SiteAccess siteAccess;
     private final AssessmentRepository repository;
+    // 핵사곤 지도와 공유하는 설정값(hex.*, priority.*)을 읽는 포트. 위치 민감도 임계값에 재사용한다.
+    private final HexMapRepository hexMap;
 
     /**
      * 사업장의 업종(KSIC)으로 압력 13개의 수준을 계산한다. 발전원을 골랐고(energySource != null) 그
@@ -53,5 +59,36 @@ public class AssessmentService {
 
         // 5) 발전원을 골랐으면 발전원 맵 전체로, 안 골랐으면 업종 맵 전체로 압력 기준 13개를 계산한다.
         return PressureAssessmentRules.assess(pressureCodes, industryRows, profile.energySource(), energyRows);
+    }
+
+    /**
+     * 사업장의 압력 13개 계산 결과와 위치 민감도로, 이슈 종류 전체의 확인 우선 그룹을 계산한다. 압력 계산과
+     * 같은 트랜잭션에서 읽어, 중간에 대조표 활성 버전이 바뀌어 압력·이슈 판정이 섞이지 않게 한다.
+     *
+     * @param actor  지금 요청한 사람(역할·소속 기업). 사업장 소유권 확인에 쓰인다.
+     * @param siteId 이슈를 계산할 사업장 번호. 다른 기업 사업장이면 404.
+     * @return 이슈별 확인 우선 그룹 판정 결과(이슈 종류의 정렬 순서대로)
+     */
+    @RequireRole({MemberRole.CORP, MemberRole.CONSULTANT, MemberRole.ADMIN})
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<IssuePriorityRules.IssueResult> issuePriorities(Actor actor, long siteId) {
+        // 1) 사업장의 압력 13개 계산 결과를 구한다(같은 트랜잭션이라 self-invocation 이지만, 그래서
+        // 오히려 바깥 트랜잭션을 그대로 타 중간에 대조표 버전이 안 바뀐다).
+        List<PressureResult> pressureResults = pressures(actor, siteId);
+
+        // 2) 핵사곤 지도와 같은 설정값(hex.near_km 등)을 읽어, 위치 민감도를 찾을 반경을 정한다.
+        HexSettings settings = HexSettings.from(hexMap.settings());
+        int reachM = (int) (settings.radiusKm() * 1000);
+
+        // 3) 사업장의 위치 민감도(HIGH/MID/ND)를 판정한다.
+        SiteAccess.LocationFacts facts = siteAccess.locationFacts(actor, siteId, reachM);
+        HexMapRules.Location location = HexMapRules.location(
+                facts.nearestSensitiveAreaM(), false, facts.protectedLayerAvailable(), settings);
+        int locationScore = repository.locationLevelScores().getOrDefault(location.name(), 0);
+
+        // 4) 이슈 종류 전체를, 압력 계산 결과·위치 민감도에 맞춰 한 번에 판정한다.
+        List<IssuePriorityRules.IssueDefinition> issues = repository.issueDefinitionsInOrder();
+        return IssuePriorityRules.classifyAll(issues, pressureResults, repository.pressureLevelScores(),
+                location, locationScore, repository.priorityMatrix(), settings);
     }
 }

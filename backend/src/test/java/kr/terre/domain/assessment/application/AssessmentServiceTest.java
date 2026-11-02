@@ -5,7 +5,11 @@ import static org.mockito.BDDMockito.given;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.HexMapRepository;
+import kr.terre.domain.assessment.model.HexMapRules;
+import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
@@ -21,7 +25,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class AssessmentServiceTest {
 
-    // 사업장 소유권 확인 · 업종코드/발전원 조회 포트를 가짜로 대체한다.
+    // 사업장 소유권 확인 · 업종코드/발전원/위치 민감도 조회 포트를 가짜로 대체한다.
     @Mock
     SiteAccess siteAccess;
 
@@ -29,9 +33,20 @@ class AssessmentServiceTest {
     @Mock
     AssessmentRepository repository;
 
+    // 핵사곤 지도의 설정값(hex.*, priority.*)을 읽는 포트를 가짜로 대체한다(위치 민감도 판정에 재사용).
+    @Mock
+    HexMapRepository hexMap;
+
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
     AssessmentService service;
+
+    static Map<String, String> settingsMap() {
+        return Map.of(
+                "hex.resolution", "9", "hex.species_grid_km", "6", "hex.near_km", "1", "hex.radius_km", "5",
+                "hex.distance_bands_km", "1,3,5", "priority.first_min", "10", "priority.check_min", "5",
+                "priority.no_location.first_min", "4", "priority.no_location.check_min", "3");
+    }
 
     @Test
     void 사업장의_업종과_발전원으로_압력_13개의_수준을_계산한다() {
@@ -77,5 +92,38 @@ class AssessmentServiceTest {
 
         // 검증(Then): 대조표에 자료가 없어도 압력 기준 자체는 사라지지 않고 데이터없음(ND)으로 채워져야 한다
         assertThat(results).containsExactly(new PressureResult("CLIMATE", "ND", null));
+    }
+
+    @Test
+    void 사업장의_압력결과와_위치민감도로_이슈별_확인우선그룹을_계산한다() {
+        // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP), 9번 사업장
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null));
+        // 준비(Given): 압력 기준은 CLIMATE 하나뿐이고, 업종 대조표엔 CLIMATE 가 H4 수준으로 있다.
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112")).willReturn(
+                List.of(new IndustryPressureRow("CLIMATE", "H4", new BigDecimal("0.800"))));
+        // 준비(Given): 이슈는 ISSUE1 하나, CLIMATE 압력에 걸려 있다.
+        given(repository.issueDefinitionsInOrder()).willReturn(
+                List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("CLIMATE"))));
+        // 준비(Given): 압력 수준 H4 의 점수는 4, 위치 수준 HIGH 의 점수는 3이다. 대조표(priority_matrix)는 비어 있어 임계값으로 판정한다.
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        // 준비(Given): 핵사곤 지도 설정(hex.radius_km=5 -> 5000m 반경)
+        given(hexMap.settings()).willReturn(settingsMap());
+        // 준비(Given): 사업장 대표점이 "연관있음" 보호지역 안에 있다(거리 0, 보호지역 자료 있음) -> 위치 민감도 HIGH
+        given(siteAccess.locationFacts(actor, 9L, 5000))
+                .willReturn(new SiteAccess.LocationFacts(0d, true));
+
+        // 실행(When): 9번 사업장의 이슈별 확인 우선 그룹을 계산한다.
+        var results = service.issuePriorities(actor, 9L);
+
+        // 검증(Then): CLIMATE(H4,점수4) * 위치점수(3) = 12 >= firstMin(10) 이므로 ISSUE1 은 FIRST 여야 한다.
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).issueCode()).isEqualTo("ISSUE1");
+        assertThat(results.get(0).priority().group()).isEqualTo(HexMapRules.Group.FIRST);
+        assertThat(results.get(0).priority().pressureLevel()).isEqualTo("H4");
     }
 }
