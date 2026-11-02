@@ -27,4 +27,48 @@ class PressureAssessmentRulesTest {
                 new PressureAssessmentRules.PressureResult("CLIMATE", "H3", 60),
                 new PressureAssessmentRules.PressureResult("WATER", "M2", 30));
     }
+
+    @Test
+    void 연결된_국제업종이_여러개이고_같은_압력코드가_겹치면_점수가_더_높은_쪽을_쓴다() {
+        // 준비(Given): 대조표에는 A0111(기후,점수30)·B0510(기후,점수60)·A0111(수자원,점수30) 세 행이 있다.
+        // CLIMATE 압력은 A0111 과 B0510 양쪽에 다 있어서 겹치지만, WATER 압력은 A0111 만 갖고 있다.
+        var matrix = List.of(
+                new PressureAssessmentRules.IsicPressureRow("A0111", "CLIMATE", "M2", 30),
+                new PressureAssessmentRules.IsicPressureRow("B0510", "CLIMATE", "H3", 60),
+                new PressureAssessmentRules.IsicPressureRow("A0111", "WATER", "M2", 30));
+        // 준비(Given): 이번 업종에는 국제 업종(ISIC4) 코드가 "A0111"·"B0510" 두 개 연결돼 있다.
+        var linkedIsic4Codes = List.of("A0111", "B0510");
+
+        // 실행(When): 업종의 압력을 계산한다.
+        var result = PressureAssessmentRules.assess(linkedIsic4Codes, matrix);
+
+        // 검증(Then): CLIMATE 는 두 행 중 점수가 더 높은 B0510 쪽(H3, 60)이 결과가 돼야 한다(최댓값 합치기).
+        // WATER 는 A0111 혼자만 있는 압력이라 그 값(M2, 30)을 그대로 써야 한다.
+        assertThat(result).containsExactlyInAnyOrder(
+                new PressureAssessmentRules.PressureResult("CLIMATE", "H3", 60),
+                new PressureAssessmentRules.PressureResult("WATER", "M2", 30));
+    }
+
+    @Test
+    void 같은_압력코드의_점수가_같으면_입력_순서와_무관하게_국제업종_사전순이_앞선_행을_쓴다() {
+        // 준비(Given): A0111(기후, 점수20)과 B0510(기후, 점수20)은 점수가 똑같고 수준 라벨만 다르다.
+        // A0111 이 B0510 보다 사전순(알파벳순)으로 앞선다.
+        var rowA = new PressureAssessmentRules.IsicPressureRow("A0111", "CLIMATE", "L1", 20);
+        var rowB = new PressureAssessmentRules.IsicPressureRow("B0510", "CLIMATE", "H3", 20);
+        // 준비(Given): 이번 업종에는 국제 업종(ISIC4) 코드가 "A0111"·"B0510" 두 개 연결돼 있다.
+        var linkedIsic4Codes = List.of("A0111", "B0510");
+        // 준비(Given): matrix 리스트 순서만 바꾼 두 가지 경우를 만든다. A0111 을 먼저 넣은 경우와 B0510 을 먼저 넣은 경우다.
+        var matrixWithAFirst = List.of(rowA, rowB);
+        var matrixWithBFirst = List.of(rowB, rowA);
+
+        // 실행(When): 두 matrix 순서 각각으로 업종의 압력을 계산한다.
+        var resultWithAFirst = PressureAssessmentRules.assess(linkedIsic4Codes, matrixWithAFirst);
+        var resultWithBFirst = PressureAssessmentRules.assess(linkedIsic4Codes, matrixWithBFirst);
+
+        // 검증(Then): 점수가 같을 땐 사전순이 앞선 A0111 의 행(L1, 20)을 써야 한다.
+        // matrix 리스트에 A0111 을 먼저 넣은 경우에도 결과가 L1 이어야 한다.
+        assertThat(resultWithAFirst).containsExactly(new PressureAssessmentRules.PressureResult("CLIMATE", "L1", 20));
+        // 검증(Then): matrix 리스트에 B0510 을 먼저 넣어서 순서를 뒤집어도 결과는 똑같이 L1 이어야 한다(순서 의존 금지).
+        assertThat(resultWithBFirst).containsExactly(new PressureAssessmentRules.PressureResult("CLIMATE", "L1", 20));
+    }
 }
