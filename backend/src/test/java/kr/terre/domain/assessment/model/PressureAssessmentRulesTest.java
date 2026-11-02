@@ -46,6 +46,26 @@ class PressureAssessmentRulesTest {
     }
 
     @Test
+    void 발전원을_골랐어도_그_대조표가_완전히_비어있으면_업종_맵으로_돌아간다() {
+        // 준비(Given): 업종 대조표엔 P1·P2 둘 다 VL 값이 있다.
+        var codes = List.of("P1", "P2");
+        var industryMatrix = List.of(
+                new PressureAssessmentRules.IndustryPressureRow("P1", "VL", new BigDecimal("0.100")),
+                new PressureAssessmentRules.IndustryPressureRow("P2", "VL", new BigDecimal("0.100")));
+        // 준비(Given): 발전원(E_SELECT)을 골랐지만, 그 발전원의 활성 대조표 행이 하나도 없다(자료 자체가 없음).
+        var energySourceCode = "E_SELECT";
+        List<PressureAssessmentRules.EnergySourceRow> emptyEnergyMatrix = List.of();
+
+        // 실행(When): 압력을 계산한다.
+        var result = PressureAssessmentRules.assess(codes, industryMatrix, energySourceCode, emptyEnergyMatrix);
+
+        // 검증(Then): 발전원 맵이 완전히 비었으면(행이 0개) 업종 맵으로 돌아가야 한다. P1·P2 전부 ND 가 되면 안 된다.
+        assertThat(result).containsExactly(
+                new PressureAssessmentRules.PressureResult("P1", "VL", new BigDecimal("0.100")),
+                new PressureAssessmentRules.PressureResult("P2", "VL", new BigDecimal("0.100")));
+    }
+
+    @Test
     void 발전원을_안_골랐으면_업종_맵만_쓰고_발전원_자료는_무시한다() {
         // 준비(Given): 업종 대조표엔 P1 값(L,0.200)이 있다.
         var codes = List.of("P1");

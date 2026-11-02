@@ -32,7 +32,8 @@ public final class PressureAssessmentRules {
 
     /**
      * 압력 기준 13개 전체(pressureCodesInOrder)를 기준으로 압력 계산 결과를 만든다. 사업장이 발전원을
-     * 골랐으면(energySourceCode != null) 발전원-압력 대조표(energyMatrix)를 통째로 쓰고, 안 골랐으면
+     * 골랐고(energySourceCode != null) 그 발전원의 대조표 행이 하나라도 있으면 발전원-압력 대조표
+     * (energyMatrix)를 통째로 쓴다. 발전원을 안 골랐거나, 골랐어도 그 대조표 자료가 아예 없으면(행 0개)
      * 업종-압력 대조표(industryMatrix)를 통째로 쓴다 — 둘을 섞지 않는다. 고른 대조표에 없는 압력 코드는
      * 데이터없음(ND, 점수 null)으로 채운다(압력 기준 자체가 사라지면 안 된다).
      *
@@ -44,9 +45,10 @@ public final class PressureAssessmentRules {
      */
     public static List<PressureResult> assess(List<String> pressureCodesInOrder,
             List<IndustryPressureRow> industryMatrix, String energySourceCode, List<EnergySourceRow> energyMatrix) {
-        // 1) 발전원을 골랐으면(energySourceCode != null) 발전원 맵을, 안 골랐으면 업종 맵을 통째로 쓴다.
+        // 1) 발전원을 골랐고(energySourceCode != null) 그 발전원의 대조표 행이 하나라도 있으면 발전원 맵을 쓴다.
+        // 발전원을 안 골랐거나, 골랐어도 대조표 자료가 아예 없으면(행 0개) 업종 맵으로 돌아간다.
         // 압력 코드 -> 그 압력의 level·score 로 미리 꺼내 둔다(둘을 섞지 않는다).
-        Map<String, LevelScore> chosen = energySourceCode != null
+        Map<String, LevelScore> chosen = energySourceCode != null && !energyMatrix.isEmpty()
                 ? energyMatrix.stream().collect(Collectors.toMap(EnergySourceRow::pressureCode,
                         row -> new LevelScore(row.level(), row.score())))
                 : industryMatrix.stream().collect(Collectors.toMap(IndustryPressureRow::pressureCode,
