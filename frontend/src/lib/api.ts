@@ -161,7 +161,7 @@ export const diagnosisApi = {
 };
 
 export const referenceApi = {
-  // TODO(API 협의): GET /frameworks → Framework[] (로그인 필요 여부, 정렬은 서버가 sort 순으로)
+  /** GET /frameworks → Framework[](code · name · version, sort 순). 로그인한 사용자 누구나(FrameworkController) */
   frameworks: () => api.get<Framework[]>('/frameworks'),
 };
 
@@ -258,6 +258,34 @@ export const isic5MappingApi = {
   versions: () => api.get<IndustryMappingVersion[]>('/admin/isic5-mappings/versions'),
   /** POST /admin/isic5-mappings/{id}/activate → 활성화한 버전. canActivate=false 면 409 */
   activate: (id: number) => api.post<IndustryMappingVersion>(`/admin/isic5-mappings/${id}/activate`),
+};
+
+// 관리자 공시 기준(#17, API #16). 관리자만 쓴다(다른 역할은 403 FORBIDDEN). 기준: AdminFrameworkController · AdminFramework*
+// 입력 검증은 400 INVALID_REQUEST(첫 필드 오류 문구), 코드 규칙은 400 FRAMEWORK_CODE_INVALID · 409 FRAMEWORK_ALREADY_EXISTS ·
+// 409 FRAMEWORK_CODE_CONFLICT, 없는 코드 수정은 404 FRAMEWORK_NOT_FOUND
+
+/** 서버 입력 상한(AdminFrameworkRequest 의 @Size, DB framework 칸 길이). sort 는 Integer 라 0 ~ 2147483647 */
+export const FRAMEWORK_LIMITS = { code: 20, name: 100, version: 40, sortMax: 2_147_483_647 };
+
+export const adminFrameworkApi = {
+  /**
+   * TODO(API 협의): GET /admin/frameworks → AdminFramework[](sort 순). 아직 백엔드에 없어 요청할 예정이다.
+   * 그 주소가 없는 동안(서버 오류 코드 없는 404)은 공용 GET /frameworks 를 대신 받는다. 그때는 sort 가 없다
+   */
+  list: async (): Promise<AdminFramework[]> => {
+    try {
+      return await api.get<AdminFramework[]>('/admin/frameworks');
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 404 || e.code) throw e;
+      const all = await referenceApi.frameworks();
+      return all.map(f => ({ code: f.code, name: f.name, version: f.version ?? null }));
+    }
+  },
+  /** POST /admin/frameworks → 201 AdminFramework */
+  register: (body: FrameworkRegisterRequest) => api.post<AdminFramework>('/admin/frameworks', body),
+  /** PUT /admin/frameworks/{code} → 200 AdminFramework */
+  update: (code: string, body: FrameworkUpdateRequest) =>
+    api.put<AdminFramework>(`/admin/frameworks/${encodeURIComponent(code)}`, body),
 };
 
 /** 종 관측 기록 업로드에서 가정한 계약(#62). 정해지면 이 묶음과 아래 타입만 바꾼다 */
@@ -508,12 +536,32 @@ export interface SignupRequest {
 // TODO(API 협의): 비밀번호 규칙. 임시로 8자 이상만 검사
 export const PASSWORD_MIN_LENGTH = 8;
 
-// TODO(API 협의): 공시 기준 응답 필드(code · name). DB framework 표에는 version · sort 도 있음
-/** GET /frameworks 의 항목 */
+/** GET /frameworks 의 항목(FrameworkResponse). 보고서 쪽 응답은 code · name 만 올 수 있어 version 은 선택으로 둔다 */
 export interface Framework {
   code: string;
   name: string;
+  /** 판. 서버 값이 null 일 수 있다(DB framework.version 은 비어도 됨) */
+  version?: string | null;
 }
+
+/** 관리자 공시 기준 목록 · 등록 · 수정 응답(AdminFrameworkResponse). sort 는 공용 목록으로 대신 받으면 없다 */
+export interface AdminFramework {
+  code: string;
+  name: string;
+  version: string | null;
+  sort?: number;
+}
+
+/** POST /admin/frameworks 의 요청(AdminFrameworkRequest) */
+export interface FrameworkRegisterRequest {
+  code: string;
+  name: string;
+  version: string | null;
+  sort: number;
+}
+
+/** PUT /admin/frameworks/{code} 의 요청(AdminFrameworkUpdateRequest). code 는 경로로 보내고 바꿀 수 없다 */
+export type FrameworkUpdateRequest = Omit<FrameworkRegisterRequest, 'code'>;
 
 // TODO(API 협의): 컨설턴트가 볼 때 어느 기업 기준인지. 임시로 주소의 ?org= 값을 넘긴다(기업 담당자는 서버가 자기 기업으로)
 /** 보고서를 볼 범위. 사업장별로 볼 때 site 를 더한다 */
