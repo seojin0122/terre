@@ -23,6 +23,10 @@ ENDANGERED_FIELDS = ["학명", "국명", "등급", "국가적색목록", "세계
 
 @pytest.fixture(scope="session")
 def loader():
+    catalog_spec = importlib.util.spec_from_file_location("species_catalog", ROOT / "scripts/species_catalog.py")
+    catalog_module = importlib.util.module_from_spec(catalog_spec)
+    sys.modules[catalog_spec.name] = catalog_module
+    catalog_spec.loader.exec_module(catalog_module)
     spec = importlib.util.spec_from_file_location("reference_data_loader", ROOT / "scripts/load_data.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
