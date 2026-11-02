@@ -53,3 +53,6 @@ backups/
 *.pem
 *.key
 /.local-qa/
+
+# 부하 테스트 결과 (S15P31C107-126). 서버 상태·로그가 들어 있어 커밋하지 않음
+scripts/loadtest/results/
