@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.application;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -183,7 +184,40 @@ public class AssessmentService {
         // 9) 스냅샷 전체를 저장한다.
         var newAssessment = new AssessmentRepository.NewAssessment(siteId, actor.memberId(), tableVersionsSnapshot,
                 radiusM, summary, input, spatial, null, profile.inputRevision(), resultSnapshot);
-        return repository.saveAssessment(newAssessment);
+        long assessmentId = repository.saveAssessment(newAssessment);
+
+        // 10) 압력 13개를 pressure_result 에, 이슈 전체를 issue_result 에 행 단위로도 남긴다 — JSON 스냅샷과
+        // 달리, 나중에 "확인 우선 그룹이 FIRST인 이슈만" 같은 조회를 표로 바로 할 수 있게 하기 위해서다.
+        List<AssessmentRepository.PressureResultRow> pressureRows = pressureResults.stream()
+                .map(p -> new AssessmentRepository.PressureResultRow(p.pressureCode(), p.score(), p.level(), null))
+                .toList();
+        repository.savePressureResults(assessmentId, pressureRows);
+
+        List<AssessmentRepository.IssueResultRow> issueRows = new ArrayList<>();
+        for (int i = 0; i < issueResults.size(); i++) {
+            IssuePriorityRules.IssueResult r = issueResults.get(i);
+            IssuePriorityRules.IssuePriority priority = r.priority();
+            issueRows.add(new AssessmentRepository.IssueResultRow(r.issueCode(), i + 1, evidenceOf(priority),
+                    priority == null ? null : priority.pressureLevel(), location.name(),
+                    priority == null ? null : priority.group().name(),
+                    priority != null && priority.noLocation()));
+        }
+        repository.saveIssueResults(assessmentId, issueRows);
+
+        return assessmentId;
+    }
+
+    /**
+     * 이슈 판정 결과를 화면에 보여줄 근거 문자열로 바꾼다. 아직 회사가 정한 문구가 없어 임시로 압력 수준·위치
+     * 정보 유무만 담는다(최종 표시 문구는 화면 쪽에서 다시 다듬을 수 있다).
+     */
+    private static List<String> evidenceOf(IssuePriorityRules.IssuePriority priority) {
+        if (priority == null) {
+            return List.of("이 이슈에 해당하는 압력 계산 결과가 없습니다");
+        }
+        return priority.noLocation()
+                ? List.of(priority.pressureLevel() + " 수준 압력(위치 정보 없음)")
+                : List.of(priority.pressureLevel() + " 수준 압력");
     }
 
     /** 업종의 ISIC5 연결 현황(후보 전체·상태·버전·출처)을 JSONB 에 담을 수 있는 모양으로 바꾼다. */

@@ -185,5 +185,24 @@ class AssessmentServiceTest {
         assertThat(saved.input()).containsEntry("industryCode", "35112");
         assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
         assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
+
+        // 검증(Then): pressure_result·issue_result 표에도 저장된 진단 번호로 행이 남아야 한다.
+        var pressureRowsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(repository).savePressureResults(org.mockito.ArgumentMatchers.eq(100L), pressureRowsCaptor.capture());
+        @SuppressWarnings("unchecked")
+        List<AssessmentRepository.PressureResultRow> pressureRows = pressureRowsCaptor.getValue();
+        assertThat(pressureRows).hasSize(1);
+        assertThat(pressureRows.get(0).pressureCode()).isEqualTo("CLIMATE");
+        assertThat(pressureRows.get(0).level()).isEqualTo("H4");
+
+        var issueRowsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(repository).saveIssueResults(org.mockito.ArgumentMatchers.eq(100L), issueRowsCaptor.capture());
+        @SuppressWarnings("unchecked")
+        List<AssessmentRepository.IssueResultRow> issueRows = issueRowsCaptor.getValue();
+        assertThat(issueRows).hasSize(1);
+        assertThat(issueRows.get(0).issueCode()).isEqualTo("ISSUE1");
+        assertThat(issueRows.get(0).priorityGroup()).isEqualTo("FIRST");
+        assertThat(issueRows.get(0).pressureLevel()).isEqualTo("H4");
+        assertThat(issueRows.get(0).evidence()).isNotEmpty();
     }
 }

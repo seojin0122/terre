@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.model;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -81,4 +82,39 @@ public interface AssessmentRepository {
     record NewAssessment(long siteId, Long createdBy, Map<String, Object> tableVersions, List<Integer> radiusM,
             Map<String, Object> summary, Map<String, Object> input, Map<String, Object> spatial,
             Map<String, Object> settings, Long siteInputRevision, Map<String, Object> resultSnapshot) {}
+
+    /**
+     * 저장한 진단의 압력 결과를 행 단위로 남긴다(pressure_result). 이미 있는 assessment_id 의 행은
+     * 다시 부르지 않는다(진단 하나는 한 번만 저장한다).
+     *
+     * @param assessmentId 방금 저장한 진단 번호
+     * @param rows         압력 코드별 결과(압력 기준 개수만큼, 보통 13개)
+     */
+    void savePressureResults(long assessmentId, List<PressureResultRow> rows);
+
+    /** 저장할 압력 결과 한 행. pressure_result 표 칼럼과 1:1 대응한다(verification 은 기본값 PREDICTED). */
+    record PressureResultRow(String pressureCode, BigDecimal score, String level, String source) {}
+
+    /**
+     * 저장한 진단의 이슈 결과를 행 단위로 남긴다(issue_result).
+     *
+     * @param assessmentId 방금 저장한 진단 번호
+     * @param rows         이슈 코드별 결과(이슈 종류 개수만큼)
+     */
+    void saveIssueResults(long assessmentId, List<IssueResultRow> rows);
+
+    /**
+     * 저장할 이슈 결과 한 행. issue_result 표 칼럼과 1:1 대응한다(locked 는 항상 false — 화면에서 정한다,
+     * score 는 신뢰도 공식이 아직 없어 항상 null, verification 은 기본값 PREDICTED).
+     *
+     * @param issueCode     이슈 코드
+     * @param rank          받은 순서(이슈 종류의 정렬 순서). 재정렬하지 않는다.
+     * @param evidence      판정 근거(화면에 보여줄 문자열 목록)
+     * @param pressureLevel 그룹을 만든 압력의 수준(판정 결과가 없으면 null)
+     * @param locationLevel 사업장의 위치 민감도
+     * @param priorityGroup 확인 우선 그룹(판정 결과가 없으면 null)
+     * @param noLocation    위치 정보 없이 판정했는지
+     */
+    record IssueResultRow(String issueCode, int rank, List<String> evidence, String pressureLevel,
+            String locationLevel, String priorityGroup, boolean noLocation) {}
 }

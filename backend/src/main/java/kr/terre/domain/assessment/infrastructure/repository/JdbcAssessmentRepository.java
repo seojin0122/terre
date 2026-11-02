@@ -4,8 +4,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import kr.terre.domain.assessment.infrastructure.entity.AssessmentEntity;
+import kr.terre.domain.assessment.infrastructure.entity.IssueResultEntity;
+import kr.terre.domain.assessment.infrastructure.entity.IssueResultId;
+import kr.terre.domain.assessment.infrastructure.entity.PressureResultEntity;
+import kr.terre.domain.assessment.infrastructure.entity.PressureResultId;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.AssessmentRepository.IssueResultRow;
 import kr.terre.domain.assessment.model.AssessmentRepository.NewAssessment;
+import kr.terre.domain.assessment.model.AssessmentRepository.PressureResultRow;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
@@ -29,6 +35,8 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 
 	private final JdbcTemplate jdbc;
 	private final AssessmentJpaRepository assessmentJpa;
+	private final PressureResultJpaRepository pressureResultJpa;
+	private final IssueResultJpaRepository issueResultJpa;
 
 	@Override
 	public List<String> pressureCodesInOrder() {
@@ -145,5 +153,35 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 				.resultSnapshot(data.resultSnapshot())
 				.build();
 		return assessmentJpa.save(entity).getId();
+	}
+
+	@Override
+	public void savePressureResults(long assessmentId, List<PressureResultRow> rows) {
+		var entities = rows.stream()
+				.map(row -> PressureResultEntity.builder()
+						.id(new PressureResultId(assessmentId, row.pressureCode()))
+						.score(row.score())
+						.level(row.level())
+						.source(row.source())
+						.build())
+				.toList();
+		pressureResultJpa.saveAll(entities);
+	}
+
+	@Override
+	public void saveIssueResults(long assessmentId, List<IssueResultRow> rows) {
+		var entities = rows.stream()
+				.map(row -> IssueResultEntity.builder()
+						.id(new IssueResultId(assessmentId, row.issueCode()))
+						.rank(row.rank())
+						.evidence(List.copyOf(row.evidence()))
+						.locked(false)
+						.pressureLevel(row.pressureLevel())
+						.locationLevel(row.locationLevel())
+						.priorityGroup(row.priorityGroup())
+						.noLocation(row.noLocation())
+						.build())
+				.toList();
+		issueResultJpa.saveAll(entities);
 	}
 }
