@@ -3,8 +3,6 @@ package kr.terre.domain.disclosure.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -18,27 +16,72 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.UserType;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 첫 설정과 기준 변경이 같은 기업 잠금을 공유하는지 실제 트랜잭션으로 검사한다. 격리 테스트 DB에서만 실행한다. */
 @Tag("integration")
-@SpringBootTest(classes = {kr.terre.TerreBackendApplication.class,
-        OrgFrameworkOnboardingConcurrencyIntegrationTest.SyncConfig.class})
+@SpringBootTest
 class OrgFrameworkOnboardingConcurrencyIntegrationTest {
     @Autowired OnboardingService onboardingService;
     @Autowired OrgFrameworkSelectionService selectionService;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager txManager;
+
+    // saveAll · replaceAll(쓰기) 과 lockOrg(잠금 시도)에 신호를 거는 감시 대상. 나머지 메서드는 원래 구현 그대로 동작한다
+    @MockitoSpyBean
+    OrgFrameworkRepository orgFrameworkRepository;
 
     private static volatile PendingWrite pending;
     private final List<Long> orgIds = new ArrayList<>();
     private final List<Long> memberIds = new ArrayList<>();
+
+    @BeforeEach
+    void 저장과_잠금에_신호를_건다() {
+        // 저장(쓰기) 메서드는 실제로 실행한 뒤(커밋 전) 이번 라운드 대상이면 release 신호가 올 때까지 멈춘다
+        Mockito.doAnswer(invocation -> 저장_뒤_커밋을_미룬다(invocation, "saveAll"))
+                .when(orgFrameworkRepository).saveAll(Mockito.anyLong(), Mockito.anyList());
+        Mockito.doAnswer(invocation -> 저장_뒤_커밋을_미룬다(invocation, "replaceAll"))
+                .when(orgFrameworkRepository).replaceAll(Mockito.anyLong(), Mockito.anyList());
+        // lockOrg 는 실제로 들어가기 직전(= 그 안에서 블록될 참) 둘째 요청이 시도 중이라는 신호를 보낸다.
+        // spy를 doAnswer로 걸 때 Mockito가 실제 메서드를 한 번 호출해 보는데, lockOrg는 트랜잭션 필수(MANDATORY)라
+        // 짧은 트랜잭션 안에서 걸어야 한다(안 그러면 등록 중에 "트랜잭션 없음" 예외가 난다).
+        new TransactionTemplate(txManager).executeWithoutResult(status ->
+                Mockito.doAnswer(this::잠금_시도_신호를_보낸다).when(orgFrameworkRepository).lockOrg(Mockito.anyLong()));
+    }
+
+    /** 이번 라운드가 기다리는 (기업, 메서드) 쌍이면 실제 쓰기 직후 커밋 전에 release 신호가 올 때까지 멈춘다. */
+    private Object 저장_뒤_커밋을_미룬다(InvocationOnMock invocation, String methodName) throws Throwable {
+        long orgId = invocation.getArgument(0);
+        Object result = invocation.callRealMethod();
+        PendingWrite gate = pending;
+        if (gate != null && gate.orgId == orgId && gate.method.equals(methodName)) {
+            gate.staged.countDown();
+            if (!gate.release.await(15, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("시험 커밋 대기가 만료됐습니다.");
+            }
+        }
+        return result;
+    }
+
+    /** 첫 요청이 이미 멈춰 있는 상태(staged 완료)에서 같은 기업의 lockOrg 를 시도하면, 진짜 잠금에 들어가기 직전에 신호를 보낸다. */
+    private Object 잠금_시도_신호를_보낸다(InvocationOnMock invocation) throws Throwable {
+        long orgId = invocation.getArgument(0);
+        PendingWrite gate = pending;
+        if (gate != null && gate.orgId == orgId && gate.staged.getCount() == 0) {
+            gate.secondLock.countDown();
+        }
+        return invocation.callRealMethod();
+    }
 
     @AfterEach
     void 만든_행만_지운다() {
@@ -121,41 +164,6 @@ class OrgFrameworkOnboardingConcurrencyIntegrationTest {
         PendingWrite(long orgId, String method) {
             this.orgId = orgId;
             this.method = method;
-        }
-    }
-
-    @TestConfiguration
-    static class SyncConfig {
-        @Bean
-        static BeanPostProcessor frameworkWriteSync() {
-            return new BeanPostProcessor() {
-                @Override
-                public Object postProcessAfterInitialization(Object bean, String name) {
-                    if (!(bean instanceof OrgFrameworkRepository)) return bean;
-                    return Proxy.newProxyInstance(OrgFrameworkRepository.class.getClassLoader(),
-                            new Class<?>[]{OrgFrameworkRepository.class}, (proxy, method, args) -> {
-                                PendingWrite gate = pending;
-                                boolean matches = gate != null && args != null && args.length > 0
-                                        && Long.valueOf(gate.orgId).equals(args[0]);
-                                if (matches && method.getName().equals("lockOrg") && gate.staged.getCount() == 0) {
-                                    gate.secondLock.countDown();
-                                }
-                                Object value;
-                                try {
-                                    value = method.invoke(bean, args);
-                                } catch (InvocationTargetException e) {
-                                    throw e.getCause();
-                                }
-                                if (matches && method.getName().equals(gate.method)) {
-                                    gate.staged.countDown();
-                                    if (!gate.release.await(15, TimeUnit.SECONDS)) {
-                                        throw new IllegalStateException("시험 커밋 대기가 만료됐습니다.");
-                                    }
-                                }
-                                return value;
-                            });
-                }
-            };
         }
     }
 }

@@ -10,8 +10,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,17 +23,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
@@ -44,13 +41,15 @@ import org.springframework.test.web.servlet.MockMvc;
  * framework 표의 TNFD · GRI101 · ESRS_E4 · CDSB 는 V13 마이그레이션이 모든 DB 에 미리 심어 둔 코드다.
  */
 @Tag("integration")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, classes = {
-		kr.terre.TerreBackendApplication.class, OrgFrameworkIntegrationTest.RollbackFailureConfig.class })
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
 class OrgFrameworkIntegrationTest {
 
 	@Autowired MockMvc mvc;
 	@Autowired JdbcTemplate jdbc;
+	// replaceAll 을 감시해서, 지정한 합성 기업의 실제 교체가 끝난 직후에만 실패시킨다. 나머지 메서드는 원래 구현 그대로 동작한다
+	@MockitoSpyBean
+	OrgFrameworkRepository orgFrameworkRepository;
 	// 지정한 합성 기업의 실제 교체가 끝난 직후에만 실패시킨다. 다른 시험과 기업에는 영향을 주지 않는다.
 	static volatile Long rollbackFailureOrg;
 	static volatile boolean replacementCompletedBeforeFailure;
@@ -70,6 +69,22 @@ class OrgFrameworkIntegrationTest {
 		otherOrgId = 새_기업을_만든다();
 		jdbc.update("insert into org_framework (org_id, framework_code) values (?, 'TNFD'), (?, 'GRI101')", orgId, orgId);
 		jdbc.update("insert into org_framework (org_id, framework_code) values (?, 'GRI101')", otherOrgId);
+	}
+
+	@BeforeEach
+	void 실패를_걸어둔다() {
+		// replaceAll 의 실제 삭제·삽입(flush)이 끝난 뒤, 지정한 시험 기업이면 커밋 전에 예외를 낸다.
+		// DB 트리거나 함수를 만들지 않고도 실제 트랜잭션이 두 변경을 모두 되돌리는지 확인한다.
+		Mockito.doAnswer(invocation -> {
+			Object result = invocation.callRealMethod();
+			Long failingOrg = rollbackFailureOrg;
+			long orgId = invocation.getArgument(0);
+			if (failingOrg != null && failingOrg == orgId) {
+				replacementCompletedBeforeFailure = true;
+				throw new DataIntegrityViolationException("시험용 공시 기준 저장 실패");
+			}
+			return result;
+		}).when(orgFrameworkRepository).replaceAll(Mockito.anyLong(), Mockito.anyList());
 	}
 
 	@AfterEach
@@ -319,37 +334,4 @@ class OrgFrameworkIntegrationTest {
 				from report_snapshot where id = ?""", id);
 	}
 
-	/** 실제 DB 교체 뒤, 지정한 시험 기업에만 예외를 내어 서비스 트랜잭션의 롤백을 확인한다. */
-	@TestConfiguration
-	static class RollbackFailureConfig {
-
-		@Bean
-		static BeanPostProcessor orgFrameworkRepositoryFailure() {
-			return new BeanPostProcessor() {
-				@Override
-				public Object postProcessAfterInitialization(Object bean, String beanName) {
-					if (!(bean instanceof OrgFrameworkRepository)) {
-						return bean;
-					}
-					return Proxy.newProxyInstance(OrgFrameworkRepository.class.getClassLoader(),
-							new Class<?>[] { OrgFrameworkRepository.class }, (proxy, method, args) -> {
-								Object result;
-								try {
-									// 실제 replaceAll의 삭제·삽입·flush가 먼저 수행되어야 한다.
-									result = method.invoke(bean, args);
-								} catch (InvocationTargetException e) {
-									throw e.getCause();
-								}
-								Long failingOrg = rollbackFailureOrg;
-								if (failingOrg != null && method.getName().equals("replaceAll")
-										&& failingOrg.equals(args[0])) {
-									replacementCompletedBeforeFailure = true;
-									throw new DataIntegrityViolationException("시험용 공시 기준 저장 실패");
-								}
-								return result;
-							});
-				}
-			};
-		}
-	}
 }
