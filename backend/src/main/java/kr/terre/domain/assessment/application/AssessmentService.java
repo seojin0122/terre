@@ -34,25 +34,22 @@ public class AssessmentService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<PressureResult> pressures(Actor actor, long siteId) {
         // 1) 사업장의 소유권을 확인하면서 업종코드(KSIC)·발전원을 읽어 온다(다른 기업 사업장이면 여기서 404 로 막힌다).
+        //    발전원은 SiteAccess 가 업종의 처리방식(auto/select/none)까지 반영해 이미 계산해 돌려준 값이다.
         SiteAccess.IndustryProfile profile = siteAccess.industryProfile(actor, siteId);
 
-        // 2) 업종코드(KSIC)로 업종-압력 대조표 행을 읽어 온다. 대조표는 업종·압력 쌍마다 행이 하나뿐이다.
-        List<PressureAssessmentRules.IndustryPressureRow> matrixRows =
+        // 2) 압력 기준 코드 전체(보통 13개, 정렬된 순서)를 읽는다. 결과는 이 순서·개수를 그대로 따른다.
+        List<String> pressureCodes = repository.pressureCodesInOrder();
+
+        // 3) 업종코드(KSIC)로 업종-압력 대조표 행을 읽어 온다. 대조표는 업종·압력 쌍마다 행이 하나뿐이다.
+        List<PressureAssessmentRules.IndustryPressureRow> industryRows =
                 repository.industryPressureRows(profile.industryCode());
 
-        // 3) 대조표 행을 압력 수준 계산값으로 바꾼다(합치거나 비교할 것 없이 그대로 옮긴다).
-        List<PressureResult> baseResults = PressureAssessmentRules.assess(matrixRows);
+        // 4) 발전원을 선택했으면(energySource != null) 그 발전원의 압력 대조표 행을 읽어 온다. 안 골랐으면
+        // 호출할 필요가 없다(어차피 PressureAssessmentRules.assess 가 쓰지 않는다).
+        List<PressureAssessmentRules.EnergySourceRow> energyRows = profile.energySource() == null
+                ? List.of() : repository.energySourceRows(profile.energySource());
 
-        // 4) 발전원을 선택하지 않았으면(energySource == null) 업종 계산값을 그대로 돌려준다.
-        if (profile.energySource() == null) {
-            return baseResults;
-        }
-
-        // 5) 발전원을 선택했으면 그 발전원의 압력 대조표 행을 읽어 온다.
-        List<PressureAssessmentRules.EnergySourceRow> energyRows =
-                repository.energySourceRows(profile.energySource());
-
-        // 6) 업종 계산값에 발전원 대조표 값을 덮어씌운 결과를 돌려준다.
-        return PressureAssessmentRules.applyEnergySourceOverride(baseResults, profile.energySource(), energyRows);
+        // 5) 발전원을 골랐으면 발전원 맵 전체로, 안 골랐으면 업종 맵 전체로 압력 기준 13개를 계산한다.
+        return PressureAssessmentRules.assess(pressureCodes, industryRows, profile.energySource(), energyRows);
     }
 }

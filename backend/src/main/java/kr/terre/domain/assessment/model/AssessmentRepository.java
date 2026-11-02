@@ -9,6 +9,13 @@ import java.util.List;
 public interface AssessmentRepository {
 
     /**
+     * 압력 기준 코드 전체를 정렬된 순서로 읽는다(보통 13개). 압력 계산 결과가 이 개수·순서를 그대로 따른다.
+     *
+     * @return 압력 기준 코드 전체(정렬 순서대로)
+     */
+    List<String> pressureCodesInOrder();
+
+    /**
      * 주어진 업종(KSIC) 코드의 업종-압력 대조표 행을 모두 읽는다(활성 대조표 버전 기준).
      *
      * @param industryCode 조회할 업종 코드(KSIC)

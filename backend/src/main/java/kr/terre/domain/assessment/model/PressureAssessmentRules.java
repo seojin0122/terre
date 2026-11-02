@@ -1,9 +1,9 @@
 package kr.terre.domain.assessment.model;
 
 import java.math.BigDecimal;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 업종 → 압력(13개) 계산 규칙. 업종-압력 대조표(industry_pressure, 대조표 1) 행을 압력 계산 결과로 바꾼다.
@@ -31,59 +31,37 @@ public final class PressureAssessmentRules {
     public record EnergySourceRow(String energySourceCode, String pressureCode, String level, BigDecimal score) {}
 
     /**
-     * 업종-압력 대조표 행을 압력 계산 결과로 바꾼다. 업종 하나의 압력 하나당 대조표에 행이 딱 하나뿐이므로
-     * 합치거나 비교할 것 없이 그대로 옮긴다.
+     * 압력 기준 13개 전체(pressureCodesInOrder)를 기준으로 압력 계산 결과를 만든다. 사업장이 발전원을
+     * 골랐으면(energySourceCode != null) 발전원-압력 대조표(energyMatrix)를 통째로 쓰고, 안 골랐으면
+     * 업종-압력 대조표(industryMatrix)를 통째로 쓴다 — 둘을 섞지 않는다. 고른 대조표에 없는 압력 코드는
+     * 데이터없음(ND, 점수 null)으로 채운다(압력 기준 자체가 사라지면 안 된다).
      *
-     * @param matrix 조회해 온 업종-압력 대조표 행(이미 업종 코드로 걸러진 것)
-     * @return 압력 코드별 계산 결과
+     * @param pressureCodesInOrder 압력 기준 코드 전체(정렬된 순서, 보통 13개)
+     * @param industryMatrix       조회해 온 업종-압력 대조표 행(이미 업종 코드로 걸러진 것)
+     * @param energySourceCode     사업장이 고른 발전원 코드. 안 골랐으면 null
+     * @param energyMatrix         조회해 온 발전원-압력 대조표 행(이미 발전원 코드로 걸러진 것)
+     * @return pressureCodesInOrder 순서 그대로인 압력 코드별 계산 결과
      */
-    public static List<PressureResult> assess(List<IndustryPressureRow> matrix) {
-        return matrix.stream()
-                .map(row -> new PressureResult(row.pressureCode(), row.level(), row.score()))
-                .toList();
-    }
+    public static List<PressureResult> assess(List<String> pressureCodesInOrder,
+            List<IndustryPressureRow> industryMatrix, String energySourceCode, List<EnergySourceRow> energyMatrix) {
+        // 1) 발전원을 골랐으면(energySourceCode != null) 발전원 맵을, 안 골랐으면 업종 맵을 통째로 쓴다.
+        // 압력 코드 -> 그 압력의 level·score 로 미리 꺼내 둔다(둘을 섞지 않는다).
+        Map<String, LevelScore> chosen = energySourceCode != null
+                ? energyMatrix.stream().collect(Collectors.toMap(EnergySourceRow::pressureCode,
+                        row -> new LevelScore(row.level(), row.score())))
+                : industryMatrix.stream().collect(Collectors.toMap(IndustryPressureRow::pressureCode,
+                        row -> new LevelScore(row.level(), row.score())));
 
-    /**
-     * 업종 압력 계산 결과(baseResults)에 사업장이 고른 발전원(energySourceCode)의 압력 대조표(energyMatrix)를
-     * 덮어씌운다. energyMatrix 에 energySourceCode 와 일치하는 행이 있으면 그 행의 pressureCode 에 해당하는
-     * 결과를 발전원 값(level·score)으로 완전히 교체한다(업종 계산값은 버린다). 일치하는 발전원 행이 없는
-     * 압력 코드는 baseResults 그대로 둔다. energySourceCode 가 null 이면(발전원 선택 안 함) baseResults 를
-     * 그대로 돌려준다.
-     *
-     * @param baseResults      {@link #assess} 로 구한 업종 기준 압력 계산 결과
-     * @param energySourceCode 사업장이 고른 발전원 코드. 안 골랐으면 null
-     * @param energyMatrix     발전원-압력 대조표 전체 행(여러 발전원이 섞여 있어도 됨). 이 중
-     *                         energySourceCode 와 일치하는 행만 덮어쓰기에 쓰인다.
-     * @return 발전원 값으로 덮어쓴(또는 energySourceCode 가 null 이면 그대로인) 최종 압력 결과
-     */
-    public static List<PressureResult> applyEnergySourceOverride(
-            List<PressureResult> baseResults, String energySourceCode, List<EnergySourceRow> energyMatrix) {
-        // 1) 발전원을 고르지 않았으면(energySourceCode == null) 덮어쓸 게 없으므로 baseResults 를 그대로 돌려준다.
-        if (energySourceCode == null) {
-            return baseResults;
-        }
-
-        // 2) 발전원 대조표(energyMatrix)에서 선택된 발전원 코드와 같은 행만 골라
-        // 압력 코드(pressureCode) -> 그 행으로 매핑해 둔다.
-        // 예: energySourceCode = "COAL" 이면 COAL 행만 골라져서 "CLIMATE" -> EnergySourceRow("COAL","CLIMATE","H4",0.800) 가 담긴다.
-        Map<String, EnergySourceRow> overrideRowByPressureCode = new LinkedHashMap<>();
-        for (EnergySourceRow row : energyMatrix) {
-            if (row.energySourceCode().equals(energySourceCode)) {
-                overrideRowByPressureCode.put(row.pressureCode(), row);
-            }
-        }
-
-        // 3) baseResults 를 압력 코드 기준으로 하나씩 보면서, 같은 압력 코드로 덮어쓸 발전원 행이 있으면
-        // 그 행의 level·score 로 완전히 교체한 새 PressureResult 를 만들고, 없으면 기존 값을 그대로 쓴다.
-        return baseResults.stream()
-                .map(base -> {
-                    // overrideRow 는 없으면(일치하는 발전원 행이 없으면) null 이 된다.
-                    EnergySourceRow overrideRow = overrideRowByPressureCode.get(base.pressureCode());
-                    if (overrideRow == null) {
-                        return base;
-                    }
-                    return new PressureResult(base.pressureCode(), overrideRow.level(), overrideRow.score());
+        // 2) 압력 기준 코드 전체(pressureCodesInOrder)를 순서대로 돌면서, 고른 맵에 값이 있으면 그 값을,
+        // 없으면 데이터없음(ND, 점수 null)을 결과로 채운다 — 압력 기준 자체가 사라지지 않는다.
+        return pressureCodesInOrder.stream()
+                .map(code -> {
+                    LevelScore found = chosen.get(code);
+                    return found != null ? new PressureResult(code, found.level(), found.score())
+                            : new PressureResult(code, "ND", null);
                 })
                 .toList();
     }
+
+    private record LevelScore(String level, BigDecimal score) {}
 }

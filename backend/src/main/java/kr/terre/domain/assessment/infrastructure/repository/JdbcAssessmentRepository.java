@@ -23,6 +23,11 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	private final JdbcTemplate jdbc;
 
 	@Override
+	public List<String> pressureCodesInOrder() {
+		return jdbc.queryForList("SELECT code FROM pressure_type ORDER BY sort", String.class);
+	}
+
+	@Override
 	public List<IndustryPressureRow> industryPressureRows(String industryCode) {
 		// 1) 지금 활성화된 INDUSTRY_PRESSURE 대조표 버전에서, 이 업종 코드의 행만 읽는다.
 		// 2) pressure_type 의 정렬 순서(sort)대로 내려서, 같은 입력이면 항상 같은 순서(대조표 순서)로 결과가 나오게 한다.
