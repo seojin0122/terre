@@ -20,6 +20,8 @@ public enum ErrorCode {
 	PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "프로젝트를 찾을 수 없습니다."),
 	CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "후보를 찾을 수 없습니다."),
 	CANDIDATE_FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "후보의 원본 문서를 찾을 수 없습니다."),
+	ASSESSMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "진단을 찾을 수 없습니다."),
+	SPECIES_EVIDENCE_CONFLICT(HttpStatus.CONFLICT, "같은 트랜잭션에서 만든 미고정 진단에 신뢰도를 한 번만 저장할 수 있습니다."),
 	OBSERVATION_FILE_INVALID(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CSV 파일만 올릴 수 있습니다."),
 	INVALID_MONTH(HttpStatus.BAD_REQUEST, "시작월은 올바른 yyyy-MM 형식으로 적어 주세요."),
 	COMPANY_WORKBOOK_UNREADABLE(HttpStatus.BAD_REQUEST, "대조표 엑셀(.xlsx)을 읽지 못했습니다."),
