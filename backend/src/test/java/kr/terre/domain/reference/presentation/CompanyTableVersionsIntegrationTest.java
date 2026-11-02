@@ -371,6 +371,76 @@ class CompanyTableVersionsIntegrationTest {
         assertThat(past()).isEqualTo(old);
     }
 
+    @Test void 공시_화면코드를_근거항목으로_교체하면_기존_기업_수동입력을_이어준다() throws Exception {
+        upload(manualWorkbook(2,"STR-A"),"old-manual.xlsx","이전 입력 항목",true);
+        long oldId=db.queryForObject("SELECT id FROM indicator WHERE framework_code='TNFD' AND code='STR-A'",Long.class);
+        db.update("""
+                INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key)
+                VALUES(?,?,'승계할 기업 입력','MANUAL','HIGH','VERIFIED','SECURED',now(),'manual')
+                """,org,oldId);
+        var before=rows("evidence");
+        byte[] next=manualWorkbook(3,"SYN_MANUAL_V3");
+        upload(next,"new-manual.xlsx","새 입력 항목",true);
+        long newId=db.queryForObject("SELECT id FROM indicator WHERE framework_code='TNFD' AND code='SYN_MANUAL_V3'",Long.class);
+        assertThat(db.queryForList("SELECT value_text FROM evidence WHERE org_id=? AND indicator_id=? AND site_id IS NULL AND origin_key='manual'",String.class,org,newId))
+                .containsExactly("승계할 기업 입력");
+        assertThat(rows("evidence")).containsAll(before);
+        upload(next,"same.xlsx","재적용",true);
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=? AND indicator_id=? AND site_id IS NULL AND origin_key='manual'",Integer.class,org,newId)).isEqualTo(1);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"number","file"})
+    void 숫자와_파일도_사업장_범위와_당시_출처를_유지해_승계한다(String type) throws Exception {
+        upload(manualWorkbook(2,"STR-A",type,true),"old.xlsx","이전",true);
+        long oldId=indicator("STR-A");
+        Long uploadId=type.equals("file") ? db.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,size_bytes) VALUES(?,'synthetic.txt','synthetic-test-only',1) RETURNING id",Long.class,org) : null;
+        db.update("""
+                INSERT INTO evidence(org_id,site_id,indicator_id,value_text,value_num,unit,upload_id,source_kind,source_label,confidence,verification,class,updated_at,origin_key)
+                VALUES(?,?,?,?,?,?,?,'MANUAL','기존 합성 출처','MEDIUM','PREDICTED','SECURED',now(),'manual')
+                """,org,site,oldId,type.equals("number")?"12.5 m3":null,type.equals("number")?new java.math.BigDecimal("12.5"):null,type.equals("number")?"m3":null,uploadId);
+        var old=manualRow(oldId);
+        upload(manualWorkbook(3,"NEW_TYPED",type,true),"new.xlsx","새 항목",true);
+        var saved=manualRow(indicator("NEW_TYPED"));
+        for(String key:List.of("org_id","site_id","value_text","value_num","unit","upload_id","source_kind","source_label","confidence","verification","class","updated_at"))
+            assertThat(saved.get(key)).as(key).isEqualTo(old.get(key));
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE indicator_id=? AND site_id IS NULL",Integer.class,indicator("NEW_TYPED"))).isZero();
+    }
+
+    @Test void 새_항목에_이미_입력한_값은_이전_값으로_덮어쓰지_않는다() throws Exception {
+        upload(manualWorkbook(2,"STR-A"),"old.xlsx","이전",true);
+        long oldId=indicator("STR-A");
+        long target=db.queryForObject("INSERT INTO indicator(framework_code,code,name,active,input_type,evidence_rule,site_scoped) VALUES('TNFD','EXISTING_TARGET','미리 준비한 항목',false,'text','corp',false) RETURNING id",Long.class);
+        for(var entry:Map.of(oldId,"이전 입력",target,"새 항목에 직접 넣은 값").entrySet())
+            db.update("INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key) VALUES(?,?,?,'MANUAL','HIGH','VERIFIED','SECURED',now(),'manual')",org,entry.getKey(),entry.getValue());
+        var before=manualRow(target);
+        upload(manualWorkbook(3,"EXISTING_TARGET"),"new.xlsx","새 항목",true);
+        assertThat(manualRow(target)).isEqualTo(before);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"scope","type"})
+    void 입력_범위나_방식이_다르면_수동입력을_임의로_옮기지_않는다(String mismatch) throws Exception {
+        upload(manualWorkbook(2,"STR-A"),"old.xlsx","이전",true);
+        long oldId=indicator("STR-A");
+        db.update("INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key) VALUES(?,?,'원래 기업 범위 입력','MANUAL','HIGH','VERIFIED','SECURED',now(),'manual')",org,oldId);
+        var before=rows("evidence");
+        upload(manualWorkbook(3,"DIFFERENT_TARGET",mismatch.equals("type")?"number":"text",mismatch.equals("scope")),"new.xlsx","새 항목",true);
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE indicator_id=?",Integer.class,indicator("DIFFERENT_TARGET"))).isZero();
+        assertThat(rows("evidence")).isEqualTo(before);
+    }
+
+    @Test void 수동입력_승계_중_실패하면_대조표와_지표도_모두_롤백한다() throws Exception {
+        upload(manualWorkbook(2,"STR-A"),"old.xlsx","이전",true);
+        long oldId=indicator("STR-A");
+        db.update("INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key) VALUES(?,?,'승계 실패 확인','MANUAL','HIGH','VERIFIED','SECURED',now(),'manual')",org,oldId);
+        trigger("evidence","IF NEW.indicator_id<>"+oldId+" AND NEW.value_text='승계 실패 확인' THEN RAISE EXCEPTION 'synthetic carry failure'; END IF; RETURN NEW;");
+        var before=permanent();
+        try {
+            mvc.perform(multipart(BASE+"/company").file(file(manualWorkbook(3,"NEW_TARGET"),"new.xlsx")).param("apply","true").with(authentication(actor(MemberRole.ADMIN))))
+                    .andExpect(status().isServiceUnavailable());
+            assertThat(permanent()).isEqualTo(before);
+        } finally { dropTrigger("evidence"); }
+    }
+
     @Test void 선택_시트_승계도_처음_적용한_유효_자료로_복원한다() throws Exception {
         byte[] inherited;
         try(var workbook=new XSSFWorkbook(new ByteArrayInputStream(changed(2)));var out=new ByteArrayOutputStream()) {
@@ -522,6 +592,20 @@ class CompanyTableVersionsIntegrationTest {
         return id;
     }
     private static Sheet sheet(XSSFWorkbook workbook, String prefix) { for (var sheet : workbook) if (sheet.getSheetName().startsWith(prefix+"_")) return sheet; throw new AssertionError(); }
+    private static byte[] manualWorkbook(int revision,String code) throws Exception {
+        return manualWorkbook(revision,code,"text",false);
+    }
+    private static byte[] manualWorkbook(int revision,String code,String type,boolean scoped) throws Exception {
+        try(var workbook=new XSSFWorkbook(new ByteArrayInputStream(CompanyIndustryMappingFixtures.legacy(revision)));var out=new ByteArrayOutputStream()) {
+            var row=sheet(workbook,"07").getRow(1);
+            row.getCell(2).setCellValue(code); row.getCell(4).setCellValue("기업입력");
+            row.getCell(3).setCellValue(scoped?"사업장별 합성 입력":"기업 합성 입력");
+            row.getCell(5).setCellValue(type); row.getCell(6).setCellValue("기업 입력");
+            workbook.write(out); return out.toByteArray();
+        }
+    }
+    private long indicator(String code) { return db.queryForObject("SELECT id FROM indicator WHERE framework_code='TNFD' AND code=?",Long.class,code); }
+    private Map<String,Object> manualRow(long id) { return db.queryForMap("SELECT * FROM evidence WHERE indicator_id=? AND origin_key='manual'",id); }
     private static byte[] changed(int revision) throws Exception {
         byte[] base = CompanyIndustryMappingFixtures.updatedLegacy(revision, CompanyIndustryMappingFixtures.LegacyLinks.PRESENT);
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(base)); var out = new ByteArrayOutputStream()) {
