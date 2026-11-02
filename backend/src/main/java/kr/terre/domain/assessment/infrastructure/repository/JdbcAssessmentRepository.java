@@ -1,6 +1,8 @@
 package kr.terre.domain.assessment.infrastructure.repository;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import kr.terre.domain.assessment.model.AssessmentRepository;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
@@ -85,5 +87,28 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 					return new IssuePriorityRules.IssueDefinition(
 							rs.getString("code"), rs.getString("name"), List.of(pressureCodes));
 				});
+	}
+
+	@Override
+	public Map<String, Integer> pressureLevelScores() {
+		Map<String, Integer> scores = new HashMap<>();
+		jdbc.query("SELECT code, score FROM pressure_level", rs -> { scores.put(rs.getString(1), rs.getInt(2)); });
+		return scores;
+	}
+
+	@Override
+	public Map<String, Integer> locationLevelScores() {
+		Map<String, Integer> scores = new HashMap<>();
+		jdbc.query("SELECT code, score FROM location_level", rs -> { scores.put(rs.getString(1), rs.getInt(2)); });
+		return scores;
+	}
+
+	@Override
+	public Map<String, Map<String, String>> priorityMatrix() {
+		Map<String, Map<String, String>> matrix = new HashMap<>();
+		jdbc.query("SELECT pressure_level, location_level, group_code FROM priority_matrix", rs -> {
+			matrix.computeIfAbsent(rs.getString(1), k -> new HashMap<>()).put(rs.getString(2), rs.getString(3));
+		});
+		return matrix;
 	}
 }

@@ -1,6 +1,7 @@
 package kr.terre.domain.assessment.model;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 압력 계산에 필요한 대조표(업종-압력, 발전원-압력)를 읽는 포트다. 실제 DB 조회는 infrastructure 의
@@ -39,4 +40,13 @@ public interface AssessmentRepository {
      * @return 이슈 종류 전체(정렬 순서대로)
      */
     List<IssuePriorityRules.IssueDefinition> issueDefinitionsInOrder();
+
+    /** 압력 수준(코드)별 점수(pressure_level.score). IssuePriorityRules.classify 가 받는 압력 점수의 출처다. */
+    Map<String, Integer> pressureLevelScores();
+
+    /** 위치 민감도(코드)별 점수(location_level.score). IssuePriorityRules.classify 의 locationScore 출처다. */
+    Map<String, Integer> locationLevelScores();
+
+    /** 압력 수준×위치 민감도 → 확인 우선 그룹 대조표(priority_matrix). 비어 있으면 임계값으로 판정한다. */
+    Map<String, Map<String, String>> priorityMatrix();
 }

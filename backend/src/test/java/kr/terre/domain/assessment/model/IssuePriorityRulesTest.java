@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import org.junit.jupiter.api.Test;
 
 class IssuePriorityRulesTest {
@@ -104,5 +105,37 @@ class IssuePriorityRulesTest {
         // 검증(Then) - 사례 2: 더 심각한 쪽인 INCALCULABLE 이 채택돼야 하고, 그 압력(P2)의 수준 "ND" 가 남아야 한다.
         assertThat(섞인_결과.group()).isEqualTo(HexMapRules.Group.INCALCULABLE);
         assertThat(섞인_결과.pressureLevel()).isEqualTo("ND");
+    }
+
+    @Test
+    void 이슈종류_전체를_압력결과와_위치로_한번에_판정한다() {
+        // 준비(Given): 이슈 종류는 두 개. ISSUE1 은 압력 P1 하나에, ISSUE2 는 압력 P1·P2 둘 다에 걸려 있다.
+        var issues = List.of(
+                new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈 하나", List.of("P1")),
+                new IssuePriorityRules.IssueDefinition("ISSUE2", "이슈 둘", List.of("P1", "P2")));
+        // 준비(Given): 사업장의 압력 계산 결과. P1 은 수준 H, P2 는 수준 L이다(점수는 대조표 원본값이라 여기선 안 씀).
+        var pressureResults = List.of(
+                new PressureResult("P1", "H", null),
+                new PressureResult("P2", "L", null));
+        // 준비(Given): 압력 수준별 점수(pressure_level.score). H=4, L=2.
+        Map<String, Integer> pressureLevelScores = Map.of("H", 4, "L", 2);
+        var location = HexMapRules.Location.HIGH;
+        int locationScore = 3;
+        Map<String, Map<String, String>> matrix = Map.of();
+        var settings = settings();
+
+        // 실행(When): 이슈 전체를 한 번에 판정한다.
+        var results = IssuePriorityRules.classifyAll(
+                issues, pressureResults, pressureLevelScores, location, locationScore, matrix, settings);
+
+        // 검증(Then): ISSUE1 은 P1(H,4) 하나뿐이라 product=4*3=12>=firstMin(10) 로 FIRST.
+        // ISSUE2 는 P1(FIRST)과 P2(L,2,product=6,CHECK) 중 더 심각한 FIRST 가 채택돼야 한다.
+        // 결과 순서는 issues 순서(ISSUE1, ISSUE2) 그대로다.
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).issueCode()).isEqualTo("ISSUE1");
+        assertThat(results.get(0).priority().group()).isEqualTo(HexMapRules.Group.FIRST);
+        assertThat(results.get(1).issueCode()).isEqualTo("ISSUE2");
+        assertThat(results.get(1).priority().group()).isEqualTo(HexMapRules.Group.FIRST);
+        assertThat(results.get(1).priority().pressureLevel()).isEqualTo("H");
     }
 }

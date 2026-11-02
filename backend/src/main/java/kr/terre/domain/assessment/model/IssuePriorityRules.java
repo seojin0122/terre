@@ -2,6 +2,8 @@ package kr.terre.domain.assessment.model;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 이슈 하나가 여러 압력(pressure)에 걸릴 때 그 이슈의 "확인 우선 그룹"을 정하는 규칙.
@@ -49,5 +51,45 @@ public final class IssuePriorityRules {
             }
         }
         return worst;
+    }
+
+    /** 이슈 하나의 확인 우선 그룹 판정 결과(코드·이름과 함께). */
+    public record IssueResult(String issueCode, String name, IssuePriority priority) {}
+
+    /**
+     * 이슈 종류 전체(issues)를, 사업장의 압력 계산 결과(pressureResults)와 위치 민감도(location)에 맞춰
+     * 한 번에 판정한다. 이슈마다 {@link #classify} 를 호출하는 조합 로직이다.
+     *
+     * @param issues              이슈 종류 전체(정렬 순서대로, {@link AssessmentRepository#issueDefinitionsInOrder})
+     * @param pressureResults     사업장의 압력 13개 계산 결과({@link PressureAssessmentRules#assess})
+     * @param pressureLevelScores 압력 수준(코드)별 점수(pressure_level.score). 결과에 없는 수준은 0으로 본다.
+     * @param location            사업장의 위치 민감도
+     * @param locationScore       위치 민감도 점수
+     * @param matrix              압력 수준×위치 수준 → 확인 우선 그룹 대조표(priority_matrix)
+     * @param settings            firstMin/checkMin/noLocationFirstMin/noLocationCheckMin 임계값을 담은 설정
+     * @return 이슈별 확인 우선 그룹 판정 결과(issues 순서 그대로)
+     */
+    public static List<IssueResult> classifyAll(List<IssueDefinition> issues,
+            List<PressureAssessmentRules.PressureResult> pressureResults, Map<String, Integer> pressureLevelScores,
+            HexMapRules.Location location, int locationScore, Map<String, Map<String, String>> matrix,
+            HexSettings settings) {
+        // 1) 압력 코드 -> 계산 결과로 미리 꺼내 둔다(이슈마다 다시 훑지 않도록).
+        Map<String, PressureAssessmentRules.PressureResult> resultByCode = pressureResults.stream()
+                .collect(Collectors.toMap(PressureAssessmentRules.PressureResult::pressureCode, r -> r));
+
+        // 2) 이슈마다, 걸린 압력 코드들을 계산 결과로 바꿔(PressureInput) classify 를 호출한다.
+        // 이슈에 걸린 압력인데 계산 결과가 없는 경우(있어선 안 되지만) 는 건너뛴다.
+        return issues.stream()
+                .map(issue -> {
+                    List<PressureInput> pressures = issue.pressureCodes().stream()
+                            .map(resultByCode::get)
+                            .filter(Objects::nonNull)
+                            .map(r -> new PressureInput(r.pressureCode(), r.level(),
+                                    pressureLevelScores.getOrDefault(r.level(), 0)))
+                            .toList();
+                    IssuePriority priority = classify(pressures, location, locationScore, matrix, settings);
+                    return new IssueResult(issue.issueCode(), issue.name(), priority);
+                })
+                .toList();
     }
 }
