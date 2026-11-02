@@ -165,22 +165,56 @@ test('수정 200 은 이름 · 판 · 정렬만 바꾸고, 없는 코드는 404 
   await rejected(adminFrameworkApi.update('TNFD', { name: ' ', version: null, sort: 1 }), 400, 'INVALID_REQUEST');
 });
 
-test('관리자가 아니면 403 FORBIDDEN. 서버처럼 입력 검증이 권한 확인보다 먼저다', async () => {
+test('관리자가 아니면 본문이 맞든 틀리든 403 이고 저장하지 않는다(서버처럼 권한 확인이 입력 검증보다 먼저)', async () => {
+  const before = storage.get('terre.mock.frameworks') ?? null;
   await login('corp@terre.dev');
   await rejected(api.get('/admin/frameworks'), 403, 'FORBIDDEN');
   await rejected(adminFrameworkApi.register({ code: 'SYN4', name: 'n', version: null, sort: 1 }), 403, 'FORBIDDEN');
+  await rejected(adminFrameworkApi.register({ code: 'SYN4', name: '', sort: 1 }), 403, 'FORBIDDEN');
   await rejected(adminFrameworkApi.update('TNFD', { name: 'n', version: null, sort: 1 }), 403, 'FORBIDDEN');
-  await rejected(adminFrameworkApi.register({ code: 'SYN4', name: '', sort: 1 }), 400, 'INVALID_REQUEST');
+  await rejected(adminFrameworkApi.update('TNFD', { name: ' ', sort: -1 }), 403, 'FORBIDDEN');
+  assert.equal(storage.get('terre.mock.frameworks') ?? null, before);
   await login('admin@terre.dev');
   assert.ok(!codes(await adminFrameworkApi.list()).includes('SYN4'));
+  assert.equal((await adminFrameworkApi.list())[0].name, 'TNFD 자연 관련 재무 공시');
 });
 
-test('관리자 목록 주소가 없으면(오류 코드 없는 404) 공용 목록을 sort 없이 대신 받는다', async () => {
+test('관리자가 아니면 관리자 목록이 없는 서버에서도 403 이고, 공용 목록으로 대신 받지 않는다', async () => {
   storage.set('terre.mock.noAdminFrameworkList', '1');
+  await login('corp@terre.dev');
+  await rejected(api.get('/admin/frameworks'), 403, 'FORBIDDEN');
+  await rejected(adminFrameworkApi.list(), 403, 'FORBIDDEN');
+});
+
+test('로그인하지 않으면 관리자 주소는 401 이다', async () => {
+  await api.post('/auth/logout');
+  await rejected(api.get('/admin/frameworks'), 401);
+  await rejected(api.post('/admin/frameworks', { code: 'SYN5', name: 'n', version: null, sort: 1 }), 401);
+});
+
+for (const [flag, status] of [['1', 405], ['404', 404]]) {
+  test(`관리자 목록 GET 이 오류 코드 없는 ${status} 이면 공용 목록을 sort 없이 대신 받는다`, async () => {
+    storage.set('terre.mock.noAdminFrameworkList', flag);
+    await rejected(api.get('/admin/frameworks'), status);
+    const list = await adminFrameworkApi.list();
+    assert.deepEqual(codes(list), ['TNFD', 'GRI101', 'ESRS_E4', 'CDSB']);
+    assert.ok(list.every(f => f.sort === undefined));
+    assert.equal(rules.nextSort(list), null);
+  });
+}
+
+test('관리자 목록이 없는 서버에서도 등록 · 수정은 되고, 다시 받은 대체 목록에 반영된다(기존 코드 · 보고서 id 유지)', async () => {
+  storage.set('terre.mock.noAdminFrameworkList', '1');
+  await login('corp@terre.dev');
+  const itemIds = (await reportApi.items('TNFD')).map(it => it.id);
+  await login('admin@terre.dev');
+  await adminFrameworkApi.register({ code: 'SYN6', name: '합성', version: null, sort: 0 });
+  await adminFrameworkApi.update('TNFD', { name: 'TNFD 합성 수정', version: '2023', sort: 9 });
   const list = await adminFrameworkApi.list();
-  assert.deepEqual(codes(list), ['TNFD', 'GRI101', 'ESRS_E4', 'CDSB']);
-  assert.ok(list.every(f => f.sort === undefined));
-  assert.equal(rules.nextSort(list), null);
+  assert.deepEqual(codes(list), ['SYN6', 'GRI101', 'ESRS_E4', 'CDSB', 'TNFD']);
+  assert.equal(list.at(-1).name, 'TNFD 합성 수정');
+  await login('corp@terre.dev');
+  assert.deepEqual((await reportApi.items('TNFD')).map(it => it.id), itemIds, '정렬이 바뀌어도 근거항목 id 는 그대로다');
 });
 
 test('관리자 목록의 다른 오류(5xx)는 공용 목록으로 덮지 않고 그대로 던진다', async () => {
