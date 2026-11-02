@@ -1,10 +1,10 @@
 package kr.terre.domain.reference.application;
 
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import kr.terre.domain.reference.model.CompanyTableKind;
-import kr.terre.domain.reference.model.CompanyTableVersion;
+import kr.terre.domain.reference.model.ActiveTableVersion;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
+import kr.terre.domain.reference.model.TableVersionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -13,11 +13,9 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class CurrentReferenceVersions {
     private final CompanyWorkbookApplyRepository repository;
+    private final TableVersionRepository tableVersions;
     public Map<String, Long> active() { return repository.activeVersionIds(); }
 
-    /** 대조표 종류(kind)의 지금 활성 버전과 그 메타데이터(이름·올린 시각·데이터버전·기준일 등)를 돌려준다. */
-    public Optional<CompanyTableVersion> activeVersion(CompanyTableKind kind) {
-        Long id = repository.activeVersionIds().get(kind.name());
-        return id == null ? Optional.empty() : repository.tableVersion(kind, id);
-    }
+    /** 지금 활성인 대조표 버전 전체(종류별 메타데이터)를 종류(kind)순으로 돌려준다. ISIC5 연결 등 별도 계열도 포함한다. */
+    public List<ActiveTableVersion> allActive() { return tableVersions.findAllActive(); }
 }
