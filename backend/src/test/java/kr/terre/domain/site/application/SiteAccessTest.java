@@ -37,6 +37,7 @@ class SiteAccessTest {
         var sites=mock(SiteRepository.class);var site=mock(Site.class);var industries=mock(IndustryCatalog.class);
         when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.industryCode()).thenReturn("35111");when(site.energySource()).thenReturn(null);
         when(sites.findById(9)).thenReturn(Optional.of(site));
+        when(sites.inputRevisionOf(9)).thenReturn(Optional.of(5L));
         when(industries.energyModeOf("35111")).thenReturn(EnergyMode.AUTO);
         when(industries.energySourceOf("35111")).thenReturn(Optional.of("E_AUTO"));
         var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
@@ -44,8 +45,10 @@ class SiteAccessTest {
         // 실행(When): 진단용 업종 프로필을 읽는다.
         var profile=access.industryProfile(new Actor(1,MemberRole.CORP,3L),9);
 
-        // 검증(Then): auto 이므로 사업장 값(null) 대신 업종의 자동 발전원(E_AUTO)이 나와야 한다.
+        // 검증(Then): auto 이므로 사업장 값(null) 대신 업종의 자동 발전원(E_AUTO)이 나와야 하고,
+        // 사업장의 지금 입력 변경 번호(5)도 같이 나와야 한다(진단 저장 때 스냅샷으로 남길 값).
         assertThat(profile.energySource()).isEqualTo("E_AUTO");
+        assertThat(profile.inputRevision()).isEqualTo(5L);
     }
 
     @Test void 업종_처리방식이_select면_사업장이_고른_발전원을_쓴다() {

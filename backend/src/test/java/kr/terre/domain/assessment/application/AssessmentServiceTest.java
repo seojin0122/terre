@@ -54,7 +54,7 @@ class AssessmentServiceTest {
         Actor actor = new Actor(7L, MemberRole.CORP, 3L);
         // 준비(Given): 9번 사업장은 업종코드 "35112", 발전원 "COAL" 을 가진다(SiteAccess 가 이미 처리방식까지 반영해 돌려준 값)
         given(siteAccess.industryProfile(actor, 9L))
-                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", "COAL"));
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", "COAL", 1L));
         // 준비(Given): 압력 기준은 CLIMATE·WATER 두 개뿐이다(순서 고정)
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE", "WATER"));
         // 준비(Given): 업종-압력 대조표에는 "35112" 가 CLIMATE(L1,0.200) 와 WATER(L2,0.300) 두 압력에 대한 행이 있다
@@ -81,7 +81,7 @@ class AssessmentServiceTest {
         Actor actor = new Actor(5L, MemberRole.CORP, 2L);
         // 준비(Given): 4번 사업장은 업종코드 "99999"(대조표에 없는 업종), 발전원 없음
         given(siteAccess.industryProfile(actor, 4L))
-                .willReturn(new SiteAccess.IndustryProfile(4L, "99999", null));
+                .willReturn(new SiteAccess.IndustryProfile(4L, "99999", null, 1L));
         // 준비(Given): 압력 기준은 CLIMATE 하나뿐이다
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         // 준비(Given): 업종-압력 대조표에 "99999" 행이 하나도 없다
@@ -99,7 +99,7 @@ class AssessmentServiceTest {
         // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP), 9번 사업장
         Actor actor = new Actor(7L, MemberRole.CORP, 3L);
         given(siteAccess.industryProfile(actor, 9L))
-                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null));
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 1L));
         // 준비(Given): 압력 기준은 CLIMATE 하나뿐이고, 업종 대조표엔 CLIMATE 가 H4 수준으로 있다.
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         given(repository.industryPressureRows("35112")).willReturn(

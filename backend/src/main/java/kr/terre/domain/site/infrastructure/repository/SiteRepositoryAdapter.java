@@ -87,6 +87,11 @@ class SiteRepositoryAdapter implements SiteRepository {
 				.toList();
 	}
 
+	@Override
+	public Optional<Long> inputRevisionOf(long siteId) {
+		return jpa.findById(siteId).map(SiteEntity::getInputRevision);
+	}
+
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),

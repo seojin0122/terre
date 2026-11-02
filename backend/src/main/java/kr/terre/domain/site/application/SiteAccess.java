@@ -43,7 +43,8 @@ public class SiteAccess {
             case SELECT -> site.energySource();
             case NONE -> null;
         };
-        return new IndustryProfile(site.id(), site.industryCode(), energySource);
+        long inputRevision = sites.inputRevisionOf(id).orElse(0L);
+        return new IndustryProfile(site.id(), site.industryCode(), energySource, inputRevision);
     }
 
     /**
@@ -84,8 +85,8 @@ public class SiteAccess {
 
     public record Point(long id, double lat, double lng) {}
 
-    /** 업종코드(KSIC)와 발전원 코드(없으면 null)만 담은 공개 조회 결과. */
-    public record IndustryProfile(long id, String industryCode, String energySource) {}
+    /** 업종코드(KSIC)·발전원 코드(없으면 null)·지금 입력 변경 번호(input_revision)를 담은 공개 조회 결과. */
+    public record IndustryProfile(long id, String industryCode, String energySource, long inputRevision) {}
 
     /** 가장 가까운 "연관있음" 보호지역까지 거리(없으면 null)와 보호지역 자료 유무. */
     public record LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable) {}
