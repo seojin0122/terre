@@ -35,14 +35,17 @@ class OrgFrameworkSelectionServiceTest {
 	private final Actor corp = new Actor(10L, MemberRole.CORP, 3L);
 	// 정렬 순서대로 된 목록 예시
 	private final List<Framework> listed = List.of(new Framework("TNFD", "TNFD 권고 공시", "2023", 1));
+	// 공개 계약은 도메인 모델 대신 코드 · 명칭 · 버전만 담는다.
+	private final List<OrgFrameworkSelection> selected = List.of(
+			new OrgFrameworkSelection("TNFD", "TNFD 권고 공시", "2023"));
 
 	@Test
 	void 기업_담당자는_자기_기업의_공시_기준을_바꾸고_바뀐_목록을_받는다() {
 		// 준비(Given): 3번 기업을 ["TNFD"] 로 바꾸면 바뀐 목록이 온다고 답하게 한다
 		when(orgFrameworkService.replaceFrameworks(3L, List.of("TNFD"))).thenReturn(listed);
 
-		// 실행(When)+검증(Then): 자기 기업(3번) 것을 바꾸고 바뀐 목록을 그대로 돌려줘야 한다
-		assertThat(service.change(corp, List.of("TNFD"))).isEqualTo(listed);
+		// 실행(When)+검증(Then): 자기 기업(3번) 것을 바꾸고 공개 항목으로 바꾼 목록을 돌려줘야 한다
+		assertThat(service.change(corp, List.of("TNFD"))).isEqualTo(selected);
 	}
 
 	@Test
@@ -69,10 +72,10 @@ class OrgFrameworkSelectionServiceTest {
 		when(orgFrameworkService.frameworksOf(3L)).thenReturn(listed);
 
 		// 실행(When)+검증(Then): org 생략 · 자기 기업(3) · 다른 기업(9) · 없는 기업(99999) 모두 3번 기업 목록이어야 한다
-		assertThat(service.frameworks(corp, null)).isEqualTo(listed);
-		assertThat(service.frameworks(corp, 3L)).isEqualTo(listed);
-		assertThat(service.frameworks(corp, 9L)).isEqualTo(listed);
-		assertThat(service.frameworks(corp, 99_999L)).isEqualTo(listed);
+		assertThat(service.frameworks(corp, null)).isEqualTo(selected);
+		assertThat(service.frameworks(corp, 3L)).isEqualTo(selected);
+		assertThat(service.frameworks(corp, 9L)).isEqualTo(selected);
+		assertThat(service.frameworks(corp, 99_999L)).isEqualTo(selected);
 		// 검증(Then): 3번 기업 목록만 네 번 읽고, 다른 기업 목록은 한 번도 읽지 않는다
 		verify(orgFrameworkService, times(4)).frameworksOf(3L);
 		verify(orgFrameworkService, never()).frameworksOf(longThat(org -> org != 3L));
@@ -112,7 +115,7 @@ class OrgFrameworkSelectionServiceTest {
 		for (MemberRole role : List.of(MemberRole.CONSULTANT, MemberRole.ADMIN)) {
 			Actor staff = new Actor(20L, role, null);
 			// 실행(When)+검증(Then): 고른 기업(5번)의 목록이어야 한다
-			assertThat(service.frameworks(staff, 5L)).as("%s 의 5번 기업 조회", role).isEqualTo(listed);
+			assertThat(service.frameworks(staff, 5L)).as("%s 의 5번 기업 조회", role).isEqualTo(selected);
 			// 실행(When)+검증(Then): 없는 기업(99번)은 거절하지 않고 빈 목록이어야 한다
 			assertThat(service.frameworks(staff, 99L)).as("%s 의 없는 기업 조회", role).isEmpty();
 		}

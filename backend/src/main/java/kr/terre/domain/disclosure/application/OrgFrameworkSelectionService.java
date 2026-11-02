@@ -1,7 +1,6 @@
 package kr.terre.domain.disclosure.application;
 
 import java.util.List;
-import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -13,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 보고서에서 쓸 기업의 공시 기준을 바꾸고 보는 유스케이스.
  * 요청한 사람(Actor)으로 어느 기업의 것을 다룰지와 권한을 정하고, 검사·저장 규칙은 OrgFrameworkService(첫 설정과 같은 규칙)에 맡긴다.
+ * 다른 도메인도 이 서비스로 조회하며, 반환된 OrgFrameworkSelection만 사용한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -26,13 +26,15 @@ public class OrgFrameworkSelectionService {
 	 * 지우기와 넣기를 한 트랜잭션으로 묶어, 검사에서 거절되거나 저장 중 실패하면 바꾸기 전 목록이 그대로 남는다.
 	 */
 	@Transactional
-	public List<Framework> change(Actor actor, List<String> frameworkCodes) {
+	public List<OrgFrameworkSelection> change(Actor actor, List<String> frameworkCodes) {
 		// 1) 기업 담당자가 아니거나 소속 기업이 없으면 403 으로 거절한다(검사 · 저장보다 먼저 확인)
 		if (actor.role() != MemberRole.CORP || actor.orgId() == null) {
 			throw new CustomException(ErrorCode.FORBIDDEN, "기업 담당자만 공시 기준을 바꿀 수 있습니다.");
 		}
 		// 2) 자기 기업의 공시 기준을 받은 목록으로 바꾸고, 바뀐 목록을 정렬 순서대로 돌려준다
-		return orgFrameworkService.replaceFrameworks(actor.orgId(), frameworkCodes);
+		return orgFrameworkService.replaceFrameworks(actor.orgId(), frameworkCodes).stream()
+				.map(OrgFrameworkSelection::from)
+				.toList();
 	}
 
 	/**
@@ -40,9 +42,11 @@ public class OrgFrameworkSelectionService {
 	 * 기업 담당자는 org 와 상관없이 늘 자기 기업, 컨설턴트 · 관리자는 org 로 고른 기업의 것을 본다.
 	 */
 	@Transactional(readOnly = true)
-	public List<Framework> frameworks(Actor actor, Long org) {
+	public List<OrgFrameworkSelection> frameworks(Actor actor, Long org) {
 		// 1) 어느 기업의 것을 볼지 정하고(권한이 없으면 여기서 끝난다) 2) 그 기업의 목록을 돌려준다
-		return orgFrameworkService.frameworksOf(targetOrg(actor, org));
+		return orgFrameworkService.frameworksOf(targetOrg(actor, org)).stream()
+				.map(OrgFrameworkSelection::from)
+				.toList();
 	}
 
 	/** 볼 기업 번호. 기업 담당자는 받은 org 를 쓰지 않고 늘 자기 기업, 직원은 org 로 고른 기업이다. */

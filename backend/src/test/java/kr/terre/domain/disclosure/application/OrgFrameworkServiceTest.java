@@ -47,8 +47,10 @@ class OrgFrameworkServiceTest {
 		// 실행(When): 3번 기업의 공시 기준으로 두 코드를 저장한다
 		service.saveFrameworks(3L, codes);
 
-		// 검증(Then): 3번 기업에 같은 코드 목록이 저장 요청돼야 한다
-		verify(orgFrameworkRepository).saveAll(3L, List.of("TNFD", "GRI101"));
+		// 검증(Then): 첫 설정도 기준 변경과 같은 기업 잠금을 얻은 뒤 저장해야 한다.
+		InOrder order = inOrder(orgFrameworkRepository);
+		order.verify(orgFrameworkRepository).lockOrg(3L);
+		order.verify(orgFrameworkRepository).saveAll(3L, List.of("TNFD", "GRI101"));
 	}
 
 	@Test

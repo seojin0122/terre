@@ -13,7 +13,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import kr.terre.domain.disclosure.model.Framework;
 import kr.terre.domain.disclosure.model.OrgFrameworkRepository;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
@@ -32,7 +31,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * 경합을 확실히 만들려고, 두 요청이 "지우고 넣기(replaceAll)" 직전에 서로를 잠깐 기다렸다가 함께 들어가게 한다.
  * 기업 단위 잠금이 있으면 먼저 잠근 요청만 그 지점에 오므로 기다림이 시간 초과로 풀리고 두 요청은 차례로 처리된다.
  * 잠금이 빠지면 두 요청이 함께 지우고 넣어, 한쪽이 넣은 코드를 다른 쪽이 못 지워 목록이 섞인다(이 테스트가 실패한다).
- * 주의: 실제 DB(.env 의 로컬 개발 DB)에 쓰므로 개발 DB 에서만 실행한다. 이 테스트가 만든 행만 지운다.
+ * 주의: 폐기 가능한 격리 테스트 DB에서만 실행한다. 이 테스트가 만든 행만 지운다.
  */
 @Tag("integration")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, classes = {
@@ -66,7 +65,7 @@ class OrgFrameworkChangeConcurrencyIntegrationTest {
 	}
 
 	@Test
-	void 같은_기업의_바꾸기_두_개가_동시에_와도_둘_다_성공하고_마지막_요청의_목록만_남는다() throws Exception {
+	void 같은_기업의_바꾸기_두_개가_동시에_와도_둘_다_성공하고_한_요청의_목록과_정확히_일치한다() throws Exception {
 		for (int round = 0; round < ROUNDS; round++) {
 			// 준비(Given): [TNFD] 를 고른 새 기업과 그 기업 담당자
 			Long orgId = jdbc.queryForObject(
@@ -96,7 +95,7 @@ class OrgFrameworkChangeConcurrencyIntegrationTest {
 	/** 결과(바뀐 목록)에서 코드만 꺼낸다. */
 	@SuppressWarnings("unchecked")
 	private List<String> 코드(Object result) {
-		return ((List<Framework>) result).stream().map(Framework::code).toList();
+		return ((List<OrgFrameworkSelection>) result).stream().map(OrgFrameworkSelection::code).toList();
 	}
 
 	/** 두 작업을 두 스레드에서 같은 순간에 출발시키고, 각 결과(반환값 또는 예외)를 순서대로 돌려준다. */

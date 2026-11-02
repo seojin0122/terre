@@ -10,11 +10,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import kr.terre.domain.disclosure.model.OrgFrameworkRepository;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
@@ -23,8 +26,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -37,12 +44,16 @@ import org.springframework.test.web.servlet.MockMvc;
  * framework 표의 TNFD · GRI101 · ESRS_E4 · CDSB 는 V13 마이그레이션이 모든 DB 에 미리 심어 둔 코드다.
  */
 @Tag("integration")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, classes = {
+		kr.terre.TerreBackendApplication.class, OrgFrameworkIntegrationTest.RollbackFailureConfig.class })
 @AutoConfigureMockMvc
 class OrgFrameworkIntegrationTest {
 
 	@Autowired MockMvc mvc;
 	@Autowired JdbcTemplate jdbc;
+	// 지정한 합성 기업의 실제 교체가 끝난 직후에만 실패시킨다. 다른 시험과 기업에는 영향을 주지 않는다.
+	static volatile Long rollbackFailureOrg;
+	static volatile boolean replacementCompletedBeforeFailure;
 
 	// 이 테스트가 만든 기업 번호(정리할 때 쓴다)
 	private final List<Long> orgIds = new ArrayList<>();
@@ -52,6 +63,8 @@ class OrgFrameworkIntegrationTest {
 
 	@BeforeEach
 	void 기업_두_곳과_처음_고른_공시_기준을_준비한다() {
+		rollbackFailureOrg = null;
+		replacementCompletedBeforeFailure = false;
 		// 준비(Given): 바꿀 기업은 [TNFD, GRI101], 다른 기업은 [GRI101] 을 고른 상태로 만든다
 		orgId = 새_기업을_만든다();
 		otherOrgId = 새_기업을_만든다();
@@ -61,6 +74,7 @@ class OrgFrameworkIntegrationTest {
 
 	@AfterEach
 	void 만든_행만_지운다() {
+		rollbackFailureOrg = null;
 		// 정리: 이 테스트가 만든 스냅샷 · 공시 기준 -> 기업 순서로 지운다(외래키 순서)
 		for (Long id : orgIds) {
 			jdbc.update("delete from report_snapshot where org_id = ?", id);
@@ -118,13 +132,9 @@ class OrgFrameworkIntegrationTest {
 
 	@Test
 	void 저장_중에_실패하면_먼저_지운_기준까지_모두_되돌리고_503이다() throws Exception {
-		// 준비(Given): 이 기업에 CDSB 를 넣는 순간 DB 가 실패하게 하는 시험용 트리거를 건다
-		//   [CDSB] 로 바꾸면 TNFD · GRI101 을 먼저 지운 뒤 CDSB 를 넣다가 실패하므로, 지우기까지 되돌아가는지 볼 수 있다
-		String fn = "it_fail_org_framework_" + orgId;
-		jdbc.execute("create function " + fn + "() returns trigger language plpgsql as $$ begin "
-				+ "if new.org_id = " + orgId + " and new.framework_code = 'CDSB' then raise exception 'it forced failure'; end if; "
-				+ "return new; end $$");
-		jdbc.execute("create trigger " + fn + " before insert on org_framework for each row execute function " + fn + "()");
+		// 준비(Given): 시험 기업의 실제 삭제·삽입(flush) 뒤, 커밋 전에 저장소 예외를 낸다.
+		// DB 트리거나 함수를 만들지 않고도 실제 트랜잭션이 두 변경을 모두 되돌리는지 확인한다.
+		rollbackFailureOrg = orgId;
 		try {
 			// 실행(When)+검증(Then): 저장소 실패는 503 SERVICE_UNAVAILABLE 로 답한다(원인은 응답에 싣지 않는다)
 			mvc.perform(put("/api/v1/me/frameworks").with(authentication(token(MemberRole.CORP, orgId)))
@@ -132,9 +142,9 @@ class OrgFrameworkIntegrationTest {
 					.andExpect(status().isServiceUnavailable())
 					.andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
 		} finally {
-			jdbc.execute("drop trigger if exists " + fn + " on org_framework");
-			jdbc.execute("drop function if exists " + fn + "()");
+			rollbackFailureOrg = null;
 		}
+		assertThat(replacementCompletedBeforeFailure).as("실제 교체가 끝난 뒤에 실패했는지").isTrue();
 		// 검증(Then): 먼저 지웠던 TNFD · GRI101 까지 바꾸기 전 그대로여야 한다(전체 롤백)
 		assertThat(저장된_코드(orgId)).containsExactlyInAnyOrder("TNFD", "GRI101");
 	}
@@ -307,5 +317,39 @@ class OrgFrameworkIntegrationTest {
 		return jdbc.queryForMap("""
 				select org_id, framework_code, format, status, data::text as data, file_path, created_at, finished_at
 				from report_snapshot where id = ?""", id);
+	}
+
+	/** 실제 DB 교체 뒤, 지정한 시험 기업에만 예외를 내어 서비스 트랜잭션의 롤백을 확인한다. */
+	@TestConfiguration
+	static class RollbackFailureConfig {
+
+		@Bean
+		static BeanPostProcessor orgFrameworkRepositoryFailure() {
+			return new BeanPostProcessor() {
+				@Override
+				public Object postProcessAfterInitialization(Object bean, String beanName) {
+					if (!(bean instanceof OrgFrameworkRepository)) {
+						return bean;
+					}
+					return Proxy.newProxyInstance(OrgFrameworkRepository.class.getClassLoader(),
+							new Class<?>[] { OrgFrameworkRepository.class }, (proxy, method, args) -> {
+								Object result;
+								try {
+									// 실제 replaceAll의 삭제·삽입·flush가 먼저 수행되어야 한다.
+									result = method.invoke(bean, args);
+								} catch (InvocationTargetException e) {
+									throw e.getCause();
+								}
+								Long failingOrg = rollbackFailureOrg;
+								if (failingOrg != null && method.getName().equals("replaceAll")
+										&& failingOrg.equals(args[0])) {
+									replacementCompletedBeforeFailure = true;
+									throw new DataIntegrityViolationException("시험용 공시 기준 저장 실패");
+								}
+								return result;
+							});
+				}
+			};
+		}
 	}
 }
