@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import kr.terre.domain.assessment.application.AssessmentReferenceService;
+import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.AdminCompanyTablesService;
 import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
@@ -72,6 +73,7 @@ class CompanyTableVersionsIntegrationTest {
     @Autowired CompanyIndustryMappingReader mappingReader;
     @Autowired AdminCompanyTablesService adminService;
     @Autowired AssessmentReferenceService assessmentReferences;
+    @Autowired AssessmentSpeciesEvidenceService speciesEvidence;
     @Autowired PlatformTransactionManager transactions;
     private byte[] original;
     private Map<String, Long> first;
@@ -346,6 +348,14 @@ class CompanyTableVersionsIntegrationTest {
         assertThat(past()).isEqualTo(before);
     }
 
+    @Test void 실제_61번_신뢰도와_47번_버전을_같은_새_진단에_기록한다() {
+        long id=diagnosis();
+        var stored=json.readTree(db.queryForObject("SELECT to_jsonb(a)::text FROM assessment a WHERE id=?",String.class,id));
+        assertThat(stored.path("table_versions").path("INDUSTRY_PRESSURE").asLong()).isEqualTo(first.get("INDUSTRY_PRESSURE"));
+        assertThat(stored.path("summary").path("speciesEvidence").path("version").asInt()).isEqualTo(1);
+        assertThat(stored.path("result_snapshot").path("species")).isEqualTo(stored.path("summary").path("speciesEvidence"));
+    }
+
     @Test void 이전_파일_재적용은_공시_지표도_기존_번호로_복원한다() throws Exception {
         long mapping = mapping(4);
         diagnosis();
@@ -496,11 +506,13 @@ class CompanyTableVersionsIntegrationTest {
     private long diagnosis() { return rr().execute(status -> diagnosisInsideTransaction()); }
     private long diagnosisInsideTransaction() {
         var prepared = assessmentReferences.prepare();
-        long id = db.queryForObject("INSERT INTO assessment(site_id,radius_m,summary,input,spatial,settings) VALUES(?,ARRAY[500],'{}','{\"industryCode\":\"01110\",\"activity\":\"기존 활동 입력\"}','{}',(SELECT jsonb_object_agg(key,value) FROM app_setting)) RETURNING id",Long.class,site);
+        var evidence=speciesEvidence.prepare(37,127,List.of(500),500);
+        long id = db.queryForObject("INSERT INTO assessment(site_id,radius_m,summary,input,spatial,settings,site_input_revision) VALUES(?,ARRAY[500],'{}','{\"industryCode\":\"01110\",\"activity\":\"기존 활동 입력\"}','{}',(SELECT jsonb_object_agg(key,value) FROM app_setting),(SELECT input_revision FROM site WHERE id=?)) RETURNING id",Long.class,site,site);
         assessmentReferences.record(id,prepared);
+        speciesEvidence.save(id,evidence);
         String snapshot = db.queryForObject("""
                 SELECT jsonb_build_object('versions',a.table_versions,'input',a.input,
-                    'activity',(SELECT name FROM activity_type WHERE code='A01'),
+                    'activity',(SELECT name FROM activity_type WHERE code='A01'),'species',a.summary->'speciesEvidence',
                     'pressures',(SELECT jsonb_agg(to_jsonb(p) ORDER BY pressure_code) FROM industry_pressure p
                         WHERE version_id=? AND industry_code='01110'),'settings',a.settings)::text
                 FROM assessment a WHERE id=?
