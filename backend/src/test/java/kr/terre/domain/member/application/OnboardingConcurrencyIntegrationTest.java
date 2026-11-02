@@ -1,7 +1,5 @@
 package kr.terre.domain.member.application;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -19,36 +17,39 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 같은 회원의 첫 설정 요청이 동시에 들어와도 1번만 처리되는지 실제 DB 로 확인하는 통합 테스트.
- * 경합을 확실히 만들려고, 회원 조회(findById · findByIdForUpdate)를 마친 두 요청이 서로를 잠깐 기다렸다가 함께 다음 단계로 가게 한다.
- * 조회 메서드 이름을 정확히 비교하므로, 조회 메서드 이름을 바꾸면 이 시험용 설정도 함께 고쳐야 한다(안 그러면 대기가 빠져 거짓으로 통과할 수 있다).
+ * 경합을 확실히 만들려고, 회원 조회(findById · findByIdForUpdate)를 마친 뒤 일부러 LOOKUP_DELAY_MS 만큼 멈춰서
+ * 두 요청이 "조회 뒤 결정" 구간에서 겹치게 한다.
  * 주의: 실제 DB(.env 의 로컬 개발 DB)에 쓰므로 개발 DB 에서만 실행한다. 이 테스트가 만든 행만 지우고, framework 의 TNFD · GRI101 행은 남긴다.
  */
 @Tag("integration")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, classes = {
-		kr.terre.TerreBackendApplication.class, OnboardingConcurrencyIntegrationTest.SyncConfig.class })
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 class OnboardingConcurrencyIntegrationTest {
 
 	// 경합을 반복해서 겪어 볼 횟수(새 회원으로 매번 처음부터)
 	private static final int ROUNDS = 30;
 
-	// 두 요청이 "조회를 마친 시점"을 맞추는 신호. 라운드마다 새로 꽂는다(null 이면 기다리지 않는다)
-	static volatile CountDownLatch lookupDone;
+	// 회원 조회 뒤 일부러 늦추는 시간. 두 요청의 start 간격(스레드 스케줄링 오차)보다 넉넉히 커야 한다
+	private static final long LOOKUP_DELAY_MS = 50;
 
 	@Autowired
 	OnboardingService onboardingService;
 	@Autowired
 	JdbcTemplate jdbc;
+
+	// 회원 조회(findById · findByIdForUpdate)만 LOOKUP_DELAY_MS 만큼 늦추는 감시 대상. 나머지 메서드는 원래 구현 그대로 동작한다
+	@MockitoSpyBean
+	MemberRepository memberRepository;
 
 	// 이 테스트가 만든 행만 지우려고 번호를 기억해 둔다
 	private final List<Long> memberIds = new ArrayList<>();
@@ -61,10 +62,20 @@ class OnboardingConcurrencyIntegrationTest {
 		jdbc.update("insert into framework (code, name, sort) values ('GRI101', 'GRI101', 901) on conflict do nothing");
 	}
 
+	@BeforeEach
+	void 조회를_늦춘다() {
+		Answer<Object> 늦게_돌려준다 = invocation -> {
+			Object found = invocation.callRealMethod();
+			Thread.sleep(LOOKUP_DELAY_MS);
+			return found;
+		};
+		Mockito.doAnswer(늦게_돌려준다).when(memberRepository).findById(Mockito.anyLong());
+		Mockito.doAnswer(늦게_돌려준다).when(memberRepository).findByIdForUpdate(Mockito.anyLong());
+	}
+
 	@AfterEach
 	void 만든_행만_지운다() {
-		// 정리: 신호를 끄고, 이 테스트가 만든 공시 기준 -> 회원 -> 기업 순서로 지운다(외래키 순서)
-		lookupDone = null;
+		// 정리: 이 테스트가 만든 공시 기준 -> 회원 -> 기업 순서로 지운다(외래키 순서)
 		// 한 번 지우다 실패해도 나머지는 계속 지운다(남는 행을 줄이려고)
 		for (Long orgId : orgIds) {
 			deleteQuietly("delete from org_framework where org_id = ?", orgId);
@@ -161,27 +172,25 @@ class OnboardingConcurrencyIntegrationTest {
 
 	/** 두 작업을 두 스레드에서 같은 순간에 출발시키고, 각 결과(반환값 또는 예외)를 순서대로 돌려준다. */
 	private List<Object> 동시에_실행한다(Callable<?> first, Callable<?> second) throws Exception {
-		// 1) 두 요청이 회원 조회를 끝낸 시점을 맞추는 신호를 새로 꽂는다
-		lookupDone = new CountDownLatch(2);
-		// 2) 동시에 출발시키는 신호(출발선)
+		// 1) 동시에 출발시키는 신호(출발선)
 		CountDownLatch start = new CountDownLatch(1);
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
 			List<Future<Object>> futures = new ArrayList<>();
 			for (Callable<?> task : List.of(first, second)) {
 				futures.add(pool.submit(() -> {
-					// 3) 출발 신호가 올 때까지 기다린다
+					// 2) 출발 신호가 올 때까지 기다린다
 					start.await();
 					try {
-						// 4) 성공하면 반환값을 결과로 쓴다
+						// 3) 성공하면 반환값을 결과로 쓴다
 						return task.call();
 					} catch (Exception e) {
-						// 5) 실패하면 예외 자체를 결과로 쓴다
+						// 4) 실패하면 예외 자체를 결과로 쓴다
 						return e;
 					}
 				}));
 			}
-			// 6) 출발 신호를 보낸다
+			// 5) 출발 신호를 보낸다
 			start.countDown();
 			List<Object> results = new ArrayList<>();
 			for (Future<Object> future : futures) {
@@ -211,41 +220,5 @@ class OnboardingConcurrencyIntegrationTest {
 		// 성공은 정확히 1개
 		assertThat(winners).as("%d번째 라운드에서 성공한 요청 수(결과: %s)", round, results).hasSize(1);
 		return winners.get(0);
-	}
-
-	/** 회원 저장소의 조회 메서드(find*)가 끝난 뒤 두 요청이 서로 만날 때까지 잠깐 기다리게 감싸는 시험용 설정. */
-	@TestConfiguration
-	static class SyncConfig {
-
-		@Bean
-		static BeanPostProcessor memberRepositorySync() {
-			return new BeanPostProcessor() {
-				@Override
-				public Object postProcessAfterInitialization(Object bean, String beanName) {
-					// 1) MemberRepository 구현체가 아니면 그대로 둔다
-					if (!(bean instanceof MemberRepository)) {
-						return bean;
-					}
-					// 2) 구현체를 감싸는 프록시(대리 객체)를 돌려준다
-					return Proxy.newProxyInstance(MemberRepository.class.getClassLoader(),
-							new Class<?>[] { MemberRepository.class }, (proxy, method, args) -> {
-								try {
-									// 3) 진짜 메서드를 먼저 실행한다(조회면 이 시점에 읽기를 마친다)
-									Object value = method.invoke(bean, args);
-									// 4) id 로 찾는 조회 직후, 신호가 켜져 있으면 상대 요청도 조회를 마칠 때까지 최대 0.3초 기다린다
-									//    (잠금이 있어 상대가 못 들어오면 시간이 지나 그냥 진행한다)
-									CountDownLatch latch = lookupDone;
-									if (latch != null && (method.getName().equals("findById") || method.getName().equals("findByIdForUpdate"))) {
-										latch.countDown();
-										latch.await(300, TimeUnit.MILLISECONDS);
-									}
-									return value;
-								} catch (InvocationTargetException e) {
-									throw e.getCause();
-								}
-							});
-				}
-			};
-		}
 	}
 }
