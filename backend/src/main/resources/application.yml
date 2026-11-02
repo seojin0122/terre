@@ -30,7 +30,8 @@ spring:
   servlet:
     multipart:
       max-file-size: 30MB
-      max-request-size: 30MB
+      # 파일 30MB 외에 multipart 헤더와 boundary가 차지하는 공간을 허용한다.
+      max-request-size: 32MB
 
 server:
   port: 8080

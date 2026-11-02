@@ -50,6 +50,7 @@ import tools.jackson.databind.ObjectMapper;
 class UploadHttpIntegrationTest {
 
 	private static final String BOUNDARY = "it-boundary-60";
+	private static final int MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 	// 첨부 파일을 둘 임시 폴더(테스트가 끝나면 지워진다)
 	@TempDir
@@ -136,6 +137,44 @@ class UploadHttpIntegrationTest {
 	}
 
 	@Test
+	void 정확히_30MiB인_PDF는_허용하고_저장_크기와_내려받은_바이트가_같다() throws Exception {
+		// multipart 전체 본문은 파일 상한보다 크지만, 파일 자체가 정확히 상한이면 허용한다.
+		HttpResponse<String> uploaded = 정해진_크기의_PDF를_올린다(MAX_FILE_BYTES);
+
+		assertThat(uploaded.statusCode()).as(uploaded.body()).isEqualTo(201);
+		long id = json(uploaded).get("id").asLong();
+		assertThat(json(uploaded).get("sizeBytes").asLong()).isEqualTo(MAX_FILE_BYTES);
+		assertThat(jdbc.queryForObject("select size_bytes from upload where id = ?", Long.class, id))
+				.isEqualTo((long) MAX_FILE_BYTES);
+		assertThat(디스크_파일_수()).isEqualTo(1);
+
+		HttpResponse<byte[]> downloaded = 내려받는다(corpA, id);
+		assertThat(downloaded.statusCode()).isEqualTo(200);
+		assertThat(downloaded.body()).hasSize(MAX_FILE_BYTES);
+		byte[] prefix = pdf();
+		int mismatch = -1;
+		for (int i = 0; i < downloaded.body().length; i++) {
+			byte expected = i < prefix.length ? prefix[i] : 0;
+			if (downloaded.body()[i] != expected) {
+				mismatch = i;
+				break;
+			}
+		}
+		assertThat(mismatch).as("원본 PDF 헤더와 나머지 0 바이트를 모두 보존해야 한다").isEqualTo(-1);
+	}
+
+	@Test
+	void 파일_상한보다_1바이트_큰_PDF는_413이고_행과_파일을_남기지_않는다() throws Exception {
+		// 전체 요청은 32MB 이하여도 파일별 30MB 제한은 그대로 적용한다.
+		HttpResponse<String> response = 정해진_크기의_PDF를_올린다(MAX_FILE_BYTES + 1);
+
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(413);
+		assertThat(json(response).get("code").asString()).isEqualTo("UPLOAD_TOO_LARGE");
+		assertThat(jdbc.queryForObject("select count(*) from upload where org_id = ?", Long.class, orgA)).isZero();
+		assertThat(디스크_파일_수()).isZero();
+	}
+
+	@Test
 	void 제한_크기를_넘으면_서블릿_해석에서_막혀_413_과_팀_오류_본문이다() throws Exception {
 		// 준비(Given): 30 MB 를 조금 넘는 파일을 끊어 보내기(chunked)로 보낸다. 서버가 실제로 30 MB 까지 읽다가 거절한다
 		byte[] head = 파일_칸_머리("큰 파일.pdf", "application/pdf");
@@ -156,7 +195,8 @@ class UploadHttpIntegrationTest {
 
 	@Test
 	void 브라우저처럼_길이를_밝힌_크기_초과_요청도_413_본문을_끝까지_받는다() throws Exception {
-		// 준비(Given): Content-Length 를 붙여 30 MB 를 넘는 요청. 서버는 본문을 읽기 전에 길이만 보고 거절한다.
+		// 준비(Given): 전체 요청은 32 MB 이하지만, 파일별 30 MB 상한을 넘는 Content-Length 요청이다.
+		// multipart 해석 중 파일 크기를 확인해 거절해도 응답 본문을 끝까지 받을 수 있어야 한다.
 		// 앞단 nginx 상한(32 MB) 바로 아래까지 거절된 본문을 읽고 버려야 응답이 끊기지 않는다
 		for (long size : new long[] { 30L * 1024 * 1024 + 512 * 1024, 32L * 1024 * 1024 - 1024 }) {
 			byte[] body = new byte[(int) size];
@@ -270,6 +310,18 @@ class UploadHttpIntegrationTest {
 		body.write(content);
 		body.write(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
 		return postUploads(cookie, "multipart/form-data; boundary=" + BOUNDARY, body.toByteArray());
+	}
+
+	/** 실제 파일 크기와 multipart 부가 크기를 분리하고 Content-Length 를 명시해 전송한다. */
+	private HttpResponse<String> 정해진_크기의_PDF를_올린다(int fileSize) throws Exception {
+		byte[] head = 파일_칸_머리("상한 근거.pdf", "application/pdf");
+		byte[] tail = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+		byte[] prefix = pdf();
+		byte[] body = new byte[head.length + fileSize + tail.length];
+		System.arraycopy(head, 0, body, 0, head.length);
+		System.arraycopy(prefix, 0, body, head.length, prefix.length);
+		System.arraycopy(tail, 0, body, head.length + fileSize, tail.length);
+		return postUploads(corpA, "multipart/form-data; boundary=" + BOUNDARY, body);
 	}
 
 	private HttpResponse<byte[]> 내려받는다(String cookie, long id) throws Exception {
