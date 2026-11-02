@@ -8,6 +8,9 @@ import java.util.Optional;
 /** 근거 첨부 파일을 서버 저장소(디스크)에 두는 포트. 구현은 infrastructure 가 맡는다. */
 public interface FileStore {
 
+    /** 분석 중복 판정에 쓰는 실제 파일 지문. 파일 내용을 응답에 싣지 않는다. */
+    String fingerprint(Path path) throws IOException;
+
 	/**
 	 * 파일을 기업별 폴더에 새 이름으로 저장한다(원래 이름은 DB 에 둔다).
 	 *

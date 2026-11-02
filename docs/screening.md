@@ -1,6 +1,6 @@
 # Screening 서비스 실행과 연결 확인
 
-S15P31C107-33은 FastAPI 서비스의 실행 골격과 백엔드 연결을 구성해요. 문서 파싱·종 후보 추출·외부 분석 API 호출은 아직 구현하지 않아요.
+S15P31C107-33은 FastAPI 서비스의 실행 골격과 백엔드 연결을 구성해요. 135번에서 추가한 PDF 공시 근거 추출·GMS Responses 연결·후보 저장 API는 [기업 PDF 분석](pdf-evidence-screening.md)을 참고해요. 종명 추출은 별도 범위예요.
 
 ## API와 설정
 
@@ -8,7 +8,7 @@ S15P31C107-33은 FastAPI 서비스의 실행 골격과 백엔드 연결을 구�
 
 | 환경변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `rules` | 현재는 `rules`, CI용 `fixture`만 허용해요. 다른 값이면 시작에 실패해요. 분석 기능을 실행하는 설정은 아직 아니에요. |
+| `LLM_PROVIDER` | `rules` | `rules`·CI용 `fixture`는 기존 건강 점검을 유지해요. PDF 분석은 `api`와 승인된 키를 설정해요. 다른 값은 시작 시 거절해요. |
 | `UPLOAD_DIR` | `/data/uploads` | backend와 공유할 업로드 경로예요. 시작할 때 읽되 폴더를 만들거나 파일에 접근하지 않아요. |
 
 `fixtures/.gitkeep`은 기존 Dockerfile의 복사 경로를 유지해요. 원본·회사 자료는 넣지 않아요.

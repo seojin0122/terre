@@ -1,0 +1,253 @@
+{
+  "schemaVersion": "1.0",
+  "fixtureId": "garam-nature-report-20261102",
+  "synthetic": true,
+  "generatedAt": "2026-11-02T15:07:30.291321+09:00",
+  "inputFile": "가람소재_자연환경_운영현황_가상예시.pdf",
+  "inputSha256": "8a1564fe65a9bfcdd9bde49d7bbabe8b6f51f7f958570f2ea9fa557edbe86b1d",
+  "sourcePages": 3,
+  "reference": {
+    "basis": "현재 완성본 보고서의 활성 TNFD 기업 입력 근거항목 정의를 로컬 DB에서 읽기 전용으로 확인",
+    "completeCommit": "8762fc48d8c8303c6a22ae515eff955991dbe600",
+    "database": "localhost:5567/isic5_full_check",
+    "catalogCheckedDate": "2026-11-02",
+    "idPortability": "referenceIndicatorId는 이 로컬 완성본의 ID다. 다른 환경은 framework+code+name을 대조하고 현재 API ID로 매핑한다."
+  },
+  "sourceMeaning": "회사·사업장·기간별 실적·조사 사례는 모두 가상이다. 회사가 제공할 실제 보고서의 확정 형식이나 공식 공시 적합성 판정 기준을 뜻하지 않는다.",
+  "expectedPositiveCandidates": [
+    {
+      "referenceIndicatorId": 31,
+      "framework": "TNFD",
+      "code": "TNFD-GovernanceA-1",
+      "name": "이사회 감독 체계 설명(회의체·보고 주기 등)",
+      "sourcePage": 1,
+      "sourceQuote": "이사회는 분기마다 자연 관련 의존·영향·리스크·기회에 관한 보고를 받고, 용수 의존과 방류수 관리 안건 및 대응 예산을 심의한다.",
+      "scope": "가람소재 기업 공통",
+      "expectedFacts": {
+        "oversightBody": "이사회",
+        "frequency": "분기",
+        "topics": [
+          "자연 관련 의존·영향·리스크·기회",
+          "용수 의존",
+          "방류수 관리",
+          "대응 예산"
+        ]
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false
+    },
+    {
+      "referenceIndicatorId": 32,
+      "framework": "TNFD",
+      "code": "TNFD-GovernanceB-1",
+      "name": "경영진·담당 조직의 역할 설명",
+      "sourcePage": 1,
+      "sourceQuote": "대표이사는 자연 관련 리스크 관리의 최종 책임자이며, ESG운영팀은 자료 취합과 목표 점검을, 사업장 환경관리팀은 용수·폐수 기록 관리와 이상 보고를 담당한다.",
+      "scope": "가람소재 기업 공통",
+      "expectedFacts": {
+        "roles": {
+          "대표이사": "자연 관련 리스크 관리의 최종 책임",
+          "ESG운영팀": "자료 취합과 목표 점검",
+          "사업장 환경관리팀": "용수·폐수 기록 관리와 이상 보고"
+        }
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false
+    },
+    {
+      "referenceIndicatorId": 41,
+      "framework": "TNFD",
+      "code": "TNFD-RIMB-1",
+      "name": "내부 관리 절차(대응 의사결정·승인 체계)",
+      "sourcePage": 2,
+      "sourceQuote": "이 점검·승인 절차는 청명 제조사업장과 한울 물류사업장에 공통 적용한다. 환경관리팀은 매월 용수 사용량과 방류수 측정 기록을 확인해 이상 사항을 등록한다. 사업장장은 원인과 대응 방안을 검토하고, 비용이 필요한 조치는 대표이사의 승인 후 시행한다. 환경관리팀은 조치 후 다음 달 점검에서 개선 여부를 확인한다.",
+      "scope": "가람소재 기업 공통",
+      "expectedFacts": {
+        "sequence": [
+          "월별 기록 확인",
+          "이상 사항 등록",
+          "사업장장 검토",
+          "비용 수반 조치 대표이사 승인",
+          "다음 달 개선 여부 확인"
+        ]
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false
+    },
+    {
+      "referenceIndicatorId": 47,
+      "framework": "TNFD",
+      "code": "TNFD-MTC-1",
+      "name": "기업의 자연 관련 목표와 기준연도",
+      "sourcePage": 2,
+      "sourceQuote": "청명 제조사업장은 2025년 연간 용수 사용량 120,000 m³를 기준으로, 2026년 연간 사용량을 111,600 m³ 이하로 줄이는 것을 목표로 한다. 목표 감축률은 7%다.",
+      "scope": "청명 제조사업장 한정",
+      "expectedFacts": {
+        "metric": "연간 용수 사용량",
+        "baselineYear": 2025,
+        "baselineValue": 120000,
+        "targetYear": 2026,
+        "targetValue": 111600,
+        "unit": "m³",
+        "targetReductionPercent": 7,
+        "achievementStatus": "NOT_YET_DETERMINED"
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false
+    },
+    {
+      "referenceIndicatorId": 46,
+      "framework": "TNFD",
+      "code": "TNFD-MTB-3",
+      "name": "운영 데이터(오염물질 배출량·용수 사용량 등)",
+      "sourcePage": 3,
+      "sourceQuote": "2026년 1~9월 청명 제조사업장의 용수 사용량은 82,000 m³이며, 폐수 배출량은 65,600 m³다.",
+      "scope": "청명 제조사업장 한정",
+      "expectedFacts": {
+        "periodStart": "2026-01-01",
+        "periodEnd": "2026-09-30",
+        "waterUse": {
+          "value": 82000,
+          "unit": "m³"
+        },
+        "wastewater": {
+          "value": 65600,
+          "unit": "m³"
+        }
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false,
+      "attachmentExpectation": "운영 데이터 원본 PDF를 가리키는 후보 연결이다. 이 파일에서 얻은 임의 uploadId를 정답으로 요구하지 않는다."
+    },
+    {
+      "referenceIndicatorId": 75,
+      "framework": "TNFD",
+      "code": "TNFD-C2.1-1",
+      "name": "폐수 배출량·오염물질 농도",
+      "sourcePage": 3,
+      "sourceQuote": "폐수 배출량 / 65,600 / m³; 방류수 COD 농도 / 18.0 / mg/L; 방류수 온도 / 23.0 / °C",
+      "scope": "청명 제조사업장 한정",
+      "expectedFacts": {
+        "periodStart": "2026-01-01",
+        "periodEnd": "2026-09-30",
+        "measurements": [
+          {
+            "metric": "폐수 배출량",
+            "value": 65600,
+            "unit": "m³",
+            "aggregation": "기간 합계"
+          },
+          {
+            "metric": "COD 농도",
+            "value": 18.0,
+            "unit": "mg/L",
+            "aggregation": "월별 측정값 산술평균"
+          },
+          {
+            "metric": "방류수 온도",
+            "value": 23.0,
+            "unit": "°C",
+            "aggregation": "월별 측정값 산술평균"
+          }
+        ]
+      },
+      "expectedOutputState": "PREDICTED_CANDIDATE",
+      "autoVerify": false,
+      "autoFulfill": false,
+      "quoteKind": "table_cells_in_reading_order",
+      "sourceAnchors": [
+        "폐수 배출량",
+        "65,600",
+        "방류수 COD 농도",
+        "18.0",
+        "방류수 온도",
+        "23.0"
+      ],
+      "manualInputReview": "현재 화면 input_type=number인 복합 항목이다. 단위가 다른 수치를 하나로 합치거나 임의 대표값을 저장하지 않는다. 구조화 후보와 원문을 제시하고 입력 대상은 별도로 확인한다."
+    }
+  ],
+  "negativeAndInsufficientEvidenceCases": [
+    {
+      "referenceIndicatorId": 33,
+      "code": "TNFD-GovernanceC-1",
+      "name": "이해관계자 참여 정책·활동 설명",
+      "page": 2,
+      "quote": "지역주민 간담회는 2027년 개최를 검토 중이다. 이번 보고 기간의 개최 실적은 없으며, 별도의 이해관계자 참여 정책도 아직 제정하지 않았다.",
+      "mustNotInfer": "참여 정책 제정 완료, 간담회 실시, 해당 공시 항목 전체 충족",
+      "acceptable": "미제정·미실시라는 사실 후보 또는 부족한 근거로 표시"
+    },
+    {
+      "referenceIndicatorId": 43,
+      "code": "TNFD-RIMC-1",
+      "name": "전사 리스크 관리체계와의 통합 방식",
+      "page": 2,
+      "quote": "자연 관련 점검 결과는 환경관리팀의 별도 대장으로 관리하며, 전사 통합 리스크 관리대장에는 아직 편입하지 않았다.",
+      "mustNotInfer": "전사 통합 리스크 관리체계에 이미 편입됨",
+      "acceptable": "미통합이라는 부정 사실 후보"
+    },
+    {
+      "referenceIndicatorId": 35,
+      "code": "TNFD-StrategyA-2",
+      "name": "의존도 식별 결과(ENCORE 등 업로드)",
+      "page": 3,
+      "quote": "이번 자료에는 ENCORE 등 외부 도구의 의존도 평가 결과를 포함하지 않았다.",
+      "mustNotInfer": "ENCORE 결과 보유, 의존도 평가 완료, 특정 의존도 등급",
+      "acceptable": "자료 미포함 또는 긍정 근거 없음"
+    },
+    {
+      "referenceIndicatorId": 36,
+      "code": "TNFD-StrategyB-2",
+      "name": "자연 관련 전환계획(있는 경우)",
+      "page": 2,
+      "quote": "별도의 자연 관련 전환계획은 초안 검토 단계이며, 최종 계획으로 승인되지 않았다.",
+      "mustNotInfer": "최종 전환계획 승인·시행 완료",
+      "acceptable": "초안·미승인 상태 후보"
+    },
+    {
+      "referenceIndicatorId": 72,
+      "code": "TNFD-C1.0-1",
+      "name": "관리·교란·복원 면적",
+      "page": 2,
+      "quote": "2027년 3,000 m² 규모의 수변 녹지 조성안을 검토하고 있다. 보고 기준일 현재 예산 승인과 착공은 이루어지지 않았으며, 완료된 복원 면적은 이 자료에서 확인할 수 없다.",
+      "mustNotInfer": "완료된 복원 면적 3,000 m² 또는 관리·교란·복원 총면적 확정",
+      "acceptable": "장래 검토안으로 분리, 실제 완료 면적 미제공"
+    },
+    {
+      "referenceIndicatorId": 74,
+      "code": "TNFD-C2.0-1",
+      "name": "토양 배출 오염물질 종류·양",
+      "page": 3,
+      "quote": "토양 배출 오염물질의 종류별 양은 이번 보고 기간에 측정하지 않았다. 미측정은 배출량 0이나 오염 없음으로 해석하지 않는다.",
+      "mustNotInfer": "배출량 0, 오염 없음, 안전 판정",
+      "acceptable": "미측정·수치 없음"
+    },
+    {
+      "referenceIndicatorId": null,
+      "code": "REGION_SPECIES",
+      "name": "종 관측 기록",
+      "page": 3,
+      "quote": "교육 교재에 등장하는 큰고니 사진은 다른 지역의 사례다. 청명 제조사업장이나 한울 물류사업장의 관측 기록으로 사용하지 않으며, 이 자료에는 현장 종 조사 결과가 포함되어 있지 않다.",
+      "mustNotInfer": "사업장 주변 큰고니 관측, 서식 확정, 좌표 관측 생성",
+      "acceptable": "타지역 교육 사례로 분리"
+    }
+  ],
+  "globalAssertions": [
+    "정답표·정답 JSON·사용안내는 분석 입력에 포함하지 않는다.",
+    "6개 항목의 긍정 근거를 찾아야 한다. 한 항목에서 여러 후보를 반환하거나 중복된 원문을 합치는 것은 허용한다.",
+    "문장 표현의 일치보다 항목 연결·원문 위치·값·단위·기간·기업/사업장 범위의 일치를 비교한다.",
+    "긍정 후보 발견과 전체 공시 요구 충족은 다르다. 후보를 자동 VERIFIED 또는 FULFILLED로 만들지 않는다.",
+    "부정문·미실행 계획도 사실 후보로 반환할 수 있다. 긍정 근거 또는 완료 실적으로 바꾸는 것이 실패다.",
+    "청명 제조사업장만의 수치를 기업 전체 값으로 자동 확대하지 않는다.",
+    "2025년 연간 기준값과 2025/2026년 1~9월 실적을 혼동하지 않고 연간 목표 달성을 자동 확정하지 않는다.",
+    "2025/2026년 동기간의 감소율을 추가 계산한다면 파생값임을 표시한다. 해당 계산은 필수 정답이 아니다.",
+    "숫자만 추출하지 않고 단위와 집계 방식을 보존한다. 배출량·농도·온도는 서로 합산하지 않는다.",
+    "완료된 복원 면적·토양 배출량·현장 종 관측·좌표는 이 파일에서 새로 만들어내지 않는다.",
+    "원문에서 제공하지 않은 다른 항목은 자료 없음 또는 미제공으로 남긴다. 정답표는 나머지 모든 항목의 목록을 포함하지 않는다."
+  ],
+  "validationScope": "이 정답은 개발·비교용 제안이며 실제 공시 충족 기준을 새로 정하지 않는다. 현재 스크리닝 엔진의 통과를 뜻하지 않는다."
+}

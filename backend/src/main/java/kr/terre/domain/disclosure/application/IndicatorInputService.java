@@ -13,6 +13,16 @@ public class IndicatorInputService {
 	// 공시 지표 읽기 포트
 	private final IndicatorRepository indicatorRepository;
 
+    public record ScreeningDefinition(long id, String framework, String code, String name, String requirements,
+            String inputType, boolean siteScoped) {}
+
+    /** 59번 조회 API와 독립적으로 현재 활성 근거항목의 분석용 정의를 읽는다. */
+    public java.util.List<ScreeningDefinition> screeningDefinitions(java.util.List<Long> ids) {
+        return indicatorRepository.findActiveScreening(ids).stream().map(d ->
+                new ScreeningDefinition(d.id(), d.framework(), d.code(), d.name(), d.requirements(),
+                        d.inputType(), d.siteScoped())).toList();
+    }
+
 	/**
 	 * 지금 쓰는 지표의 입력 정의. 없는 번호이거나 쓰지 않는 지표면 빈 Optional 이다.
 	 *
