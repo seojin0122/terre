@@ -19,12 +19,15 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 
 	// 대조표 버전 종류: 업종-압력·발전원-압력이 같은 종류(대조표 1)로 묶여 있다.
 	private static final String INDUSTRY_PRESSURE_KIND = "INDUSTRY_PRESSURE";
+	// 압력 계산에 쓰는 압력 기준 분류 체계. pressure_type 에는 다른 체계(BASIC 등)도 섞여 있을 수 있어 걸러야 한다.
+	private static final String ENCORE_SCHEME = "ENCORE";
 
 	private final JdbcTemplate jdbc;
 
 	@Override
 	public List<String> pressureCodesInOrder() {
-		return jdbc.queryForList("SELECT code FROM pressure_type ORDER BY sort", String.class);
+		return jdbc.queryForList(
+				"SELECT code FROM pressure_type WHERE scheme = ? ORDER BY sort", String.class, ENCORE_SCHEME);
 	}
 
 	@Override
