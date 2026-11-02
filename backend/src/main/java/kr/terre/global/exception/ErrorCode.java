@@ -31,6 +31,14 @@ public enum ErrorCode {
 	ALREADY_ONBOARDED(HttpStatus.CONFLICT, "이미 첫 설정을 마쳤습니다."),
 	FRAMEWORK_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 등록된 공시 기준 코드입니다."),
 	FRAMEWORK_NOT_FOUND(HttpStatus.NOT_FOUND, "공시 기준을 찾을 수 없습니다."),
+	// 근거 입력(#60): 없는 지표이거나 지금 쓰지 않는 지표
+	INDICATOR_NOT_FOUND(HttpStatus.NOT_FOUND, "찾는 근거항목이 없습니다."),
+	// 근거 첨부 파일(#60): 없는 번호 · 볼 수 없는 기업의 파일 · 디스크에서 사라진 파일
+	UPLOAD_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없습니다."),
+	// 근거 첨부 파일(#60): 30 MB 상한(application.yml 의 multipart 상한과 같다)
+	UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "30 MB 이하 파일만 올릴 수 있습니다."),
+	// 근거 첨부 파일(#60): 받을 수 있는 형식이 아니거나 내용이 확장자와 맞지 않음
+	UPLOAD_TYPE_INVALID(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CSV · XLSX · PDF · Word 파일만 올릴 수 있습니다."),
 	// 공백 · 밑줄 · 가운뎃점만으로 된 코드는 지표 엑셀 검사가 어떤 칸과도 맞출 수 없어 등록 단계에서 막는다.
 	FRAMEWORK_CODE_INVALID(HttpStatus.BAD_REQUEST, "공시 기준 코드에는 공백 · 밑줄(_) · 가운뎃점(·) 말고 다른 글자가 하나 이상 있어야 합니다."),
 	// 지표 엑셀 검사는 대소문자 · 공백 · 밑줄 · 가운뎃점을 무시하고 코드를 맞추므로, 그것만 다른 코드는 같은 코드로 본다.

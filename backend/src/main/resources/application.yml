@@ -30,10 +30,15 @@ spring:
   servlet:
     multipart:
       max-file-size: 30MB
-      max-request-size: 30MB
+      # 파일 30MB 외에 multipart 헤더와 boundary가 차지하는 공간을 허용한다.
+      max-request-size: 32MB
 
 server:
   port: 8080
+  tomcat:
+    # 크기 초과로 거절한 업로드의 남은 본문을 읽고 버릴 한도. 기본값(2MB)이면 응답을 보내다 연결을 끊어 413 을 끝까지 받지 못한다.
+    # 앞단 nginx 상한(32m)을 넘는 값으로 둔다.
+    max-swallow-size: 40MB
 
 management:
   endpoints:

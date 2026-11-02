@@ -70,4 +70,12 @@ public class IndicatorExplanationEntity {
 	/** 추정값 */
 	@Column(name = "estimate_value", length = 200)
 	private String estimateValue;
+
+	/** 산출 방법(추정값일 때) — V20 */
+	@Column(name = "method")
+	private String method;
+
+	/** 가정(추정값일 때) — V20 */
+	@Column(name = "assumption")
+	private String assumption;
 }

@@ -1,0 +1,130 @@
+package kr.terre.domain.evidence.infrastructure;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockStatic;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.UUID;
+import kr.terre.TerreProperties;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
+
+class LocalFileStoreTest {
+
+	@TempDir
+	Path root;
+
+	@Test
+	void 정상_저장하면_바이트와_크기_SHA256_및_절대경로를_유지한다() throws Exception {
+		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
+		LocalFileStore store = store();
+
+		var saved = store.save(7L, "pdf", new ByteArrayInputStream(content));
+		Path path = Path.of(saved.storagePath());
+
+		assertThat(path).isAbsolute().startsWith(root.resolve("7"));
+		assertThat(Files.readAllBytes(path)).isEqualTo(content);
+		assertThat(saved.sizeBytes()).isEqualTo(content.length);
+		assertThat(saved.sha256()).isEqualTo(HexFormat.of().formatHex(
+				MessageDigest.getInstance("SHA-256").digest(content)));
+		assertThat(store.find(saved.storagePath())).contains(path);
+	}
+
+	@Test
+	void 복사_도중_입출력_오류가_나면_부분_파일만_지우고_기존_파일은_남긴다() throws Exception {
+		Path orgDir = Files.createDirectories(root.resolve("7"));
+		Path existing = Files.writeString(orgDir.resolve("existing.pdf"), "기존 합성 파일");
+		IOException failure = new IOException("합성 입력 중단");
+
+		assertThatThrownBy(() -> store().save(7L, "pdf", failsAfter8192Bytes(failure)))
+				.isSameAs(failure);
+
+		try (var files = Files.list(orgDir)) {
+			assertThat(files.toList()).containsExactly(existing);
+		}
+		assertThat(Files.readString(existing)).isEqualTo("기존 합성 파일");
+	}
+
+	@Test
+	void 복사_도중_런타임_오류가_나도_부분_파일을_지우고_처음_오류를_전달한다() throws Exception {
+		IllegalStateException failure = new IllegalStateException("합성 스트림 오류");
+
+		assertThatThrownBy(() -> store().save(7L, "pdf", failsAfter8192Bytes(failure)))
+				.isSameAs(failure);
+
+		try (var files = Files.list(root.resolve("7"))) {
+			assertThat(files.toList()).isEmpty();
+		}
+	}
+
+	@Test
+	void 저장명이_겹쳐_파일을_만들지_못하면_기존_파일을_삭제하지_않는다() throws Exception {
+		UUID id = UUID.fromString("00000000-0000-0000-0000-000000000007");
+		Path orgDir = Files.createDirectories(root.resolve("7"));
+		Path existing = Files.writeString(orgDir.resolve(id + ".pdf"), "기존 합성 파일");
+
+		try (MockedStatic<UUID> uuids = mockStatic(UUID.class)) {
+			uuids.when(UUID::randomUUID).thenReturn(id);
+			assertThatThrownBy(() -> store().save(7L, "pdf", new ByteArrayInputStream(new byte[] { 1 })))
+					.isInstanceOf(FileAlreadyExistsException.class);
+		}
+
+		assertThat(Files.readString(existing)).isEqualTo("기존 합성 파일");
+		try (var files = Files.list(orgDir)) {
+			assertThat(files.toList()).containsExactly(existing);
+		}
+	}
+
+	private LocalFileStore store() {
+		return new LocalFileStore(new TerreProperties("unused-test-key", 30, 14, false,
+				null, null, root.toString(), null, null, null));
+	}
+
+	/** 한 번 실제 디스크에 쓸 분량을 반환한 다음, 지정한 오류를 던지는 합성 입력. */
+	private static InputStream failsAfter8192Bytes(Exception failure) {
+		return new InputStream() {
+			private int sent;
+
+			@Override
+			public int read() throws IOException {
+				if (sent >= 8192) {
+					fail();
+				}
+				sent++;
+				return 65;
+			}
+
+			@Override
+			public int read(byte[] bytes, int offset, int length) throws IOException {
+				if (length == 0) {
+					return 0;
+				}
+				if (sent >= 8192) {
+					fail();
+				}
+				int size = Math.min(length, 8192 - sent);
+				Arrays.fill(bytes, offset, offset + size, (byte) 65);
+				sent += size;
+				return size;
+			}
+
+			private void fail() throws IOException {
+				if (failure instanceof IOException ioFailure) {
+					throw ioFailure;
+				}
+				throw (RuntimeException) failure;
+			}
+		};
+	}
+}
