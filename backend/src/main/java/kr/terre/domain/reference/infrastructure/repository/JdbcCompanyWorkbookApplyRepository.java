@@ -13,6 +13,9 @@ import java.util.Optional;
 import java.util.Set;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookData;
+import kr.terre.domain.reference.model.CompanyTable;
+import kr.terre.domain.reference.model.CompanyTableKind;
+import kr.terre.domain.reference.model.CompanyTableVersion;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
 import kr.terre.domain.reference.model.IndustryMappingVersion;
 import kr.terre.domain.reference.model.PriorityThresholds;
@@ -38,10 +41,12 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
             "dataset", "공식 자료를 연결한 Terre 2.0용 파생 매핑 데이터");
     private final JdbcTemplate db;
     private final ObjectMapper json;
+    private final CompanyTableSnapshots tables;
 
     public JdbcCompanyWorkbookApplyRepository(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
         this.json = json;
+        this.tables = new CompanyTableSnapshots(db, json);
     }
 
     @Override
@@ -284,6 +289,74 @@ public class JdbcCompanyWorkbookApplyRepository implements CompanyWorkbookApplyR
                 throw new IllegalStateException("활성화할 대조표 버전이 없습니다");
             }
         });
+    }
+
+    @Override public List<CompanyTable> tables() { return tables.tables(); }
+    @Override public Optional<CompanyTableVersion> tableVersion(CompanyTableKind kind, long id) { return tables.version(kind, id); }
+    @Override public void sealTables(Map<String, Long> versions) { tables.seal(versions); }
+    @Override public Map<String, Long> knownWorkbook(String sha256, Set<String> kinds) { return tables.known(sha256, kinds); }
+    @Override public boolean seenWorkbook(String sha256) { return tables.seen(sha256); }
+    @Override public void describeTables(Map<String, Long> versions, String label, String fileName, Long uploadedBy) {
+        tables.describe(versions, label, fileName, uploadedBy);
+    }
+
+    @Override
+    public void checkpointActiveTables() {
+        if (Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM table_version WHERE kind=? AND active
+                    AND NOT jsonb_exists(metadata,'isic4_basis'))
+                """, Boolean.class, INDUSTRY_PRESSURE))) {
+            String basis = inheritedIsic4Basis();
+            db.update("""
+                    UPDATE table_version SET metadata=metadata || jsonb_build_object('isic4_basis',?::jsonb)
+                    WHERE kind=? AND active AND NOT jsonb_exists(metadata,'isic4_basis')
+                    """, basis, INDUSTRY_PRESSURE);
+        }
+        tables.checkpoint();
+    }
+
+    @Override
+    public void restoreTable(CompanyTableKind kind, long id) {
+        tables.restore(kind, id);
+        if (kind != CompanyTableKind.INDUSTRY_PRESSURE || hasOfficialMapping()) return;
+        var metadata = json.readTree(db.queryForObject("SELECT metadata::text FROM table_version WHERE id=?", String.class, id));
+        var basis = metadata.path("isic4_basis");
+        if (!basis.path("isics").isArray() || !basis.path("links").isArray()) {
+            throw new IllegalStateException("복원할 국제 업종 근거가 없습니다");
+        }
+        var isics = new ArrayList<CompanyWorkbookData.Isic>();
+        var links = new ArrayList<CompanyWorkbookData.IndustryLink>();
+        for (var row : basis.path("isics")) isics.add(new CompanyWorkbookData.Isic(
+                row.path("code").asString(), nullable(row, "name_ko"), nullable(row, "name_en"), null));
+        for (var row : basis.path("links")) links.add(new CompanyWorkbookData.IndustryLink(
+                row.path("industry_code").asString(), row.path("isic_code").asString(), nullable(row, "encore_match"),
+                nullable(row, "encore_row_id"), nullable(row, "version"), nullable(row, "ref_date") == null ? null
+                        : java.time.LocalDate.parse(row.path("ref_date").asString()), null));
+        saveIndustryLinks(isics, links, mappingIndustryCodes(), 4);
+    }
+
+    private static String nullable(JsonNode row, String key) {
+        return row.path(key).isNull() || row.path(key).isMissingNode() ? null : row.path(key).asString();
+    }
+
+    @Override
+    public void recordWorkbookUpload(long memberId, String fileName, long size, boolean saved, Integer rows, String message) {
+        db.update("""
+                INSERT INTO upload_log(kind,file_name,size_bytes,uploaded_by,saved,rows_saved,message)
+                VALUES('COMPANY_TABLES',?,?,?,?,?,?)
+                """, fileName, size, memberId, saved, rows, message);
+    }
+
+    @Override
+    public Map<String, Long> activeVersionIds() {
+        Map<String, Long> versions = new LinkedHashMap<>();
+        db.query("""
+                SELECT kind,id FROM table_version WHERE active AND kind IN (?,?,?,?) ORDER BY kind
+                """, rs -> {
+            if (versions.put(rs.getString("kind"), rs.getLong("id")) != null)
+                throw new IllegalStateException("같은 계열의 활성 버전이 여러 개입니다");
+        }, INDUSTRY_PRESSURE, ISSUE_ACTIVITY, FRAMEWORK_INDICATOR, MAPPING);
+        return Map.copyOf(versions);
     }
 
     private long newVersion(String kind, CompanyWorkbookData data, String sha256, String metadata) {

@@ -57,7 +57,7 @@ public class CompanyWorkbookStartupLoader implements ApplicationRunner {
             validation.errors().forEach(error -> log.warn("대조표 오류: {} {}", safe(error.location()), error.message()));
             log.info("대조표 검증: 성공={} 오류={} 경고={}", validation.ok(), validation.errors().size(), validation.warnings().size());
             if (validation.ok()) {
-                var applied = applyService.apply(validation, result.get().sha256());
+                var applied = applyService.bootstrap(validation, result.get().sha256());
                 log.info("대조표 적용: 변경={} 버전 수={} 파일 지문={}",
                         applied.applied(), applied.versions().size(), result.get().sha256());
             }

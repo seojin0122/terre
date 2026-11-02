@@ -37,4 +37,26 @@ public interface CompanyWorkbookApplyRepository {
     void restoreMapping(long id);
 
     void activate(Map<String, Long> versions);
+
+    List<CompanyTable> tables();
+
+    Optional<CompanyTableVersion> tableVersion(CompanyTableKind kind, long id);
+
+    /** 실제 활성 자료만 처음 덮어쓰기 전에 보존한다. 이미 지난 버전은 추측해 채우지 않는다. */
+    void checkpointActiveTables();
+
+    /** 선택 시트 승계와 공시 저장까지 끝난 실제 유효 자료를 해당 적용 회차에 기록한다. */
+    void sealTables(Map<String, Long> versions);
+
+    Map<String, Long> knownWorkbook(String sha256, Set<String> kinds);
+
+    boolean seenWorkbook(String sha256);
+
+    void describeTables(Map<String, Long> versions, String label, String fileName, Long uploadedBy);
+
+    void restoreTable(CompanyTableKind kind, long id);
+
+    void recordWorkbookUpload(long memberId, String fileName, long size, boolean saved, Integer rows, String message);
+
+    Map<String, Long> activeVersionIds();
 }
