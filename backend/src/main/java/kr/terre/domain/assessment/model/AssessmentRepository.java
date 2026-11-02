@@ -49,4 +49,36 @@ public interface AssessmentRepository {
 
     /** 압력 수준×위치 민감도 → 확인 우선 그룹 대조표(priority_matrix). 비어 있으면 임계값으로 판정한다. */
     Map<String, Map<String, String>> priorityMatrix();
+
+    /** 압력 코드별 이름(pressure_type.name). 결과 스냅샷(result_snapshot)에 담을 표시용 이름의 출처다. */
+    Map<String, String> pressureNames();
+
+    /** 압력 수준(코드)별 짧은 표시(pressure_level.label). 결과 스냅샷에 담을 levelLabel 의 출처다. */
+    Map<String, String> pressureLevelLabels();
+
+    /**
+     * 진단 하나를 저장한다(스냅샷 전체 고정). 같은 사업장에 여러 번 저장할 수 있다(재진단마다 새 행).
+     *
+     * @param data 저장할 진단의 스냅샷(사업장·대조표버전·입력·공간·결과 등)
+     * @return 새로 저장된 진단 번호
+     */
+    long saveAssessment(NewAssessment data);
+
+    /**
+     * 저장할 진단 스냅샷. assessment 표의 칼럼과 1:1로 대응한다.
+     *
+     * @param siteId           사업장 번호
+     * @param createdBy        만든 사람(회원 번호)
+     * @param tableVersions    그때 쓴 대조표 버전(종류별 id)
+     * @param radiusM          분석 반경들(m)
+     * @param summary          요약(업종 등)
+     * @param input            진단 입력 전체(업종코드·발전원·ISIC5 연결 등)
+     * @param spatial          공간 분석 값(위치 민감도 등)
+     * @param settings         그때 기준 숫자(없으면 null)
+     * @param siteInputRevision 진단 때 사업장 입력 번호(지금 사업장 정보로 한 진단인지 비교할 값)
+     * @param resultSnapshot   고정한 결과(압력·이슈)
+     */
+    record NewAssessment(long siteId, Long createdBy, Map<String, Object> tableVersions, List<Integer> radiusM,
+            Map<String, Object> summary, Map<String, Object> input, Map<String, Object> spatial,
+            Map<String, Object> settings, Long siteInputRevision, Map<String, Object> resultSnapshot) {}
 }

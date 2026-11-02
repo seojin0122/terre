@@ -1,11 +1,14 @@
 package kr.terre.domain.assessment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import kr.terre.domain.assessment.model.AssessmentRepository;
 import kr.terre.domain.assessment.model.HexMapRepository;
 import kr.terre.domain.assessment.model.HexMapRules;
@@ -14,10 +17,13 @@ import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.reference.application.CurrentReferenceVersions;
+import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,6 +42,14 @@ class AssessmentServiceTest {
     // 핵사곤 지도의 설정값(hex.*, priority.*)을 읽는 포트를 가짜로 대체한다(위치 민감도 판정에 재사용).
     @Mock
     HexMapRepository hexMap;
+
+    // 업종명·ISIC5 연결 현황 조회를 가짜로 대체한다.
+    @Mock
+    IndustryQueryService industries;
+
+    // 지금 활성인 대조표 버전 전체 조회를 가짜로 대체한다.
+    @Mock
+    CurrentReferenceVersions tableVersions;
 
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
@@ -125,5 +139,51 @@ class AssessmentServiceTest {
         assertThat(results.get(0).issueCode()).isEqualTo("ISSUE1");
         assertThat(results.get(0).priority().group()).isEqualTo(HexMapRules.Group.FIRST);
         assertThat(results.get(0).priority().pressureLevel()).isEqualTo("H4");
+    }
+
+    @Test
+    void 진단을_저장하면_압력_이슈_결과와_입력_대조표버전_스냅샷을_함께_남긴다() {
+        // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP), 9번 사업장(지금 입력 변경 번호 5)
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112")).willReturn(
+                List.of(new IndustryPressureRow("CLIMATE", "H4", new BigDecimal("0.800"))));
+        given(repository.issueDefinitionsInOrder()).willReturn(
+                List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("CLIMATE"))));
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        given(hexMap.settings()).willReturn(settingsMap());
+        given(siteAccess.locationFacts(actor, 9L, 5000))
+                .willReturn(new SiteAccess.LocationFacts(0d, true));
+        // 준비(Given): 결과 스냅샷에 담을 압력 이름·수준표시, 업종명, 지금 활성인 대조표 버전
+        given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
+        given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
+        given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
+        given(industries.classificationOf("35112")).willReturn(Optional.empty());
+        given(tableVersions.active()).willReturn(Map.of("INDUSTRY_PRESSURE", 10L));
+        given(repository.saveAssessment(any())).willReturn(100L);
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        long assessmentId = service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 저장소가 돌려준 번호를 그대로 돌려줘야 한다.
+        assertThat(assessmentId).isEqualTo(100L);
+
+        // 검증(Then): 저장소에 넘긴 스냅샷이 사업장·만든사람·입력변경번호·대조표버전·압력·이슈 결과를 모두 담아야 한다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        var saved = captor.getValue();
+        assertThat(saved.siteId()).isEqualTo(9L);
+        assertThat(saved.createdBy()).isEqualTo(7L);
+        assertThat(saved.siteInputRevision()).isEqualTo(5L);
+        assertThat(saved.tableVersions()).containsEntry("INDUSTRY_PRESSURE", 10L);
+        // hex.distance_bands_km = "1,3,5" -> 1000m·3000m·5000m
+        assertThat(saved.radiusM()).containsExactly(1000, 3000, 5000);
+        assertThat(saved.input()).containsEntry("industryCode", "35112");
+        assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
+        assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
     }
 }

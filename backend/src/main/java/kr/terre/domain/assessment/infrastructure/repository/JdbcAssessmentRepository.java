@@ -3,7 +3,9 @@ package kr.terre.domain.assessment.infrastructure.repository;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.assessment.infrastructure.entity.AssessmentEntity;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.AssessmentRepository.NewAssessment;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
@@ -26,6 +28,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	private static final String ENCORE_SCHEME = "ENCORE";
 
 	private final JdbcTemplate jdbc;
+	private final AssessmentJpaRepository assessmentJpa;
 
 	@Override
 	public List<String> pressureCodesInOrder() {
@@ -110,5 +113,37 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 			matrix.computeIfAbsent(rs.getString(1), k -> new HashMap<>()).put(rs.getString(2), rs.getString(3));
 		});
 		return matrix;
+	}
+
+	@Override
+	public Map<String, String> pressureNames() {
+		Map<String, String> names = new HashMap<>();
+		jdbc.query("SELECT code, name FROM pressure_type WHERE scheme = ?",
+				rs -> { names.put(rs.getString(1), rs.getString(2)); }, ENCORE_SCHEME);
+		return names;
+	}
+
+	@Override
+	public Map<String, String> pressureLevelLabels() {
+		Map<String, String> labels = new HashMap<>();
+		jdbc.query("SELECT code, label FROM pressure_level", rs -> { labels.put(rs.getString(1), rs.getString(2)); });
+		return labels;
+	}
+
+	@Override
+	public long saveAssessment(NewAssessment data) {
+		var entity = AssessmentEntity.builder()
+				.siteId(data.siteId())
+				.createdBy(data.createdBy())
+				.tableVersions(data.tableVersions())
+				.radiusM(data.radiusM().toArray(new Integer[0]))
+				.summary(data.summary())
+				.input(data.input())
+				.spatial(data.spatial())
+				.settings(data.settings())
+				.siteInputRevision(data.siteInputRevision())
+				.resultSnapshot(data.resultSnapshot())
+				.build();
+		return assessmentJpa.save(entity).getId();
 	}
 }
