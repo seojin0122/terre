@@ -9,12 +9,12 @@ import java.util.List;
 public interface AssessmentRepository {
 
     /**
-     * 주어진 국제 업종(ISIC4) 코드들과 관련된 업종-압력 대조표 행을 모두 읽는다.
+     * 주어진 업종(KSIC) 코드의 업종-압력 대조표 행을 모두 읽는다(활성 대조표 버전 기준).
      *
-     * @param isic4Codes 조회할 국제 업종(ISIC4) 코드 목록
-     * @return 그 코드들에 해당하는 업종-압력 대조표 행(여러 압력·여러 코드가 섞여 있을 수 있음)
+     * @param industryCode 조회할 업종 코드(KSIC)
+     * @return 그 업종에 해당하는 업종-압력 대조표 행(압력 코드별로 최대 1개씩)
      */
-    List<PressureAssessmentRules.IsicPressureRow> industryPressureRows(List<String> isic4Codes);
+    List<PressureAssessmentRules.IndustryPressureRow> industryPressureRows(String industryCode);
 
     /**
      * 주어진 발전원 코드의 발전원-압력 대조표 행을 모두 읽는다. energySourceCode 가 null 이면 호출하지 않아도 된다.

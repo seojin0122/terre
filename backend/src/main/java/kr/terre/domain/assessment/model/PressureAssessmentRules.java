@@ -6,19 +6,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 업종 → 압력(13개) 계산 규칙. 기존 업종-압력 대조표(ISIC4 기준)를 어떻게 업종의 압력으로
- * 바꾸는지를 다룬다. 지금은 "연결된 국제 업종(ISIC4)이 1개일 때는 대조표 값을 그대로 쓴다"와
- * "여러 개일 때 같은 압력 코드가 겹치면 점수가 더 높은 쪽을 쓴다"가 있다.
- * DB 조회(industry_pressure 테이블)는 infrastructure 에서 하고, 이 클래스는 이미 조회된 행만 받는다.
+ * 업종 → 압력(13개) 계산 규칙. 업종-압력 대조표(industry_pressure, 대조표 1) 행을 압력 계산 결과로 바꾼다.
+ *
+ * <p>대조표의 기본키는 (대조표 버전, 업종 코드(KSIC), 압력 코드)라서, 한 업종·한 압력에는 행이 딱 하나뿐이다.
+ * 업종에 국제 업종(ISIC4)이나 ENCORE 기준 활동이 여러 개 걸려도, "복수 활동 중 최댓값" 합치기는 대조표
+ * 적용 때(S15P31C107-80) 이미 끝나 있다. 그래서 여기서는 대조표 값을 그대로 옮기기만 한다.
  */
 public final class PressureAssessmentRules {
     private PressureAssessmentRules() {}
 
-    /**
-     * 대조표 한 행: 국제 업종(ISIC4) 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수.
-     * score 는 DB industry_pressure.score(NUMERIC(4,3))를 그대로 담는다(소수, 예: 0.800). 데이터없음·연관없음이면 null.
-     */
-    public record IsicPressureRow(String isic4Code, String pressureCode, String level, BigDecimal score) {}
+    /** 대조표 한 행: 업종(KSIC) 하나가 압력 코드 하나에 대해 갖는 수준·점수. */
+    public record IndustryPressureRow(String industryCode, String pressureCode, String level, BigDecimal score) {}
 
     /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. score 는 API 응답에 안 나가고 내부 비교에만 쓴다. */
     public record PressureResult(String pressureCode, String level, BigDecimal score) {}
@@ -30,68 +28,14 @@ public final class PressureAssessmentRules {
     public record EnergySourceRow(String energySourceCode, String pressureCode, String level, BigDecimal score) {}
 
     /**
-     * 업종에 연결된 국제 업종(ISIC4) 코드 목록과 대조표 행을 받아 업종의 압력 결과를 계산한다.
-     * 연결된 국제 업종이 1개면 대조표에서 그 코드의 행을 그대로 결과로 쓴다.
-     * 연결된 국제 업종이 여러 개여서 같은 압력 코드가 겹치면, 점수가 더 높은 행만 남긴다.
-     * 점수까지 같으면 국제 업종(ISIC4) 코드가 사전순으로 더 앞선 행을 남긴다(입력 순서와 무관하게 결과가 항상 같아야 한다).
+     * 업종-압력 대조표 행을 압력 계산 결과로 바꾼다. 업종 하나의 압력 하나당 대조표에 행이 딱 하나뿐이므로
+     * 합치거나 비교할 것 없이 그대로 옮긴다.
      *
-     * @param linkedIsic4Codes 업종에 연결된 국제 업종(ISIC4) 코드 목록. 예: ["A0111", "B0510"]
-     * @param matrix           업종-압력 대조표 전체 행(여러 국제 업종·압력이 섞여 있어도 됨). 이 중
-     *                         linkedIsic4Codes 와 일치하는 행만 계산에 쓰인다.
-     * @return 압력 코드별로 하나씩만 남은 계산 결과
+     * @param matrix 조회해 온 업종-압력 대조표 행(이미 업종 코드로 걸러진 것)
+     * @return 압력 코드별 계산 결과
      */
-    public static List<PressureResult> assess(List<String> linkedIsic4Codes, List<IsicPressureRow> matrix) {
-        // 1) 압력 코드(pressureCode)별로 지금까지 본 것 중 가장 우선순위가 높은 "원본 행"을 담아 둘 상자를 만든다.
-        // 결과(PressureResult)가 아니라 원본 행(IsicPressureRow)을 담는 이유는, 점수가 같을 때 비교할 isic4Code 값이
-        // 필요하기 때문이다. 예: CLIMATE -> IsicPressureRow("A0111", "CLIMATE", "L1", 20).
-        // LinkedHashMap 을 써서 먼저 나온 압력 코드 순서가 유지되게 한다.
-        Map<String, IsicPressureRow> bestRowByPressureCode = new LinkedHashMap<>();
-
-        // 2) 대조표(matrix) 행을 하나씩 살펴본다.
-        for (IsicPressureRow row : matrix) {
-            // 3) 행의 isic4Code 가 이번 업종에 연결된 국제 업종 코드 목록에 없으면 건너뛴다.
-            // 예: linkedIsic4Codes = ["A0111"] 인데 row.isic4Code() 가 "B0510" 이면 걸러진다.
-            if (!linkedIsic4Codes.contains(row.isic4Code())) {
-                continue;
-            }
-
-            // 4) 같은 압력 코드로 이미 담아 둔 행이 있는지 찾는다. 없으면 null 이 돌아온다.
-            IsicPressureRow existing = bestRowByPressureCode.get(row.pressureCode());
-
-            // 5) 이번 행을 남길지 결정한다.
-            // - 아직 이 압력 코드로 담긴 게 없으면 무조건 남긴다.
-            // - 기존 행은 점수가 없는데(null, 데이터없음) 이번 행은 점수가 있으면 남긴다.
-            //   점수가 있는 쪽이 "데이터없음"보다 항상 이겨야 한다(낮은 점수라도 측정된 값이 더 정확하다).
-            // - 기존 행은 점수가 있는데 이번 행은 점수가 없으면 남기지 않는다(기존 그대로 유지).
-            // - 그 외(둘 다 점수가 있고 같거나, 둘 다 점수가 없음)는 "동점"으로 본다. 동점이면 점수가
-            //   더 높은 쪽이 아니라 isic4Code 가 사전순으로 더 앞선 쪽을 남긴다. 예: existing 이
-            //   "B0510", row 가 "A0111" 이면 row 로 바뀐다. 둘 다 점수가 null 이어도 이 규칙을 그대로
-            //   적용해서, 입력 순서와 무관하게 항상 같은 승자가 나오게 한다(결과 점수는 null 로 유지됨).
-            boolean shouldReplace;
-            if (existing == null) {
-                shouldReplace = true;
-            } else if (existing.score() == null && row.score() != null) {
-                shouldReplace = true;
-            } else if (existing.score() != null && row.score() == null) {
-                shouldReplace = false;
-            } else {
-                // 여기 오면 둘 다 점수가 있고 같은 값이거나, 둘 다 점수가 없는(null) 경우다.
-                // BigDecimal 은 스케일(소수 자릿수)이 달라도 값이 같으면 동점으로 봐야 하므로 compareTo 를 쓴다
-                // (equals 는 "0.80"과 "0.800"을 다르다고 본다).
-                boolean isTie = row.score() == null || row.score().compareTo(existing.score()) == 0;
-                if (isTie) {
-                    shouldReplace = row.isic4Code().compareTo(existing.isic4Code()) < 0;
-                } else {
-                    shouldReplace = row.score().compareTo(existing.score()) > 0;
-                }
-            }
-            if (shouldReplace) {
-                bestRowByPressureCode.put(row.pressureCode(), row);
-            }
-        }
-
-        // 6) 압력 코드별로 하나씩만 남은 원본 행들을 PressureResult 로 바꿔 리스트로 모아서 돌려준다.
-        return bestRowByPressureCode.values().stream()
+    public static List<PressureResult> assess(List<IndustryPressureRow> matrix) {
+        return matrix.stream()
                 .map(row -> new PressureResult(row.pressureCode(), row.level(), row.score()))
                 .toList();
     }
@@ -118,7 +62,7 @@ public final class PressureAssessmentRules {
 
         // 2) 발전원 대조표(energyMatrix)에서 선택된 발전원 코드와 같은 행만 골라
         // 압력 코드(pressureCode) -> 그 행으로 매핑해 둔다.
-        // 예: energySourceCode = "COAL" 이면 COAL 행만 골라져서 "CLIMATE" -> EnergySourceRow("COAL","CLIMATE","H4",80) 가 담긴다.
+        // 예: energySourceCode = "COAL" 이면 COAL 행만 골라져서 "CLIMATE" -> EnergySourceRow("COAL","CLIMATE","H4",0.800) 가 담긴다.
         Map<String, EnergySourceRow> overrideRowByPressureCode = new LinkedHashMap<>();
         for (EnergySourceRow row : energyMatrix) {
             if (row.energySourceCode().equals(energySourceCode)) {
