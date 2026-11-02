@@ -15,10 +15,13 @@ import java.util.Map;
 public final class PressureAssessmentRules {
     private PressureAssessmentRules() {}
 
-    /** 대조표 한 행: 업종(KSIC) 하나가 압력 코드 하나에 대해 갖는 수준·점수. */
-    public record IndustryPressureRow(String industryCode, String pressureCode, String level, BigDecimal score) {}
+    /**
+     * 대조표 한 행: 업종(KSIC) 하나가 압력 코드 하나에 대해 갖는 수준·점수. 호출하는 쪽이 이미 업종 코드로
+     * 걸러서 넘기므로(한 업종의 한 압력에는 행이 하나뿐이라) 여기서는 업종 코드를 따로 담지 않는다.
+     */
+    public record IndustryPressureRow(String pressureCode, String level, BigDecimal score) {}
 
-    /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. score 는 API 응답에 안 나가고 내부 비교에만 쓴다. */
+    /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. score 는 대조표 원본 값을 그대로 담아 둘 뿐, API 응답에는 안 나간다. */
     public record PressureResult(String pressureCode, String level, BigDecimal score) {}
 
     /**

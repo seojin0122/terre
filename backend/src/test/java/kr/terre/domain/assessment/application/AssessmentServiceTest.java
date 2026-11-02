@@ -34,7 +34,7 @@ class AssessmentServiceTest {
     AssessmentService service;
 
     @Test
-    void 사업장의_업종과_발전원으로_압력_13단계를_계산한다() {
+    void 사업장의_업종과_발전원으로_압력_13개의_수준을_계산한다() {
         // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP)
         Actor actor = new Actor(7L, MemberRole.CORP, 3L);
         // 준비(Given): 9번 사업장은 업종코드 "35112", 발전원 "COAL" 을 가진다
@@ -42,13 +42,13 @@ class AssessmentServiceTest {
                 .willReturn(new SiteAccess.IndustryProfile(9L, "35112", "COAL"));
         // 준비(Given): 업종-압력 대조표에는 "35112" 가 CLIMATE(L1,0.200) 와 WATER(L2,0.300) 두 압력에 대한 행이 있다
         given(repository.industryPressureRows("35112")).willReturn(List.of(
-                new IndustryPressureRow("35112", "CLIMATE", "L1", new BigDecimal("0.200")),
-                new IndustryPressureRow("35112", "WATER", "L2", new BigDecimal("0.300"))));
+                new IndustryPressureRow("CLIMATE", "L1", new BigDecimal("0.200")),
+                new IndustryPressureRow("WATER", "L2", new BigDecimal("0.300"))));
         // 준비(Given): 발전원 "COAL" 의 대조표에는 CLIMATE 압력을 H4(0.800) 로 덮어쓰는 행만 있다
         given(repository.energySourceRows("COAL")).willReturn(List.of(
                 new EnergySourceRow("COAL", "CLIMATE", "H4", new BigDecimal("0.800"))));
 
-        // 실행(When): 9번 사업장의 압력 13단계를 계산한다
+        // 실행(When): 9번 사업장의 압력 13개의 수준을 계산한다
         List<PressureResult> results = service.pressures(actor, 9L);
 
         // 검증(Then): 발전원이 CLIMATE 를 덮어쓰므로 CLIMATE 는 업종 값(L1,0.200) 이 아니라 발전원 값(H4,0.800) 이어야 한다
@@ -69,7 +69,7 @@ class AssessmentServiceTest {
         // 준비(Given): 업종-압력 대조표에 "99999" 행이 하나도 없다
         given(repository.industryPressureRows("99999")).willReturn(List.of());
 
-        // 실행(When): 4번 사업장의 압력 13단계를 계산한다
+        // 실행(When): 4번 사업장의 압력 13개의 수준을 계산한다
         List<PressureResult> results = service.pressures(actor, 4L);
 
         // 검증(Then): 대조표 자료가 없으므로 빈 리스트여야 한다

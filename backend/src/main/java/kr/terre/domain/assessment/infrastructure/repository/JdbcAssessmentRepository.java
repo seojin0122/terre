@@ -25,16 +25,18 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	@Override
 	public List<IndustryPressureRow> industryPressureRows(String industryCode) {
 		// 1) 지금 활성화된 INDUSTRY_PRESSURE 대조표 버전에서, 이 업종 코드의 행만 읽는다.
+		// 2) pressure_type 의 정렬 순서(sort)대로 내려서, 같은 입력이면 항상 같은 순서(대조표 순서)로 결과가 나오게 한다.
 		return jdbc.query("""
-				SELECT industry_code, pressure_code, level, score
-				FROM industry_pressure
-				WHERE industry_code = ?
-				  AND version_id = (SELECT id FROM table_version
-				                    WHERE kind = ? AND active
-				                    ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				SELECT ip.industry_code, ip.pressure_code, ip.level, ip.score
+				FROM industry_pressure ip
+				JOIN pressure_type pt ON pt.code = ip.pressure_code
+				WHERE ip.industry_code = ?
+				  AND ip.version_id = (SELECT id FROM table_version
+				                       WHERE kind = ? AND active
+				                       ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				ORDER BY pt.sort, pt.code
 				""", (rs, rowNum) -> new IndustryPressureRow(
-						rs.getString("industry_code"), rs.getString("pressure_code"),
-						rs.getString("level"), rs.getBigDecimal("score")),
+						rs.getString("pressure_code"), rs.getString("level"), rs.getBigDecimal("score")),
 				industryCode, INDUSTRY_PRESSURE_KIND);
 	}
 
@@ -42,8 +44,11 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	public List<EnergySourceRow> energySourceRows(String energySourceCode) {
 		// 1) 지금 활성화된 INDUSTRY_PRESSURE 대조표 버전에서, 이 발전원 코드의 행만 읽는다.
 		// 2) energy_source_pressure 에는 점수가 없어서 pressure_level 에 level 로 조인해 점수를 가져온다.
+		// 3) "데이터없음"(ND)은 업종 쪽과 똑같이 점수를 null 로 둔다. pressure_level.score 를 그대로 읽으면
+		//    ND 에도 숫자(지금은 0)가 들어가서, 데이터없음이 "가장 낮은 값"처럼 비교될 위험이 있다.
 		return jdbc.query("""
-				SELECT esp.source_code, esp.pressure_code, esp.level, pl.score
+				SELECT esp.source_code, esp.pressure_code, esp.level,
+				       CASE WHEN esp.level = 'ND' THEN NULL ELSE pl.score END AS score
 				FROM energy_source_pressure esp
 				JOIN pressure_level pl ON pl.code = esp.level
 				WHERE esp.source_code = ?

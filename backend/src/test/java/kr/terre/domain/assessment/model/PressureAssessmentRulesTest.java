@@ -13,8 +13,8 @@ class PressureAssessmentRulesTest {
         // 준비(Given): 업종-압력 대조표에 CLIMATE(H3,0.600)·WATER(M2,0.300) 두 행이 있다.
         // 대조표는 (버전,업종,압력) 기본키라 업종 하나의 한 압력에는 행이 하나뿐이다.
         var matrix = List.of(
-                new PressureAssessmentRules.IndustryPressureRow("35112", "CLIMATE", "H3", new BigDecimal("0.600")),
-                new PressureAssessmentRules.IndustryPressureRow("35112", "WATER", "M2", new BigDecimal("0.300")));
+                new PressureAssessmentRules.IndustryPressureRow("CLIMATE", "H3", new BigDecimal("0.600")),
+                new PressureAssessmentRules.IndustryPressureRow("WATER", "M2", new BigDecimal("0.300")));
 
         // 실행(When): 업종의 압력을 계산한다.
         var result = PressureAssessmentRules.assess(matrix);
@@ -38,8 +38,8 @@ class PressureAssessmentRulesTest {
     void 데이터없음과_연관없음은_점수_null과_수준_그대로_옮긴다() {
         // 준비(Given): CLIMATE 는 "데이터없음"(ND, 점수 null), WATER 는 "연관없음"(NA, 점수 null)이다.
         var matrix = List.of(
-                new PressureAssessmentRules.IndustryPressureRow("35112", "CLIMATE", "ND", null),
-                new PressureAssessmentRules.IndustryPressureRow("35112", "WATER", "NA", null));
+                new PressureAssessmentRules.IndustryPressureRow("CLIMATE", "ND", null),
+                new PressureAssessmentRules.IndustryPressureRow("WATER", "NA", null));
 
         // 실행(When): 업종의 압력을 계산한다.
         var result = PressureAssessmentRules.assess(matrix);

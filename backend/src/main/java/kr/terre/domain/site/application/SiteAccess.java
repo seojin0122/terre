@@ -9,7 +9,7 @@ import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-/** 다른 도메인이 사업장 내부 모델 대신 소유권이 확인된 대표점만 읽는 공개 경계다. */
+/** 다른 도메인이 사업장 내부 모델 대신, 소유권이 확인된 범위(대표점·업종코드·발전원)만 좁게 읽는 공개 경계다. */
 @Service
 @RequiredArgsConstructor
 public class SiteAccess {
