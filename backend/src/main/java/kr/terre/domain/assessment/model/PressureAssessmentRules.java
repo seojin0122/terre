@@ -19,6 +19,9 @@ public final class PressureAssessmentRules {
     /** 업종 하나의 압력 계산 결과: 압력 코드별 수준·점수. */
     public record PressureResult(String pressureCode, String level, Integer score) {}
 
+    /** 발전원(에너지원) 압력 대조표 한 행: 발전원 코드 하나가 압력 코드 하나에 대해 갖는 수준·점수. */
+    public record EnergySourceRow(String energySourceCode, String pressureCode, String level, Integer score) {}
+
     /**
      * 업종에 연결된 국제 업종(ISIC4) 코드 목록과 대조표 행을 받아 업종의 압력 결과를 계산한다.
      * 연결된 국제 업종이 1개면 대조표에서 그 코드의 행을 그대로 결과로 쓴다.
@@ -48,9 +51,10 @@ public final class PressureAssessmentRules {
             // - 기존 행은 점수가 없는데(null, 데이터없음) 이번 행은 점수가 있으면 남긴다.
             //   점수가 있는 쪽이 "데이터없음"보다 항상 이겨야 한다(낮은 점수라도 측정된 값이 더 정확하다).
             // - 기존 행은 점수가 있는데 이번 행은 점수가 없으면 남기지 않는다(기존 그대로 유지).
-            // - 둘 다 점수가 있으면: 점수가 기존보다 더 높으면 남긴다. 점수가 같으면 isic4Code 가
-            //   사전순으로 더 앞선 쪽을 남긴다. 예: existing 이 "B0510", row 가 "A0111" 이면 row 로 바뀐다.
-            // - 둘 다 점수가 없으면(둘 다 데이터없음): 이번 범위 밖이므로 NPE 만 나지 않게 기존 행을 그대로 둔다.
+            // - 그 외(둘 다 점수가 있고 같거나, 둘 다 점수가 없음)는 "동점"으로 본다. 동점이면 점수가
+            //   더 높은 쪽이 아니라 isic4Code 가 사전순으로 더 앞선 쪽을 남긴다. 예: existing 이
+            //   "B0510", row 가 "A0111" 이면 row 로 바뀐다. 둘 다 점수가 null 이어도 이 규칙을 그대로
+            //   적용해서, 입력 순서와 무관하게 항상 같은 승자가 나오게 한다(결과 점수는 null 로 유지됨).
             boolean shouldReplace;
             if (existing == null) {
                 shouldReplace = true;
@@ -58,12 +62,14 @@ public final class PressureAssessmentRules {
                 shouldReplace = true;
             } else if (existing.score() != null && row.score() == null) {
                 shouldReplace = false;
-            } else if (existing.score() == null && row.score() == null) {
-                shouldReplace = false;
             } else {
-                shouldReplace = row.score() > existing.score()
-                        || (row.score().equals(existing.score())
-                                && row.isic4Code().compareTo(existing.isic4Code()) < 0);
+                // 여기 오면 둘 다 점수가 있고 같은 값이거나, 둘 다 점수가 없는(null) 경우다.
+                boolean isTie = row.score() == null || row.score().equals(existing.score());
+                if (isTie) {
+                    shouldReplace = row.isic4Code().compareTo(existing.isic4Code()) < 0;
+                } else {
+                    shouldReplace = row.score() > existing.score();
+                }
             }
             if (shouldReplace) {
                 bestRowByPressureCode.put(row.pressureCode(), row);
@@ -73,6 +79,44 @@ public final class PressureAssessmentRules {
         // 6) 압력 코드별로 하나씩만 남은 원본 행들을 PressureResult 로 바꿔 리스트로 모아서 돌려준다.
         return bestRowByPressureCode.values().stream()
                 .map(row -> new PressureResult(row.pressureCode(), row.level(), row.score()))
+                .toList();
+    }
+
+    /**
+     * 업종 압력 계산 결과(baseResults)에 사업장이 고른 발전원(energySourceCode)의 압력 대조표(energyMatrix)를
+     * 덮어씌운다. energyMatrix 에 energySourceCode 와 일치하는 행이 있으면 그 행의 pressureCode 에 해당하는
+     * 결과를 발전원 값(level·score)으로 완전히 교체한다(업종 계산값은 버린다). 일치하는 발전원 행이 없는
+     * 압력 코드는 baseResults 그대로 둔다. energySourceCode 가 null 이면(발전원 선택 안 함) baseResults 를
+     * 그대로 돌려준다.
+     */
+    public static List<PressureResult> applyEnergySourceOverride(
+            List<PressureResult> baseResults, String energySourceCode, List<EnergySourceRow> energyMatrix) {
+        // 1) 발전원을 고르지 않았으면(energySourceCode == null) 덮어쓸 게 없으므로 baseResults 를 그대로 돌려준다.
+        if (energySourceCode == null) {
+            return baseResults;
+        }
+
+        // 2) 발전원 대조표(energyMatrix)에서 선택된 발전원 코드와 같은 행만 골라
+        // 압력 코드(pressureCode) -> 그 행으로 매핑해 둔다.
+        // 예: energySourceCode = "COAL" 이면 COAL 행만 골라져서 "CLIMATE" -> EnergySourceRow("COAL","CLIMATE","H4",80) 가 담긴다.
+        Map<String, EnergySourceRow> overrideRowByPressureCode = new LinkedHashMap<>();
+        for (EnergySourceRow row : energyMatrix) {
+            if (row.energySourceCode().equals(energySourceCode)) {
+                overrideRowByPressureCode.put(row.pressureCode(), row);
+            }
+        }
+
+        // 3) baseResults 를 압력 코드 기준으로 하나씩 보면서, 같은 압력 코드로 덮어쓸 발전원 행이 있으면
+        // 그 행의 level·score 로 완전히 교체한 새 PressureResult 를 만들고, 없으면 기존 값을 그대로 쓴다.
+        return baseResults.stream()
+                .map(base -> {
+                    // overrideRow 는 없으면(일치하는 발전원 행이 없으면) null 이 된다.
+                    EnergySourceRow overrideRow = overrideRowByPressureCode.get(base.pressureCode());
+                    if (overrideRow == null) {
+                        return base;
+                    }
+                    return new PressureResult(base.pressureCode(), overrideRow.level(), overrideRow.score());
+                })
                 .toList();
     }
 }
