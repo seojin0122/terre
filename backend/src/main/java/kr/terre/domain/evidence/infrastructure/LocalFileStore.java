@@ -2,8 +2,10 @@ package kr.terre.domain.evidence.infrastructure;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -35,11 +37,30 @@ class LocalFileStore implements FileStore {
 		// 2) 겹치지 않는 새 이름으로 내용을 옮겨 적으면서 SHA-256 을 함께 센다
 		Path target = dir.resolve(UUID.randomUUID() + "." + extension);
 		MessageDigest digest = sha256();
-		long size;
-		try (DigestInputStream in = new DigestInputStream(content, digest)) {
-			size = Files.copy(in, target);
+		boolean created = false;
+		try {
+			long size;
+			// 새 파일을 만든 경우에만 정리 권한을 갖는다. 이름이 겹쳐도 기존 파일은 덮어쓰거나 지우지 않는다.
+			try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW,
+					StandardOpenOption.WRITE)) {
+				created = true;
+				try (DigestInputStream in = new DigestInputStream(content, digest)) {
+					size = in.transferTo(out);
+				}
+			}
+			return new Stored(target.toString(), HexFormat.of().formatHex(digest.digest()), size);
+		} catch (IOException | RuntimeException failure) {
+			if (created) {
+				try {
+					Files.deleteIfExists(target);
+				} catch (IOException | RuntimeException cleanupFailure) {
+					// 정리 실패가 처음 발생한 복사 오류를 덮지 않게 한다.
+					failure.addSuppressed(cleanupFailure);
+					log.warn("실패한 첨부 파일을 지우지 못했습니다 path={}", target, cleanupFailure);
+				}
+			}
+			throw failure;
 		}
-		return new Stored(target.toString(), HexFormat.of().formatHex(digest.digest()), size);
 	}
 
 	@Override
