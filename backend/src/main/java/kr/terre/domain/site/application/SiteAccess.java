@@ -1,8 +1,11 @@
 package kr.terre.domain.site.application;
 
+import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.AreaHit;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Site;
+import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -16,6 +19,7 @@ import org.springframework.stereotype.Service;
 public class SiteAccess {
     private final SiteRepository sites;
     private final IndustryCatalog industries;
+    private final SiteNearbySpatialRepository nearbySpatial;
 
     public Point readPoint(Actor actor, long id) {
         var site = findOwned(actor, id);
@@ -42,6 +46,28 @@ public class SiteAccess {
         return new IndustryProfile(site.id(), site.industryCode(), energySource);
     }
 
+    /**
+     * 위치 민감도 판정(HexMapRules.location)에 쓸 사실만 좁게 돌려준다. 소유권 확인은 readPoint 와 같다.
+     * "연관없음"(sensitiveArea=false) 보호지역은 빼고, "연관있음" 보호지역 중 가장 가까운 거리만 남긴다.
+     * 대표점이 보호지역 내부(또는 부지 경계 교차)면 거리를 0으로 본다.
+     *
+     * @param actor  지금 요청한 사람(역할·소속 기업)
+     * @param id     사업장 번호
+     * @param reachM 보호지역을 찾을 반경(m)
+     * @return 가장 가까운 "연관있음" 보호지역까지 거리(없으면 null)와 보호지역 자료 유무
+     */
+    public LocationFacts locationFacts(Actor actor, long id, int reachM) {
+        var site = findOwned(actor, id);
+        var radii = List.of(reachM);
+        var summary = nearbySpatial.areaLayerSummary(site, radii);
+        Double nearest = nearbySpatial.protectedAreas(site, radii).stream()
+                .filter(AreaHit::sensitiveArea)
+                .map(hit -> hit.candidate().inside() ? 0d : hit.candidate().distanceM())
+                .min(Double::compare)
+                .orElse(null);
+        return new LocationFacts(nearest, summary.sensitiveLayer());
+    }
+
     /** 사업장을 읽고 소유권(다른 기업 데이터면 404)까지 확인한 뒤 돌려준다. readPoint·industryProfile 이 같이 쓴다. */
     private Site findOwned(Actor actor, long id) {
         var site = sites.findById(id).orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
@@ -60,4 +86,7 @@ public class SiteAccess {
 
     /** 업종코드(KSIC)와 발전원 코드(없으면 null)만 담은 공개 조회 결과. */
     public record IndustryProfile(long id, String industryCode, String energySource) {}
+
+    /** 가장 가까운 "연관있음" 보호지역까지 거리(없으면 null)와 보호지역 자료 유무. */
+    public record LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable) {}
 }

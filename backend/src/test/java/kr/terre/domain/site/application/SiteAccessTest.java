@@ -2,11 +2,17 @@ package kr.terre.domain.site.application;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.AreaHit;
+import kr.terre.domain.site.model.AreaLayerSummary;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Site;
+import kr.terre.domain.site.model.SiteNearbySpatialRepository;
+import kr.terre.domain.site.model.SiteProtectedAreaCandidate;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -18,7 +24,7 @@ class SiteAccessTest {
         var sites=mock(SiteRepository.class);var site=mock(Site.class);
         when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.lat()).thenReturn(37d);when(site.lng()).thenReturn(127d);
         when(sites.findById(9)).thenReturn(Optional.of(site));
-        var access=new SiteAccess(sites,mock(IndustryCatalog.class));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
         for(Long org:java.util.Arrays.asList(null,4L)) assertThatThrownBy(()->access.readPoint(new Actor(1,MemberRole.CORP,org),9))
                 .isInstanceOfSatisfying(CustomException.class,e->assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
         for(MemberRole role:ListHolder.STAFF) assertThat(access.readPoint(new Actor(1,role,null),9).id()).isEqualTo(9);
@@ -33,7 +39,7 @@ class SiteAccessTest {
         when(sites.findById(9)).thenReturn(Optional.of(site));
         when(industries.energyModeOf("35111")).thenReturn(EnergyMode.AUTO);
         when(industries.energySourceOf("35111")).thenReturn(Optional.of("E_AUTO"));
-        var access=new SiteAccess(sites,industries);
+        var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
 
         // 실행(When): 진단용 업종 프로필을 읽는다.
         var profile=access.industryProfile(new Actor(1,MemberRole.CORP,3L),9);
@@ -48,7 +54,7 @@ class SiteAccessTest {
         when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.industryCode()).thenReturn("35112");when(site.energySource()).thenReturn("COAL");
         when(sites.findById(9)).thenReturn(Optional.of(site));
         when(industries.energyModeOf("35112")).thenReturn(EnergyMode.SELECT);
-        var access=new SiteAccess(sites,industries);
+        var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
 
         // 실행(When): 진단용 업종 프로필을 읽는다.
         var profile=access.industryProfile(new Actor(1,MemberRole.CORP,3L),9);
@@ -63,13 +69,67 @@ class SiteAccessTest {
         when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.industryCode()).thenReturn("35113");when(site.energySource()).thenReturn("E_LEGACY");
         when(sites.findById(9)).thenReturn(Optional.of(site));
         when(industries.energyModeOf("35113")).thenReturn(EnergyMode.NONE);
-        var access=new SiteAccess(sites,industries);
+        var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
 
         // 실행(When): 진단용 업종 프로필을 읽는다.
         var profile=access.industryProfile(new Actor(1,MemberRole.CORP,3L),9);
 
         // 검증(Then): none 이면 발전원을 쓰지 않으므로 예전 값과 무관하게 null 이어야 한다.
         assertThat(profile.energySource()).isNull();
+    }
+
+    @Test void 보호지역_안이면_거리를_0으로_본다() {
+        // 준비(Given): 사업장 대표점이 "연관있음" 보호지역(sensitiveArea=true) 안에 있다(pointInside=true).
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);var nearby=mock(SiteNearbySpatialRepository.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var candidate=new SiteProtectedAreaCandidate(1L,"NATURE_RESERVE",0d,true,false);
+        var hit=new AreaHit(candidate,"자연환경보전지역","보전지역A",true,"출처",Map.of());
+        when(nearby.protectedAreas(site,List.of(500))).thenReturn(List.of(hit));
+        when(nearby.areaLayerSummary(site,List.of(500))).thenReturn(new AreaLayerSummary(true,true,Map.of()));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),nearby);
+
+        // 실행(When): 위치 민감도 판정에 쓸 사실을 읽는다.
+        var facts=access.locationFacts(new Actor(1,MemberRole.CORP,3L),9,500);
+
+        // 검증(Then): 내부(inside)이므로 거리는 0, 보호지역 자료 유무는 true 다.
+        assertThat(facts.nearestSensitiveAreaM()).isEqualTo(0d);
+        assertThat(facts.protectedLayerAvailable()).isTrue();
+    }
+
+    @Test void 연관없음_보호지역은_빼고_연관있는_것_중_가장_가까운_거리를_남긴다() {
+        // 준비(Given): 후보 두 개. P1 은 연관없음(sensitiveArea=false, 거리 10m, 더 가까움), P2 는 연관있음(거리 200m).
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);var nearby=mock(SiteNearbySpatialRepository.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var p1=new AreaHit(new SiteProtectedAreaCandidate(1L,"BUFFER",10d,false,false),"참고용","P1",false,"출처",Map.of());
+        var p2=new AreaHit(new SiteProtectedAreaCandidate(2L,"NATURE_RESERVE",200d,false,false),"자연환경보전지역","P2",true,"출처",Map.of());
+        when(nearby.protectedAreas(site,List.of(500))).thenReturn(List.of(p1,p2));
+        when(nearby.areaLayerSummary(site,List.of(500))).thenReturn(new AreaLayerSummary(true,true,Map.of()));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),nearby);
+
+        // 실행(When): 위치 민감도 판정에 쓸 사실을 읽는다.
+        var facts=access.locationFacts(new Actor(1,MemberRole.CORP,3L),9,500);
+
+        // 검증(Then): 연관없음(P1, 10m)은 제외되고 연관있는 P2(200m)가 남아야 한다 — 더 가깝다고 P1을 쓰면 안 된다.
+        assertThat(facts.nearestSensitiveAreaM()).isEqualTo(200d);
+    }
+
+    @Test void 근처에_연관있는_보호지역이_없으면_거리는_null이다() {
+        // 준비(Given): 후보가 전혀 없다.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);var nearby=mock(SiteNearbySpatialRepository.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        when(nearby.protectedAreas(site,List.of(500))).thenReturn(List.of());
+        when(nearby.areaLayerSummary(site,List.of(500))).thenReturn(new AreaLayerSummary(true,false,Map.of()));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),nearby);
+
+        // 실행(When): 위치 민감도 판정에 쓸 사실을 읽는다.
+        var facts=access.locationFacts(new Actor(1,MemberRole.CORP,3L),9,500);
+
+        // 검증(Then): 거리는 null, 보호지역 "연관있음" 자료 유무(sensitiveLayer)는 false 다.
+        assertThat(facts.nearestSensitiveAreaM()).isNull();
+        assertThat(facts.protectedLayerAvailable()).isFalse();
     }
 
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
