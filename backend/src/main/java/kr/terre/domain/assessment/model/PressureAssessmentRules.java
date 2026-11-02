@@ -45,13 +45,26 @@ public final class PressureAssessmentRules {
 
             // 5) 이번 행을 남길지 결정한다.
             // - 아직 이 압력 코드로 담긴 게 없으면 무조건 남긴다.
-            // - 점수가 기존보다 더 높으면 남긴다. 예: existing 점수 30, row 점수 60 이면 row 로 바뀐다.
-            // - 점수가 같으면 isic4Code 가 사전순으로 더 앞선 쪽을 남긴다.
-            //   예: existing 이 "B0510", row 가 "A0111" 이면 "A0111" 이 사전순으로 더 앞서므로 row 로 바뀐다.
-            boolean shouldReplace = existing == null
-                    || row.score() > existing.score()
-                    || (row.score().equals(existing.score())
-                            && row.isic4Code().compareTo(existing.isic4Code()) < 0);
+            // - 기존 행은 점수가 없는데(null, 데이터없음) 이번 행은 점수가 있으면 남긴다.
+            //   점수가 있는 쪽이 "데이터없음"보다 항상 이겨야 한다(낮은 점수라도 측정된 값이 더 정확하다).
+            // - 기존 행은 점수가 있는데 이번 행은 점수가 없으면 남기지 않는다(기존 그대로 유지).
+            // - 둘 다 점수가 있으면: 점수가 기존보다 더 높으면 남긴다. 점수가 같으면 isic4Code 가
+            //   사전순으로 더 앞선 쪽을 남긴다. 예: existing 이 "B0510", row 가 "A0111" 이면 row 로 바뀐다.
+            // - 둘 다 점수가 없으면(둘 다 데이터없음): 이번 범위 밖이므로 NPE 만 나지 않게 기존 행을 그대로 둔다.
+            boolean shouldReplace;
+            if (existing == null) {
+                shouldReplace = true;
+            } else if (existing.score() == null && row.score() != null) {
+                shouldReplace = true;
+            } else if (existing.score() != null && row.score() == null) {
+                shouldReplace = false;
+            } else if (existing.score() == null && row.score() == null) {
+                shouldReplace = false;
+            } else {
+                shouldReplace = row.score() > existing.score()
+                        || (row.score().equals(existing.score())
+                                && row.isic4Code().compareTo(existing.isic4Code()) < 0);
+            }
             if (shouldReplace) {
                 bestRowByPressureCode.put(row.pressureCode(), row);
             }

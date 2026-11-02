@@ -71,4 +71,27 @@ class PressureAssessmentRulesTest {
         // 검증(Then): matrix 리스트에 B0510 을 먼저 넣어서 순서를 뒤집어도 결과는 똑같이 L1 이어야 한다(순서 의존 금지).
         assertThat(resultWithBFirst).containsExactly(new PressureAssessmentRules.PressureResult("CLIMATE", "L1", 20));
     }
+
+    @Test
+    void 점수가_있는_행이_하나라도_있으면_점수가_없는_데이터없음_행을_밀어낸다() {
+        // 준비(Given): A0111(기후, L1, 점수10)은 실제로 측정된 낮은 수준이고,
+        // B0510(기후, ND, 점수null)은 "데이터 없음"이라 점수 자체가 없다.
+        var rowWithScore = new PressureAssessmentRules.IsicPressureRow("A0111", "CLIMATE", "L1", 10);
+        var rowNoData = new PressureAssessmentRules.IsicPressureRow("B0510", "CLIMATE", "ND", null);
+        // 준비(Given): 이번 업종에는 국제 업종(ISIC4) 코드가 "A0111"·"B0510" 두 개 연결돼 있다.
+        var linkedIsic4Codes = List.of("A0111", "B0510");
+        // 준비(Given): 점수가 있는 행과 없는 행의 입력 순서를 둘 다 시험한다. 순서와 상관없이 같은 결과가 나와야 한다.
+        var matrixWithScoreFirst = List.of(rowWithScore, rowNoData);
+        var matrixWithNoDataFirst = List.of(rowNoData, rowWithScore);
+
+        // 실행(When): 두 matrix 순서 각각으로 업종의 압력을 계산한다.
+        var resultWithScoreFirst = PressureAssessmentRules.assess(linkedIsic4Codes, matrixWithScoreFirst);
+        var resultWithNoDataFirst = PressureAssessmentRules.assess(linkedIsic4Codes, matrixWithNoDataFirst);
+
+        // 검증(Then): 점수 크기가 아니라 "점수 있음"이 "데이터 없음(점수 없음)"보다 항상 이겨야 한다.
+        // L1(점수10)이 ND 보다 수준이 낮아 보여도, ND 는 데이터가 없는 것이지 낮은 값이 아니므로 A0111 쪽이 남아야 한다.
+        assertThat(resultWithScoreFirst).containsExactly(new PressureAssessmentRules.PressureResult("CLIMATE", "L1", 10));
+        // 검증(Then): matrix 순서를 뒤집어도(데이터 없음 행을 먼저 넣어도) 결과는 똑같이 점수가 있는 쪽이어야 한다.
+        assertThat(resultWithNoDataFirst).containsExactly(new PressureAssessmentRules.PressureResult("CLIMATE", "L1", 10));
+    }
 }
