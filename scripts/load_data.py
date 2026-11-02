@@ -8,7 +8,6 @@
 """
 
 import argparse
-from contextlib import closing
 import csv
 from datetime import datetime
 import hashlib
@@ -28,6 +27,7 @@ from dotenv import dotenv_values
 import openpyxl
 import psycopg
 import shapefile
+from species_catalog import read_catalog, upsert_source_columns
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -447,39 +447,52 @@ def _norm_sci(value):
     return re.sub(r"\s+", " ", _text(value).lower())
 
 
+def _species_catalog(raw_dir):
+    try:
+        columns, rows = read_catalog(Path(raw_dir) / "national_species_list_2025_v1.0.xlsx")
+        for ktsn, kor, sci, group, original in rows.values():
+            _required(ktsn, "KTSN", 20)
+            _required(kor, "종 이름", 200)
+            if sci and len(sci) > 300:
+                raise LoadError("국가생물종목록 학명의 허용 길이를 넘었습니다")
+            group = _text(group) or None
+            if group and len(group) > 60:
+                raise LoadError("국가생물종목록 분류군의 허용 길이를 넘었습니다")
+            rows[ktsn] = (ktsn, kor, sci, group, original)
+    except (OSError, ValueError, KeyError, StopIteration, BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as exc:
+        raise LoadError("국가생물종목록 XLSX 파일 또는 원본 행을 읽을 수 없습니다") from exc
+    if not rows:
+        raise LoadError("국가생물종목록이 비어 있습니다")
+    return columns, rows
+
+
+def load_species_source(conn, raw_dir=RAW):
+    """기존 종에 원본만 보완한다. 보호속성·사진·검색 열·외래키는 갱신하지 않는다."""
+    columns, rows = _species_catalog(raw_dir)
+    with conn.cursor() as cur:
+        cur.execute("LOCK TABLE species,species_source_column IN SHARE ROW EXCLUSIVE MODE")
+        _temp(cur, "load_species_source", "ktsn text PRIMARY KEY,source_fields jsonb")
+        with cur.copy("COPY load_species_source FROM STDIN") as copy:
+            for ktsn, _, _, _, original in rows.values():
+                copy.write_row((ktsn, json.dumps(original, ensure_ascii=False, allow_nan=False)))
+        cur.execute("""SELECT count(*) FROM load_species_source i
+                       LEFT JOIN species s ON s.ktsn=i.ktsn WHERE s.ktsn IS NULL""")
+        if cur.fetchone()[0]:
+            raise LoadError("원본 보완 대상에 DB에 없는 KTSN이 있습니다. 생물종 최초 적재를 먼저 확인하세요")
+        upsert_source_columns(cur, columns)
+        cur.execute("UPDATE species s SET source_fields=i.source_fields FROM load_species_source i WHERE s.ktsn=i.ktsn")
+    log(f"생물종 원본 {len(rows)}종 보완 준비 완료 · 기존 식별자·보호속성·사진 유지")
+
+
 def load_species(conn, raw_dir=RAW, *, unmatched_report=None):
     raw_dir = Path(raw_dir)
     if unmatched_report is not None:
         unmatched_report = Path(unmatched_report)
         if unmatched_report.suffix.lower() != ".csv" or unmatched_report.resolve().is_relative_to(raw_dir.resolve()):
             raise LoadError("미연결 종 보고서는 원본 폴더 밖의 CSV 경로로 지정하세요")
-    rows = {}
-    try:
-        with closing(openpyxl.load_workbook(raw_dir / "national_species_list_2025_v1.0.xlsx", read_only=True,
-                                            data_only=True)) as workbook:
-            for row in workbook["62,604종"].iter_rows(min_row=3, values_only=True):
-                if not any(value is not None for value in row):
-                    continue
-                if len(row) < 30:
-                    raise LoadError("국가생물종목록에 필요한 열이 없습니다")
-                ktsn = _required(row[0], "KTSN", 20)
-                sci = _text(row[26]) or None
-                kor = _required(row[29] or sci, "종 이름", 200)
-                if sci and len(sci) > 300:
-                    raise LoadError("국가생물종목록 학명의 허용 길이를 넘었습니다")
-                group = _text(row[2]) or None
-                if group and len(group) > 60:
-                    raise LoadError("국가생물종목록 분류군의 허용 길이를 넘었습니다")
-                value = (ktsn, kor, sci, group)
-                if ktsn in rows and rows[ktsn] != value:
-                    raise LoadError("국가생물종목록의 같은 KTSN에 서로 다른 종이 있습니다")
-                rows[ktsn] = value
-    except (OSError, ValueError, KeyError, BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as exc:
-        raise LoadError("국가생물종목록 XLSX 파일 또는 시트를 읽을 수 없습니다") from exc
-    if not rows:
-        raise LoadError("국가생물종목록이 비어 있습니다")
+    columns, rows = _species_catalog(raw_dir)
     by_sci, by_kor = {}, {}
-    for ktsn, kor, sci, _ in rows.values():
+    for ktsn, kor, sci, _, _ in rows.values():
         if sci:
             by_sci.setdefault(_norm_sci(sci), set()).add(ktsn)
         by_kor.setdefault(kor, set()).add(ktsn)
@@ -516,21 +529,23 @@ def load_species(conn, raw_dir=RAW, *, unmatched_report=None):
     if not endangered:
         raise LoadError("멸종위기종 목록이 비어 있습니다")
     with conn.cursor() as cur:
+        cur.execute("LOCK TABLE species,species_source_column IN SHARE ROW EXCLUSIVE MODE")
+        upsert_source_columns(cur, columns)
         _temp(cur, "load_species", "ktsn text PRIMARY KEY,korean_name text,scientific_name text,"
-              "taxon_group text,endangered_grade text,red_list text,iucn text,endemic boolean,source text")
+              "taxon_group text,endangered_grade text,red_list text,iucn text,endemic boolean,source text,source_fields jsonb")
         with cur.copy("COPY load_species FROM STDIN") as cp:
-            for ktsn, kor, sci, group in rows.values():
+            for ktsn, kor, sci, group, original in rows.values():
                 info = endangered.get(ktsn, (None, None, None, None))
                 source = SRC_SPECIES + (" · " + SRC_ENDANGERED if ktsn in endangered else "")
-                cp.write_row((ktsn, kor, sci, group, *info, source))
+                cp.write_row((ktsn, kor, sci, group, *info, source, json.dumps(original, ensure_ascii=False, allow_nan=False)))
         cur.execute("""
             INSERT INTO species (ktsn,korean_name,scientific_name,taxon_group,endangered_grade,
-                                 red_list,iucn,endemic,source)
+                                 red_list,iucn,endemic,source,source_fields)
             SELECT * FROM load_species
             ON CONFLICT (ktsn) DO UPDATE SET korean_name=EXCLUDED.korean_name,
                 scientific_name=EXCLUDED.scientific_name,taxon_group=EXCLUDED.taxon_group,
                 endangered_grade=EXCLUDED.endangered_grade,red_list=EXCLUDED.red_list,
-                iucn=EXCLUDED.iucn,endemic=EXCLUDED.endemic,source=EXCLUDED.source
+                iucn=EXCLUDED.iucn,endemic=EXCLUDED.endemic,source=EXCLUDED.source,source_fields=EXCLUDED.source_fields
         """)
         _source(cur, "SPECIES_LIST", "2025 국가생물종목록", "국립생물자원관", "공공누리 3유형",
                 "2025 v1.0", "생물종 검색·분류", "https://species.nibr.go.kr/")
@@ -587,7 +602,7 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("targets", nargs="*", help="all 또는 regions coast parks3km vworld[:종류,...] species")
+    parser.add_argument("targets", nargs="*", help="all 또는 regions coast parks3km vworld[:종류,...] species species-source(기존 종 원본만 보완)")
     parser.add_argument("--raw-dir", type=Path, default=RAW, help="원본 파일 디렉터리")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env", help="환경변수 기본값 파일")
     parser.add_argument("--unmatched-species-report", type=Path,
@@ -603,7 +618,7 @@ def main(argv=None):
                 kinds = target.partition(":")[2].split(",")
                 if any(kind not in available for kind in kinds):
                     raise LoadError("브이월드 보호지역 종류가 비어 있거나 지원하지 않는 종류입니다")
-            elif target not in STEPS:
+            elif target not in STEPS and target != "species-source":
                 raise LoadError("지원하지 않는 적재 명령입니다. --help로 사용법을 확인하세요")
         settings = _settings(args.env_file)
         if any(target.startswith("vworld") for target in targets) and not _text(settings.get("VWORLD_API_KEY")):
@@ -619,6 +634,8 @@ def main(argv=None):
                     load_park_buffers(conn, args.raw_dir)
                 elif target == "species":
                     load_species(conn, args.raw_dir, unmatched_report=args.unmatched_species_report)
+                elif target == "species-source":
+                    load_species_source(conn, args.raw_dir)
                 else:
                     kinds = target.partition(":")[2].split(",") if ":" in target else None
                     load_vworld(conn, settings["VWORLD_API_KEY"], kinds,

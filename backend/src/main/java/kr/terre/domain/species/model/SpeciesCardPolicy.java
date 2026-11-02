@@ -24,7 +24,7 @@ public record SpeciesCardPolicy(Set<String> fields, boolean freeAccess, Status s
                 !valid ? Status.INVALID : fields == null && free == null ? Status.DEFAULT : Status.CONFIGURED);
     }
     public RegionSpecies.VisibleCard display(RegionSpecies.Card card) {
-        Map<String,String> values = new LinkedHashMap<>();
+        Map<String,Object> values = new LinkedHashMap<>();
         values.put("ktsn",card.ktsn()); values.put("koreanName",card.koreanName());
         values.put("scientificName",card.scientificName()); values.put("taxonGroup",card.taxonGroup()); values.put("grade",card.grade());
         // 사진만 허용하고 저작자·원본 페이지를 숨기는 설정도 불완전한 출처이므로 사진 전체를 숨긴다.

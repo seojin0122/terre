@@ -4,11 +4,14 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.util.Map;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /** 생물종 표(species)와 짝인 JPA 엔티티. 표 정의의 원본은 Flyway 마이그레이션이에요. */
 @Entity
@@ -67,4 +70,9 @@ public class SpeciesEntity {
 	/** 사진 원본 페이지 */
 	@Column(name = "photo_page")
 	private String photoPage;
+
+	/** 국가생물종목록 원본 한 행. 업무 응답에는 허용된 표시 항목만 투영한다. */
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "source_fields", columnDefinition = "jsonb")
+	private Map<String, Object> sourceFields;
 }

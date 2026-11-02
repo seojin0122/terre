@@ -56,11 +56,11 @@
 | 키 | 값 | 누락 시 |
 | --- | --- | --- |
 | `species.card_fields.CORP` / `CONSULTANT` / `ADMIN` | `ktsn,koreanName,scientificName,taxonGroup,grade,photoUrl,photoCredit,photoPage` 중 쉼표 구분 목록. 빈 문자열은 카드 전체 숨김 | 위 카드 8개 항목 허용 |
-| `species.free_access` | 정확히 `true` 또는 `false` | `true` |
+| `species.display_fields.CORP` / `CONSULTANT` / `ADMIN` | 기본 4개 및 허용된 원본 열의 키 JSON 배열. 97번 관리자 API에서 관리 | 종 번호·국명·학명·분류군 |
 
-허용 항목 밖의 키나 잘못된 boolean 값은 `INVALID`로 표시하고 카드 필드를 전부 숨긴다. 사진의 출처 필드 중 하나라도 표시 대상에서 빠지면 사진도 함께 숨긴다. 설정은 요청마다 다시 읽으며 설정·관측·요약은 한 DB 스냅샷으로 조회한다. 무료 접근이 `false`면 FREE 기업의 카드와 종 요약을 서버에서 제거한다. 기업 카드 설정은 종 요약 개수의 열람 설정과 별개이며 요약 잠금은 `species.free_access`로 적용한다.
+허용 항목 밖의 키나 손상된 역할별 설정은 `INVALID`로 표시하고 카드 필드를 전부 숨긴다. 사진의 출처 필드 중 하나라도 표시 대상에서 빠지면 사진도 함께 숨긴다. 설정은 요청마다 다시 읽으며 설정·관측·요약은 한 DB 스냅샷으로 조회한다. 원본 추가 항목은 해당 원본의 `displayAllowedKeys`와 현재 관리자 선택을 모두 만족해야 반환한다.
 
-97번의 일반 종 정보 기본 4항목 계약과 이 **지역 카드 기본 항목**은 구분한다. 97번에서 위 카드 키를 관리하거나 일반 설정으로 통합할 때는 두 계약의 기본값·역할·무료 잠금을 함께 맞춰야 한다. 임의의 컬럼명을 SQL에 넣거나 숨긴 값을 프런트에서만 감추면 안 된다.
+97번에서 무료 열람을 레퍼런스의 이슈 그룹·건수 정책으로 통합했다. `plan.paywall_enabled`·`plan.free.issue_groups`·`plan.free.issue_limit`는 진단 결과·추천·보고서의 이슈 열람 범위이며 지도 종 목록 전체를 잠그지 않는다. 이전 `species.free_access` 값은 더 이상 이 API의 종 요약·카드 잠금에 사용하지 않는다. 관리자 계약과 미구현 결과 API의 연결 경계는 [97번 문서](species-settings-97.md)를 따른다. 임의의 컬럼명을 SQL에 넣거나 숨긴 값을 프런트에서만 감추면 안 된다.
 
 ## 118번 연결 시 확인할 것
 
