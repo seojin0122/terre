@@ -27,6 +27,11 @@ public final class PressureAssessmentRules {
      * 연결된 국제 업종이 1개면 대조표에서 그 코드의 행을 그대로 결과로 쓴다.
      * 연결된 국제 업종이 여러 개여서 같은 압력 코드가 겹치면, 점수가 더 높은 행만 남긴다.
      * 점수까지 같으면 국제 업종(ISIC4) 코드가 사전순으로 더 앞선 행을 남긴다(입력 순서와 무관하게 결과가 항상 같아야 한다).
+     *
+     * @param linkedIsic4Codes 업종에 연결된 국제 업종(ISIC4) 코드 목록. 예: ["A0111", "B0510"]
+     * @param matrix           업종-압력 대조표 전체 행(여러 국제 업종·압력이 섞여 있어도 됨). 이 중
+     *                         linkedIsic4Codes 와 일치하는 행만 계산에 쓰인다.
+     * @return 압력 코드별로 하나씩만 남은 계산 결과
      */
     public static List<PressureResult> assess(List<String> linkedIsic4Codes, List<IsicPressureRow> matrix) {
         // 1) 압력 코드(pressureCode)별로 지금까지 본 것 중 가장 우선순위가 높은 "원본 행"을 담아 둘 상자를 만든다.
@@ -88,6 +93,12 @@ public final class PressureAssessmentRules {
      * 결과를 발전원 값(level·score)으로 완전히 교체한다(업종 계산값은 버린다). 일치하는 발전원 행이 없는
      * 압력 코드는 baseResults 그대로 둔다. energySourceCode 가 null 이면(발전원 선택 안 함) baseResults 를
      * 그대로 돌려준다.
+     *
+     * @param baseResults      {@link #assess} 로 구한 업종 기준 압력 계산 결과
+     * @param energySourceCode 사업장이 고른 발전원 코드. 안 골랐으면 null
+     * @param energyMatrix     발전원-압력 대조표 전체 행(여러 발전원이 섞여 있어도 됨). 이 중
+     *                         energySourceCode 와 일치하는 행만 덮어쓰기에 쓰인다.
+     * @return 발전원 값으로 덮어쓴(또는 energySourceCode 가 null 이면 그대로인) 최종 압력 결과
      */
     public static List<PressureResult> applyEnergySourceOverride(
             List<PressureResult> baseResults, String energySourceCode, List<EnergySourceRow> energyMatrix) {

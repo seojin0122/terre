@@ -1,6 +1,7 @@
 package kr.terre.domain.site.application;
 
 import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -15,11 +16,29 @@ public class SiteAccess {
     private final SiteRepository sites;
 
     public Point readPoint(Actor actor, long id) {
+        var site = findOwned(actor, id);
+        return new Point(site.id(), site.lat(), site.lng());
+    }
+
+    /**
+     * 압력 계산 등 다른 도메인이 업종코드·발전원만 필요할 때 쓰는 공개 경계. 소유권 확인은 readPoint 와 같다.
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업). CORP 면 자기 기업 사업장인지 확인한다.
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 사업장의 업종코드(KSIC)·발전원 코드(없으면 null)
+     */
+    public IndustryProfile industryProfile(Actor actor, long id) {
+        var site = findOwned(actor, id);
+        return new IndustryProfile(site.id(), site.industryCode(), site.energySource());
+    }
+
+    /** 사업장을 읽고 소유권(다른 기업 데이터면 404)까지 확인한 뒤 돌려준다. readPoint·industryProfile 이 같이 쓴다. */
+    private Site findOwned(Actor actor, long id) {
         var site = sites.findById(id).orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
         if (actor.role() == MemberRole.CORP && (actor.orgId() == null || site.orgId() != actor.orgId())) {
             throw new CustomException(ErrorCode.SITE_NOT_FOUND);
         }
-        return new Point(site.id(), site.lat(), site.lng());
+        return site;
     }
 
     /** 사업장이 그 기업 것인지. 없는 번호 · 지운 사업장 · 다른 기업의 사업장이면 false 다(근거 입력이 사업장 소유를 확인할 때 쓴다). */
@@ -28,4 +47,7 @@ public class SiteAccess {
     }
 
     public record Point(long id, double lat, double lng) {}
+
+    /** 업종코드(KSIC)와 발전원 코드(없으면 null)만 담은 공개 조회 결과. */
+    public record IndustryProfile(long id, String industryCode, String energySource) {}
 }
