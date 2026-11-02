@@ -58,6 +58,27 @@ class DisclosureCatalogRepositoryAdapter implements DisclosureCatalogRepository 
             jdbc.update("UPDATE indicator SET active = FALSE WHERE framework_code = ? AND code NOT IN ("
                     + placeholders + ")", arguments.toArray());
         });
+        carryManualInputs(codesByFramework.keySet().stream().toList());
         return indicators.size();
+    }
+
+    /** 화면용 코드를 새 근거항목으로 옮길 때 원본과 새 항목의 기존 입력을 모두 보존한다. */
+    private void carryManualInputs(List<String> frameworks) {
+        String placeholders = String.join(",", Collections.nCopies(frameworks.size(), "?"));
+        jdbc.update("""
+                INSERT INTO evidence(org_id,site_id,indicator_id,value_text,value_num,unit,source_kind,
+                    source_label,upload_id,confidence,verification,class,origin_key,updated_at)
+                SELECT e.org_id,e.site_id,n.id,e.value_text,e.value_num,e.unit,e.source_kind,
+                    e.source_label,e.upload_id,e.confidence,e.verification,e.class,'manual',e.updated_at
+                FROM evidence e JOIN indicator o ON o.id=e.indicator_id AND NOT o.active
+                JOIN indicator n ON n.id=(SELECT min(x.id) FROM indicator x
+                    WHERE x.active AND x.evidence_rule='corp' AND x.framework_code=o.framework_code
+                      AND x.screen_code=o.code AND x.site_scoped=(e.site_id IS NOT NULL)
+                      AND coalesce(x.input_type,'text')=coalesce(o.input_type,'text'))
+                WHERE e.origin_key='manual'
+                  AND (nullif(btrim(e.value_text),'') IS NOT NULL OR e.value_num IS NOT NULL OR e.upload_id IS NOT NULL)
+                  AND o.framework_code IN (
+                """ + placeholders + ") ON CONFLICT (org_id,indicator_id,coalesce(site_id,0),origin_key) DO NOTHING",
+                frameworks.toArray());
     }
 }

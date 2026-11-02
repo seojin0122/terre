@@ -61,7 +61,7 @@ class CompanyWorkbookStartupLoaderTest {
 
     private static ApplyCompanyWorkbookService noopApply() {
         var apply = mock(ApplyCompanyWorkbookService.class);
-        when(apply.apply(any(), anyString())).thenAnswer(call -> new CompanyWorkbookApplyResult(false, Map.of(),
+        when(apply.bootstrap(any(), anyString())).thenAnswer(call -> new CompanyWorkbookApplyResult(false, Map.of(),
                 ((WorkbookValidationResult) call.getArgument(0)).rowCounts()));
         return apply;
     }
@@ -103,7 +103,7 @@ class CompanyWorkbookStartupLoaderTest {
         assertThat(loader.validateNewest().orElseThrow().data().dataVersion()).isEqualTo("legacy");
         loader.run(new DefaultApplicationArguments());
 
-        verify(apply).apply(any(), eq(CompanyWorkbookStartupLoader.sha256(Files.readAllBytes(legacy))));
+        verify(apply).bootstrap(any(), eq(CompanyWorkbookStartupLoader.sha256(Files.readAllBytes(legacy))));
         verify(apply, never()).applyMapping(any(), anyString());
         assertThat(output).doesNotContain(official.toString(), "공식대조표.xlsx");
     }
@@ -280,7 +280,7 @@ class CompanyWorkbookStartupLoaderTest {
         String expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
         var apply = noopApply();
         loader(directory, apply).run(new DefaultApplicationArguments());
-        verify(apply, times(1)).apply(any(), eq(expected));
+        verify(apply, times(1)).bootstrap(any(), eq(expected));
     }
 
     @Test
@@ -299,7 +299,7 @@ class CompanyWorkbookStartupLoaderTest {
     void DB_실패의_원문을_노출하지_않고_시작을_유지한다(CapturedOutput output) throws Exception {
         WorkbookFixtures.write(directory.resolve("시험대조표.xlsx"), "test-version");
         var apply = noopApply();
-        doThrow(new IllegalStateException("출력금지_시험값_경로")).when(apply).apply(any(), anyString());
+        doThrow(new IllegalStateException("출력금지_시험값_경로")).when(apply).bootstrap(any(), anyString());
         assertThatCode(() -> loader(directory, apply).run(new DefaultApplicationArguments())).doesNotThrowAnyException();
         assertThat(output).contains("대조표 DB 적용 실패", "이전 유효 기준을 유지합니다").doesNotContain("출력금지_시험값_경로");
     }

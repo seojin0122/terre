@@ -9,6 +9,7 @@ import kr.terre.domain.disclosure.application.DisclosureIndicatorInput;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyRepository;
 import kr.terre.domain.reference.model.CompanyWorkbookApplyResult;
 import kr.terre.domain.reference.model.CompanyWorkbookValidator;
+import kr.terre.domain.reference.model.CompanyTableKind;
 import kr.terre.domain.reference.model.IndustryMappingWorkbook;
 import kr.terre.domain.reference.model.IndustryMappingVersion;
 import kr.terre.domain.reference.model.WorkbookValidationResult;
@@ -123,6 +124,23 @@ public class ApplyCompanyWorkbookService {
 
     @Transactional
     public CompanyWorkbookApplyResult apply(WorkbookValidationResult input, String sha256) {
+        return applyWorkbook(input, sha256, false, null, null, null);
+    }
+
+    @Transactional
+    public CompanyWorkbookApplyResult apply(WorkbookValidationResult input, String sha256,
+            String label, String fileName, Long uploadedBy) {
+        return applyWorkbook(input, sha256, false, label, fileName, uploadedBy);
+    }
+
+    /** 이미 읽은 파일이 재시작 때 관리자의 버전 선택을 덮어쓰지 않게 한다. */
+    @Transactional
+    public CompanyWorkbookApplyResult bootstrap(WorkbookValidationResult input, String sha256) {
+        return applyWorkbook(input, sha256, true, null, null, null);
+    }
+
+    private CompanyWorkbookApplyResult applyWorkbook(WorkbookValidationResult input, String sha256,
+            boolean bootstrap, String label, String fileName, Long uploadedBy) {
         var validation = CompanyWorkbookValidator.validate(input);
         if (!validation.ok()) {
             return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
@@ -136,8 +154,23 @@ public class ApplyCompanyWorkbookService {
             kinds.add(INDICATOR);
         }
         repository.lock();
-        if (repository.isCurrent(sha256, kinds)) {
+        if (bootstrap && repository.seenWorkbook(sha256)) {
             return new CompanyWorkbookApplyResult(false, Map.of(), validation.rowCounts());
+        }
+        if (repository.isCurrent(sha256, kinds)) {
+            var selected = label == null ? Map.<String, Long>of() : repository.activeVersionIds().entrySet().stream()
+                    .filter(entry -> kinds.contains(entry.getKey())).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            return new CompanyWorkbookApplyResult(false, selected, validation.rowCounts());
+        }
+        var known = repository.knownWorkbook(sha256, kinds);
+        if (!known.isEmpty()) {
+            repository.checkpointActiveTables();
+            for (var kind : CompanyTableKind.values()) {
+                if (kind.restorable() && known.containsKey(kind.name())) repository.restoreTable(kind, known.get(kind.name()));
+            }
+            applyIndicators(data);
+            repository.activate(known);
+            return new CompanyWorkbookApplyResult(true, known, validation.rowCounts());
         }
         // 읽기에서 선택 시트여도 처음 DB를 준비할 때 필요한 규칙·지표는 갖춰야 한다.
         var rules = data.rules();
@@ -154,7 +187,16 @@ public class ApplyCompanyWorkbookService {
         if (!sheets.contains("05") || data.energySources().isEmpty()) {
             CompanyWorkbookValidator.requireInheritedEnergySources(data, repository.activeEnergyPressureCodes());
         }
+        repository.checkpointActiveTables();
         var versions = repository.save(data, sha256, sheets);
+        applyIndicators(data);
+        repository.sealTables(versions);
+        if (label != null) repository.describeTables(versions, label, fileName, uploadedBy);
+        repository.activate(versions);
+        return new CompanyWorkbookApplyResult(true, versions, validation.rowCounts());
+    }
+
+    private void applyIndicators(kr.terre.domain.reference.model.CompanyWorkbookData data) {
         var indicators = data.indicators().stream().map(i -> new DisclosureIndicatorInput(
                 i.framework(), i.code(), i.name(), i.disclosureCode(), i.disclosureName(),
                 i.disclosureNameOrig(), i.summary(), i.leapStage(), i.evidenceClass(),
@@ -162,7 +204,5 @@ public class ApplyCompanyWorkbookService {
         if (disclosure.apply(indicators, "회사 대조표(초안)", data.dataVersion(), data.refDate()) != indicators.size()) {
             throw new IllegalStateException("공시 지표 적용 건수가 일치하지 않습니다");
         }
-        repository.activate(versions);
-        return new CompanyWorkbookApplyResult(true, versions, validation.rowCounts());
     }
 }
