@@ -18,8 +18,12 @@ public final class IssuePriorityRules {
     /** 이슈에 걸린 압력 하나. HexMapRules.group 이 받는 level·score 그대로다. */
     public record PressureInput(String pressureCode, String level, int score) {}
 
-    /** 이슈 하나의 정의: 코드·이름·이어진 압력 코드들(issue_type.pressure_codes, 이미 순서가 있는 배열). */
-    public record IssueDefinition(String issueCode, String name, List<String> pressureCodes) {}
+    /** 이슈 하나의 정의. 위치 참고 문구도 진단 당시 근거에 함께 보존한다. */
+    public record IssueDefinition(String issueCode, String name, List<String> pressureCodes, String locationNote) {
+        public IssueDefinition(String issueCode, String name, List<String> pressureCodes) {
+            this(issueCode, name, pressureCodes, null);
+        }
+    }
 
     /**
      * 이슈의 확인 우선 그룹 판정 결과. pressureCode·pressureLevel 은 대표로 뽑힌 압력의 코드·수준이다

@@ -139,7 +139,13 @@ public class AssessmentService {
 
         // 1) 압력 13개와 이슈별 확인 우선 그룹을 계산한다(같은 트랜잭션, 대조표 버전이 중간에 안 바뀐다).
         List<PressureResult> pressureResults = pressures(actor, siteId);
-        List<IssuePriorityRules.IssueResult> issueResults = issuePriorities(actor, siteId);
+        // 판정과 근거가 같은 입력을 사용하도록 위치·이슈 정의·점수를 한 번만 읽는다.
+        LocationContext ctx = locationContext(actor, siteId);
+        List<IssuePriorityRules.IssueDefinition> issueDefinitions = repository.issueDefinitionsInOrder();
+        Map<String, Integer> pressureLevelScores = repository.pressureLevelScores();
+        List<IssuePriorityRules.IssueResult> issueResults = IssuePriorityRules.classifyAll(issueDefinitions,
+                pressureResults, pressureLevelScores, ctx.location(), ctx.locationScore(),
+                repository.priorityMatrix(), hexSettings());
 
         // 2) 이슈를 확인 우선 그룹(FIRST→CHECK→REFERENCE→INCALCULABLE→NOT_RELEVANT) 순서로 안정 정렬한다.
         // 같은 그룹 안에서는 이슈 종류의 대조표 순서(issue_type.sort)를 그대로 유지한다(안정 정렬).
@@ -176,12 +182,18 @@ public class AssessmentService {
             return row;
         }).toList();
 
-        // 6) 위치 민감도(공간 요약에 담을 값)를 다시 구한다.
-        LocationContext ctx = locationContext(actor, siteId);
-
         // 7) 압력 결과를 이름·수준표시(levelLabel)·출처까지 채워 결과 스냅샷을 만든다(핵사곤 지도가 읽는 모양과 같다).
         Map<String, String> pressureNames = repository.pressureNames();
         Map<String, String> levelLabels = repository.pressureLevelLabels();
+        Map<String, PressureResult> pressureByCode = pressureResults.stream()
+                .collect(Collectors.toMap(PressureResult::pressureCode, p -> p));
+        Map<String, IssuePriorityRules.IssueDefinition> definitionByCode = issueDefinitions.stream()
+                .collect(Collectors.toMap(IssuePriorityRules.IssueDefinition::issueCode, d -> d));
+        // 한 번 만든 당시 근거를 JSON 스냅샷과 행 저장에 함께 사용한다.
+        Map<String, List<String>> evidenceByIssue = sortedIssues.stream().collect(Collectors.toMap(
+                IssuePriorityRules.IssueResult::issueCode,
+                r -> evidenceOf(definitionByCode.get(r.issueCode()), r.priority(), pressureByCode,
+                        pressureNames, levelLabels, pressureLevelScores, ctx)));
         // 압력 종류별 자연 변화 동인(driver)도 지금 값으로 고정한다. driver 가 빈(NULL) 종류가 있어도 실패하지
         // 않도록 Collectors.toMap(값 null 이면 예외) 대신 HashMap 에 그대로 넣는다.
         Map<String, String> driverByCode = new HashMap<>();
@@ -206,7 +218,7 @@ public class AssessmentService {
             row.put("noLocation", r.priority().noLocation());
             // 열람 제한 없는 조회에서 근거를 보여줄 수 있도록, DB(issue_result.evidence)에 남기는 것과
             // 같은 값을 결과 스냅샷에도 그대로 담는다(둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
-            row.put("evidence", evidenceOf(r.priority(), pressureNames, levelLabels, ctx));
+            row.put("evidence", evidenceByIssue.get(r.issueCode()));
             return row;
         }).toList();
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
@@ -307,7 +319,7 @@ public class AssessmentService {
             IssuePriorityRules.IssueResult r = sortedIssues.get(i);
             IssuePriorityRules.IssuePriority priority = r.priority();
             issueRows.add(new AssessmentRepository.IssueResultRow(r.issueCode(), i + 1,
-                    evidenceOf(priority, pressureNames, levelLabels, ctx),
+                    evidenceByIssue.get(r.issueCode()),
                     priority.pressureLevel(), ctx.location().name(), priority.group().name(), priority.noLocation()));
         }
         repository.saveIssueResults(assessmentId, issueRows);
@@ -322,34 +334,40 @@ public class AssessmentService {
     }
 
     /**
-     * 이슈 판정 결과를 화면에 보여줄 근거 문자열 목록으로 바꾼다. 연결 압력명·수준, 압력×위치 점수(또는
-     * 위치 미반영 사유), 위치 판단 근거(보호지역 내부·보호종 양성·거리·레이어 없음)를 담는다.
-     *
-     * @param priority      이슈의 확인 우선 그룹 판정 결과(대표 압력 코드·수준 포함)
-     * @param pressureNames 압력 코드별 표시 이름(결과 스냅샷과 같은 출처)
-     * @param levelLabels   압력 수준별 짧은 표시(결과 스냅샷과 같은 출처)
-     * @param ctx           사업장의 위치 민감도 판정에 쓴 사실(같은 트랜잭션에서 구한 것)
+     * 대표 압력의 선택과 별개로 연결 압력 전체, 실제 사용 점수, 이슈별 위치 참고를 당시 값으로 남긴다.
+     * NA·ND도 연결 목록과 참고 문구를 생략하지 않는다.
      */
-    private List<String> evidenceOf(IssuePriorityRules.IssuePriority priority, Map<String, String> pressureNames,
-            Map<String, String> levelLabels, LocationContext ctx) {
-        if ("NA".equals(priority.pressureLevel())) {
-            return List.of("이 이슈에 연결된 압력이 없습니다(연관 없음).");
-        }
-        if ("ND".equals(priority.pressureLevel())) {
-            return List.of("연결된 압력의 계산 결과가 없어(데이터없음) 판정할 수 없습니다.");
-        }
+    private static List<String> evidenceOf(IssuePriorityRules.IssueDefinition definition,
+            IssuePriorityRules.IssuePriority priority, Map<String, PressureResult> pressureByCode,
+            Map<String, String> pressureNames, Map<String, String> levelLabels,
+            Map<String, Integer> pressureLevelScores, LocationContext ctx) {
         List<String> lines = new ArrayList<>();
-        String pressureName = priority.pressureCode() == null ? priority.pressureLevel()
-                : pressureNames.getOrDefault(priority.pressureCode(), priority.pressureCode());
-        String levelLabel = levelLabels.getOrDefault(priority.pressureLevel(), priority.pressureLevel());
-        lines.add(pressureName + " 압력 수준: " + levelLabel + "(" + priority.pressureLevel() + ")");
-        if (priority.noLocation()) {
-            lines.add("위치 민감도 정보가 없어 압력 수준만으로 확인 우선 그룹을 정했습니다.");
-        } else {
-            lines.add("위치 민감도: " + locationLabel(ctx.location()) + "(압력×위치 점수 " + priority.product() + ")");
-            lines.add(locationReasonOf(ctx));
+        List<String> linked = definition.pressureCodes().stream().map(code -> {
+            PressureResult pressure = pressureByCode.get(code);
+            String level = pressure == null || pressure.level() == null ? "ND" : pressure.level();
+            return pressureNames.getOrDefault(code, code) + " " + levelLabels.getOrDefault(level, level)
+                    + "(" + level + ")";
+        }).toList();
+        lines.add(linked.isEmpty() ? "연결된 압력이 없습니다." : "연결된 압력: " + String.join(" · ", linked));
+        switch (priority.group()) {
+            case NOT_RELEVANT -> lines.add(linked.isEmpty()
+                    ? "연결된 압력이 없어 이 이슈는 해당하지 않습니다."
+                    : "연결된 압력이 모두 '연관 없음'이라 이 업종에는 해당하지 않습니다.");
+            case INCALCULABLE -> lines.add("연결된 압력이 '데이터 없음'이라 그룹을 정할 수 없습니다.");
+            default -> {
+                if (priority.noLocation()) {
+                    lines.add("위치 민감도를 판정할 수 없어 압력 수준만으로 정했습니다(위치 미반영).");
+                } else {
+                    int pressureScore = pressureLevelScores.getOrDefault(priority.pressureLevel(), 0);
+                    lines.add("압력 점수 " + pressureScore + " × 위치 점수 " + ctx.locationScore()
+                            + " = " + priority.product());
+                    lines.add("위치 민감도: " + locationLabel(ctx.location()));
+                }
+                lines.add("위치: " + locationReasonOf(ctx));
+            }
         }
-        return lines;
+        if (definition.locationNote() != null) lines.add("특히 확인할 위치: " + definition.locationNote());
+        return List.copyOf(lines);
     }
 
     /** 위치 민감도 코드를 화면에 보여줄 짧은 설명으로 바꾼다. */

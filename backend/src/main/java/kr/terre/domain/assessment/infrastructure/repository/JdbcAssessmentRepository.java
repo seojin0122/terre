@@ -93,7 +93,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 		// 이슈만 읽는다. 활성 버전이 없거나 연결된 행이 없으면(비어 있으면) issue_type 전체로 대체하지 않고 빈 목록을 돌려준다.
 		// pressure_codes 는 varchar(40)[] 배열 칼럼이라 JDBC 로는 평범한 String 으로 못 받고 rs.getArray(...) 로 받아야 한다.
 		return jdbc.query("""
-				SELECT it.code, it.name, it.pressure_codes
+				SELECT it.code, it.name, it.pressure_codes, it.location_note
 				FROM issue_type it
 				WHERE EXISTS (
 				    SELECT 1 FROM issue_activity ia
@@ -108,7 +108,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 					// 예: pressure_codes 가 {"CLIMATE","WATER"} 면 List.of("CLIMATE","WATER") 가 된다.
 					String[] pressureCodes = (String[]) rs.getArray("pressure_codes").getArray();
 					return new IssuePriorityRules.IssueDefinition(
-							rs.getString("code"), rs.getString("name"), List.of(pressureCodes));
+							rs.getString("code"), rs.getString("name"), List.of(pressureCodes), rs.getString("location_note"));
 				}, ISSUE_ACTIVITY_KIND);
 	}
 
