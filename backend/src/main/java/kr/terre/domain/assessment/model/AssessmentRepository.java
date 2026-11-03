@@ -1,6 +1,7 @@
 package kr.terre.domain.assessment.model;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -131,12 +132,13 @@ public interface AssessmentRepository {
      * 저장된 진단 하나(조회용). assessment 표의 칼럼 중 "지금 진단을 보여주는 데" 필요한 것만 담는다.
      *
      * @param id                진단 번호
+     * @param createdAt         저장된 시각
      * @param siteInputRevision 진단 때 사업장 입력 번호. null 이면(예전 자료) 지금 정보와 비교할 수 없다.
      * @param input             진단 입력 전체(업종코드·발전원·ISIC5 연결 등)
      * @param summary           요약(업종 등)
      * @param spatial           공간 분석 값(위치 민감도 등)
      * @param resultSnapshot    고정한 결과(압력·이슈)
      */
-    record StoredAssessment(long id, Long siteInputRevision, Map<String, Object> input, Map<String, Object> summary,
-            Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
+    record StoredAssessment(long id, OffsetDateTime createdAt, Long siteInputRevision, Map<String, Object> input,
+            Map<String, Object> summary, Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
 }

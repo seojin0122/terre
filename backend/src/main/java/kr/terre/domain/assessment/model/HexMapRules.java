@@ -18,16 +18,19 @@ public final class HexMapRules {
     /**
      * 보호지역까지 거리(nearestM)·종 기록 유무(species)로 위치 민감도(HIGH/MID/ND)를 정한다. 사업장 하나짜리
      * 판정(IssuePriorityRules 등)과 핵사곤 칸 판정({@link #cell})이 이 규칙을 같이 쓴다.
+     *
+     * @param nearMThresholdM MID 로 볼 거리 상한(m). 핵사곤 칸은 hex.near_km, 진단은 analysis.core_radius_km 를 쓴다
+     *                        — 호출하는 쪽의 설정이 서로 다르기 때문에 이 값을 직접 받는다.
      */
-    public static Location location(Double nearestM, boolean species, boolean protectedLayer, HexSettings settings) {
+    public static Location location(Double nearestM, boolean species, boolean protectedLayer, double nearMThresholdM) {
         Double d = protectedLayer ? nearestM : null;
         return d != null && d == 0 || species ? Location.HIGH
-                : d != null && d <= settings.nearKm() * 1000 ? Location.MID : Location.ND;
+                : d != null && d <= nearMThresholdM ? Location.MID : Location.ND;
     }
 
     public static CellResult cell(String id, Double nearestM, boolean species, boolean protectedLayer, HexSettings settings) {
         Double d = protectedLayer ? nearestM : null;
-        Location loc = location(nearestM, species, protectedLayer, settings);
+        Location loc = location(nearestM, species, protectedLayer, settings.nearKm() * 1000);
         Reason reason = d != null && d == 0 ? Reason.INSIDE : species ? Reason.SPECIES
                 : loc == Location.MID ? Reason.NEAR : protectedLayer ? Reason.NONE : Reason.NO_LAYER;
         if (!protectedLayer) return new CellResult(id, loc, reason, Distance.NO_DATA, null, null, species);

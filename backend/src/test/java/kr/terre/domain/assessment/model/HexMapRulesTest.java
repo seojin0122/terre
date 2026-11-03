@@ -57,17 +57,17 @@ class HexMapRulesTest {
     }
 
     @Test void 위치민감도는_거리0이거나_종기록이있으면_HIGH_근접이면_MID_나머지는_ND다() {
-        var s=settings();
+        double nearM=1000; // settings() 의 hex.near_km(1km) 와 같은 임계값을 m 단위로 직접 넘긴다
         // 보호지역 안(거리 0)이면 종 기록과 무관하게 HIGH
-        assertThat(HexMapRules.location(0d,false,true,s)).isEqualTo(HexMapRules.Location.HIGH);
+        assertThat(HexMapRules.location(0d,false,true,nearM)).isEqualTo(HexMapRules.Location.HIGH);
         // 종 기록이 있으면 거리가 없어도(null) HIGH
-        assertThat(HexMapRules.location(null,true,true,s)).isEqualTo(HexMapRules.Location.HIGH);
-        // nearKm(1km) 이내면 MID
-        assertThat(HexMapRules.location(900d,false,true,s)).isEqualTo(HexMapRules.Location.MID);
-        // nearKm 밖이면 ND
-        assertThat(HexMapRules.location(1000.001,false,true,s)).isEqualTo(HexMapRules.Location.ND);
+        assertThat(HexMapRules.location(null,true,true,nearM)).isEqualTo(HexMapRules.Location.HIGH);
+        // 임계값(1km) 이내면 MID
+        assertThat(HexMapRules.location(900d,false,true,nearM)).isEqualTo(HexMapRules.Location.MID);
+        // 임계값 밖이면 ND
+        assertThat(HexMapRules.location(1000.001,false,true,nearM)).isEqualTo(HexMapRules.Location.ND);
         // 보호지역 레이어 자체가 없으면(protectedLayer=false) 거리값이 있어도 ND
-        assertThat(HexMapRules.location(0d,false,false,s)).isEqualTo(HexMapRules.Location.ND);
+        assertThat(HexMapRules.location(0d,false,false,nearM)).isEqualTo(HexMapRules.Location.ND);
     }
 
     @Test void 격자는_음수도_floor를_쓰며_경계는_다음격자에_속한다() {

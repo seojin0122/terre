@@ -34,6 +34,8 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	private static final String INDUSTRY_PRESSURE_KIND = "INDUSTRY_PRESSURE";
 	// 압력 계산에 쓰는 압력 기준 분류 체계. pressure_type 에는 다른 체계(BASIC 등)도 섞여 있을 수 있어 걸러야 한다.
 	private static final String ENCORE_SCHEME = "ENCORE";
+	// 이슈-활동 대조표 버전 종류. 진단은 이 종류의 활성 버전에 실제로 연결된 이슈만 다룬다.
+	private static final String ISSUE_ACTIVITY_KIND = "ISSUE_ACTIVITY";
 
 	private final JdbcTemplate jdbc;
 	private final AssessmentJpaRepository assessmentJpa;
@@ -87,19 +89,27 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 
 	@Override
 	public List<IssuePriorityRules.IssueDefinition> issueDefinitionsInOrder() {
-		// 1) issue_type 표를 정렬 순서(sort)대로 읽는다. pressure_codes 는 varchar(40)[] 배열 칼럼이라
-		// JDBC 로는 평범한 String 으로 못 받고 rs.getArray(...) 로 받아야 한다.
+		// 1) issue_type 표 전체가 아니라, 지금 활성화된 ISSUE_ACTIVITY 대조표 버전에 실제로 연결(issue_activity)된
+		// 이슈만 읽는다. 활성 버전이 없거나 연결된 행이 없으면(비어 있으면) issue_type 전체로 대체하지 않고 빈 목록을 돌려준다.
+		// pressure_codes 는 varchar(40)[] 배열 칼럼이라 JDBC 로는 평범한 String 으로 못 받고 rs.getArray(...) 로 받아야 한다.
 		return jdbc.query("""
-				SELECT code, name, pressure_codes
-				FROM issue_type
-				ORDER BY sort
+				SELECT it.code, it.name, it.pressure_codes
+				FROM issue_type it
+				WHERE EXISTS (
+				    SELECT 1 FROM issue_activity ia
+				    WHERE ia.issue_code = it.code
+				      AND ia.version_id = (SELECT id FROM table_version
+				                           WHERE kind = ? AND active
+				                           ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				)
+				ORDER BY it.sort, it.code
 				""", (rs, rowNum) -> {
 					// 2) java.sql.Array 를 String[] 로 꺼낸 뒤 List<String> 으로 바꾼다.
 					// 예: pressure_codes 가 {"CLIMATE","WATER"} 면 List.of("CLIMATE","WATER") 가 된다.
 					String[] pressureCodes = (String[]) rs.getArray("pressure_codes").getArray();
 					return new IssuePriorityRules.IssueDefinition(
 							rs.getString("code"), rs.getString("name"), List.of(pressureCodes));
-				});
+				}, ISSUE_ACTIVITY_KIND);
 	}
 
 	@Override
@@ -190,7 +200,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	@Override
 	public Optional<StoredAssessment> latestAssessment(long siteId) {
 		return assessmentJpa.findFirstBySiteIdOrderByIdDesc(siteId).map(entity -> new StoredAssessment(
-				entity.getId(), entity.getSiteInputRevision(), entity.getInput(), entity.getSummary(),
-				entity.getSpatial(), entity.getResultSnapshot()));
+				entity.getId(), entity.getCreatedAt(), entity.getSiteInputRevision(), entity.getInput(),
+				entity.getSummary(), entity.getSpatial(), entity.getResultSnapshot()));
 	}
 }
