@@ -30,7 +30,7 @@ class EvidenceReportQueryServiceTest {
 		// 준비(Given): 저장소가 돌려줄 근거 한 줄(1번 기업, TNFD, 기업 입력이라 늘 현재 · 충족 판정에 씀)
 		OffsetDateTime now = OffsetDateTime.now();
 		EvidenceReportRow row = new EvidenceReportRow(1L, 10L, "MANUAL", "기업 입력", "SECURED", "PREDICTED", "정책 있음",
-				null, null, null, "manual", now, null, null);
+				null, null, null, null, "manual", now, null, null);
 		when(repository.findByOrgAndFramework(1L, "TNFD")).thenReturn(List.of(row));
 
 		// 실행(When): 서비스의 공개 조회 메서드를 호출한다
@@ -38,7 +38,7 @@ class EvidenceReportQueryServiceTest {
 
 		// 검증(Then): 저장소가 돌려준 값을 current · qualifies 가 이미 계산된 공개 값으로 옮겨 돌려준다
 		assertThat(result).containsExactly(new EvidenceItem(1L, 10L, "MANUAL", "기업 입력", "SECURED", "PREDICTED",
-				"정책 있음", null, null, null, true, true, now));
+				"정책 있음", null, null, null, null, true, true, now));
 	}
 
 	@Test

@@ -11,8 +11,8 @@ class EvidenceReportRowTest {
 	private EvidenceReportRow rowOf(String originKey, String evidenceClass, Long assessmentRevision,
 			Long currentRevision) {
 		// null 로 둬도 되는 칸(출처 표시 · 값 · 파일명 등)은 이 테스트가 보지 않으므로 전부 null 로 둔다
-		return new EvidenceReportRow(1L, 10L, null, null, evidenceClass, null, null, null, null, null, originKey,
-				null, assessmentRevision, currentRevision);
+		return new EvidenceReportRow(1L, 10L, null, null, evidenceClass, null, null, null, null, null, null,
+				originKey, null, assessmentRevision, currentRevision);
 	}
 
 	@Test

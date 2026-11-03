@@ -13,7 +13,7 @@ import java.time.OffsetDateTime;
  */
 public record EvidenceReportRow(long indicatorId, Long siteId, String sourceKind, String sourceLabel,
 		String evidenceClass, String verification, String valueText, BigDecimal valueNum, String unit,
-		String fileName, String originKey, OffsetDateTime updatedAt, Long assessmentSiteInputRevision,
+		Long uploadId, String fileName, String originKey, OffsetDateTime updatedAt, Long assessmentSiteInputRevision,
 		Long siteCurrentInputRevision) {
 
 	/** 진단 자동 근거면 지금 사업장 입력과 일치할 때만 현재 근거다. 기업 입력은 항상 현재다. */

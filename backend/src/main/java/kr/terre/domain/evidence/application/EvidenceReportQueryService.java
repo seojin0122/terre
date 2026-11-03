@@ -31,7 +31,7 @@ public class EvidenceReportQueryService {
 	 */
 	public record EvidenceItem(long indicatorId, Long siteId, String sourceKind, String sourceLabel,
 			String evidenceClass, String verification, String valueText, BigDecimal valueNum, String unit,
-			String fileName, boolean current, boolean qualifies, OffsetDateTime updatedAt) {
+			Long uploadId, String fileName, boolean current, boolean qualifies, OffsetDateTime updatedAt) {
 	}
 
 	/** 저장된 못 채운 이유(설명 완료) 한 줄의 공개 값. */
@@ -55,8 +55,8 @@ public class EvidenceReportQueryService {
 
 	private static EvidenceItem toItem(EvidenceReportRow row) {
 		return new EvidenceItem(row.indicatorId(), row.siteId(), row.sourceKind(), row.sourceLabel(),
-				row.evidenceClass(), row.verification(), row.valueText(), row.valueNum(), row.unit(), row.fileName(),
-				row.isCurrent(), row.qualifies(), row.updatedAt());
+				row.evidenceClass(), row.verification(), row.valueText(), row.valueNum(), row.unit(),
+				row.uploadId(), row.fileName(), row.isCurrent(), row.qualifies(), row.updatedAt());
 	}
 
 	private static Explanation toExplanation(SavedExplanation explanation) {
