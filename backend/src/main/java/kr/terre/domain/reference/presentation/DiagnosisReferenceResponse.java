@@ -18,8 +18,11 @@ public record DiagnosisReferenceResponse(
 	/** 발전원 하나(코드·이름). */
 	public record EnergySourceItem(String code, String name) {}
 
-	/** 압력 하나(코드·이름·짧은 이름·자연 변화 동인). 계산 결과가 아니라 입력 기준이다. shortName 은 완성본과 같이 name 을 그대로 쓴다. */
-	public record PressureItem(String code, String name, String shortName, String driver) {}
+	/**
+	 * 압력 하나(코드·이름·짧은 이름·자연 변화 동인). 계산 결과가 아니라 입력 기준이다. short_name 은 완성본과
+	 * 같이 name 을 그대로 쓴다. 완성본과 이름을 맞추기 위해 snake_case 로 나간다.
+	 */
+	public record PressureItem(String code, String name, @JsonProperty("short_name") String shortName, String driver) {}
 
 	/** 대조표 버전 하나의 지금 활성 메타데이터. 완성본과 이름을 맞추기 위해 세 필드는 snake_case 로 나간다. */
 	public record TableVersionItem(long id, String kind, String label,
