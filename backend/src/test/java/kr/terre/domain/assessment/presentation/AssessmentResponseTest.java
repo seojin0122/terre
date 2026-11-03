@@ -2,11 +2,14 @@ package kr.terre.domain.assessment.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
+import kr.terre.domain.reference.model.ActiveTableVersion;
 import kr.terre.domain.setting.application.IssueAccessService;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -89,6 +92,51 @@ class AssessmentResponseTest {
                         org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", false),
                         org.assertj.core.groups.Tuple.tuple(null, true));
         assertThat(response.issueLimit()).isEqualTo(1);
+    }
+
+    @Test
+    void 대조표가_바뀐_뒤_다시_조회해도_저장_당시의_동인과_대조표_버전을_보여준다() {
+        // 준비(Given): 버전 A(업종-압력 v1)로 저장한 진단 — 결과 스냅샷에 그때 동인·대조표 버전 라벨이 고정돼 있다.
+        var pressures = List.of(row("code", "CLIMATE", "name", "기후", "driver", "그때 동인", "level", "H4",
+                "levelLabel", "높음", "source", "INDUSTRY"));
+        Map<String, Object> resultSnapshot = new LinkedHashMap<>();
+        resultSnapshot.put("pressures", pressures);
+        resultSnapshot.put("issues", List.of());
+        resultSnapshot.put("tableVersions", List.of(row("kind", "INDUSTRY_PRESSURE", "id", 10L, "label", "업종-압력 v1")));
+        var view = new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null,
+                Map.of(), Map.of(), Map.of(), resultSnapshot);
+        var selection = new IssueAccessService.Selection(
+                new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of());
+        // 준비(Given): 그 뒤 관리자가 버전 B 를 활성화했고, 압력 동인 기준정보도 바뀌었다(지금 값).
+        var nowDrivers = Map.of("CLIMATE", "지금 동인");
+        var nowVersions = List.of(new ActiveTableVersion(20L, "INDUSTRY_PRESSURE", "업종-압력 v2",
+                Instant.parse("2026-11-03T00:00:00Z"), "2026.2", LocalDate.parse("2026-11-02")));
+
+        // 실행(When): 재진단 없이 같은 진단을 다시 응답으로 바꾼다.
+        var response = AssessmentResponse.from(view, selection, nowDrivers, nowVersions);
+
+        // 검증(Then): 압력·이슈 결과와 같은 시점(버전 A)의 동인·버전 라벨이어야 하고, 지금 값(B)이 섞이면 안 된다.
+        assertThat(response.pressures().get(0).driver()).isEqualTo("그때 동인");
+        assertThat(response.tableVersions()).extracting(AssessmentResponse.TableVersionView::label)
+                .containsExactly("업종-압력 v1");
+    }
+
+    @Test
+    void 동인과_대조표_버전을_고정하지_않은_예전_진단은_지금_값으로_채우지_않는다() {
+        // 준비(Given): 결과 스냅샷에 driver·tableVersions 가 없는 예전 진단.
+        var pressures = List.of(row("code", "CLIMATE", "name", "기후", "level", "H4", "levelLabel", "높음"));
+        AssessmentView view = view(Map.of(), Map.of(), pressures, List.of());
+        var selection = new IssueAccessService.Selection(
+                new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of());
+        var nowVersions = List.of(new ActiveTableVersion(20L, "INDUSTRY_PRESSURE", "업종-압력 v2",
+                Instant.parse("2026-11-03T00:00:00Z"), "2026.2", LocalDate.parse("2026-11-02")));
+
+        // 실행(When)
+        var response = AssessmentResponse.from(view, selection, Map.of("CLIMATE", "지금 동인"), nowVersions);
+
+        // 검증(Then): 모르는 과거 값은 비워 두고(동인 null, 버전 목록 빈 배열), 지금 기준정보로 소급해 채우지 않는다.
+        assertThat(response.pressures().get(0).driver()).isNull();
+        assertThat(response.tableVersions()).isEmpty();
     }
 
     @Test

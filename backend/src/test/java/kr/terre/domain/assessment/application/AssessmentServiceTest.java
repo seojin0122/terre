@@ -9,6 +9,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +25,9 @@ import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryQueryService;
+import kr.terre.domain.reference.application.PressureTypeQueryService;
+import kr.terre.domain.reference.model.ActiveTableVersion;
+import kr.terre.domain.reference.model.PressureType;
 import kr.terre.domain.setting.application.Settings;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.species.application.NearbySpeciesService;
@@ -58,6 +63,10 @@ class AssessmentServiceTest {
     // 지금 활성인 대조표 버전 전체 조회를 가짜로 대체한다.
     @Mock
     CurrentReferenceVersions tableVersions;
+
+    // 압력 종류 기준정보(이름·동인) 조회를 가짜로 대체한다.
+    @Mock
+    PressureTypeQueryService pressureTypes;
 
     // 진단 전용 분석 반경(analysis.*) 설정값을 읽는 포트를 가짜로 대체한다.
     @Mock
@@ -326,6 +335,59 @@ class AssessmentServiceTest {
                 .containsExactly("ISSUE_FIRST", "ISSUE_REF");
         assertThat(issueRows.get(0).rank()).isEqualTo(1);
         assertThat(issueRows.get(1).rank()).isEqualTo(2);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 진단을_저장하면_그때의_압력_동인과_대조표_버전_표시값을_결과_스냅샷에_고정한다() {
+        // 준비(Given): 7번 회원, 9번 사업장(업종 35112, 발전원 없음). 압력은 CLIMATE 하나, 이슈는 ISSUE1 하나.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112")).willReturn(
+                List.of(new IndustryPressureRow("CLIMATE", "H4", new BigDecimal("0.800"))));
+        given(repository.issueDefinitionsInOrder()).willReturn(
+                List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("CLIMATE"))));
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        given(hexMap.settings()).willReturn(settingsMap());
+        givenLocationContext(actor, 9L, 0d, true);
+        given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
+        given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
+                new SiteAccess.SiteInputSnapshot(null, null, null, null, null, null));
+        given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
+        given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
+        given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
+        given(industries.classificationOf("35112")).willReturn(Optional.empty());
+        given(tableVersions.active()).willReturn(Map.of("INDUSTRY_PRESSURE", 10L));
+        // 준비(Given): 압력 종류 기준정보 — CLIMATE 의 동인은 "기후 변화", 이번 진단과 무관한 WATER 는 동인이
+        // 비어 있다(driver=NULL 행). 이 빈 행 하나 때문에 저장이 실패하면 안 된다.
+        given(pressureTypes.all()).willReturn(List.of(
+                new PressureType("CLIMATE", "기후", "기후 변화"), new PressureType("WATER", "물", null)));
+        // 준비(Given): 지금(=저장 시점) 활성인 대조표 버전의 표시 메타데이터(라벨 등)
+        given(tableVersions.allActive()).willReturn(List.of(new ActiveTableVersion(10L, "INDUSTRY_PRESSURE",
+                "업종-압력 v1", Instant.parse("2026-11-01T00:00:00Z"), "2026.1", LocalDate.parse("2026-10-31"))));
+        given(repository.saveAssessment(any())).willReturn(100L);
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 결과 스냅샷의 압력 행에 그때 동인(driver)이 고정돼야 한다 — 나중에 기준정보가 바뀌어도
+        // 조회 응답은 이 값을 그대로 쓴다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        var snapshot = captor.getValue().resultSnapshot();
+        var pressureRows = (List<Map<String, Object>>) snapshot.get("pressures");
+        assertThat(pressureRows.get(0)).containsEntry("driver", "기후 변화");
+        // 검증(Then): 그때 활성이던 대조표 버전의 종류·번호·라벨도 결과 스냅샷에 고정돼야 한다.
+        var versionRows = (List<Map<String, Object>>) snapshot.get("tableVersions");
+        assertThat(versionRows).hasSize(1);
+        assertThat(versionRows.get(0)).containsEntry("kind", "INDUSTRY_PRESSURE")
+                .containsEntry("id", 10L).containsEntry("label", "업종-압력 v1");
     }
 
     @Test
