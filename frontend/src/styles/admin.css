@@ -192,3 +192,41 @@
 .fw-actions .btn + .btn {
   margin-left: 6px;
 }
+
+/* 관리자 서비스 설정(#98). 카드 · 안내 모양은 위 isic5 · projects.css 를 같이 쓴다 */
+.ss-free {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ss-range {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ss-range.off .choice-list,
+.ss-range.off .field {
+  opacity: 0.7;
+}
+.ss-limit {
+  max-width: 160px;
+}
+.ss-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.ss-role-btns {
+  margin-top: 8px;
+}
+.service-settings .form-btns {
+  align-items: center;
+  margin-top: 16px;
+}
+.service-settings .form-btns .hint {
+  margin-right: auto;
+}

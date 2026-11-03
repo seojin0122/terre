@@ -32,6 +32,7 @@ const MENU: Record<Role, MenuItem[]> = {
     { to: '/admin/isic5', label: 'ISIC5 연계' },
     { to: '/admin/uploads', label: '업로드 현황' },
     { to: '/admin/frameworks', label: '공시 기준' },
+    { to: '/admin/settings', label: '서비스 설정' },
   ],
 };
 

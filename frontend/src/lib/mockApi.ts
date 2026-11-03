@@ -39,6 +39,8 @@
 // | POST /admin/isic5-mappings, GET .../versions, POST .../{id}/activate | #107 백승학 | 반영(!81) |
 // | POST /admin/frameworks, PUT /admin/frameworks/{code} | #16 이성훈 | 반영(!99) |
 // | GET  /admin/frameworks  | 미정(#16 후속 요청) | 미협의 |
+// | GET · PUT /admin/service-settings | #97 | 반영(!103) |
+//   무료 열람 범위는 진단 결과(POST · GET .../assessments)와 활동 추천(GET /assessments/{id}/actions) 조회에 적용한다(#98)
 
 import { mockHexParams, mockHexResult } from './mockHex';
 import { mockIndustryMapping } from './mockIndustryMapping';
@@ -96,7 +98,10 @@ import {
   type SiteBody,
   type SiteDetail,
   type SiteNearby,
+  type Role,
+  type ServiceSettings,
   type SpeciesCard,
+  DEFAULT_SPECIES_FIELDS,
   type UploadedFile,
 } from './api';
 import { mockDiagnosisIssues } from './mockDiagnosisIssues';
@@ -164,16 +169,18 @@ const INDUSTRIES: IndustryHit[] = ([
   code, name, isicCodes, isicNames, multiIsic, encoreRows, energyMode, industryMapping: mockIndustryMapping(code),
 }));
 
-// 지역 자연 현황 예시(화면 확인용 어림값). 종 이름 · 등급은 실제 멸종위기 야생생물 목록 그대로이고, 사진은 넣지 않는다
-const SPECIES: Record<string, Omit<SpeciesCard, 'ktsn' | 'photoUrl' | 'photoCredit' | 'photoPage'>> = {
-  s1: { koreanName: '수달', grade: 'I' },
-  s2: { koreanName: '저어새', grade: 'I' },
-  s3: { koreanName: '산양', grade: 'I' },
-  s4: { koreanName: '흑두루미', grade: 'II' },
-  s5: { koreanName: '검은머리갈매기', grade: 'II' },
-  s6: { koreanName: '삵', grade: 'II' },
-  s7: { koreanName: '담비', grade: 'II' },
-  s8: { koreanName: '하늘다람쥐', grade: 'II' },
+// 지역 자연 현황 예시(화면 확인용 어림값). 종 이름 · 등급은 실제 멸종위기 야생생물 목록 그대로이고, 사진은 넣지 않는다.
+// source 는 국가생물종목록 원본 열을 흉내 낸 합성 값(목 · 과)이다. 키는 아래 MOCK_SOURCE_FIELDS 의 합성 키
+type MockSpecies = { koreanName: string; scientificName: string; taxonGroup: string; grade: string; source: [string, string] };
+const SPECIES: Record<string, MockSpecies> = {
+  s1: { koreanName: '수달', scientificName: 'Lutra lutra', taxonGroup: '포유류', grade: 'I', source: ['식육목', '족제비과'] },
+  s2: { koreanName: '저어새', scientificName: 'Platalea minor', taxonGroup: '조류', grade: 'I', source: ['사다새목', '저어새과'] },
+  s3: { koreanName: '산양', scientificName: 'Naemorhedus caudatus', taxonGroup: '포유류', grade: 'I', source: ['소목', '소과'] },
+  s4: { koreanName: '흑두루미', scientificName: 'Grus monacha', taxonGroup: '조류', grade: 'II', source: ['두루미목', '두루미과'] },
+  s5: { koreanName: '검은머리갈매기', scientificName: 'Saundersilarus saundersi', taxonGroup: '조류', grade: 'II', source: ['도요목', '갈매기과'] },
+  s6: { koreanName: '삵', scientificName: 'Prionailurus bengalensis', taxonGroup: '포유류', grade: 'II', source: ['식육목', '고양이과'] },
+  s7: { koreanName: '담비', scientificName: 'Martes flavigula', taxonGroup: '포유류', grade: 'II', source: ['식육목', '족제비과'] },
+  s8: { koreanName: '하늘다람쥐', scientificName: 'Pteromys volans', taxonGroup: '포유류', grade: 'II', source: ['설치목', '청서과'] },
 };
 /** 지역 코드 → [고도 최저 · 최고 · 평균(m)], 겹치는 보호지역 [번호, 종류, 종류 이름, 이름, 겹친 면적 km²], 관측 기록이 있는 종 */
 const NATURE: Record<string, { elev: [number, number, number]; areas: [number, string, string, string, number][]; species: string[] }> = {
@@ -234,12 +241,86 @@ function regionDetail(codes: string[]): RegionDetail | [number, string] {
   };
 }
 
-/** 보호종 사진 카드: 고른 지역(여러 곳이면 합친 구역)의 관측 기록에서 멸종위기 등급 순 5종 */
-function speciesCards(codes: string[]): SpeciesCard[] {
+/**
+ * 보호종 사진 카드: 고른 지역(여러 곳이면 합친 구역)의 관측 기록에서 멸종위기 등급 순 5종.
+ * 서버(SpeciesDisplaySelection.project)처럼 보는 사람 역할의 표시 설정에서 뺀 기본 항목은 키째 빼고,
+ * 고른 항목을 displayFields 로 고른 순서대로 붙인다. 설정이 손상됐으면 카드를 빈 객체로 보낸다
+ */
+function speciesCards(codes: string[], role: Role): SpeciesCard[] {
+  const { settings, valid } = loadServiceSettings();
+  const selected = settings.speciesFieldsByRole[role as keyof ServiceSettings['speciesFieldsByRole']] ?? [];
+  const labels = new Map(MOCK_SPECIES_FIELDS.map(f => [f.key, f.label]));
   return [...new Set(codes.flatMap(c => NATURE[c]?.species ?? []))]
-    .map(k => ({ ktsn: k, ...SPECIES[k], photoUrl: null, photoCredit: null, photoPage: null }))
-    .sort((x, y) => (x.grade ?? 'Z').localeCompare(y.grade ?? 'Z') || x.koreanName.localeCompare(y.koreanName, 'ko'))
-    .slice(0, 5);
+    .map(k => ({ ktsn: k, ...SPECIES[k] }))
+    .sort((x, y) => x.grade.localeCompare(y.grade) || x.koreanName.localeCompare(y.koreanName, 'ko'))
+    .slice(0, 5)
+    .map(({ source, ...s }): SpeciesCard => {
+      if (!valid) return {};
+      const values: Record<string, string | null> = {
+        ktsn: s.ktsn, koreanName: s.koreanName, scientificName: s.scientificName, taxonGroup: s.taxonGroup,
+        [MOCK_SOURCE_FIELDS[0].key]: source[0], [MOCK_SOURCE_FIELDS[1].key]: source[1],
+      };
+      const card: SpeciesCard = { ...s, photoUrl: null, photoCredit: null, photoPage: null };
+      for (const key of DEFAULT_SPECIES_FIELDS) if (!selected.includes(key)) delete card[key as keyof SpeciesCard];
+      card.displayFields = selected.map(key => ({ key, label: labels.get(key) ?? key, value: values[key] ?? null }));
+      return card;
+    });
+}
+
+/** [가짜 API] 표시를 허용한 국가생물종목록 원본 열(합성). 실제 서버는 species_source_column 에서 source.<20자리 hex> 키를 준다 */
+const MOCK_SOURCE_FIELDS = [
+  { key: 'source.00000000000000000a01', label: '목' },
+  { key: 'source.00000000000000000a02', label: '과' },
+];
+const MOCK_SPECIES_FIELDS = [
+  { key: 'ktsn', label: '종 번호' }, { key: 'koreanName', label: '국명' },
+  { key: 'scientificName', label: '학명' }, { key: 'taxonGroup', label: '분류군' },
+  ...MOCK_SOURCE_FIELDS,
+];
+
+/** [가짜 API] 관리자 서비스 설정(#97). 값이 JSON 으로 읽히지 않으면 서버의 손상된 설정(INVALID)처럼 다룬다 */
+const SERVICE_SETTINGS_KEY = 'terre.mock.serviceSettings';
+type StoredSettings = Omit<ServiceSettings, 'availableSpeciesFields' | 'status'>;
+const defaultFields = () => ({ CORP: [...DEFAULT_SPECIES_FIELDS], CONSULTANT: [...DEFAULT_SPECIES_FIELDS], ADMIN: [...DEFAULT_SPECIES_FIELDS] });
+
+function loadServiceSettings(): { settings: StoredSettings; valid: boolean } {
+  const raw = read(SERVICE_SETTINGS_KEY);
+  // 설정이 없으면 서버 기본값: 전체 무료(제한을 켜면 FIRST 상위 3건) · 역할마다 기본 4개
+  if (raw == null) return { settings: { paywallEnabled: false, freeIssueGroups: ['FIRST'], freeIssueLimit: 3, speciesFieldsByRole: defaultFields() }, valid: true };
+  try {
+    const s = JSON.parse(raw) as StoredSettings;
+    if (serviceSettingsProblem(s)) throw new Error('invalid');
+    return { settings: s, valid: true };
+  } catch {
+    // 서버처럼 손상된 정책은 무료 기업에 닫고(제한 켜짐 · 0건), 표시 항목은 비운다
+    return { settings: { paywallEnabled: true, freeIssueGroups: [], freeIssueLimit: 0, speciesFieldsByRole: { CORP: [], CONSULTANT: [], ADMIN: [] } }, valid: false };
+  }
+}
+
+/** 서버 검증(FreeIssuePolicy.validated · SpeciesDisplaySettings.validate)과 같은 순서 · 같은 문구. 문제가 없으면 null */
+function serviceSettingsProblem(b: unknown): RawResponse | null {
+  if (!b || typeof b !== 'object') return fail(400, '요청 값이 올바르지 않습니다.', 'INVALID_REQUEST');
+  const req = b as Partial<Record<keyof StoredSettings, unknown>>;
+  const groups = req.freeIssueGroups;
+  const limit = req.freeIssueLimit;
+  const groupsOk = Array.isArray(groups) && groups.length > 0
+    && groups.every(g => ['ALL', 'FIRST', 'CHECK', 'REFERENCE', 'INCALCULABLE'].includes(g as string))
+    && new Set(groups).size === groups.length && (!groups.includes('ALL') || groups.length === 1);
+  if (typeof req.paywallEnabled !== 'boolean' || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000 || !groupsOk) {
+    return fail(400, '무료 그룹과 0~1,000 범위의 정수 건수를 확인해 주세요.', 'INVALID_REQUEST');
+  }
+  const roles = req.speciesFieldsByRole as Record<string, unknown> | null | undefined;
+  const allowed = new Set(MOCK_SPECIES_FIELDS.map(f => f.key));
+  const rolesOk = !!roles && typeof roles === 'object'
+    && Object.keys(roles).sort().join() === 'ADMIN,CONSULTANT,CORP'
+    && Object.values(roles).every(v => Array.isArray(v) && v.every(k => allowed.has(k as string)) && new Set(v).size === v.length);
+  if (!rolesOk) return fail(400, '역할별 표시 항목을 허용 목록에서 골라 주세요.', 'INVALID_REQUEST');
+  return null;
+}
+
+function serviceSettingsView(): ServiceSettings {
+  const { settings, valid } = loadServiceSettings();
+  return { ...settings, availableSpeciesFields: MOCK_SPECIES_FIELDS, status: valid ? 'AVAILABLE' : 'INVALID' };
 }
 
 /** 집계 반경 · 민감지역 판정 반경 · 보호종 수를 보여 줄 가장 작은 반경(m). 2차 멘토링: 5 km 로 시작, 1 km 종 표시는 지양 */
@@ -333,13 +414,62 @@ const snapshotOf = (s: SiteDetail) => JSON.stringify([
   s.lat, s.lng, s.boundary,
 ]);
 
-/** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale) */
-function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
+/** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale). 무료 열람 범위는 조회할 때만 적용하고 저장된 진단은 바꾸지 않는다 */
+function toAssessment(a: MockAssessment, site: SiteDetail, me: Me): Assessment {
   const stale = !!a.invalidated || a.snapshot !== snapshotOf(site);
+  // 제한 여부 · 정책은 한 번만 읽어 이슈와 issueLimit 을 같은 값으로 만든다
+  const access = freeIssueAccess(a.issues, me, site.orgId);
   return structuredClone({
-    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, issues: a.issues, tableVersions: a.tableVersions,
+    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures,
+    issues: visibleIssues(a.issues, access), issueLimit: access?.limit ?? null, tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
     site: { id: site.id, orgId: site.orgId, name: site.name }, actionSnapshotAvailable: a.actionPlan != null,
+  });
+}
+
+/** [가짜 API] 기업 플랜. 실제 서버는 DB 의 기업 플랜을 읽는다. sessionStorage['terre.mock.orgPlans'] 에 {"10":"PRO"} 처럼 넣어 바꾸고, 없으면 FREE */
+const ORG_PLANS_KEY = 'terre.mock.orgPlans';
+function orgPlan(orgId: number | null | undefined): 'FREE' | 'PRO' {
+  try {
+    return (JSON.parse(read(ORG_PLANS_KEY) ?? '{}') as Record<string, string>)[String(orgId)] === 'PRO' ? 'PRO' : 'FREE';
+  } catch {
+    return 'FREE';
+  }
+}
+
+/**
+ * [가짜 API] 무료 열람 제한. null 이면 제한 없이 전부 연다(PRO 기업 · 컨설턴트 · 관리자 · 제한 꺼짐).
+ * open 은 내용을 여는 이슈(저장 순서 = 순위의 위치), limit 은 응답의 issueLimit(0 이어도 제한 상태다).
+ * 팀 97 IssueAccessService.select 와 같은 규칙: 제한을 켠 FREE 기업 담당자만 해당 없음을 빼고 고른 그룹에서 순위 순으로 건수만큼 연다.
+ * 손상된 정책은 FREE 기업에 아무것도 열지 않는다
+ */
+function freeIssueAccess(issues: unknown, me: Me, orgId: number | null | undefined): { open: Set<number>; limit: number } | null {
+  if (me.role !== 'CORP' || orgPlan(orgId) !== 'FREE') return null;
+  const { settings, valid } = loadServiceSettings();
+  if (valid && !settings.paywallEnabled) return null;
+  if (!valid || !Array.isArray(issues)) return { open: new Set(), limit: 0 };
+  const groups: string[] = settings.freeIssueGroups;
+  const open = issues.flatMap((row, index) => {
+    const group = (row as { group?: unknown } | null)?.group;
+    return typeof group === 'string' && group !== 'NOT_RELEVANT' && (groups.includes('ALL') || groups.includes(group)) ? [index] : [];
+  });
+  return { open: new Set(open.slice(0, settings.freeIssueLimit)), limit: settings.freeIssueLimit };
+}
+
+/** 유료에서만 보내는 이슈 상세(기능명세 D17 근거 원자료 · 신뢰도 세부). 완성본 AssessmentResultService.view 와 같다 */
+const PAID_ISSUE_DETAIL = ['product', 'locationNote', 'evidence'];
+
+/**
+ * 잠긴 이슈는 순위 · 그룹만 보낸다(완성본 Issue.Locked). 무료로 연 이슈도 이름 · 그룹 · 압력 수준 · 신뢰도 같은 미리보기만 두고
+ * 유료 상세(PAID_ISSUE_DETAIL)는 뺀다. 제한이 없으면 저장된 그대로 보낸다
+ */
+function visibleIssues(issues: unknown, access: { open: Set<number> } | null): unknown {
+  if (access == null || !Array.isArray(issues)) return issues;
+  return issues.map((row, index) => {
+    if (!access.open.has(index)) return { rank: index + 1, locked: true, group: (row as { group?: unknown } | null)?.group ?? null };
+    const preview = { ...(row as Record<string, unknown>) };
+    for (const key of PAID_ISSUE_DETAIL) delete preview[key];
+    return preview;
   });
 }
 
@@ -1125,7 +1255,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const codes = [...new Set(codesParam)];
     if (!codes.length) return fail(400, '지역을 골라 주세요.');
     if (codes.some(c => !REGIONS.find(r => r.code === c))) return fail(404, '찾는 지역이 없습니다.');
-    return ok(speciesCards(codes));
+    return ok(speciesCards(codes, me.role));
   }
   const regionCode = method === 'GET' ? pathname.match(/^\/regions\/(\d+)$/)?.[1] : undefined;
   if (regionCode) {
@@ -1165,7 +1295,16 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     if (!assessment || !visible.some(s => s.id === assessment.siteId)) return fail(404, '진단 결과가 없습니다.');
     const requested = params.get('sort') ?? 'priority';
     const sort: ActionSort = requested === 'effect' || requested === 'difficulty' ? requested : 'priority';
-    return ok(sortMockActions(assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null }, sort));
+    const plan = assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null };
+    // 무료 열람 범위: 진단 결과와 같은 공개 이슈의 활동만 보내고, 가린 그룹 · 이슈 수만 알린다(완성본 AssessmentResultService.actions)
+    const site = visible.find(s => s.id === assessment.siteId);
+    const open = freeIssueAccess(assessment.issues, me, site?.orgId)?.open;
+    if (open == null) return ok(sortMockActions(plan, sort));
+    const issues = Array.isArray(assessment.issues) ? assessment.issues as { code?: unknown }[] : [];
+    const openCodes = new Set(issues.filter((_, index) => open.has(index)).map(i => i?.code));
+    const shown = plan.groups.filter(g => openCodes.has(g.issueCode));
+    return ok(sortMockActions({ ...plan, groups: shown, lockedGroups: plan.groups.length - shown.length,
+      lockedIssues: new Set(plan.groups.filter(g => !openCodes.has(g.issueCode)).map(g => g.issueCode)).size }, sort));
   }
   if (route === 'POST /inquiries') {
     if (me.role !== 'CORP') return fail(403, '기업 담당자만 문의할 수 있습니다.');
@@ -1217,11 +1356,11 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     if (!site) return fail(404, '찾는 사업장이 없습니다.');
     if (method === 'POST' && !assessPath[2]) {
       const a = runAssessment(site);
-      return typeof a === 'string' ? fail(400, a) : ok(toAssessment(a, site), 201);
+      return typeof a === 'string' ? fail(400, a) : ok(toAssessment(a, site, me), 201);
     }
     if (method === 'GET' && assessPath[2]) {
       const last = loadAssessments().filter(x => x.siteId === site.id).at(-1);
-      return last ? ok(toAssessment(last, site)) : ok(undefined, 204);
+      return last ? ok(toAssessment(last, site, me)) : ok(undefined, 204);
     }
   }
 
@@ -1576,6 +1715,28 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
       if (!list.some(f => f.code === next.code)) return fail(404, '공시 기준을 찾을 수 없습니다.', 'FRAMEWORK_NOT_FOUND');
       write(FRAMEWORKS_KEY, JSON.stringify(list.map(f => (f.code === next.code ? next : f))));
       return ok(next);
+    }
+  }
+
+  // [가짜 API] GET · PUT /admin/service-settings
+  // 실제 담당: #97 · 상태: 반영(!103, ServiceSettingsController 와 같은 경로 · 필드 · 검증 문구 · 오류 코드)
+  // 다른 점: 고를 수 있는 원본 열은 합성 두 개(목 · 과)뿐이고, 설정 전체가 한 값이라 손상도 전체 단위로만 흉내 낸다
+  //       sessionStorage['terre.mock.serviceSettings'] 에 JSON 이 아닌 값을 넣으면 손상된 설정(status INVALID, 카드 빈 객체)이 된다
+  //       서버처럼 권한 확인(관리자 외 403)이 입력 검증보다 먼저다. 저장하면 다음 GET /regions/species 부터 바로 반영된다
+  //       실패 화면은 failOnce · loseResponse 에 "PUT /admin/service-settings" 처럼 넣어 본다
+  if (pathname === '/admin/service-settings') {
+    if (me.role !== 'ADMIN') return fail(403, '권한이 없습니다.', 'FORBIDDEN');
+    if (method === 'GET') return ok(serviceSettingsView());
+    if (method === 'PUT') {
+      const invalid = serviceSettingsProblem(body);
+      if (invalid) return invalid;
+      const req = body as StoredSettings;
+      const next: StoredSettings = {
+        paywallEnabled: req.paywallEnabled, freeIssueGroups: [...req.freeIssueGroups], freeIssueLimit: req.freeIssueLimit,
+        speciesFieldsByRole: { CORP: [...req.speciesFieldsByRole.CORP], CONSULTANT: [...req.speciesFieldsByRole.CONSULTANT], ADMIN: [...req.speciesFieldsByRole.ADMIN] },
+      };
+      write(SERVICE_SETTINGS_KEY, JSON.stringify(next));
+      return ok(serviceSettingsView());
     }
   }
 
