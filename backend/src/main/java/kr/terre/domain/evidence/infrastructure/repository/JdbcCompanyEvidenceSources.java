@@ -42,8 +42,23 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 java.util.stream.Stream.of(r.getString("required_data"),r.getString("summary"))
                         .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n")),
                 r.getString("input_type"),r.getBoolean("site_scoped")),r.getString("evidence_rule")),orgId);
-        List<Site> sites=jdbc.query("SELECT id,name,input_revision FROM site WHERE org_id=? AND deleted_at IS NULL ORDER BY id",
-                (r,n) -> new Site(r.getLong(1),r.getString(2),r.getLong(3)),orgId);
+        var registeredSites=jdbc.query("""
+                SELECT s.id,s.name,s.input_revision,jsonb_build_object(
+                    'name',s.name,'industryCode',s.industry_code,'industryName',i.name,
+                    'regionCode',s.region_code,'regionName',r.full_name,
+                    'latitude',ST_Y(s.geom),'longitude',ST_X(s.geom),
+                    'areaHa',s.area_ha,'hasBoundary',s.boundary IS NOT NULL AND NOT ST_IsEmpty(s.boundary),
+                    'process',nullif(btrim(s.process_text,E' \\t\\r\\n'),''),
+                    'scale',nullif(btrim(s.scale_text,E' \\t\\r\\n'),''),
+                    'materials',nullif(btrim(s.material_text,E' \\t\\r\\n'),''),
+                    'activityNote',nullif(btrim(s.activity_note,E' \\t\\r\\n'),''),
+                    'energySourceCode',s.energy_source)::text AS facts
+                FROM site s LEFT JOIN industry i ON i.code=s.industry_code
+                LEFT JOIN admin_region r ON r.code=s.region_code
+                WHERE s.org_id=? AND s.deleted_at IS NULL ORDER BY s.id
+                """,(r,n) -> new RegisteredSite(new Site(r.getLong("id"),r.getString("name"),r.getLong("input_revision")),
+                        r.getString("facts")),orgId);
+        List<Site> sites=registeredSites.stream().map(RegisteredSite::site).toList();
         List<Document> docs=new ArrayList<>(jdbc.query("""
                 SELECT id,file_name,coalesce(sha256,md5(storage_path||uploaded_at::text)) AS fingerprint
                 FROM upload WHERE org_id=? ORDER BY id
@@ -56,6 +71,11 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 """,(r,n) -> new Document(r.getLong(1),DocumentKind.PROJECT_DOCUMENT,
                 "project-document-"+r.getLong(1)+r.getString(3),r.getString(2)),orgId));
         List<Source> sources=new ArrayList<>();
+        for(var registered:registeredSites) {
+            long id=registered.site().id();
+            sources.add(new Source("site:"+id,"SITE_REGISTRATION",registered.facts(),true,
+                    "USER_RECORDED",id,"REGISTERED_FACTS",null,false));
+        }
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
                     CASE WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
@@ -119,6 +139,8 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         } catch(InputTooLarge e) { throw e; }
         catch(Exception e) { throw new IllegalStateException("검토 입력의 지문을 만들지 못했습니다."); }
     }
+
+    private record RegisteredSite(Site site,String facts) {}
 
     private String fingerprint(long org,Document document) {
         try {

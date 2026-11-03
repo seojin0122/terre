@@ -21,6 +21,7 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -48,7 +49,7 @@ class CompanyReviewIntegrationTest {
     @MockitoBean CompanyEvidenceAnalyzer analyzer;
     @MockitoBean(name="companyReviewExecutor") Executor executor;
     private long org,other,member,item,upload;
-    private String framework,region;
+    private String framework,region,industry;
     private Path file;
     private ActorAuthenticationToken staff,owner,outsider;
     private final Criteria criteria=new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31));
@@ -86,9 +87,10 @@ class CompanyReviewIntegrationTest {
         jdbc.update("DELETE FROM monitoring_value WHERE kpi_id IN (SELECT k.id FROM monitoring_kpi k JOIN customer_project p ON p.id=k.project_id WHERE p.org_id=?)",org);
         jdbc.update("DELETE FROM monitoring_kpi WHERE project_id IN (SELECT id FROM customer_project WHERE org_id=?)",org);
         jdbc.update("DELETE FROM customer_project WHERE org_id=?",org);
-        if(region!=null) jdbc.update("DELETE FROM admin_region WHERE code=?",region);
         jdbc.update("DELETE FROM upload WHERE org_id=?",org);
-        jdbc.update("DELETE FROM site WHERE org_id=?",org);
+        jdbc.update("DELETE FROM site WHERE org_id IN (?,?)",org,other);
+        if(region!=null) jdbc.update("DELETE FROM admin_region WHERE code=?",region);
+        if(industry!=null) jdbc.update("DELETE FROM industry WHERE code=?",industry);
         jdbc.update("DELETE FROM indicator WHERE framework_code=?",framework);
         jdbc.update("DELETE FROM org_framework WHERE org_id=?",org);
         jdbc.update("DELETE FROM framework WHERE code=?",framework);
@@ -140,7 +142,7 @@ class CompanyReviewIntegrationTest {
         verify(screener,times(1)).analyze(any(),anyString(),anyList());
     }
     @Test void 같은_입력_동시_요청은_한번만_확보하고_만료_토큰은_저장할_수_없다() {
-        var input=sources.capture(org,criteria,screener.version()+":company-review-v2");
+        var input=sources.capture(org,criteria,screener.version()+":company-review-v3");
         var a=reviews.claim(org,member,input,false);var b=reviews.claim(org,member,input,false);
         assertThat(a.acquired()).isTrue();assertThat(b.acquired()).isFalse();
         jdbc.update("UPDATE company_evidence_review SET lease_until=now()-interval '1 second' WHERE id=?",a.review().id());
@@ -301,6 +303,81 @@ class CompanyReviewIntegrationTest {
         assertThat(sources.open(other,docs.get(0))).isEmpty();
         jdbc.update("UPDATE species_candidate SET file_path=? WHERE project_id=?",dir.resolve("../outside.pdf").normalize().toString(),project);
         assertThat(sources.open(org,docs.get(0))).isEmpty();
+    }
+    @Test void 진단_없이도_사업장별_등록값을_전달하고_변경_뒤_기존_출처를_보존한다() throws Exception {
+        project();
+        industry="TEST135-"+UUID.randomUUID().toString().substring(0,8);
+        jdbc.update("INSERT INTO industry(code,name,scheme) VALUES(?,'Registered industry','KSIC')",industry);
+        jdbc.update("UPDATE indicator SET evidence_rule='site' WHERE id=?",item);
+        long mapItem=item("MAP",false);
+        jdbc.update("UPDATE indicator SET evidence_rule='map' WHERE id=?",mapItem);
+        long a=jdbc.queryForObject("""
+                INSERT INTO site(org_id,name,geom,region_code,industry_code,area_ha,boundary,process_text,scale_text,material_text)
+                VALUES(?,'Plant A',ST_SetSRID(ST_Point(127,37),4326),?,?,12.5,
+                       ST_GeomFromText('MULTIPOLYGON(((127 37,128 37,128 38,127 37)))',4326),
+                       'PROCESS_A','SCALE_A','MATERIAL_A') RETURNING id
+                """,Long.class,org,region,industry);
+        long b=jdbc.queryForObject("""
+                INSERT INTO site(org_id,name,geom,process_text,scale_text)
+                VALUES(?,'Plant B',ST_SetSRID(ST_Point(129,36),4326),'PROCESS_B',?) RETURNING id
+                """,Long.class,org," \t\n");
+        jdbc.update("""
+                INSERT INTO site(org_id,name,geom,process_text,deleted_at)
+                VALUES(?,'Deleted',ST_SetSRID(ST_Point(127,37),4326),'DELETED_PROCESS',now()),
+                      (?,'Foreign',ST_SetSRID(ST_Point(127,37),4326),'FOREIGN_PROCESS',null)
+                """,org,other);
+        var captured=sources.capture(org,criteria,"test").snapshot();
+        assertThat(captured.sites()).extracting(Site::id).containsExactly(a,b);
+        assertThat(captured.sources()).extracting(Source::kind).doesNotContain("ASSESSMENT");
+        var aSource=captured.sources().stream().filter(s -> s.ref().equals("site:"+a)).findFirst().orElseThrow();
+        var facts=json.readTree(aSource.content());
+        assertThat(facts.get("industryCode").asString()).isEqualTo(industry);
+        assertThat(facts.get("industryName").asString()).isEqualTo("Registered industry");
+        assertThat(facts.get("regionCode").asString()).isEqualTo(region);
+        assertThat(facts.get("latitude").asDouble()).isEqualTo(37);
+        assertThat(facts.get("longitude").asDouble()).isEqualTo(127);
+        assertThat(facts.get("areaHa").asDouble()).isEqualTo(12.5);
+        assertThat(facts.get("hasBoundary").asBoolean()).isTrue();
+        assertThat(aSource.verification()).isEqualTo("USER_RECORDED");
+        assertThat(aSource.direct()).isFalse();
+
+        doAnswer(inv -> {
+            Request req=inv.getArgument(0);
+            return new Result(req.items().stream().map(i -> new Finding(i.indicator().id(),i.siteId(),
+                    Assessment.SUPPORT_FOUND,"등록 사실 확인",List.of(),List.of("site:"+i.siteId()),null)).toList(),null);
+        }).when(analyzer).review(any());
+        long id=start(false).get("id").asLong();
+        var request=ArgumentCaptor.forClass(Request.class);
+        verify(analyzer).review(request.capture());
+        assertThat(request.getValue().items()).hasSize(4).allSatisfy(i -> {
+            var registrations=i.sources().stream().filter(s -> s.kind().equals("SITE_REGISTRATION")).toList();
+            assertThat(registrations).extracting(Source::siteId).containsExactly(i.siteId());
+            var content=json.readTree(registrations.get(0).content());
+            if(i.siteId()==a) {
+                assertThat(content.get("process").asString()).isEqualTo("PROCESS_A");
+                assertThat(content.get("scale").asString()).isEqualTo("SCALE_A");
+                assertThat(content.get("materials").asString()).isEqualTo("MATERIAL_A");
+            } else {
+                assertThat(i.siteId()).isEqualTo(b);
+                assertThat(content.get("process").asString()).isEqualTo("PROCESS_B");
+                assertThat(content.get("areaHa").isNull() && content.get("scale").isNull() && content.get("materials").isNull()).isTrue();
+                assertThat(content.get("hasBoundary").asBoolean()).isFalse();
+            }
+        });
+        var saved=reviews.find(id).orElseThrow();
+        assertThat(saved.findings().stream().filter(f -> f.indicatorId()==item))
+                .allSatisfy(f -> { assertThat(f.assessment()).isEqualTo(Assessment.SUPPORT_FOUND);
+                    assertThat(f.sourceRefs()).containsExactly("site:"+f.siteId()); });
+        assertThat(saved.findings().stream().filter(f -> f.indicatorId()==mapItem))
+                .allSatisfy(f -> assertThat(f.assessment()).isEqualTo(Assessment.UNCLEAR));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isZero();
+
+        jdbc.update("UPDATE site SET process_text='NEW_PROCESS_A' WHERE id=?",a);
+        var detail=mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(staff)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceChanged").value(true))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(detail).contains("site:"+a,"PROCESS_A","PROCESS_B").doesNotContain("NEW_PROCESS_A","DELETED_PROCESS","FOREIGN_PROCESS");
+        assertThat(reviews.find(id).orElseThrow().snapshot().sources()).contains(aSource);
     }
     @Test void 진단_모니터링_과거보고서를_구조화하고_과거와_현재를_구분한다() {
         long project=project();

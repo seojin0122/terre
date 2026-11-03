@@ -76,8 +76,9 @@ public final class CompanyReviewRules {
             } else if(f.assessment()==Assessment.SUPPORT_FOUND && f.sourceRefs().stream()
                     .map(ref -> input.sources().stream().filter(s -> s.ref().equals(ref)).findFirst().orElseThrow())
                     .noneMatch(s -> s.current() && !"VISUAL_UNVERIFIED".equals(s.verification())
+                            && (!"SITE_REGISTRATION".equals(s.kind()) || "site".equals(input.evidenceRule()))
                             && !Set.of("NEGATIVE","PLANNED","NOT_MEASURED").contains(Objects.toString(s.state(),"")))) {
-                safe.add(fallback(input,"과거 자료·사진·계획을 현재 실적으로 확정할 수 없습니다.",TaskKind.VERIFY_EVIDENCE));
+                safe.add(fallback(input,"인용한 자료만으로는 이 항목의 현재 근거를 확인할 수 없습니다.",TaskKind.VERIFY_EVIDENCE));
             } else if(f.assessment()==Assessment.EXPLAINED && input.sources().stream().noneMatch(s ->
                     f.sourceRefs().contains(s.ref()) && s.current() && "EXPLANATION".equals(s.kind()) && s.direct())) {
                 safe.add(fallback(input,"적용 가능한 기존 설명인지 먼저 확인해 주세요.",TaskKind.REVIEW_EXPLANATION));
