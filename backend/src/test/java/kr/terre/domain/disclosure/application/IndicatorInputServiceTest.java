@@ -60,4 +60,23 @@ class IndicatorInputServiceTest {
 		assertThat(result).containsExactly(new ActiveIndicatorByRule(5L, "OBTAINABLE"),
 				new ActiveIndicatorByRule(8L, "SECURED"));
 	}
+
+	@Test
+	void 지표_분류가_비어_있으면_채우는_방법의_기본_분류를_공개한다() {
+		List<IndicatorSummary> rows = List.of(
+				new IndicatorSummary(1L, "TNFD", "M", "지도", null, "map", null, null, null, null, null, null, false),
+				new IndicatorSummary(2L, "TNFD", "D", "진단", null, "diag", null, null, null, null, null, null, false),
+				new IndicatorSummary(3L, "TNFD", "C", "기업", null, "corp", null, null, null, null, null, null, false),
+				new IndicatorSummary(4L, "TNFD", "S", "사업장", null, "site", null, null, null, null, null, null, false),
+				new IndicatorSummary(5L, "TNFD", "P", "명시값", null, "diag", "OBTAINABLE", null, null, null, null, null, false));
+		when(indicatorRepository.findAllActiveByFramework("TNFD")).thenReturn(rows);
+		when(indicatorRepository.findAllActiveByRule("diag"))
+				.thenReturn(List.of(new IndicatorRuleRow(2L, null), new IndicatorRuleRow(5L, "OBTAINABLE")));
+		IndicatorInputService service = new IndicatorInputService(indicatorRepository);
+
+		assertThat(service.listActive("TNFD")).extracting(ActiveIndicator::evidenceClass)
+				.containsExactly("SECURED", "SECURED", "CORP_INPUT", "OBTAINABLE", "OBTAINABLE");
+		assertThat(service.listActiveByRule("diag")).extracting(ActiveIndicatorByRule::evidenceClass)
+				.containsExactly("SECURED", "OBTAINABLE");
+	}
 }
