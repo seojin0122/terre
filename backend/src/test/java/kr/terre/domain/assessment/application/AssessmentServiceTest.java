@@ -236,6 +236,8 @@ class AssessmentServiceTest {
         given(industries.classificationOf("35112")).willReturn(Optional.empty());
         given(tableVersions.active()).willReturn(Map.of("INDUSTRY_PRESSURE", 10L));
         given(repository.saveAssessment(any())).willReturn(100L);
+        // 준비(Given): 응답에 보여줄 사업장 헤더(번호·소속 기업·이름).
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
 
         // 실행(When): 9번 사업장의 진단을 저장한다.
         var view = service.saveAssessment(actor, 9L);
@@ -244,6 +246,7 @@ class AssessmentServiceTest {
         assertThat(view.id()).isEqualTo(100L);
         assertThat(view.stale()).isFalse();
         assertThat(view.staleReason()).isNull();
+        assertThat(view.site()).isEqualTo(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
 
         // 검증(Then): 저장소에 넘긴 스냅샷이 사업장·만든사람·입력변경번호·대조표버전·압력·이슈 결과를 모두 담아야 한다.
         var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
@@ -266,10 +269,14 @@ class AssessmentServiceTest {
         assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
         assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
         // 열람 제한 없는 조회에서도 근거를 보여줄 수 있도록, 결과 스냅샷의 이슈 행에도 근거가 담겨야 한다.
+        // 근거에는 연결 압력의 이름·수준과, 위치 판정 근거(이 사례는 보호지역 안=거리0)가 담겨야 한다.
         @SuppressWarnings("unchecked")
         var issueSnapshotRow = (Map<String, Object>) ((List<?>) saved.resultSnapshot().get("issues")).get(0);
-        assertThat(issueSnapshotRow.get("evidence")).isNotNull();
-        assertThat((List<?>) issueSnapshotRow.get("evidence")).isNotEmpty();
+        @SuppressWarnings("unchecked")
+        List<String> snapshotEvidence = (List<String>) issueSnapshotRow.get("evidence");
+        assertThat(snapshotEvidence).isNotEmpty();
+        assertThat(snapshotEvidence).anySatisfy(line -> assertThat(line).contains("기후").contains("H4"));
+        assertThat(snapshotEvidence).anySatisfy(line -> assertThat(line).contains("보호지역 안"));
 
         // 검증(Then): pressure_result·issue_result 표에도 저장된 진단 번호로 행이 남아야 한다.
         var pressureRowsCaptor = ArgumentCaptor.forClass(List.class);
@@ -444,15 +451,18 @@ class AssessmentServiceTest {
         given(repository.latestAssessment(9L)).willReturn(Optional.of(
                 new AssessmentRepository.StoredAssessment(100L, OffsetDateTime.now(), 5L,
                         Map.of("industryCode", "35112"), Map.of(), Map.of(), Map.of("pressures", List.of()))));
+        // 준비(Given): 응답에 보여줄 사업장 헤더는 "지금" 값을 다시 읽는다(과거 진단 스냅샷과 별개).
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
 
         // 실행(When): 9번 사업장의 가장 최근 진단을 읽는다.
         var view = service.latest(actor, 9L);
 
-        // 검증(Then): 입력 변경 번호가 같으므로 최신 결과(stale=false)여야 한다.
+        // 검증(Then): 입력 변경 번호가 같으므로 최신 결과(stale=false)여야 하고, 사업장 헤더도 담겨야 한다.
         assertThat(view).isPresent();
         assertThat(view.get().id()).isEqualTo(100L);
         assertThat(view.get().stale()).isFalse();
         assertThat(view.get().staleReason()).isNull();
+        assertThat(view.get().site()).isEqualTo(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
     }
 
     @Test

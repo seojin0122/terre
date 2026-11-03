@@ -89,6 +89,20 @@ public class SiteAccess {
     }
 
     /**
+     * 다른 도메인이 응답에 보여줄 사업장 식별 정보(번호·소속 기업·이름)만 좁게 읽는다. 소유권 확인은
+     * readPoint 와 같다 — 직원(CONSULTANT/ADMIN)의 actor.orgId 는 null 일 수 있어, 대상 사업장 자신의
+     * orgId 를 그대로 돌려준다(요청자 소속이 아니라 "이 사업장이 어느 기업 것인지"를 담는다).
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업)
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 사업장 번호·소속 기업 번호·이름
+     */
+    public SiteHeader headerOf(Actor actor, long id) {
+        var site = findOwned(actor, id);
+        return new SiteHeader(site.id(), site.orgId(), site.name());
+    }
+
+    /**
      * 위치 민감도 판정(HexMapRules.location)에 쓸 사실만 좁게 돌려준다. 소유권 확인은 readPoint 와 같다.
      * "연관없음"(sensitiveArea=false) 보호지역은 빼고, "연관있음" 보호지역 중 가장 가까운 거리만 남긴다.
      * 대표점이 보호지역 내부(또는 부지 경계 교차)면 거리를 0으로 본다.
@@ -142,6 +156,9 @@ public class SiteAccess {
     }
 
     public record Point(long id, double lat, double lng) {}
+
+    /** 사업장 식별 정보(번호·소속 기업 번호·이름). 응답에 사업장 헤더를 보여줄 때 쓴다. */
+    public record SiteHeader(long id, long orgId, String name) {}
 
     /** 업종코드(KSIC)·발전원 코드(없으면 null)·지금 입력 변경 번호(input_revision)를 담은 공개 조회 결과. */
     public record IndustryProfile(long id, String industryCode, String energySource, long inputRevision) {}

@@ -26,8 +26,10 @@ class IssuePriorityRulesTest {
         // expected 는 같은 입력으로 HexMapRules.group 을 직접 불러서 만든 값이다(product = 5*3 = 15 >= firstMin(10) → FIRST).
         var expected = HexMapRules.group("H", 5, location, locationScore, matrix, settings);
 
-        // 검증(Then): 그룹·압력수준·위치없음여부가 HexMapRules.group 결과와 같아야 한다.
+        // 검증(Then): 그룹·압력수준·위치없음여부가 HexMapRules.group 결과와 같아야 하고, 대표 압력 코드(P1)도 남아야 한다
+        // (근거 문구(evidenceOf)가 어떤 압력이 이 그룹을 만들었는지 표시할 때 쓴다).
         assertThat(result.group()).isEqualTo(expected.group()).isEqualTo(HexMapRules.Group.FIRST);
+        assertThat(result.pressureCode()).isEqualTo("P1");
         assertThat(result.pressureLevel()).isEqualTo("H");
         assertThat(result.product()).isEqualTo(expected.product());
         assertThat(result.noLocation()).isEqualTo(expected.noLocation()).isFalse();
@@ -89,8 +91,9 @@ class IssuePriorityRulesTest {
         // 실행(When) - 사례 1: 전부 NA 인 이슈의 확인 우선 그룹을 구한다.
         var 전부_NA_결과 = IssuePriorityRules.classify(전부_NA, location, locationScore, matrix, settings);
 
-        // 검증(Then) - 사례 1: 전부 NA 면 NOT_RELEVANT 가 나와야 한다.
+        // 검증(Then) - 사례 1: 전부 NA 면 NOT_RELEVANT 가 나와야 하고, 대표 압력이 없으므로 pressureCode 는 null 이다.
         assertThat(전부_NA_결과.group()).isEqualTo(HexMapRules.Group.NOT_RELEVANT);
+        assertThat(전부_NA_결과.pressureCode()).isNull();
         assertThat(전부_NA_결과.pressureLevel()).isEqualTo("NA");
 
         // 준비(Given) - 사례 2: 압력 하나는 "연관없음"(NA), 다른 하나는 "데이터없음"(ND) 이다.
@@ -102,8 +105,9 @@ class IssuePriorityRulesTest {
         // 실행(When) - 사례 2: NA 와 ND 가 섞인 이슈의 확인 우선 그룹을 구한다.
         var 섞인_결과 = IssuePriorityRules.classify(NA와_ND_섞임, location, locationScore, matrix, settings);
 
-        // 검증(Then) - 사례 2: 더 심각한 쪽인 INCALCULABLE 이 채택돼야 하고, 그 압력(P2)의 수준 "ND" 가 남아야 한다.
+        // 검증(Then) - 사례 2: 더 심각한 쪽인 INCALCULABLE 이 채택돼야 하고, 그 압력(P2)의 코드·수준("ND")이 남아야 한다.
         assertThat(섞인_결과.group()).isEqualTo(HexMapRules.Group.INCALCULABLE);
+        assertThat(섞인_결과.pressureCode()).isEqualTo("P2");
         assertThat(섞인_결과.pressureLevel()).isEqualTo("ND");
     }
 

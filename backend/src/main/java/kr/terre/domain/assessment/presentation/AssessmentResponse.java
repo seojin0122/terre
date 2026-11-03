@@ -13,8 +13,11 @@ import kr.terre.domain.setting.application.IssueAccessService;
  * frontend/src/lib/api.ts 의 Assessment 와 이름·모양을 맞춘다.
  */
 public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stale, String staleReason,
-        InputView input, SummaryView summary, List<PressureView> pressures, List<IssueView> issues,
+        SiteView site, InputView input, SummaryView summary, List<PressureView> pressures, List<IssueView> issues,
         Integer issueLimit, List<TableVersionView> tableVersions) {
+
+    /** 사업장 헤더(번호·소속 기업·이름). 소유권이 확인된 지금 값이다(과거 진단 결과와 별개). */
+    public record SiteView(long id, long orgId, String name) {}
 
     /** 진단할 때 쓴 사업 활동 정보. */
     public record InputView(String industryCode, String industryName, String processText, String scaleText,
@@ -115,8 +118,10 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
         List<TableVersionView> tableVersions = versionRows.stream()
                 .map(v -> new TableVersionView(string(v, "label"))).toList();
 
-        return new AssessmentResponse(view.id(), view.createdAt(), view.stale(), view.staleReason(), inputView,
-                new SummaryView(industryView), pressures, issues, issueLimit, tableVersions);
+        SiteView siteView = new SiteView(view.site().id(), view.site().orgId(), view.site().name());
+
+        return new AssessmentResponse(view.id(), view.createdAt(), view.stale(), view.staleReason(), siteView,
+                inputView, new SummaryView(industryView), pressures, issues, issueLimit, tableVersions);
     }
 
     /** 이슈 열람 제한에 쓸 Issue 목록(코드·순위·그룹)을 결과 스냅샷에서 뽑는다. rank 는 저장된 순서(1부터)다. */

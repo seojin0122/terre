@@ -8,19 +8,22 @@ import java.util.List;
 import java.util.Map;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.setting.application.IssueAccessService;
+import kr.terre.domain.site.application.SiteAccess;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 class AssessmentResponseTest {
 
+    private static final SiteAccess.SiteHeader SITE_HEADER = new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장");
+
     private static AssessmentView view(Map<String, Object> input, Map<String, Object> summary,
             List<Map<String, Object>> pressures, List<Map<String, Object>> issues) {
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
         resultSnapshot.put("pressures", pressures);
         resultSnapshot.put("issues", issues);
-        return new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null, input, summary,
-                Map.of(), resultSnapshot);
+        return new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null, SITE_HEADER,
+                input, summary, Map.of(), resultSnapshot);
     }
 
     private static Map<String, Object> row(Object... kv) {
@@ -64,6 +67,9 @@ class AssessmentResponseTest {
         assertThat(response.issues().get(0).locked()).isFalse();
         assertThat(response.issues().get(0).evidence()).containsExactly("H4 수준 압력");
         assertThat(response.issueLimit()).isNull();
+        assertThat(response.site().id()).isEqualTo(9L);
+        assertThat(response.site().orgId()).isEqualTo(3L);
+        assertThat(response.site().name()).isEqualTo("테스트 사업장");
     }
 
     @Test
@@ -105,7 +111,7 @@ class AssessmentResponseTest {
         resultSnapshot.put("pressures", pressures);
         resultSnapshot.put("issues", List.of());
         resultSnapshot.put("tableVersions", List.of(row("kind", "INDUSTRY_PRESSURE", "id", 10L, "label", "업종-압력 v1")));
-        var view = new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null,
+        var view = new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null, SITE_HEADER,
                 Map.of(), Map.of(), Map.of(), resultSnapshot);
         var selection = new IssueAccessService.Selection(
                 new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of());

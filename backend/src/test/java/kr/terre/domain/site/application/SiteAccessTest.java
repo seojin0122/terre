@@ -226,5 +226,25 @@ class SiteAccessTest {
                 .isInstanceOf(CustomException.class);
     }
 
+    @Test void 사업장헤더는_요청자_소속이_아니라_대상_사업장_자신의_소속기업번호를_돌려준다() {
+        // 준비(Given): 9번 사업장은 기업 3 소속, 이름 "테스트 사업장".
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.name()).thenReturn("테스트 사업장");
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When): 기업 소속이 없는 직원(CONSULTANT, actor.orgId=null)이 조회한다.
+        var header=access.headerOf(new Actor(1,MemberRole.CONSULTANT,null),9);
+
+        // 검증(Then): actor.orgId 가 null 이어도, 대상 사업장 자신의 소속 기업 번호(3)가 나와야 한다.
+        assertThat(header.id()).isEqualTo(9L);
+        assertThat(header.orgId()).isEqualTo(3L);
+        assertThat(header.name()).isEqualTo("테스트 사업장");
+
+        // 검증(Then): 다른 기업 CORP 담당자면 404.
+        assertThatThrownBy(()->access.headerOf(new Actor(1,MemberRole.CORP,4L),9))
+                .isInstanceOf(CustomException.class);
+    }
+
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
 }

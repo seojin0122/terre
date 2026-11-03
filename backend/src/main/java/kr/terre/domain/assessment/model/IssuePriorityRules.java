@@ -22,10 +22,13 @@ public final class IssuePriorityRules {
     public record IssueDefinition(String issueCode, String name, List<String> pressureCodes) {}
 
     /**
-     * 이슈의 확인 우선 그룹 판정 결과. pressureLevel 은 대표로 뽑힌 압력의 수준이다(연결 압력이 없거나 전부
-     * NA 면 "NA", 실제 수준 없이 ND 만 있으면 "ND").
+     * 이슈의 확인 우선 그룹 판정 결과. pressureCode·pressureLevel 은 대표로 뽑힌 압력의 코드·수준이다
+     * (연결 압력이 없거나 전부 NA 면 pressureCode=null·pressureLevel="NA", 실제 수준 없이 ND 만 있으면
+     * pressureCode 는 그 ND 압력의 코드·pressureLevel="ND"). 근거 문구(evidenceOf)가 어느 압력이 이
+     * 그룹을 만들었는지 표시할 때 pressureCode 를 쓴다.
      */
-    public record IssuePriority(HexMapRules.Group group, String pressureLevel, Integer product, boolean noLocation) {}
+    public record IssuePriority(HexMapRules.Group group, String pressureCode, String pressureLevel, Integer product,
+            boolean noLocation) {}
 
     /**
      * 이슈에 걸린 압력들(pressuresInOrder) 중 대표 압력 하나를 골라, 위치 민감도(location)·대조표(matrix)·
@@ -41,10 +44,11 @@ public final class IssuePriorityRules {
     public static IssuePriority classify(List<PressureInput> pressuresInOrder, HexMapRules.Location location,
             int locationScore, Map<String, Map<String, String>> matrix, HexSettings settings) {
         PressureInput representative = representative(pressuresInOrder);
+        String code = representative == null ? null : representative.pressureCode();
         String level = representative == null ? "NA" : representative.level();
         int score = representative == null ? 0 : representative.score();
         HexMapRules.Grouping grouping = HexMapRules.group(level, score, location, locationScore, matrix, settings);
-        return new IssuePriority(grouping.group(), level, grouping.product(), grouping.noLocation());
+        return new IssuePriority(grouping.group(), code, level, grouping.product(), grouping.noLocation());
     }
 
     /**

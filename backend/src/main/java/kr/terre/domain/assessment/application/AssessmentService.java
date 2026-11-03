@@ -206,7 +206,7 @@ public class AssessmentService {
             row.put("noLocation", r.priority().noLocation());
             // 열람 제한 없는 조회에서 근거를 보여줄 수 있도록, DB(issue_result.evidence)에 남기는 것과
             // 같은 값을 결과 스냅샷에도 그대로 담는다(둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
-            row.put("evidence", evidenceOf(r.priority()));
+            row.put("evidence", evidenceOf(r.priority(), pressureNames, levelLabels, ctx));
             return row;
         }).toList();
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
@@ -306,7 +306,8 @@ public class AssessmentService {
         for (int i = 0; i < sortedIssues.size(); i++) {
             IssuePriorityRules.IssueResult r = sortedIssues.get(i);
             IssuePriorityRules.IssuePriority priority = r.priority();
-            issueRows.add(new AssessmentRepository.IssueResultRow(r.issueCode(), i + 1, evidenceOf(priority),
+            issueRows.add(new AssessmentRepository.IssueResultRow(r.issueCode(), i + 1,
+                    evidenceOf(priority, pressureNames, levelLabels, ctx),
                     priority.pressureLevel(), ctx.location().name(), priority.group().name(), priority.noLocation()));
         }
         repository.saveIssueResults(assessmentId, issueRows);
@@ -316,18 +317,65 @@ public class AssessmentService {
 
         // 15) 방금 만든 스냅샷 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
         // 지금 시각으로 근사한다 — 같은 요청 안이라 차이가 없고, 저장을 위해 다시 읽는 조회를 하나 줄인다.
-        return new AssessmentView(assessmentId, OffsetDateTime.now(), false, null, input, summary, spatial,
-                resultSnapshot);
+        return new AssessmentView(assessmentId, OffsetDateTime.now(), false, null,
+                siteAccess.headerOf(actor, siteId), input, summary, spatial, resultSnapshot);
     }
 
     /**
-     * 이슈 판정 결과를 화면에 보여줄 근거 문자열로 바꾼다. 아직 회사가 정한 문구가 없어 임시로 압력 수준·위치
-     * 정보 유무만 담는다(최종 표시 문구는 화면 쪽에서 다시 다듬을 수 있다).
+     * 이슈 판정 결과를 화면에 보여줄 근거 문자열 목록으로 바꾼다. 연결 압력명·수준, 압력×위치 점수(또는
+     * 위치 미반영 사유), 위치 판단 근거(보호지역 내부·보호종 양성·거리·레이어 없음)를 담는다.
+     *
+     * @param priority      이슈의 확인 우선 그룹 판정 결과(대표 압력 코드·수준 포함)
+     * @param pressureNames 압력 코드별 표시 이름(결과 스냅샷과 같은 출처)
+     * @param levelLabels   압력 수준별 짧은 표시(결과 스냅샷과 같은 출처)
+     * @param ctx           사업장의 위치 민감도 판정에 쓴 사실(같은 트랜잭션에서 구한 것)
      */
-    private static List<String> evidenceOf(IssuePriorityRules.IssuePriority priority) {
-        return priority.noLocation()
-                ? List.of(priority.pressureLevel() + " 수준 압력(위치 정보 없음)")
-                : List.of(priority.pressureLevel() + " 수준 압력");
+    private List<String> evidenceOf(IssuePriorityRules.IssuePriority priority, Map<String, String> pressureNames,
+            Map<String, String> levelLabels, LocationContext ctx) {
+        if ("NA".equals(priority.pressureLevel())) {
+            return List.of("이 이슈에 연결된 압력이 없습니다(연관 없음).");
+        }
+        if ("ND".equals(priority.pressureLevel())) {
+            return List.of("연결된 압력의 계산 결과가 없어(데이터없음) 판정할 수 없습니다.");
+        }
+        List<String> lines = new ArrayList<>();
+        String pressureName = priority.pressureCode() == null ? priority.pressureLevel()
+                : pressureNames.getOrDefault(priority.pressureCode(), priority.pressureCode());
+        String levelLabel = levelLabels.getOrDefault(priority.pressureLevel(), priority.pressureLevel());
+        lines.add(pressureName + " 압력 수준: " + levelLabel + "(" + priority.pressureLevel() + ")");
+        if (priority.noLocation()) {
+            lines.add("위치 민감도 정보가 없어 압력 수준만으로 확인 우선 그룹을 정했습니다.");
+        } else {
+            lines.add("위치 민감도: " + locationLabel(ctx.location()) + "(압력×위치 점수 " + priority.product() + ")");
+            lines.add(locationReasonOf(ctx));
+        }
+        return lines;
+    }
+
+    /** 위치 민감도 코드를 화면에 보여줄 짧은 설명으로 바꾼다. */
+    private static String locationLabel(HexMapRules.Location location) {
+        return switch (location) {
+            case HIGH -> "민감(HIGH)";
+            case MID -> "근접(MID)";
+            case ND -> "데이터없음(ND)";
+        };
+    }
+
+    /** 위치 민감도를 그렇게 판정한 근거(보호지역 내부·보호종 양성·거리·레이어 없음)를 한 문장으로 만든다. */
+    private static String locationReasonOf(LocationContext ctx) {
+        Double nearestM = ctx.facts().nearestSensitiveAreaM();
+        if (nearestM != null && nearestM == 0) {
+            return "사업장 대표점이 보호지역 안(또는 부지 경계가 보호지역과 겹침)입니다.";
+        }
+        if (ctx.speciesPresent()) {
+            return "반경 안에 멸종위기 등급 보호종의 실제 양성 관측이 있습니다.";
+        }
+        if (nearestM != null) {
+            return "가장 가까운 보호지역까지 거리: 약 " + Math.round(nearestM) + "m 입니다.";
+        }
+        return ctx.facts().protectedLayerAvailable()
+                ? "반경 안에 연관 있는 보호지역이 없습니다."
+                : "보호지역 자료가 없어(레이어 없음) 위치 정보를 판정에 반영하지 못했습니다.";
     }
 
     /**
@@ -350,17 +398,21 @@ public class AssessmentService {
         return repository.latestAssessment(siteId).map(stored -> {
             boolean stale = stored.siteInputRevision() == null || !stored.siteInputRevision().equals(inputRevision);
             String staleReason = stale ? "사업장 입력이 바뀌어 지금 결과가 아닙니다." : null;
-            return new AssessmentView(stored.id(), stored.createdAt(), stale, staleReason, stored.input(),
-                    stored.summary(), stored.spatial(), stored.resultSnapshot());
+            return new AssessmentView(stored.id(), stored.createdAt(), stale, staleReason,
+                    siteAccess.headerOf(actor, siteId), stored.input(), stored.summary(), stored.spatial(),
+                    stored.resultSnapshot());
         });
     }
 
     /**
      * 사업장의 가장 최근 진단 조회 결과. stale=true 면 지금 사업장 정보와 다른(또는 확인 불가한) 과거 결과다.
+     * site 는 지금 사업장의 식별 정보(번호·소속 기업·이름)다 — 진단 당시가 아니라 "지금" 값이다(사업장
+     * 이름이 바뀌어도 과거 진단의 압력·이슈 결과와는 별개로 최신 이름을 보여준다, latest() 의 stale 판정과
+     * 같은 원칙).
      */
     public record AssessmentView(long id, OffsetDateTime createdAt, boolean stale, String staleReason,
-            Map<String, Object> input, Map<String, Object> summary, Map<String, Object> spatial,
-            Map<String, Object> resultSnapshot) {}
+            SiteAccess.SiteHeader site, Map<String, Object> input, Map<String, Object> summary,
+            Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
 
     /**
      * 업종을 선택했는지, 그 업종이 KSIC11 분류인지 확인한다. 업종 미선택이거나 KSIC11이 아닌 분류(LEGACY 등)면
