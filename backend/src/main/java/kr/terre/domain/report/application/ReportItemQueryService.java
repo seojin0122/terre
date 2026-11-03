@@ -2,9 +2,16 @@ package kr.terre.domain.report.application;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
+import kr.terre.domain.assessment.application.AssessmentService;
+import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
@@ -18,6 +25,7 @@ import kr.terre.domain.report.model.IndicatorFulfillment.SiteState;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.site.application.SiteAccess.SiteRef;
+import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
@@ -41,6 +49,10 @@ public class ReportItemQueryService {
 	private final SiteAccess siteAccess;
 	// 공시 기준이 기준표에 있는지 확인하는 공시 도메인 공개 서비스
 	private final FrameworkService frameworkService;
+	// 무료 플랜의 공개 이슈 선정은 진단 화면과 같은 정책을 쓴다.
+	private final IssueAccessService issueAccessService;
+	// 잠긴 이슈 이름은 사업장별 최신 진단의 결과에서만 찾는다.
+	private final AssessmentService assessmentService;
 
 	// 기업 공통 설명 완료 사유의 사업장 열쇠(evidence 도메인과 같은 관례 — site_id 대신 0L)
 	private static final long ORG_SCOPE = 0L;
@@ -85,22 +97,89 @@ public class ReportItemQueryService {
 			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
 		}
 		// 3) 근거항목 전체를 판정하고 4) 상태 필터가 있으면 그 상태만 남긴다
-		List<Item> items = itemsOf(orgId, frameworkCode, site);
+		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
 		return status == null ? items : items.stream().filter(item -> item.status() == status).toList();
 	}
 
-	private List<Item> itemsOf(long orgId, String frameworkCode, Long siteId) {
+	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
 		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
-		Map<Long, List<EvidenceItem>> byIndicator = evidenceReportQueryService.evidenceOf(orgId, frameworkCode)
+		List<SiteRef> sites = siteAccess.sitesOf(orgId);
+		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
+		Map<Long, List<EvidenceItem>> byIndicator = maskLockedIssueNames(actor, sites, evidence)
 				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
 				frameworkCode);
-		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 
 		return activeIndicators.stream()
 				.map(indicator -> toItem(indicator, byIndicator.getOrDefault(indicator.id(), List.of()),
 						explanations.getOrDefault(indicator.id(), Map.of()), sites, siteId))
 				.toList();
+	}
+
+	private List<EvidenceItem> maskLockedIssueNames(Actor actor, List<SiteRef> sites, List<EvidenceItem> evidence) {
+		// 직원·유료 기업·전체 무료는 원문을 볼 수 있다. 자동 근거가 없으면 진단을 추가 조회하지 않는다.
+		if (actor.role() != MemberRole.CORP || evidence.stream().noneMatch(e -> "assessment".equals(e.originKey()))) {
+			return evidence;
+		}
+		if (!issueAccessService.context(actor).limited()) {
+			return evidence;
+		}
+		Map<Long, List<String>> hiddenBySite = new HashMap<>();
+		for (SiteRef site : sites) {
+			assessmentService.latest(actor, site.id()).ifPresent(view -> {
+				List<IssueWithName> issues = issueRows(view);
+				List<IssueAccessService.Issue> accessRows = issues.stream()
+						.map(i -> new IssueAccessService.Issue(i.code(), i.rank(), i.group())).toList();
+				Set<String> opened = new HashSet<>(issueAccessService.select(actor, accessRows).openIssueIds());
+				List<String> hidden = issues.stream().filter(i -> !opened.contains(i.code()))
+						.map(IssueWithName::name).filter(n -> n != null && !n.isBlank())
+						.sorted(Comparator.comparingInt(String::length).reversed()).toList();
+				hiddenBySite.put(site.id(), hidden);
+			});
+		}
+		return evidence.stream().map(e -> {
+			List<String> hidden = "assessment".equals(e.originKey()) ? hiddenBySite.get(e.siteId()) : null;
+			if (hidden == null || hidden.isEmpty()) {
+				return e;
+			}
+			// 저장된 진단·근거 원문은 그대로 두고, 이번 응답의 문장과 출처 표시에만 가림을 적용한다.
+			return new EvidenceItem(e.indicatorId(), e.siteId(), e.sourceKind(), hideNames(e.sourceLabel(), hidden),
+					e.evidenceClass(), e.verification(), hideNames(e.valueText(), hidden), e.valueNum(), e.unit(),
+					e.uploadId(), e.fileName(), e.current(), e.updatedAt(), e.originKey());
+		}).toList();
+	}
+
+	private record IssueWithName(String code, String name, String group, int rank) {
+	}
+
+	private static List<IssueWithName> issueRows(AssessmentView view) {
+		Object raw = view.resultSnapshot().get("issues");
+		if (!(raw instanceof List<?> rows)) {
+			return List.of();
+		}
+		List<IssueWithName> result = new ArrayList<>();
+		for (int index = 0; index < rows.size(); index++) {
+			if (rows.get(index) instanceof Map<?, ?> row) {
+				result.add(new IssueWithName(string(row.get("code")), string(row.get("name")),
+						string(row.get("group")), index + 1));
+			}
+		}
+		return result;
+	}
+
+	private static String string(Object value) {
+		return value == null ? null : value.toString();
+	}
+
+	private static String hideNames(String value, List<String> hidden) {
+		if (value == null) {
+			return null;
+		}
+		String masked = value;
+		for (String name : hidden) {
+			masked = masked.replace(name, "비공개 이슈");
+		}
+		return masked;
 	}
 
 	private static Item toItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,

@@ -51,6 +51,8 @@ class ReportItemQueryServiceTest {
 	void 시험에_쓰는_공시_기준은_있다() {
 		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
 		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
+		lenient().when(issueAccessService.context(CORP))
+				.thenReturn(new IssueAccessService.Context(false, "PRO", false, "AVAILABLE", List.of(), 0));
 	}
 
 	private static final OffsetDateTime NOW = OffsetDateTime.now();
@@ -342,10 +344,12 @@ class ReportItemQueryServiceTest {
 	@Test
 	void 무료_플랜에_잠긴_이슈명은_자동_근거_문장에서_가린다() {
 		EvidenceItem generated = new EvidenceItem(3L, 10L, "DIAG", "진단 결과", "SECURED", "PREDICTED",
-				"우선 확인: Secret Issue A", null, null, null, null, true, true, NOW);
+				"우선 확인: Public Issue, Secret Issue A", null, null, null, null, true, true, NOW);
 		var context = new IssueAccessService.Context(true, "FREE", true, "AVAILABLE", List.of(), 0);
 		AssessmentView assessment = new AssessmentView(100L, NOW, false, null, null, Map.of(), Map.of(), Map.of(),
-				Map.of("issues", List.of(Map.of("code", "ISSUE-A", "name", "Secret Issue A", "group", "FIRST"))));
+				Map.of("issues", List.of(
+						Map.of("code", "ISSUE-P", "name", "Public Issue", "group", "FIRST"),
+						Map.of("code", "ISSUE-A", "name", "Secret Issue A", "group", "CHECK"))));
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG));
 		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(generated));
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
@@ -353,10 +357,12 @@ class ReportItemQueryServiceTest {
 		lenient().when(issueAccessService.context(CORP)).thenReturn(context);
 		lenient().when(assessmentService.latest(CORP, 10L)).thenReturn(java.util.Optional.of(assessment));
 		lenient().when(issueAccessService.select(org.mockito.ArgumentMatchers.eq(CORP), org.mockito.ArgumentMatchers.anyList()))
-				.thenReturn(new IssueAccessService.Selection(context, List.of()));
+				.thenReturn(new IssueAccessService.Selection(context, List.of("ISSUE-P")));
 
 		Item item = service.items(CORP, "TNFD", null, null, null).get(0);
 		assertThat(item.status()).isEqualTo(Status.FULFILLED);
 		assertThat(item.sites().get(0).evidence().valueText()).doesNotContain("Secret Issue A");
+		assertThat(item.sites().get(0).evidence().valueText()).contains("Public Issue");
+		assertThat(generated.valueText()).contains("Secret Issue A");
 	}
 }
