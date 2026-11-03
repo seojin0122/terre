@@ -6,6 +6,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceI
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.report.application.ReportItemQueryService.Item;
+import kr.terre.domain.report.presentation.ReportItemResponse;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.site.application.SiteAccess.SiteRef;
@@ -304,5 +306,26 @@ class ReportItemQueryServiceTest {
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
 
 		assertThat(service.items(CORP, "TNFD", null, null, null).get(0).status()).isEqualTo(Status.OPEN);
+	}
+
+	@Test
+	void 회사_전체_응답은_사업장별_실제_값과_출처를_모두_보존한다() {
+		EvidenceItem siteA = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "PREDICTED",
+				"A의 값", null, null, null, null, true, true, NOW);
+		EvidenceItem siteB = new EvidenceItem(2L, 20L, "MANUAL", "B공장", "SECURED", "PREDICTED",
+				"B의 값", null, null, null, null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteA, siteB));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+
+		Item item = service.items(CORP, "TNFD", null, null, null).get(0);
+		var mapper = new ObjectMapper();
+		var json = mapper.readTree(mapper.writeValueAsString(ReportItemResponse.from(item)));
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		assertThat(json.at("/sites/0/evidence/valueText").asString()).isEqualTo("A의 값");
+		assertThat(json.at("/sites/1/evidence/valueText").asString()).isEqualTo("B의 값");
+		assertThat(json.at("/sites/0/evidence/sourceLabel").asString()).isEqualTo("A공장");
+		assertThat(json.at("/sites/1/evidence/sourceLabel").asString()).isEqualTo("B공장");
 	}
 }
