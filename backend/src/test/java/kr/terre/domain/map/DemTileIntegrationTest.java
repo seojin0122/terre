@@ -138,12 +138,41 @@ class DemTileIntegrationTest {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.version()).isEqualTo(HttpClient.Version.HTTP_1_1);
-        assertPngHeaders(response, "max-age=3600, public", "data");
+        assertPngHeaders(response, "no-cache, public", "data");
         assertThat(response.body()).containsExactly(dataPng);
         BufferedImage image = image(response);
         assertThat(image.getWidth()).isEqualTo(256);
         assertThat(image.getHeight()).isEqualTo(256);
         verifyNoInteractions(tokenStore);
+    }
+
+    @Test
+    void 실제_HTTP_재검증은_같은_PNG만_304이고_파일_교체와_삭제를_반영한다() throws Exception {
+        HttpResponse<byte[]> first = request("GET", DATA_TILE, null);
+        String etag = first.headers().firstValue("ETag").orElseThrow();
+        HttpRequest conditional = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + DATA_TILE))
+                .timeout(Duration.ofSeconds(10)).header("If-None-Match", etag).GET().build();
+        HttpResponse<byte[]> same = HTTP.send(conditional, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(same.statusCode()).isEqualTo(304);
+        assertThat(same.body()).isEmpty();
+        assertThat(same.headers().firstValue("Cache-Control")).contains("no-cache, public");
+        assertThat(same.headers().firstValue("X-Terre-DEM")).contains("data");
+
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(dataPng));
+        image.setRGB(0, 0, 0xff123456);
+        Path file = DEM_DIR.resolve("8/218/99.png");
+        assertThat(ImageIO.write(image, "png", file.toFile())).isTrue();
+        byte[] changedBytes = Files.readAllBytes(file);
+        HttpResponse<byte[]> changed = HTTP.send(conditional, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(changed.statusCode()).isEqualTo(200);
+        assertThat(changed.body()).containsExactly(changedBytes);
+        assertThat(changed.headers().firstValue("ETag").orElseThrow()).isNotEqualTo(etag);
+
+        Files.delete(file);
+        HttpResponse<byte[]> missing = HTTP.send(conditional, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(missing.statusCode()).isEqualTo(200);
+        assertPngHeaders(missing, "no-store", "missing");
+        assertThat(missing.headers().firstValue("ETag")).isEmpty();
     }
 
     @Test
@@ -204,6 +233,9 @@ class DemTileIntegrationTest {
         HttpResponse<byte[]> response = request("GET", CORRUPT_TILE, null);
 
         assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.headers().firstValue("Cache-Control"))
+                .contains("no-cache, no-store, max-age=0, must-revalidate");
+        assertThat(response.headers().firstValue("ETag")).isEmpty();
         Map<String, Object> error = JsonPath.read(text(response), "$");
         assertThat(error).containsOnlyKeys("code", "message")
                 .containsEntry("code", "SERVICE_UNAVAILABLE")
