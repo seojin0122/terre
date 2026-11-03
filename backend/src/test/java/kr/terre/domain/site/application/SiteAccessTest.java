@@ -154,5 +154,77 @@ class SiteAccessTest {
         verify(sites, never()).updateDiagnosisSummary(9,"MID",1,0,0);
     }
 
+    @Test void 업종코드만_읽을때는_발전원_처리방식을_조회하지_않아_업종미선택도_예외없이_돌려준다() {
+        // 준비(Given): 9번 사업장은 업종을 선택하지 않았다(industryCode=null).
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);var industries=mock(IndustryCatalog.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);when(site.industryCode()).thenReturn(null);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)+검증(Then): industryCodeOf 는 null 을 그대로 돌려주고, energyModeOf 를 전혀 부르지 않아야 한다
+        // (업종 유효성을 미리 검사해야 하는 호출이 industryProfile 보다 먼저 안전하게 쓸 수 있는 이유다).
+        assertThat(access.industryCodeOf(new Actor(1,MemberRole.CORP,3L),9)).isNull();
+        verify(industries, never()).energyModeOf(any());
+
+        // 검증(Then): 다른 기업 사업장이면 404.
+        assertThatThrownBy(()->access.industryCodeOf(new Actor(1,MemberRole.CORP,4L),9))
+                .isInstanceOf(CustomException.class);
+    }
+
+    @Test void 입력변경번호만_읽을때도_발전원_처리방식을_조회하지_않는다() {
+        // 준비(Given): 9번 사업장의 지금 입력 변경 번호는 7이다.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);var industries=mock(IndustryCatalog.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        when(sites.inputRevisionOf(9)).thenReturn(Optional.of(7L));
+        var access=new SiteAccess(sites,industries,mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)+검증(Then): 저장소 값(7)을 그대로 돌려줘야 하고, energyModeOf 는 부르지 않아야 한다
+        // (업종이 지워진 뒤에도 과거 진단 조회가 깨지지 않게 하는 이유다).
+        assertThat(access.inputRevisionOf(new Actor(1,MemberRole.CORP,3L),9)).isEqualTo(7L);
+        verify(industries, never()).energyModeOf(any());
+    }
+
+    @Test void 입력변경번호가_없으면_0을_돌려준다() {
+        // 준비(Given): 저장소에 입력 변경 번호가 아직 없다(한 번도 안 바뀜).
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        when(sites.inputRevisionOf(9)).thenReturn(Optional.empty());
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)+검증(Then)
+        assertThat(access.inputRevisionOf(new Actor(1,MemberRole.CORP,3L),9)).isEqualTo(0L);
+    }
+
+    @Test void 입력스냅샷은_사업장의_면적_공정_규모_원료_활동설명_지역코드를_좁게_돌려준다() {
+        // 준비(Given): 9번 사업장이 입력한 사업 활동 정보.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(site.areaHa()).thenReturn(new java.math.BigDecimal("2.50"));
+        when(site.processText()).thenReturn("공정 설명");
+        when(site.scaleText()).thenReturn("규모 설명");
+        when(site.materialText()).thenReturn("원료 설명");
+        when(site.activityNote()).thenReturn("활동 설명");
+        when(site.regionCode()).thenReturn("11000");
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)
+        var snapshot=access.inputSnapshot(new Actor(1,MemberRole.CORP,3L),9);
+
+        // 검증(Then): 저장된 값이 그대로 담겨야 한다.
+        assertThat(snapshot.areaHa()).isEqualTo(new java.math.BigDecimal("2.50"));
+        assertThat(snapshot.processText()).isEqualTo("공정 설명");
+        assertThat(snapshot.scaleText()).isEqualTo("규모 설명");
+        assertThat(snapshot.materialText()).isEqualTo("원료 설명");
+        assertThat(snapshot.activityNote()).isEqualTo("활동 설명");
+        assertThat(snapshot.regionCode()).isEqualTo("11000");
+
+        // 검증(Then): 다른 기업 사업장이면 404.
+        assertThatThrownBy(()->access.inputSnapshot(new Actor(1,MemberRole.CORP,4L),9))
+                .isInstanceOf(CustomException.class);
+    }
+
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
 }

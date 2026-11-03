@@ -1,5 +1,6 @@
 package kr.terre.domain.site.application;
 
+import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.site.model.AreaHit;
@@ -45,6 +46,46 @@ public class SiteAccess {
         };
         long inputRevision = sites.inputRevisionOf(id).orElse(0L);
         return new IndustryProfile(site.id(), site.industryCode(), energySource, inputRevision);
+    }
+
+    /**
+     * 업종코드(KSIC)만 좁게 읽는다. industryProfile 과 달리 업종의 발전원 처리 방식을 조회하지 않아서,
+     * 업종을 선택하지 않았거나(null) 등록되지 않은 코드여도 예외 없이 그대로 돌려준다 — 업종 유효성을
+     * 미리 검사해야 하는 호출(예: 진단 저장 전 사전조건)이 industryProfile 보다 먼저 쓴다.
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업)
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 사업장의 업종코드(KSIC). 선택하지 않았으면 null.
+     */
+    public String industryCodeOf(Actor actor, long id) {
+        return findOwned(actor, id).industryCode();
+    }
+
+    /**
+     * 지금 사업장의 입력 변경 번호(input_revision)만 좁게 읽는다. 과거 진단이 지금 입력과 같은지 비교하는
+     * 조회(latest)가, 업종이 바뀌거나 지워져도(energyModeOf 가 거절할 수 있는 상태라도) 깨지지 않게 쓴다.
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업)
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 지금 사업장의 입력 변경 번호. 아직 한 번도 바뀐 적 없으면 0.
+     */
+    public long inputRevisionOf(Actor actor, long id) {
+        findOwned(actor, id);
+        return sites.inputRevisionOf(id).orElse(0L);
+    }
+
+    /**
+     * 진단 저장 때 입력 스냅샷(summary.industry 와 별개로, 그때 입력한 사업 활동 정보)에 담을 사업장 입력
+     * 전체를 좁게 읽는다. 소유권 확인은 readPoint 와 같다.
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업)
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 면적·공정·규모·원료·활동 설명·지역코드를 담은 입력 스냅샷
+     */
+    public SiteInputSnapshot inputSnapshot(Actor actor, long id) {
+        var site = findOwned(actor, id);
+        return new SiteInputSnapshot(site.areaHa(), site.processText(), site.scaleText(),
+                site.materialText(), site.activityNote(), site.regionCode());
     }
 
     /**
@@ -107,4 +148,8 @@ public class SiteAccess {
 
     /** 가장 가까운 "연관있음" 보호지역까지 거리(없으면 null)와 보호지역 자료 유무. */
     public record LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable) {}
+
+    /** 사업장이 입력한 사업 활동 정보(면적·공정·규모·원료·활동 설명·지역코드). 진단 입력 스냅샷에 쓴다. */
+    public record SiteInputSnapshot(BigDecimal areaHa, String processText, String scaleText,
+            String materialText, String activityNote, String regionCode) {}
 }
