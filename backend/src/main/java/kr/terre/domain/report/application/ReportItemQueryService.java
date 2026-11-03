@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
@@ -37,6 +38,8 @@ public class ReportItemQueryService {
 	private final EvidenceReportQueryService evidenceReportQueryService;
 	// 기업의 사업장 목록을 읽는 사업장 도메인 공개 서비스
 	private final SiteAccess siteAccess;
+	// 공시 기준이 기준표에 있는지 확인하는 공시 도메인 공개 서비스
+	private final FrameworkService frameworkService;
 
 	// 기업 공통 설명 완료 사유의 사업장 열쇠(evidence 도메인과 같은 관례 — site_id 대신 0L)
 	private static final long ORG_SCOPE = 0L;
@@ -67,11 +70,15 @@ public class ReportItemQueryService {
 	 */
 	public List<Item> items(Actor actor, String frameworkCode, Long org, Long site, Status status) {
 		long orgId = targetOrg(actor, org);
-		// 1) 다른 기업의 사업장이거나 없는 번호면 404(다른 기업 자료가 나가지 않게 한다)
+		// 1) 기준표에 없는 공시 기준이면 404. 빈 목록(200 [])은 "있는 기준인데 근거항목이 아직 없다"는 뜻으로만 쓴다
+		if (!frameworkService.exists(frameworkCode)) {
+			throw new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND);
+		}
+		// 2) 다른 기업의 사업장이거나 없는 번호면 404(다른 기업 자료가 나가지 않게 한다)
 		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
 			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
 		}
-		// 2) 근거항목 전체를 판정하고 3) 상태 필터가 있으면 그 상태만 남긴다
+		// 3) 근거항목 전체를 판정하고 4) 상태 필터가 있으면 그 상태만 남긴다
 		List<Item> items = itemsOf(orgId, frameworkCode, site);
 		return status == null ? items : items.stream().filter(item -> item.status() == status).toList();
 	}
