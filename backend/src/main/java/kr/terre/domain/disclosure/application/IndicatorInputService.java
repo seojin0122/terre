@@ -3,7 +3,6 @@ package kr.terre.domain.disclosure.application;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
-import kr.terre.domain.disclosure.model.IndicatorSummary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -44,9 +43,19 @@ public class IndicatorInputService {
 				.map(i -> new Definition(i.id(), i.frameworkCode(), i.evidenceRule(), i.inputType(), i.siteScoped()));
 	}
 
+	/** report 도메인이 읽는 지표(근거항목) 한 줄의 공개 값. model.IndicatorSummary 대신 이 값만 다른 도메인에 보인다. */
+	public record ActiveIndicator(long id, String frameworkCode, String code, String name, String pillar,
+			String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
+			String leapStage, String inputType, boolean siteScoped) {
+	}
+
 	/** 공시 기준 하나에 속한 지금 쓰는 지표 전체(대조표 순서). report 도메인이 보고서 화면 목록에 쓴다. */
-	public List<IndicatorSummary> listActive(String frameworkCode) {
-		// 저장소가 대조표 순서(정렬 번호·번호 순)로 이미 거른 목록을 그대로 돌려준다
-		return indicatorRepository.findAllActiveByFramework(frameworkCode);
+	public List<ActiveIndicator> listActive(String frameworkCode) {
+		// 저장소가 대조표 순서(정렬 번호·번호 순)로 이미 거른 목록을 1) 그대로 2) 공개 값으로 옮긴다
+		return indicatorRepository.findAllActiveByFramework(frameworkCode).stream()
+				.map(i -> new ActiveIndicator(i.id(), i.frameworkCode(), i.code(), i.name(), i.pillar(),
+						i.evidenceRule(), i.evidenceClass(), i.guide(), i.disclosureCode(), i.disclosureName(),
+						i.leapStage(), i.inputType(), i.siteScoped()))
+				.toList();
 	}
 }
