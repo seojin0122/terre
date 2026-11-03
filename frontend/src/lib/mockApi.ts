@@ -40,6 +40,7 @@
 // | POST /admin/frameworks, PUT /admin/frameworks/{code} | #16 이성훈 | 반영(!99) |
 // | GET  /admin/frameworks  | 미정(#16 후속 요청) | 미협의 |
 // | GET · PUT /admin/service-settings | #97 | 반영(!103) |
+//   무료 열람 범위는 진단 결과(POST · GET .../assessments)와 활동 추천(GET /assessments/{id}/actions) 조회에 적용한다(#98)
 
 import { mockHexParams, mockHexResult } from './mockHex';
 import { mockIndustryMapping } from './mockIndustryMapping';
@@ -254,8 +255,7 @@ function speciesCards(codes: string[], role: Role): SpeciesCard[] {
     .sort((x, y) => x.grade.localeCompare(y.grade) || x.koreanName.localeCompare(y.koreanName, 'ko'))
     .slice(0, 5)
     .map(({ source, ...s }): SpeciesCard => {
-      // 서버는 등급 · 사진 키도 빼고 보낸다. SpeciesCard 타입은 그 키를 아직 필수로 적고 있어(보호종 카드 화면 #42) 여기서만 맞춘다
-      if (!valid) return {} as SpeciesCard;
+      if (!valid) return {};
       const values: Record<string, string | null> = {
         ktsn: s.ktsn, koreanName: s.koreanName, scientificName: s.scientificName, taxonGroup: s.taxonGroup,
         [MOCK_SOURCE_FIELDS[0].key]: source[0], [MOCK_SOURCE_FIELDS[1].key]: source[1],
@@ -414,14 +414,50 @@ const snapshotOf = (s: SiteDetail) => JSON.stringify([
   s.lat, s.lng, s.boundary,
 ]);
 
-/** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale) */
-function toAssessment(a: MockAssessment, site: SiteDetail): Assessment {
+/** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale). 무료 열람 범위는 조회할 때만 적용하고 저장된 진단은 바꾸지 않는다 */
+function toAssessment(a: MockAssessment, site: SiteDetail, me: Me): Assessment {
   const stale = !!a.invalidated || a.snapshot !== snapshotOf(site);
   return structuredClone({
-    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures, issues: a.issues, tableVersions: a.tableVersions,
+    id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures,
+    issues: visibleIssues(a.issues, freeOpenIssues(a.issues, me, site.orgId)), tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
     site: { id: site.id, orgId: site.orgId, name: site.name }, actionSnapshotAvailable: a.actionPlan != null,
   });
+}
+
+/** [가짜 API] 기업 플랜. 실제 서버는 DB 의 기업 플랜을 읽는다. sessionStorage['terre.mock.orgPlans'] 에 {"10":"PRO"} 처럼 넣어 바꾸고, 없으면 FREE */
+const ORG_PLANS_KEY = 'terre.mock.orgPlans';
+function orgPlan(orgId: number | null | undefined): 'FREE' | 'PRO' {
+  try {
+    return (JSON.parse(read(ORG_PLANS_KEY) ?? '{}') as Record<string, string>)[String(orgId)] === 'PRO' ? 'PRO' : 'FREE';
+  } catch {
+    return 'FREE';
+  }
+}
+
+/**
+ * [가짜 API] 무료로 내용을 여는 이슈(저장 순서 = 순위의 위치). null 이면 제한 없이 전부 연다.
+ * 팀 97 IssueAccessService.select 와 같은 규칙: 제한을 켠 FREE 기업 담당자만 해당 없음을 빼고 고른 그룹에서 순위 순으로 건수만큼 연다.
+ * PRO 기업 · 컨설턴트 · 관리자 · 제한 꺼짐은 전부 연다. 손상된 정책은 FREE 기업에 아무것도 열지 않는다
+ */
+function freeOpenIssues(issues: unknown, me: Me, orgId: number | null | undefined): Set<number> | null {
+  if (me.role !== 'CORP' || orgPlan(orgId) !== 'FREE') return null;
+  const { settings, valid } = loadServiceSettings();
+  if (valid && !settings.paywallEnabled) return null;
+  if (!valid || !Array.isArray(issues)) return new Set();
+  const groups: string[] = settings.freeIssueGroups;
+  const open = issues.flatMap((row, index) => {
+    const group = (row as { group?: unknown } | null)?.group;
+    return typeof group === 'string' && group !== 'NOT_RELEVANT' && (groups.includes('ALL') || groups.includes(group)) ? [index] : [];
+  });
+  return new Set(open.slice(0, settings.freeIssueLimit));
+}
+
+/** 잠긴 이슈는 순위 · 그룹만 보낸다(완성본 Issue.Locked). 이름 · 근거 같은 내용은 응답에 넣지 않는다 */
+function visibleIssues(issues: unknown, open: Set<number> | null): unknown {
+  if (open == null || !Array.isArray(issues)) return issues;
+  return issues.map((row, index) => (open.has(index) ? row
+    : { rank: index + 1, locked: true, group: (row as { group?: unknown } | null)?.group ?? null }));
 }
 
 function runAssessment(site: SiteDetail): MockAssessment | string {
@@ -1246,7 +1282,16 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     if (!assessment || !visible.some(s => s.id === assessment.siteId)) return fail(404, '진단 결과가 없습니다.');
     const requested = params.get('sort') ?? 'priority';
     const sort: ActionSort = requested === 'effect' || requested === 'difficulty' ? requested : 'priority';
-    return ok(sortMockActions(assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null }, sort));
+    const plan = assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null };
+    // 무료 열람 범위: 진단 결과와 같은 공개 이슈의 활동만 보내고, 가린 그룹 · 이슈 수만 알린다(완성본 AssessmentResultService.actions)
+    const site = visible.find(s => s.id === assessment.siteId);
+    const open = freeOpenIssues(assessment.issues, me, site?.orgId);
+    if (open == null) return ok(sortMockActions(plan, sort));
+    const issues = Array.isArray(assessment.issues) ? assessment.issues as { code?: unknown }[] : [];
+    const openCodes = new Set(issues.filter((_, index) => open.has(index)).map(i => i?.code));
+    const shown = plan.groups.filter(g => openCodes.has(g.issueCode));
+    return ok(sortMockActions({ ...plan, groups: shown, lockedGroups: plan.groups.length - shown.length,
+      lockedIssues: new Set(plan.groups.filter(g => !openCodes.has(g.issueCode)).map(g => g.issueCode)).size }, sort));
   }
   if (route === 'POST /inquiries') {
     if (me.role !== 'CORP') return fail(403, '기업 담당자만 문의할 수 있습니다.');
@@ -1298,11 +1343,11 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     if (!site) return fail(404, '찾는 사업장이 없습니다.');
     if (method === 'POST' && !assessPath[2]) {
       const a = runAssessment(site);
-      return typeof a === 'string' ? fail(400, a) : ok(toAssessment(a, site), 201);
+      return typeof a === 'string' ? fail(400, a) : ok(toAssessment(a, site, me), 201);
     }
     if (method === 'GET' && assessPath[2]) {
       const last = loadAssessments().filter(x => x.siteId === site.id).at(-1);
-      return last ? ok(toAssessment(last, site)) : ok(undefined, 204);
+      return last ? ok(toAssessment(last, site, me)) : ok(undefined, 204);
     }
   }
 
