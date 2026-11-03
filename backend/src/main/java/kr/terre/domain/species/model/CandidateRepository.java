@@ -15,6 +15,12 @@ public interface CandidateRepository {
     void review(List<Candidate> changed, CandidateReview review, long reviewerId);
     List<CandidateHistory> history(long id);
     Optional<String> filePath(long id);
+    List<DocumentSpeciesScreener.Name> endangeredNames();
+    int insertDocument(DocumentUpload upload, String extractor, List<DocumentSpeciesScreener.Mention> mentions);
+    void logDocumentFailure(DocumentUpload upload);
     /** 해당 읍면동에 후보유지된 종. 관측 자료나 진단 수치를 만들지는 않는다. */
     Set<String> approvedSpecies(String regionCode);
+
+    record DocumentUpload(long projectId, String regionCode, long memberId, String displayName,
+                          long sizeBytes, String sha256, String filePath) {}
 }

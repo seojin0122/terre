@@ -2,7 +2,11 @@ package kr.terre.domain.species;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -22,6 +26,9 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.species.application.CandidateApprovalService;
 import kr.terre.domain.species.model.CandidateRepository;
+import kr.terre.domain.species.model.DocumentSpeciesScreener;
+import kr.terre.domain.species.model.DocumentSpeciesScreener.Mention;
+import kr.terre.domain.species.model.DocumentSpeciesScreener.Result;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.*;
@@ -34,6 +41,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.annotation.DirtiesContext;
@@ -42,7 +50,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -65,6 +73,7 @@ class CandidateApiIntegrationTest {
     @Autowired CandidateApprovalService approvals;
     @MockitoBean TokenStore tokenStore;
     @MockitoSpyBean CandidateRepository candidates;
+    @MockitoBean DocumentSpeciesScreener documentScreener;
 
     @DynamicPropertySource static void isolate(DynamicPropertyRegistry p) {
         String url = System.getenv("SPRING_DATASOURCE_URL");
@@ -121,6 +130,122 @@ class CandidateApiIntegrationTest {
     }
 
     @AfterAll void cleanup() { db.execute("DROP SCHEMA " + SCHEMA + " CASCADE"); }
+
+    @Test void 문서_후보는_프로젝트와_파일별로_저장하고_재업로드는_검토를_보존한다() throws Exception {
+        db.update("INSERT INTO organization(id,name,contract_status) VALUES(200,'다른 합성 기업','ACTIVE')");
+        db.update("""
+                INSERT INTO customer_project(id,org_id,region_code,start_month,created_by)
+                VALUES(11,200,'1101000100','2026-02',1000)
+                """);
+        db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
+        when(documentScreener.extract(any(), anyString(), anyList())).thenAnswer(invocation -> {
+            Path path = invocation.getArgument(0);
+            assertThat(Files.readString(path)).startsWith("%PDF");
+            List<DocumentSpeciesScreener.Name> names = invocation.getArgument(2);
+            assertThat(names).extracting(DocumentSpeciesScreener.Name::ktsn).contains("T100", "T200");
+            return extraction(new Mention("T100", "합성보호종", "I", "p.1", 2, "좌표 37.123456 / 127.456789"));
+        });
+        String before = preservedDigest();
+        byte[] original = "%PDF-1.7\noriginal".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var created = uploadDocument(STAFF, 10, "합성 보고서.pdf", original, 201);
+        assertThat(created.path("created").asInt()).isEqualTo(1);
+        assertThat(created.path("duplicates").asInt()).isZero();
+        assertThat(created.toString()).doesNotContain("filePath", "37.123456");
+        long id = db.queryForObject("SELECT id FROM species_candidate WHERE document_name IS NOT NULL", Long.class);
+        var list = call(STAFF, get("/api/v1/candidates?projectId=10&sourceKind=DOCUMENT"), 200);
+        var candidate = list.get(0);
+        assertThat(candidate.path("id").asLong()).isEqualTo(id);
+        assertThat(candidate.path("sourceLabel").asString()).isEqualTo("합성 보고서.pdf");
+        assertThat(candidate.path("sourceRef").asString()).isEqualTo("p.1");
+        assertThat(candidate.path("status").asString()).isEqualTo("UNREVIEWED");
+        assertThat(candidate.path("quote").isNull()).isTrue();
+        mvc.perform(get("/api/v1/candidates/{id}/file", id).with(authentication(token(STAFF))))
+                .andExpect(status().isOk()).andExpect(content().bytes(original));
+        call(STAFF, put("/api/v1/candidates/{id}/review", id).contentType("application/json")
+                .content("{\"status\":\"KEEP\",\"comment\":\"확인\"}"), 200);
+        var duplicate = uploadDocument(ADMIN, 10, "다른 이름.pdf", original, 201);
+        assertThat(duplicate.path("created").asInt()).isZero();
+        assertThat(duplicate.path("duplicates").asInt()).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT status FROM species_candidate WHERE id=?", String.class, id)).isEqualTo("KEEP");
+        assertThat(uploadDocument(STAFF, 11, "합성 보고서.pdf", original, 201).path("created").asInt()).isEqualTo(1);
+        assertThat(uploadDocument(STAFF, 10, "합성 보고서.pdf",
+                "%PDF-1.7\nrevised".getBytes(java.nio.charset.StandardCharsets.UTF_8), 201).path("created").asInt()).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM species_candidate WHERE document_name IS NOT NULL", Long.class)).isEqualTo(3);
+        assertThat(count("upload_log")).isEqualTo(4);
+        assertThat(preservedDigest()).isEqualTo(before);
+    }
+
+    @Test void 문서_권한과_파일_실패는_후보를_만들지_않는다() throws Exception {
+        long before = savedDocuments();
+        byte[] pdf = "%PDF-1.7\nsynthetic".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        uploadDocument(null, 10, "test.pdf", pdf, 401);
+        uploadDocument(CORP, 10, "test.pdf", pdf, 403);
+        uploadDocument(STAFF, 999, "test.pdf", pdf, 404);
+        uploadDocument(STAFF, 10, "test.csv", pdf, 415);
+        uploadDocument(STAFF, 10, "test.pdf", new byte[]{1, 2, 3}, 415);
+        verifyNoInteractions(documentScreener);
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(
+                extraction(new Mention("FOREIGN", "조작 종명", "I", "p.1", 1, "조작 인용")));
+        uploadDocument(STAFF, 10, "test.pdf", pdf, 503);
+        assertThat(count("species_candidate")).isEqualTo(4);
+        assertThat(db.queryForObject("SELECT count(*) FROM upload_log WHERE NOT saved", Long.class)).isEqualTo(3);
+        assertThat(savedDocuments()).isEqualTo(before);
+    }
+
+    @Test void 동시_재업로드와_후보_중간_저장_실패에서_부분_저장을_남기지_않는다() throws Exception {
+        long before = savedDocuments();
+        db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
+        var first = new Mention("T100", "합성보호종", "I", "p.1", 1, "합성보호종 관찰");
+        var second = new Mention("T100", "합성보호종", "I", "p.2", 1, "합성보호종 관찰");
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(extraction(first, second));
+        byte[] pdf = "%PDF-1.7\nsynthetic".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        db.execute("""
+                CREATE FUNCTION reject_second_document_page() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                  IF NEW.document_name IS NOT NULL AND NEW.source_ref='p.2' THEN RAISE EXCEPTION 'synthetic failure'; END IF;
+                  RETURN NEW;
+                END $$;
+                CREATE TRIGGER reject_second_document_page BEFORE INSERT ON species_candidate
+                    FOR EACH ROW EXECUTE FUNCTION reject_second_document_page();
+                """);
+        try {
+            uploadDocument(STAFF, 10, "test.pdf", pdf, 503);
+            assertThat(count("species_candidate")).isEqualTo(4);
+            assertThat(savedDocuments()).isEqualTo(before);
+        } finally {
+            db.execute("DROP TRIGGER reject_second_document_page ON species_candidate");
+            db.execute("DROP FUNCTION reject_second_document_page()");
+        }
+        var pool = Executors.newFixedThreadPool(2);
+        var ready = new CountDownLatch(2);
+        try {
+            java.util.concurrent.Callable<Integer> request = () -> {
+                ready.countDown();
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                return uploadDocument(STAFF, 10, "test.pdf", pdf, 201).path("created").asInt();
+            };
+            var one = pool.submit(request);
+            var two = pool.submit(request);
+            assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS))).containsExactlyInAnyOrder(2, 0);
+            assertThat(count("species_candidate")).isEqualTo(6);
+            assertThat(savedDocuments()).isEqualTo(before + 1);
+        } finally { pool.shutdownNow(); }
+    }
+
+    private static Result extraction(Mention... mentions) {
+        return new Result("PDF", 2, DocumentSpeciesScreener.EXTRACTOR, List.of(mentions), List.of());
+    }
+
+    private static long savedDocuments() throws Exception {
+        Path dir = UPLOADS.resolve("100");
+        if (!Files.exists(dir)) return 0;
+        try (var files = Files.list(dir)) { return files.count(); }
+    }
+
+    private JsonNode uploadDocument(Actor actor, long project, String name, byte[] bytes, int expected) throws Exception {
+        var file = new MockMultipartFile("file", name, "application/pdf", bytes);
+        return call(actor, multipart("/api/v1/projects/{id}/candidates/document", project).file(file), expected);
+    }
 
     @Test void 후보_조회는_출처와_nullable_필드를_유지하고_실제_경로를_숨긴다() throws Exception {
         JsonNode list = call(STAFF,get("/api/v1/candidates"),200);
@@ -345,7 +470,7 @@ class CandidateApiIntegrationTest {
         body.put("ids",ids); body.put("status",status); body.put("comment",note);
         return json.writeValueAsString(body);
     }
-    private JsonNode call(Actor actor,MockHttpServletRequestBuilder request,int expected) throws Exception {
+    private JsonNode call(Actor actor,AbstractMockHttpServletRequestBuilder<?> request,int expected) throws Exception {
         if(actor!=null) request.with(authentication(token(actor)));
         var response = mvc.perform(request).andExpect(status().is(expected));
         if(expected==200) response.andExpect(header().string("Cache-Control","no-store"));

@@ -17,12 +17,14 @@ import kr.terre.domain.species.model.CandidateRepository;
 import kr.terre.domain.species.model.CandidateReview;
 import kr.terre.domain.species.model.CandidateSourceKind;
 import kr.terre.domain.species.model.CandidateStatus;
+import kr.terre.domain.species.model.DocumentSpeciesScreener;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @RequiredArgsConstructor
@@ -105,6 +107,49 @@ public class JdbcCandidateRepository implements CandidateRepository {
     }
 
     @Override
+    public List<DocumentSpeciesScreener.Name> endangeredNames() {
+        return safely(() -> db.query("""
+                SELECT ktsn,btrim(korean_name),endangered_grade FROM species
+                WHERE endangered_grade IS NOT NULL AND nullif(btrim(korean_name),'') IS NOT NULL ORDER BY ktsn
+                """, (rs, n) -> new DocumentSpeciesScreener.Name(rs.getString(1), rs.getString(2), rs.getString(3))));
+    }
+
+    @Override
+    @Transactional
+    public int insertDocument(DocumentUpload upload, String extractor, List<DocumentSpeciesScreener.Mention> mentions) {
+        return safely(() -> {
+            int created = 0;
+            // Stable order also prevents opposite lock orders if the same file is uploaded concurrently.
+            for (var mention : mentions.stream().sorted(java.util.Comparator.comparing(DocumentSpeciesScreener.Mention::ktsn)
+                    .thenComparing(DocumentSpeciesScreener.Mention::page)).toList()) {
+                String source = "doc:" + upload.projectId() + ":" + upload.sha256() + ":" + mention.ktsn();
+                created += db.update("""
+                        INSERT INTO species_candidate (region_code,project_id,ktsn,species_name,grade,source_kind,
+                            source_label,source_ref,quote,mention_count,extractor,file_path,status,created_by,document_name)
+                        VALUES (?,?,?,?,?,'DOCUMENT',?,?,?,?,?,?,'UNREVIEWED',?,?)
+                        ON CONFLICT (project_id,source_label,source_ref) WHERE document_name IS NOT NULL DO NOTHING
+                        """, upload.regionCode(), upload.projectId(), mention.ktsn(), mention.name(), mention.grade(),
+                        source, mention.page(), mention.quote(), mention.count(), extractor, upload.filePath(),
+                        upload.memberId(), upload.displayName());
+            }
+            logDocument(upload, true, created, "종 후보 " + created + "건");
+            return created;
+        });
+    }
+
+    @Override
+    public void logDocumentFailure(DocumentUpload upload) {
+        safely(() -> logDocument(upload, false, null, "종 후보 문서를 처리하지 못했습니다."));
+    }
+
+    private int logDocument(DocumentUpload upload, boolean saved, Integer rows, String message) {
+        return db.update("""
+                INSERT INTO upload_log(kind,file_name,size_bytes,uploaded_by,project_id,saved,rows_saved,message)
+                VALUES('EVIDENCE_DOC',?,?,?,?,?,?,?)
+                """, upload.displayName(), upload.sizeBytes(), upload.memberId(), upload.projectId(), saved, rows, message);
+    }
+
+    @Override
     public Set<String> approvedSpecies(String regionCode) {
         return safely(() -> new HashSet<>(db.queryForList("""
                 SELECT DISTINCT ktsn FROM species_candidate WHERE region_code=? AND status='KEEP' AND ktsn IS NOT NULL
@@ -115,7 +160,8 @@ public class JdbcCandidateRepository implements CandidateRepository {
         return new Candidate(rs.getLong("id"), rs.getString("region_code"), rs.getString("region_name"),
                 rs.getObject("project_id", Long.class), rs.getString("project"), rs.getString("ktsn"),
                 rs.getString("species_name"), rs.getString("grade"), CandidateSourceKind.valueOf(rs.getString("source_kind")),
-                rs.getString("source_label"), rs.getString("source_ref"), rs.getString("quote"),
+                rs.getString("document_name") == null ? rs.getString("source_label") : rs.getString("document_name"),
+                rs.getString("source_ref"), rs.getString("quote"),
                 rs.getObject("mention_count", Integer.class), rs.getObject("observed_year", Integer.class),
                 rs.getString("license"), rs.getString("extractor"), rs.getString("file_path") != null,
                 CandidateStatus.valueOf(rs.getString("status")), rs.getString("status_comment"), rs.getString("reviewer_name"),

@@ -20,6 +20,8 @@ public enum ErrorCode {
 	PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "프로젝트를 찾을 수 없습니다."),
 	CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "후보를 찾을 수 없습니다."),
 	CANDIDATE_FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "후보의 원본 문서를 찾을 수 없습니다."),
+	CANDIDATE_DOCUMENT_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "문서를 읽을 수 없습니다. 파일 손상이나 암호 설정을 확인해 주세요."),
+	CANDIDATE_DOCUMENT_LIMIT(HttpStatus.PAYLOAD_TOO_LARGE, "문서에서 처리할 수 있는 분량을 넘었습니다."),
 	ASSESSMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "진단을 찾을 수 없습니다."),
 	SPECIES_EVIDENCE_CONFLICT(HttpStatus.CONFLICT, "같은 트랜잭션에서 만든 미고정 진단에 신뢰도를 한 번만 저장할 수 있습니다."),
 	OBSERVATION_FILE_INVALID(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CSV 파일만 올릴 수 있습니다."),
