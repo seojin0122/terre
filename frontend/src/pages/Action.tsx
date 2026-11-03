@@ -6,6 +6,7 @@ import { ACTION_GROUP_NAME, ACTION_SORTS, canUseActions, clearActionSelection, i
 import { useAuth } from '../lib/auth';
 import { useLoad } from '../lib/useLoad';
 import { changeJourneySite, journeyUrl } from '../lib/journey';
+import { defaultJourneySite, selectedJourneySite } from '../lib/journeySite';
 import { ActionInquiry } from '../components/ActionInquiry';
 import { LoadError } from '../components/LoadError';
 import { PreparationGuide } from '../components/PreparationGuide';
@@ -16,10 +17,12 @@ export function Action() {
   usePageTitle('액션');
   const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const list = useLoad(`action-sites:${me?.id}`, () => api.get<Site[]>('/sites'), '사업장 목록을 불러오지 못했습니다.');
+  const list = useLoad(`action-sites:${me?.id}:${me?.org?.id}`, () => api.get<Site[]>('/sites'), '사업장 목록을 불러오지 못했습니다.');
   const sites = list.data ?? [];
-  const site = sp.has('site') ? sites.find(s => String(s.id) === sp.get('site') && (!sp.has('org') || String(s.orgId) === sp.get('org')))
+  const site = me?.role === 'CORP' ? selectedJourneySite(sp, sites.filter(site => site.orgId === me.org?.id))
+    : sp.has('site') ? sites.find(s => String(s.id) === sp.get('site') && (!sp.has('org') || String(s.orgId) === sp.get('org')))
     : sp.has('org') ? sites.find(s => String(s.orgId) === sp.get('org')) : sites[0];
+  const selectingDefault = me?.role === 'CORP' && defaultJourneySite(sp, sites, me.org?.id) != null;
   const chooseSite = (id: number) => setSp(prev => {
     const selected = sites.find(s => s.id === id);
     return selected ? changeJourneySite(new URLSearchParams(prev), selected) : prev;
@@ -27,7 +30,7 @@ export function Action() {
   return <section className="page action-page">
     <h1 className="page-title">액션</h1><p className="page-desc">이슈에 맞는 활동을 검토하고 공시에 필요한 자료를 준비합니다.</p>
     {list.loading ? <p className="empty-note">사업장을 불러오는 중…</p> : list.error ? <LoadError message={list.error} retryLabel="다시 시도" onRetry={list.retry} />
-      : !site ? <p className="empty-note">{sites.length ? '선택한 기업과 사업장을 확인할 수 없습니다. 지도에서 다시 골라 주세요.' : '사업장을 먼저 등록해 주세요.'} <Link className="linkbtn" to="/map">지도로</Link></p> : <>
+      : !site ? <p className="empty-note">{selectingDefault ? '사업장을 선택하고 있습니다…' : sites.length ? '선택한 기업과 사업장을 확인할 수 없습니다. 지도에서 다시 골라 주세요.' : '사업장을 먼저 등록해 주세요.'} <Link className="linkbtn" to="/map">지도로</Link></p> : <>
         <label className="action-site">사업장<select className="sel" value={site.id} onChange={e => chooseSite(Number(e.target.value))}>
           {sites.map(s => <option key={s.id} value={s.id}>{me?.role === 'CORP' ? '' : `${s.orgName} / `}{s.name}</option>)}</select></label>
         <ActionFor key={`${me?.id}:${site.id}:${site.orgId}`} site={site} />

@@ -11,6 +11,7 @@ import { NARROW } from './layout';
 import { journeySearch } from '../lib/journey';
 import { useAuth } from '../lib/auth';
 import { MapProvider, useMapView } from './scene';
+import { JourneySiteSync } from './JourneySiteSync';
 import '../styles/map.css';
 
 /** 단계: TNFD LEAP 순서 */
@@ -48,6 +49,7 @@ export function AnalysisPage() {
           </div>
           <aside id="panel" className={`panel${step > 0 ? ' wide' : ''}${folded ? ' folded' : ''}`} aria-label="단계 패널">
             <StepBar step={step} />
+            <JourneySiteSync enabled={step > 0} />
             {step === 0 ? <MapPanel /> : <div className="panel-b"><Outlet /></div>}
           </aside>
           <button type="button" className={`panel-fold${step > 0 ? ' wide' : ''}${folded ? ' folded' : ''}`}

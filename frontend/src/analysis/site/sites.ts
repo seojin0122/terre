@@ -8,6 +8,7 @@ import type { LngLat, MapCtl } from '../../lib/map';
 import { useOpenProject } from '../../lib/openProject';
 import { useLoad } from '../../lib/useLoad';
 import { changeJourneySite, positiveId } from '../../lib/journey';
+import { defaultJourneySite, selectedJourneySite } from '../../lib/journeySite';
 import { pad } from '../layout';
 
 /** enabled 가 아니면(기업 담당자가 아니면) 목록을 받지 않는다 */
@@ -33,7 +34,7 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
       live = false;
     };
   }, [enabled, version]);
-  const site = sites?.find(s => s.id === siteId) ?? null;
+  const site = selectedJourneySite(sp, sites ?? []);
   const key = site ? `${site.id}:${version}` : '';
   const detail = useLoad(`site:${key}`, () => (site ? api.get<SiteDetail>(`/sites/${site.id}`) : Promise.resolve(null)),
     '알 수 없는 오류가 났습니다.');
@@ -49,6 +50,16 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
       return chosen === undefined ? prev : changeJourneySite(next, chosen);
     }, { replace: true });
   }, [setSp, sites]);
+
+  /** 직접 들어온 단계의 첫 선택. 새 수동 선택·잘못된 소속을 덮지 않고 지도 이동 의도도 함께 설정한다. */
+  const chooseDefaultSite = useCallback((candidate: Pick<Site, 'id' | 'orgId'>) => {
+    setSp(prev => {
+      const next = defaultJourneySite(prev, [candidate], candidate.orgId);
+      if (!next) return prev;
+      flyTo.current = candidate.id;
+      return next;
+    }, { replace: true });
+  }, [setSp]);
 
   const reload = useCallback(() => setVersion(v => v + 1), []);
 
@@ -92,6 +103,7 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
     /** 실제 지도에 그린 반경. 목록과 상세 위치가 일치한 뒤에만 공개한다. */
     radiiM,
     chooseSite,
+    chooseDefaultSite,
     reload,
   };
 }
