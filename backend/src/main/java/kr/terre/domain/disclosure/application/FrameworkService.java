@@ -1,6 +1,7 @@
 package kr.terre.domain.disclosure.application;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import kr.terre.domain.disclosure.model.Framework;
@@ -32,6 +33,18 @@ public class FrameworkService {
 	public boolean exists(String code) {
 		// 1) 저장소에 그 코드가 있는지만 묻는다(대소문자 · 공백을 바꾸지 않고 저장된 코드 그대로 비교한다)
 		return frameworkRepository.existsByCode(code);
+	}
+
+	/** 공시 기준 하나의 이름 · 판만 담은 공개 값. model.Framework 대신 다른 도메인에는 이 값만 보인다. */
+	public record FrameworkInfo(String code, String name, String version) {
+	}
+
+	/** 코드로 공시 기준 하나를 찾는다(이름 · 판). 없으면 빈 Optional. */
+	public Optional<FrameworkInfo> find(String code) {
+		return frameworkRepository.findAll().stream()
+				.filter(f -> f.code().equals(code))
+				.findFirst()
+				.map(f -> new FrameworkInfo(f.code(), f.name(), f.version()));
 	}
 
 	/**

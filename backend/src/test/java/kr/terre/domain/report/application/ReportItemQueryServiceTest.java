@@ -54,6 +54,8 @@ class ReportItemQueryServiceTest {
 	void 시험에_쓰는_공시_기준은_있다() {
 		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
 		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
+		lenient().when(frameworkService.find("TNFD"))
+				.thenReturn(java.util.Optional.of(new FrameworkService.FrameworkInfo("TNFD", "TNFD 권고 공시", "2023")));
 		lenient().when(issueAccessService.context(CORP))
 				.thenReturn(new IssueAccessService.Context(false, "PRO", false, "AVAILABLE", List.of(), 0));
 	}
@@ -473,5 +475,80 @@ class ReportItemQueryServiceTest {
 		// 검증: 충족이 설명보다 먼저이고, 설명은 내보내지 않는다
 		assertThat(item.status()).isEqualTo(Status.FULFILLED);
 		assertThat(item.explanation()).isNull();
+	}
+
+	@Test
+	void 대응률은_설명완료를_분자에서_빼고_분모에는_넣는다() {
+		// 준비(Given): COMMON 은 충족, SITE_SCOPED 는 등록 사업장 없어 미충족 → 전체 2, 충족 1, 설명완료 0, 미충족 1
+		EvidenceItem qualifying = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책 있음", null,
+				null, null, null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(qualifying));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, null);
+
+		assertThat(summary.totalItems()).isEqualTo(2L);
+		assertThat(summary.met()).isEqualTo(1L);
+		assertThat(summary.explained()).isEqualTo(0L);
+		assertThat(summary.unmet()).isEqualTo(1L);
+		assertThat(summary.responseRate()).isEqualTo(0.5);
+	}
+
+	@Test
+	void 근거항목이_없으면_대응률은_0이_아니라_null이다() {
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, null);
+
+		assertThat(summary.totalItems()).isEqualTo(0L);
+		assertThat(summary.responseRate()).isNull();
+	}
+
+	@Test
+	void 근거_3분류별_개수를_센다() {
+		// 준비(Given): COMMON·SITE_SCOPED 는 정의상 CORP_INPUT, OBTAINABLE 지표 하나를 더 둔다
+		ActiveIndicator obtainable = new ActiveIndicator(3L, "TNFD", "RIM-1", "위험 관리", "위험·영향 관리", "diag",
+				"OBTAINABLE", "위험 관리 절차", "RIM-1", "위험 관리", null, null, false);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED, obtainable));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, null);
+
+		assertThat(summary.evidenceClassCounts()).containsEntry("CORP_INPUT", 2L).containsEntry("OBTAINABLE", 1L);
+	}
+
+	@Test
+	void 마지막_근거_변경_시각은_사업장으로_좁혀도_기업공통_근거까지_포함해_가장_최근을_찾는다() {
+		OffsetDateTime older = NOW.minusDays(1);
+		OffsetDateTime newer = NOW;
+		// 10번 사업장 근거(older)와 기업 공통 근거(siteId null, newer)
+		EvidenceItem siteEvidence = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "PREDICTED", "값", null,
+				null, null, null, true, true, older);
+		EvidenceItem commonEvidence = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책", null,
+				null, null, null, true, true, newer);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteEvidence, commonEvidence));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+
+		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, 10L);
+
+		assertThat(summary.updatedAt()).isEqualTo(newer);
+	}
+
+	@Test
+	void 요약도_다른_기업_사업장으로_좁히면_404다() {
+		when(siteAccess.belongsToOrg(99L, 3L)).thenReturn(false);
+
+		assertThatThrownBy(() -> service.summary(CORP, "TNFD", null, 99L))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
 	}
 }

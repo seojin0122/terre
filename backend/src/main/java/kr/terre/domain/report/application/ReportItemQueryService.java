@@ -8,11 +8,13 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
+import kr.terre.domain.disclosure.application.FrameworkService.FrameworkInfo;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
@@ -31,6 +33,7 @@ import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 보고서 화면(GET /report/items)이 쓰는 조회 창구. 공시 기준에 속한 지금 쓰는 지표(disclosure) · 근거와 설명 완료 사유(evidence) ·
@@ -86,6 +89,7 @@ public class ReportItemQueryService {
 	 * @param site   사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체(사업장별 근거항목은 등록한 사업장을 모아 판정한다)
 	 * @param status 그 상태만 거를 때. null 이면 전체
 	 */
+	@Transactional(readOnly = true)
 	public List<Item> items(Actor actor, String frameworkCode, Long org, Long site, Status status) {
 		long orgId = targetOrg(actor, org);
 		// 1) 기준표에 없는 공시 기준이면 404. 빈 목록(200 [])은 "있는 기준인데 근거항목이 아직 없다"는 뜻으로만 쓴다
@@ -99,6 +103,59 @@ public class ReportItemQueryService {
 		// 3) 근거항목 전체를 판정하고 4) 상태 필터가 있으면 그 상태만 남긴다
 		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
 		return status == null ? items : items.stream().filter(item -> item.status() == status).toList();
+	}
+
+	/**
+	 * 공시 기준 하나의 대응률(충족 ÷ 전체) · 근거 3분류 비율 · 마지막 근거 변경 시각(#84). items 와 같은 모집단(itemsOf)을
+	 * 써서 목록 · 요약의 상태별 개수가 항상 같게 한다. 설명 완료는 분자(met)에서 빼고 분모(totalItems)에는 넣는다.
+	 *
+	 * @param actor 요청한 사람. 권한 규칙은 items 와 같다
+	 * @param org   컨설턴트 · 관리자가 고를 기업(기업 담당자는 쓰지 않는다)
+	 * @param site  사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체
+	 */
+	@Transactional(readOnly = true)
+	public Summary summary(Actor actor, String frameworkCode, Long org, Long site) {
+		// 1) 없는 공시 기준 코드면 이름 · 판을 채울 수 없으므로 여기서 404 로 거절한다.
+		FrameworkInfo framework = frameworkService.find(frameworkCode)
+				.orElseThrow(() -> new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND));
+		long orgId = targetOrg(actor, org);
+		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
+			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+		}
+		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
+		long total = items.size();
+		long met = items.stream().filter(i -> i.status() == Status.FULFILLED).count();
+		long explained = items.stream().filter(i -> i.status() == Status.EXPLAINED).count();
+		long unmet = total - met - explained;
+		// 근거항목이 0개면 대응률은 "0%"가 아니라 "데이터 없음"(null)이다.
+		Double responseRate = total == 0 ? null : (double) met / total;
+		// 분류가 없는(null) 지표는 3분류 어디에도 세지 않는다(groupingBy 는 null 키를 거절한다).
+		Map<String, Long> evidenceClassCounts = items.stream()
+				.filter(i -> i.evidenceClass() != null)
+				.collect(Collectors.groupingBy(Item::evidenceClass, Collectors.counting()));
+		OffsetDateTime updatedAt = lastUpdatedAt(orgId, frameworkCode, site);
+		return new Summary(framework.code(), framework.name(), framework.version(), total, met, explained, unmet,
+				responseRate, evidenceClassCounts, updatedAt);
+	}
+
+	/** 그 범위(사업장 하나 또는 기업 전체)에 보이는 근거 중 가장 최근에 바뀐 시각. 근거가 하나도 없으면 null. */
+	private OffsetDateTime lastUpdatedAt(long orgId, String frameworkCode, Long siteId) {
+		return evidenceReportQueryService.evidenceOf(orgId, frameworkCode).stream()
+				// 사업장으로 좁혔으면 그 사업장 근거 + 기업 공통 근거(site_id 없음)만 본다. 안 좁혔으면(기업 전체) 전부 본다.
+				.filter(e -> siteId == null || e.siteId() == null || siteId.equals(e.siteId()))
+				.map(EvidenceItem::updatedAt)
+				.filter(Objects::nonNull)
+				.max(OffsetDateTime::compareTo)
+				.orElse(null);
+	}
+
+	/**
+	 * 공시 기준 하나의 대응 수준. met(충족) · explained(설명 완료) · unmet(미충족) 개수와 대응률(met/totalItems),
+	 * 근거항목 정의의 3분류(evidenceClass)별 개수, 마지막 근거 변경 시각을 담는다.
+	 */
+	public record Summary(String frameworkCode, String frameworkName, String frameworkVersion, long totalItems,
+			long met, long explained, long unmet, Double responseRate, Map<String, Long> evidenceClassCounts,
+			OffsetDateTime updatedAt) {
 	}
 
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
