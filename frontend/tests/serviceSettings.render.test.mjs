@@ -80,13 +80,21 @@ test('저장을 눌렀으면 그룹 없음 · 건수 오류를 칸 아래에 보
   assert.ok(html.includes('aria-invalid="true"'));
 });
 
-test('서버가 INVALID 를 주면 카드가 숨겨지고 무료 기업 이슈가 닫혀 있다고 경고한다', () => {
+test('서버가 INVALID 를 주면 제한될 수 있다고 경고한다(어느 설정이 틀렸는지 단정하지 않는다)', () => {
   const settings = { ...SETTINGS, paywallEnabled: true, freeIssueGroups: [], freeIssueLimit: 0,
     speciesFieldsByRole: { CORP: [], CONSULTANT: [], ADMIN: [] }, status: 'INVALID' };
   const html = render({ settings });
   assert.ok(html.includes('role="alert"'));
-  assert.ok(html.includes('지금은 종 카드가 숨겨지고 무료 기업의 이슈가 닫혀 있습니다'));
+  assert.ok(html.includes('종 카드 표시나 무료 기업의 이슈 열람이 제한될 수 있습니다'));
   assert.ok(html.includes('나머지 이슈는 잠금으로 보입니다'), '제한 켜짐 안내');
+});
+
+test('정상 무료 정책 + 종 설정만 INVALID 인 조합에서도 "이슈가 닫혀 있다"고 단정하지 않는다(리뷰 N1)', () => {
+  const settings = { ...SETTINGS, speciesFieldsByRole: { CORP: [], CONSULTANT: BASE, ADMIN: BASE }, status: 'INVALID' };
+  const html = render({ settings });
+  assert.ok(html.includes('제한될 수 있습니다'));
+  assert.ok(!html.includes('닫혀 있습니다'));
+  assert.ok(html.includes('모든 기업이 진단 · 추천 · 보고서의 이슈를 전부 봅니다'), '무료 정책은 받은 값(전체 무료) 그대로 보인다');
 });
 
 test('저장 중에는 모든 입력과 버튼을 막는다', () => {
