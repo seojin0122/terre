@@ -27,4 +27,10 @@ class EvidenceQualificationTest {
 	void 만료된_자동_근거는_충족하지_않는다() {
 		assertThat(EvidenceQualification.qualifies("diag", "auto", "assessment", false, "과거 진단", null, null)).isFalse();
 	}
+
+	@Test
+	void 내용이_없는_예전_자동_행은_재진단_전까지_충족하지_않는다() {
+		assertThat(EvidenceQualification.qualifies("diag", "auto", "assessment", true, null, null, null)).isFalse();
+		assertThat(EvidenceQualification.qualifies("map", "auto", "assessment", true, "위치 분석", null, null)).isTrue();
+	}
 }
