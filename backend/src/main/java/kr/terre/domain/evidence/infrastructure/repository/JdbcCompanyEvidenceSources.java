@@ -1,0 +1,170 @@
+package kr.terre.domain.evidence.infrastructure.repository;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import kr.terre.TerreProperties;
+import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
+import kr.terre.domain.evidence.model.CompanyEvidenceSources;
+import kr.terre.domain.evidence.model.PdfAnalysis;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+/** 자료를 같은 읽기 시점으로 모으고, 원본 경로는 외부 응답·분석 요청 본문에 포함하지 않는다. */
+@Repository
+public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final Path root;
+    private final kr.terre.domain.evidence.model.FileStore files;
+    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,kr.terre.domain.evidence.model.FileStore files) {
+        this.jdbc=jdbc;this.json=json;this.files=files;root=Path.of(properties.uploadDir()).toAbsolutePath().normalize();
+    }
+
+    @Override
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Captured capture(long orgId,Criteria criteria,String analyzerVersion) {
+        List<Target> targets=jdbc.query("""
+                SELECT i.* FROM indicator i JOIN framework f ON f.code=i.framework_code
+                JOIN org_framework o ON o.framework_code=f.code
+                WHERE o.org_id=? AND i.active ORDER BY i.id
+                """,(r,n) -> new Target(new PdfAnalysis.Definition(r.getLong("id"),r.getString("framework_code"),
+                r.getString("code"),r.getString("name"),
+                java.util.stream.Stream.of(r.getString("required_data"),r.getString("summary"))
+                        .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n")),
+                r.getString("input_type"),r.getBoolean("site_scoped")),r.getString("evidence_rule")),orgId);
+        var registeredSites=jdbc.query("""
+                SELECT s.id,s.name,s.input_revision,jsonb_build_object(
+                    'name',s.name,'industryCode',s.industry_code,'industryName',i.name,
+                    'regionCode',s.region_code,'regionName',r.full_name,
+                    'latitude',ST_Y(s.geom),'longitude',ST_X(s.geom),
+                    'areaHa',s.area_ha,'hasBoundary',s.boundary IS NOT NULL AND NOT ST_IsEmpty(s.boundary),
+                    'process',nullif(btrim(s.process_text,E' \\t\\r\\n'),''),
+                    'scale',nullif(btrim(s.scale_text,E' \\t\\r\\n'),''),
+                    'materials',nullif(btrim(s.material_text,E' \\t\\r\\n'),''),
+                    'activityNote',nullif(btrim(s.activity_note,E' \\t\\r\\n'),''),
+                    'energySourceCode',s.energy_source)::text AS facts
+                FROM site s LEFT JOIN industry i ON i.code=s.industry_code
+                LEFT JOIN admin_region r ON r.code=s.region_code
+                WHERE s.org_id=? AND s.deleted_at IS NULL ORDER BY s.id
+                """,(r,n) -> new RegisteredSite(new Site(r.getLong("id"),r.getString("name"),r.getLong("input_revision")),
+                        r.getString("facts")),orgId);
+        List<Site> sites=registeredSites.stream().map(RegisteredSite::site).toList();
+        List<Document> docs=new ArrayList<>(jdbc.query("""
+                SELECT id,file_name,coalesce(sha256,md5(storage_path||uploaded_at::text)) AS fingerprint
+                FROM upload WHERE org_id=? ORDER BY id
+                """,(r,n) -> new Document(r.getLong(1),DocumentKind.UPLOAD,r.getString(2),r.getString(3)),orgId));
+        docs.addAll(jdbc.query("""
+                SELECT min(c.id) AS id,md5(c.file_path) AS fingerprint,
+                    CASE WHEN lower(c.file_path) LIKE '%.pdf' THEN '.pdf' ELSE '.unsupported' END AS extension
+                FROM species_candidate c JOIN customer_project p ON p.id=c.project_id
+                WHERE p.org_id=? AND c.file_path IS NOT NULL GROUP BY c.file_path ORDER BY min(c.id)
+                """,(r,n) -> new Document(r.getLong(1),DocumentKind.PROJECT_DOCUMENT,
+                "project-document-"+r.getLong(1)+r.getString(3),r.getString(2)),orgId));
+        List<Source> sources=new ArrayList<>();
+        for(var registered:registeredSites) {
+            long id=registered.site().id();
+            sources.add(new Source("site:"+id,"SITE_REGISTRATION",registered.facts(),true,
+                    "USER_RECORDED",id,"REGISTERED_FACTS",null,false));
+        }
+        sources.addAll(jdbc.query("""
+                SELECT e.id,e.indicator_id,e.site_id,e.verification,
+                    CASE WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
+                         THEN 'DOCUMENTED' ELSE 'EMPTY' END AS state,
+                    jsonb_build_object('evidence',to_jsonb(e)-'org_id','indicatorCode',i.code,'indicatorName',i.name)::text AS content,
+                    (i.active AND (e.assessment_id IS NULL OR
+                      (a.id=(SELECT max(x.id) FROM assessment x WHERE x.site_id=e.site_id AND x.result_snapshot IS NOT NULL)
+                       AND a.site_input_revision=s.input_revision))) AS current
+                FROM evidence e JOIN indicator i ON i.id=e.indicator_id
+                LEFT JOIN site s ON s.id=e.site_id LEFT JOIN assessment a ON a.id=e.assessment_id
+                WHERE e.org_id=? AND (e.site_id IS NULL OR (s.org_id=e.org_id AND s.deleted_at IS NULL)) ORDER BY e.id
+                """,(r,n) -> new Source("evidence:"+r.getLong("id"),"REGISTERED_EVIDENCE",r.getString("content"),
+                r.getBoolean("current"),r.getString("verification"),r.getObject("site_id",Long.class),
+                r.getString("state"),r.getLong("indicator_id"),true),orgId));
+        sources.addAll(jdbc.query("""
+                SELECT x.id,x.indicator_id,x.site_id,x.kind,(to_jsonb(x)-'org_id'-'updated_by')::text AS content,i.active
+                FROM indicator_explanation x JOIN indicator i ON i.id=x.indicator_id
+                LEFT JOIN site s ON s.id=x.site_id
+                WHERE x.org_id=? AND (x.site_id IS NULL OR (s.org_id=x.org_id AND s.deleted_at IS NULL)) ORDER BY x.id
+                """,(r,n) -> new Source("explanation:"+r.getLong("id"),"EXPLANATION",r.getString("content"),r.getBoolean("active"),
+                "USER_RECORDED",r.getObject("site_id",Long.class),r.getString("kind"),r.getLong("indicator_id"),true),orgId));
+        sources.addAll(jdbc.query("""
+                SELECT a.id,a.site_id,(a.result_snapshot IS NOT NULL AND a.site_input_revision=s.input_revision
+                    AND a.id=(SELECT max(x.id) FROM assessment x WHERE x.site_id=s.id AND x.result_snapshot IS NOT NULL)) AS current,
+                    (to_jsonb(a)-'created_by'-'input'-'settings')::text AS content
+                FROM assessment a JOIN site s ON s.id=a.site_id WHERE s.org_id=? AND s.deleted_at IS NULL ORDER BY a.id
+                """,(r,n) -> new Source("assessment:"+r.getLong("id"),"ASSESSMENT",r.getString("content"),r.getBoolean("current"),
+                "SNAPSHOT",r.getLong("site_id"),null,null,false),orgId));
+        sources.addAll(jdbc.query("""
+                SELECT r.id,r.site_id,(to_jsonb(r)-'file_path'-'created_by'-'org_id')::text AS content
+                FROM report_snapshot r LEFT JOIN site s ON s.id=r.site_id
+                WHERE r.org_id=? AND r.status='DONE' AND (r.site_id IS NULL OR (s.org_id=r.org_id AND s.deleted_at IS NULL))
+                ORDER BY r.id
+                """,(r,n) -> new Source("report:"+r.getLong("id"),"PAST_REPORT",r.getString("content"),false,
+                "HISTORICAL_SNAPSHOT",r.getObject("site_id",Long.class),null,null,false),orgId));
+        sources.addAll(jdbc.query("""
+                SELECT k.id,jsonb_build_object('kpi',to_jsonb(k)-'created_by','values',coalesce(
+                    (SELECT jsonb_agg(to_jsonb(v)-'created_by' ORDER BY v.month) FROM monitoring_value v WHERE v.kpi_id=k.id),'[]'::jsonb))::text AS content
+                FROM monitoring_kpi k JOIN customer_project p ON p.id=k.project_id WHERE p.org_id=? ORDER BY k.id
+                """,(r,n) -> new Source("monitoring:"+r.getLong("id"),"MONITORING",r.getString("content"),true,
+                "USER_RECORDED",null,null,null,false),orgId));
+        // 좌표·미매칭 행을 확정된 종 관측으로 내보내지 않고 프로젝트별 집계와 검토 상태를 보존한다.
+        sources.addAll(jdbc.query("""
+                SELECT p.id,jsonb_build_object('projectId',p.id,'regionCode',p.region_code,
+                    'matchedObservations',(SELECT count(*) FROM species_observation o JOIN species sp ON sp.ktsn=o.ktsn WHERE o.project_id=p.id),
+                    'unmatchedObservations',(SELECT count(*) FROM species_observation o WHERE o.project_id=p.id AND o.ktsn IS NULL),
+                    'lastMatchedDate',(SELECT max(o.observed_on) FROM species_observation o JOIN species sp ON sp.ktsn=o.ktsn WHERE o.project_id=p.id),
+                    'reviewStatuses',(SELECT jsonb_object_agg(q.status,q.cnt) FROM
+                        (SELECT c.status,count(*) AS cnt FROM species_candidate c WHERE c.project_id=p.id GROUP BY c.status) q))::text AS content
+                FROM customer_project p WHERE p.org_id=? ORDER BY p.id
+                """,(r,n) -> new Source("project:"+r.getLong("id"),"SPECIES_PROJECT_SUMMARY",r.getString("content"),true,
+                "REVIEW_REQUIRED",null,null,null,false),orgId));
+        docs=docs.stream().map(d -> new Document(d.id(),d.kind(),d.fileName(),fingerprint(orgId,d)))
+                .sorted(Comparator.comparing(Document::ref)).toList();
+        sources.sort(Comparator.comparing(Source::ref));
+        Snapshot snapshot=new Snapshot(criteria,targets,sites,List.copyOf(docs),List.copyOf(sources),analyzerVersion);
+        try {
+            byte[] bytes=json.writeValueAsBytes(snapshot);
+            if(bytes.length>8*1024*1024) throw new InputTooLarge();
+            return new Captured(snapshot,HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        } catch(InputTooLarge e) { throw e; }
+        catch(Exception e) { throw new IllegalStateException("검토 입력의 지문을 만들지 못했습니다."); }
+    }
+
+    private record RegisteredSite(Site site,String facts) {}
+
+    private String fingerprint(long org,Document document) {
+        try {
+            var path=open(org,document);
+            return path.isPresent()?files.fingerprint(path.get()):"FILE_UNAVAILABLE";
+        } catch(Exception e) { return "FILE_UNAVAILABLE"; }
+    }
+
+    @Override
+    public Optional<Path> open(long orgId,Document document) {
+        List<String> paths=document.kind()==DocumentKind.UPLOAD
+                ?jdbc.query("SELECT storage_path FROM upload WHERE org_id=? AND id=?",
+                    (r,n)->r.getString(1),orgId,document.id())
+                :jdbc.query("""
+                    SELECT c.file_path FROM species_candidate c JOIN customer_project p ON p.id=c.project_id
+                    WHERE p.org_id=? AND c.id=?
+                    """,(r,n)->r.getString(1),orgId,document.id());
+        if(paths.isEmpty() || paths.get(0)==null) return Optional.empty();
+        try {
+            Path raw=Path.of(paths.get(0));
+            Path path=(raw.isAbsolute()?raw:root.resolve(raw)).normalize();
+            if(!path.startsWith(root) || !Files.isRegularFile(path)) return Optional.empty();
+            Path real=path.toRealPath();
+            return real.startsWith(root.toRealPath())?Optional.of(real):Optional.empty();
+        } catch(Exception e) { return Optional.empty(); }
+    }
+}

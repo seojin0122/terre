@@ -43,10 +43,10 @@ def test_health_with_default_provider():
     assert response.json() == {"status": "ok"}
 
 
-@pytest.mark.parametrize("provider", ["api", "unknown", ""])
+@pytest.mark.parametrize("provider", ["unknown", ""])
 def test_invalid_provider_prevents_startup(monkeypatch, provider):
     monkeypatch.setenv("LLM_PROVIDER", provider)
 
-    with pytest.raises(ValueError, match="LLM_PROVIDER must be one of: rules, fixture"):
+    with pytest.raises(ValueError, match="LLM_PROVIDER must be one of: rules, fixture, api"):
         with TestClient(app):
             pytest.fail("잘못된 설정으로 앱이 시작됨")

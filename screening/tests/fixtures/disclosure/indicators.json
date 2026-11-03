@@ -1,0 +1,110 @@
+[
+  {
+    "id": 1000,
+    "framework": "TNFD",
+    "code": "TNFD-GovernanceA-1",
+    "name": "이사회 감독 체계 설명(회의체·보고 주기 등)",
+    "requirements": "이사회 감독 체계 설명(회의체·보고 주기 등)",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1001,
+    "framework": "TNFD",
+    "code": "TNFD-GovernanceB-1",
+    "name": "경영진·담당 조직의 역할 설명",
+    "requirements": "경영진·담당 조직의 역할 설명",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1002,
+    "framework": "TNFD",
+    "code": "TNFD-RIMB-1",
+    "name": "내부 관리 절차(대응 의사결정·승인 체계)",
+    "requirements": "내부 관리 절차(대응 의사결정·승인 체계)",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1003,
+    "framework": "TNFD",
+    "code": "TNFD-MTC-1",
+    "name": "기업의 자연 관련 목표와 기준연도",
+    "requirements": "기업의 자연 관련 목표와 기준연도",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1004,
+    "framework": "TNFD",
+    "code": "TNFD-MTB-3",
+    "name": "운영 데이터(오염물질 배출량·용수 사용량 등)",
+    "requirements": "운영 데이터(오염물질 배출량·용수 사용량 등)",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1005,
+    "framework": "TNFD",
+    "code": "TNFD-C2.1-1",
+    "name": "폐수 배출량·오염물질 농도",
+    "requirements": "폐수 배출량·오염물질 농도",
+    "inputType": "number",
+    "siteScoped": false
+  },
+  {
+    "id": 1006,
+    "framework": "TNFD",
+    "code": "TNFD-GovernanceC-1",
+    "name": "이해관계자 참여 정책·활동 설명",
+    "requirements": "이해관계자 참여 정책·활동 설명",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1007,
+    "framework": "TNFD",
+    "code": "TNFD-RIMC-1",
+    "name": "전사 리스크 관리체계와의 통합 방식",
+    "requirements": "전사 리스크 관리체계와의 통합 방식",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1008,
+    "framework": "TNFD",
+    "code": "TNFD-StrategyA-2",
+    "name": "의존도 식별 결과(ENCORE 등 업로드)",
+    "requirements": "의존도 식별 결과(ENCORE 등 업로드)",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1009,
+    "framework": "TNFD",
+    "code": "TNFD-StrategyB-2",
+    "name": "자연 관련 전환계획(있는 경우)",
+    "requirements": "자연 관련 전환계획(있는 경우)",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1010,
+    "framework": "TNFD",
+    "code": "TNFD-C1.0-1",
+    "name": "관리·교란·복원 면적",
+    "requirements": "관리·교란·복원 면적",
+    "inputType": "text",
+    "siteScoped": false
+  },
+  {
+    "id": 1011,
+    "framework": "TNFD",
+    "code": "TNFD-C2.0-1",
+    "name": "토양 배출 오염물질 종류·양",
+    "requirements": "토양 배출 오염물질 종류·양",
+    "inputType": "text",
+    "siteScoped": false
+  }
+]

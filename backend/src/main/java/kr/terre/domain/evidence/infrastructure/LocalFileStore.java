@@ -27,6 +27,22 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 class LocalFileStore implements FileStore {
 
+    @Override
+    public String fingerprint(Path path) throws IOException {
+        MessageDigest digest = sha256();
+        try (InputStream in = Files.newInputStream(path)) {
+            byte[] block = new byte[8192];
+            long size = 0;
+            int read;
+            while ((read = in.read(block)) != -1) {
+                size += read;
+                if (size > 30L * 1024 * 1024) throw new IOException("파일 크기 제한 초과");
+                digest.update(block, 0, read);
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
 	private final TerreProperties properties;
 
 	@Override
