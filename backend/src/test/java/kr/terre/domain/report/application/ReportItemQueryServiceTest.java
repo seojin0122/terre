@@ -10,6 +10,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.assessment.application.AssessmentService;
+import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
@@ -22,6 +24,7 @@ import kr.terre.domain.report.presentation.ReportItemResponse;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.site.application.SiteAccess.SiteRef;
+import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
@@ -40,6 +43,8 @@ class ReportItemQueryServiceTest {
 	@Mock EvidenceReportQueryService evidenceReportQueryService;
 	@Mock SiteAccess siteAccess;
 	@Mock FrameworkService frameworkService;
+	@Mock IssueAccessService issueAccessService;
+	@Mock AssessmentService assessmentService;
 	@InjectMocks ReportItemQueryService service;
 
 	@BeforeEach
@@ -332,5 +337,26 @@ class ReportItemQueryServiceTest {
 		assertThat(json.at("/sites/1/evidence/valueText").asString()).isEqualTo("B의 값");
 		assertThat(json.at("/sites/0/evidence/sourceLabel").asString()).isEqualTo("A공장");
 		assertThat(json.at("/sites/1/evidence/sourceLabel").asString()).isEqualTo("B공장");
+	}
+
+	@Test
+	void 무료_플랜에_잠긴_이슈명은_자동_근거_문장에서_가린다() {
+		EvidenceItem generated = new EvidenceItem(3L, 10L, "DIAG", "진단 결과", "SECURED", "PREDICTED",
+				"우선 확인: Secret Issue A", null, null, null, null, true, true, NOW);
+		var context = new IssueAccessService.Context(true, "FREE", true, "AVAILABLE", List.of(), 0);
+		AssessmentView assessment = new AssessmentView(100L, NOW, false, null, null, Map.of(), Map.of(), Map.of(),
+				Map.of("issues", List.of(Map.of("code", "ISSUE-A", "name", "Secret Issue A", "group", "FIRST"))));
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(generated));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장")));
+		lenient().when(issueAccessService.context(CORP)).thenReturn(context);
+		lenient().when(assessmentService.latest(CORP, 10L)).thenReturn(java.util.Optional.of(assessment));
+		lenient().when(issueAccessService.select(org.mockito.ArgumentMatchers.eq(CORP), org.mockito.ArgumentMatchers.anyList()))
+				.thenReturn(new IssueAccessService.Selection(context, List.of()));
+
+		Item item = service.items(CORP, "TNFD", null, null, null).get(0);
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		assertThat(item.sites().get(0).evidence().valueText()).doesNotContain("Secret Issue A");
 	}
 }
