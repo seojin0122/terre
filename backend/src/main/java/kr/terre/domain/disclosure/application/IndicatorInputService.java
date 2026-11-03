@@ -3,6 +3,7 @@ package kr.terre.domain.disclosure.application;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.EvidenceClassDefault;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -54,7 +55,7 @@ public class IndicatorInputService {
 		// 저장소가 대조표 순서(정렬 번호·번호 순)로 이미 거른 목록을 1) 그대로 2) 공개 값으로 옮긴다
 		return indicatorRepository.findAllActiveByFramework(frameworkCode).stream()
 				.map(i -> new ActiveIndicator(i.id(), i.frameworkCode(), i.code(), i.name(), i.pillar(),
-						i.evidenceRule(), i.evidenceClass(), i.guide(), i.disclosureCode(), i.disclosureName(),
+						i.evidenceRule(), EvidenceClassDefault.of(i.evidenceRule(), i.evidenceClass()), i.guide(), i.disclosureCode(), i.disclosureName(),
 						i.leapStage(), i.inputType(), i.siteScoped()))
 				.toList();
 	}
@@ -69,7 +70,7 @@ public class IndicatorInputService {
 	 */
 	public List<ActiveIndicatorByRule> listActiveByRule(String evidenceRule) {
 		return indicatorRepository.findAllActiveByRule(evidenceRule).stream()
-				.map(i -> new ActiveIndicatorByRule(i.id(), i.evidenceClass()))
+				.map(i -> new ActiveIndicatorByRule(i.id(), EvidenceClassDefault.of(evidenceRule, i.evidenceClass())))
 				.toList();
 	}
 }
