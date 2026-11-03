@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from hashlib import sha256
 
 from fastapi import FastAPI
 
@@ -30,12 +31,21 @@ def screen(req: ScreenRequest) -> ScreenResponse:
 def page_image(req: PageRequest):
     from fastapi import HTTPException
     from fastapi.responses import Response
-    from app.pdf_screen import resolve_pdf, AnalysisError
+    from app.pdf_screen import resolve_pdf, AnalysisError, MAX_BYTES
     from app.pdf_vision import images_for_pdf
     try:
         path = resolve_pdf(req.filePath, req.fileName, app.state.settings.upload_dir)
-        image = images_for_pdf(path, req.page)[req.page]
+        source = path
+        if req.expectedSha256 is not None:
+            # Hash the same bytes PDFium renders, even if the file is replaced after the API check.
+            with path.open("rb") as stream:
+                source = stream.read(MAX_BYTES + 1)
+            if len(source) > MAX_BYTES or sha256(source).hexdigest() != req.expectedSha256:
+                raise AnalysisError("FILE_UNAVAILABLE")
+        image = images_for_pdf(source, req.page)[req.page]
         return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    except OSError:
+        raise HTTPException(status_code=404, detail="FILE_UNAVAILABLE") from None
     except AnalysisError as e:
         raise HTTPException(status_code=404 if e.code in {"PAGE_NOT_FOUND","FILE_UNAVAILABLE"} else 422, detail=e.code) from None
 

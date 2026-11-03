@@ -80,7 +80,7 @@ public class CompanyReviewService {
             if(!files.fingerprint(path).equals(document.fingerprint())) throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
         } catch(java.io.IOException e) { throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND); }
         try {
-            return screener.renderPage(path,document.fileName(),page)
+            return screener.renderPage(path,document.fileName(),page,document.fingerprint())
                     .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
         } catch(CustomException e) { throw e; }
         catch(RuntimeException e) { throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE); }

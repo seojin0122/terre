@@ -70,6 +70,18 @@ class HttpPdfScreenerTest {
         response="x".repeat(2*1024*1024+1);
         assertThat(call().errorCode()).isEqualTo("INVALID_ANALYZER_OUTPUT");
     }
+    @Test void 미리보기_요청은_저장된_지문을_전달하고_원문_불일치는_비어_있다() {
+        server.createContext("/screen/page",exchange -> {
+            body.set(new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(404,-1);
+            exchange.close();
+        });
+        String digest="a".repeat(64);
+        assertThat(client.renderPage(Path.of("synthetic.pdf"),"synthetic.pdf",1,digest)).isEmpty();
+        assertThat(json.readTree(body.get()).get("expectedSha256").asString()).isEqualTo(digest);
+        client.renderPage(Path.of("synthetic.pdf"),"synthetic.pdf",1,null);
+        assertThat(json.readTree(body.get()).has("expectedSha256")).isFalse();
+    }
     private PdfAnalysis.Result call() {
         return client.analyze(Path.of("synthetic.pdf"),"synthetic.pdf",
                 List.of(new PdfAnalysis.Definition(31,"TNFD","CODE","name","required","text",false)));

@@ -96,6 +96,41 @@ class PdfAnalysisIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isZero();
     }
 
+    @Test void 이미지_후보는_저장_당시_파일에만_연결된다() throws Exception {
+        var candidate=new PdfAnalysis.Candidate(item,1,"","사진 관찰",PdfAnalysis.StatementKind.UNCLEAR,
+                null,null,List.of(),PdfAnalysis.EvidenceType.IMAGE,List.of(new PdfAnalysis.VisualEvidence(1,"수조가 보임",null)));
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(candidate),List.of(),null));
+        byte[] oldImage={(byte)0xff,(byte)0xd8,1},newImage={(byte)0xff,(byte)0xd8,2};
+        String original=Files.readString(file);
+        when(screener.renderPage(eq(file),eq("report.pdf"),eq(1),nullable(String.class))).thenAnswer(inv ->
+                java.util.Optional.of(Files.readString(file).equals(original)?oldImage:newImage));
+        var first=analyze(owner,upload,item);
+        String firstUrl=first.at("/candidates/0/visualEvidence/0/previewUrl").asString();
+        assertThat(firstUrl).isEqualTo("/api/v1/screenings/"+first.get("id").asLong()+"/pages/1");
+        mvc.perform(get(firstUrl).with(authentication(owner))).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(oldImage));
+        verify(screener).renderPage(file,"report.pdf",1,first.get("fileSha256").asString());
+        mvc.perform(get(firstUrl).with(authentication(outsider))).andExpect(status().isNotFound());
+        mvc.perform(get(firstUrl)).andExpect(status().isUnauthorized());
+        mvc.perform(get(firstUrl.replace("/pages/1","/pages/0")).with(authentication(owner))).andExpect(status().isBadRequest());
+        mvc.perform(get(firstUrl.replace("/pages/1","/pages/2")).with(authentication(owner))).andExpect(status().isNotFound());
+
+        Files.writeString(file,"%PDF-1.7 replacement");
+        mvc.perform(get(firstUrl).with(authentication(owner))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/uploads/"+upload+"/pages/1").with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(content().bytes(newImage));
+        var second=analyze(owner,upload,item);
+        assertThat(second.get("fileSha256").asString()).isNotEqualTo(first.get("fileSha256").asString());
+        String secondUrl=second.at("/candidates/0/visualEvidence/0/previewUrl").asString();
+        assertThat(secondUrl).isNotEqualTo(firstUrl);
+        mvc.perform(get(secondUrl).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().bytes(newImage));
+
+        Files.writeString(file,original);
+        mvc.perform(get(firstUrl).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().bytes(oldImage));
+        mvc.perform(get(secondUrl).with(authentication(owner))).andExpect(status().isNotFound());
+    }
+
     @Test void 같은_요청과_항목_순서_변경은_같은_실행이다() throws Exception {
         var a=analyze(owner,upload,item,otherItem);
         var b=analyze(owner,upload,otherItem,item);

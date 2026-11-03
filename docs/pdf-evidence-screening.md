@@ -120,13 +120,13 @@ Responses의 `text.format=json_schema` 형식은 [공식 구조화 응답 문서
   "statementKind": "UNCLEAR", "period": null, "scope": null, "measurements": [],
   "evidenceType": "IMAGE", "verification": "PREDICTED", "requiresInputReview": true,
   "visualEvidence": [{"page": 2, "observation": "수조가 보이지만 가동·촬영 시점·사업장·완료 여부는 확인이 필요합니다.",
-    "transcribedText": null, "previewUrl": "/api/v1/uploads/8/pages/2", "verification": "VISUAL_UNVERIFIED"}]
+    "transcribedText": null, "previewUrl": "/api/v1/screenings/42/pages/2", "verification": "VISUAL_UNVERIFIED"}]
 }
 ```
 
 - `IMAGE`의 `quote`는 빈 문자열, `period/scope`는 null이다. 사진에서만 읽은 숫자나 날짜·사업장 표기는 `transcribedText`에 남기고 확정된 구조화 필드로 반환하지 않는다.
 - `MIXED`의 `quote/measurements`는 추출 텍스트와 동일한 검증을 통과해야 한다. 이미지 관찰은 `visualEvidence`로 따로 표시한다.
-- `GET /api/v1/uploads/{id}/pages/{page}`: 인증된 원문 접근 정책과 같은 JPEG 미리보기. 1~100쪽, `no-store`, 타기업·없는 파일/페이지는 404, 잘못된 페이지는 400이다.
+- 후보의 `GET /api/v1/screenings/{id}/pages/{page}`는 분석·업로드 소유권과 저장 당시 파일 지문을 확인한다. 원본이 교체되거나 사라지면 404다. `GET /api/v1/uploads/{id}/pages/{page}`는 현재 업로드의 미리보기로 유지한다. 두 경로 모두 JPEG, 1~100쪽, `no-store`이며 타기업·없는 파일/페이지는 404, 범위를 벗어난 페이지 번호는 400이다.
 - 화면은 문자 인용과 사진 해석을 구분해 원문 페이지와 함께 보여 주고, 사진만으로 조치 완료·촬영일·사업장을 확정하지 않는다. 기존 근거 등록은 사용자가 확인한 뒤 기존 API로 한다.
 - 이번 범위는 API·DB·연동 계약이다. 컨설턴트 전용 화면 구현과 실제 배포/브라우저 QA는 포함하지 않는다.
 

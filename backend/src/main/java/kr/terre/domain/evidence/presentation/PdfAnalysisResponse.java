@@ -20,7 +20,7 @@ public record PdfAnalysisResponse(long id, long uploadId, String status, String 
 
     public static PdfAnalysisResponse from(PdfAnalysis a) {
         var candidates = java.util.stream.IntStream.range(0, a.candidates().size())
-                .mapToObj(index -> candidate(a.candidates().get(index),index,p -> "/api/v1/uploads/"+a.uploadId()+"/pages/"+p)).toList();
+                .mapToObj(index -> candidate(a.candidates().get(index),index,p -> "/api/v1/screenings/"+a.id()+"/pages/"+p)).toList();
         return new PdfAnalysisResponse(a.id(), a.uploadId(), a.status().name(), a.extractor(), a.pageCount(),
                 a.errorCode(), a.warnings(), candidates, a.indicators().stream().map(PdfAnalysisResponse::definition).toList(),
                 a.fileSha256(), a.attempts(), a.createdAt(), a.updatedAt());

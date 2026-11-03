@@ -29,6 +29,11 @@ public class PdfAnalysisController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analyses.page(actor,id,page));
     }
 
+    @GetMapping(value="/api/v1/screenings/{id}/pages/{page}",produces="image/jpeg")
+    public ResponseEntity<byte[]> analysisPage(@CurrentActor Actor actor,@PathVariable long id,@PathVariable int page) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(analyses.analysisPage(actor,id,page));
+    }
+
     @PostMapping("/api/v1/uploads/{id}/screenings")
     public ResponseEntity<PdfAnalysisResponse> analyze(@CurrentActor Actor actor, @PathVariable long id,
             @Valid @RequestBody Request request) {

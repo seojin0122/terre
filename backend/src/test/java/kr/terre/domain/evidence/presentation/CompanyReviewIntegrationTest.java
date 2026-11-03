@@ -191,7 +191,7 @@ class CompanyReviewIntegrationTest {
         assertThat(second.at("/findings/0/siteId").asLong()).isNotEqualTo(second.at("/findings/1/siteId").asLong());
     }
     @Test void 페이지_미리보기는_원본_권한과_범위를_지킨다() throws Exception {
-        when(screener.renderPage(any(),anyString(),eq(1))).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
+        when(screener.renderPage(any(),anyString(),eq(1),anyString())).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
         var result=start(false);long id=result.get("id").asLong();
         String path="/api/v1/evidence-reviews/"+id+"/documents/UPLOAD/"+upload+"/pages/1";
         mvc.perform(get(path).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg")).andExpect(header().string("Cache-Control","no-store"));
@@ -208,7 +208,7 @@ class CompanyReviewIntegrationTest {
         verify(screener,times(1)).analyze(any(),anyString(),anyList());
     }
     @Test void 입력_한도를_넘어도_저장된_결과와_원문을_읽을_수_있다() throws Exception {
-        when(screener.renderPage(any(),anyString(),eq(1))).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
+        when(screener.renderPage(any(),anyString(),eq(1),anyString())).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
         var original=start(false);
         long id=original.get("id").asLong();
         var previous=reviews.find(id).orElseThrow();

@@ -1,5 +1,6 @@
 package kr.terre.domain.evidence.application;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Comparator;
@@ -89,11 +90,24 @@ public class PdfAnalysisService {
     }
 
     public byte[] page(Actor actor,long uploadId,int page) {
-        var file=uploads.download(actor,uploadId);
+        return render(uploads.download(actor,uploadId),page,null);
+    }
+
+    public byte[] analysisPage(Actor actor,long analysisId,int page) {
+        var analysis=read(actor,analysisId);
+        return render(uploads.download(actor,analysis.uploadId()),page,analysis.fileSha256());
+    }
+
+    private byte[] render(UploadService.Download file,int page,String expectedHash) {
         if(page<1 || page>100) throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 페이지는 1~100 사이로 골라 주세요.");
         try {
-            return screener.renderPage(file.path(),file.fileName(),page)
+            if(expectedHash!=null && !expectedHash.equals(files.fingerprint(file.path()))) {
+                throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+            }
+            return screener.renderPage(file.path(),file.fileName(),page,expectedHash)
                     .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
+        } catch(IOException e) {
+            throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
         } catch(CustomException e) {
             throw e;
         } catch(RuntimeException e) {

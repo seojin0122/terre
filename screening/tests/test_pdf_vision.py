@@ -105,6 +105,24 @@ def test_page_preview_protocol_and_bounds(fixture,monkeypatch):
         assert client.post("/screen/page",json={**body,"filePath":"../outside.pdf"}).status_code==404
 
 
+def test_page_preview_renders_only_bytes_matching_saved_digest(fixture,monkeypatch):
+    from hashlib import sha256
+    settings,req=fixture
+    monkeypatch.setattr("app.main.load_settings",lambda: settings)
+    path=settings.upload_dir/req.filePath
+    original=path.read_bytes()
+    body=dict(filePath=req.filePath,fileName=req.fileName,page=1,expectedSha256=sha256(original).hexdigest())
+    with TestClient(app) as client:
+        first=client.post("/screen/page",json=body)
+        assert first.status_code==200 and first.content.startswith(b"\xff\xd8")
+        replacement=original+b"\n% synthetic file replacement\n"
+        path.write_bytes(replacement)
+        assert client.post("/screen/page",json=body).status_code==404
+        assert client.post("/screen/page",json={**body,"expectedSha256":sha256(replacement).hexdigest()}).status_code==200
+        path.write_bytes(original)
+        assert client.post("/screen/page",json=body).content==first.content
+
+
 def test_strict_schema_requires_new_fields_without_defaults():
     schema=engine.strict_schema(Extraction)
     c=schema["$defs"]["Candidate"]

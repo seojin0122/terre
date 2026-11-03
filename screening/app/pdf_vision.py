@@ -37,7 +37,7 @@ def visible_annotations(page) -> bool:
     return visible
 
 
-def images_for_pdf(path: Path, only_page: int | None = None, *, page_text: list[str] | None = None) -> dict[int, bytes]:
+def images_for_pdf(path: Path | bytes, only_page: int | None = None, *, page_text: list[str] | None = None) -> dict[int, bytes]:
     from .pdf_screen import AnalysisError
     result = {}
     with _RENDER_LOCK:

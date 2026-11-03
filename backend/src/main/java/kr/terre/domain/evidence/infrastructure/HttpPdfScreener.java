@@ -6,6 +6,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import kr.terre.domain.evidence.model.PdfAnalysis;
@@ -77,11 +78,13 @@ public class HttpPdfScreener implements PdfScreener {
     }
 
     @Override
-    public java.util.Optional<byte[]> renderPage(Path file, String fileName, int page) {
+    public java.util.Optional<byte[]> renderPage(Path file, String fileName, int page, String expectedSha256) {
         try {
+            Map<String,Object> payload=new HashMap<>(Map.of("filePath",file.toAbsolutePath().toString(),"fileName",fileName,"page",page));
+            if(expectedSha256!=null) payload.put("expectedSha256",expectedSha256);
             var request=HttpRequest.newBuilder(URI.create(url+"/page")).timeout(Duration.ofSeconds(30))
                     .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(
-                            json.writeValueAsString(Map.of("filePath",file.toAbsolutePath().toString(),"fileName",fileName,"page",page)))).build();
+                            json.writeValueAsString(payload))).build();
             return BoundedHttpExchange.send(http,request,Duration.ofSeconds(30),3*1024*1024,response -> {
                 if(response.statusCode()==404 || response.statusCode()==422) return java.util.Optional.empty();
                 if(response.statusCode()!=200 || !response.headers().firstValue("Content-Type").orElse("").startsWith("image/jpeg"))

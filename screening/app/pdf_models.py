@@ -70,3 +70,4 @@ class PageRequest(StrictModel):
     filePath: str = Field(min_length=1, max_length=1000)
     fileName: str = Field(min_length=1, max_length=300)
     page: int = Field(gt=0, le=100)
+    expectedSha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
