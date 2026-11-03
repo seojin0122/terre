@@ -130,7 +130,7 @@ def measured_pairs(source: str):
         yield Decimal(value), compact(token.group()), match.start(), token.end()
 
 
-def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
+def resolve_document(file_path: str, base: Path) -> Path:
     # 레퍼런스처럼 업로드 폴더를 벗어나는 상대·절대·심볼릭 링크 경로를 거절한다.
     if "\x00" in file_path or file_path.startswith(("//", "\\\\")):
         raise AnalysisError("FILE_UNAVAILABLE")
@@ -140,15 +140,10 @@ def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
         path = (raw if raw.is_absolute() else root / raw).resolve(strict=True)
         if not path.is_relative_to(root) or not path.is_file():
             raise AnalysisError("FILE_UNAVAILABLE")
-        if path.suffix.lower() != ".pdf" or Path(file_name).suffix.lower() != ".pdf":
-            raise AnalysisError("UNSUPPORTED_FILE")
         if path.stat().st_size > MAX_BYTES:
             raise AnalysisError("DOCUMENT_LIMIT")
         if path.stat().st_size == 0:
             raise AnalysisError("EMPTY_FILE")
-        with path.open("rb") as stream:
-            if not stream.read(8).startswith(b"%PDF-"):
-                raise AnalysisError("INVALID_PDF")
         return path
     except AnalysisError:
         raise
@@ -156,8 +151,25 @@ def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
         raise AnalysisError("FILE_UNAVAILABLE") from None
 
 
+def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
+    path = resolve_document(file_path, base)
+    if path.suffix.lower() != ".pdf" or Path(file_name).suffix.lower() != ".pdf":
+        raise AnalysisError("UNSUPPORTED_FILE")
+    try:
+        with path.open("rb") as stream:
+            if not stream.read(8).startswith(b"%PDF-"):
+                raise AnalysisError("INVALID_PDF")
+    except OSError:
+        raise AnalysisError("FILE_UNAVAILABLE") from None
+    return path
+
+
 def read_pages(req: ScreenRequest, base: Path) -> list[str]:
-    path = resolve_pdf(req.filePath, req.fileName, base)
+    return read_pdf_pages(req.filePath, req.fileName, base)
+
+
+def read_pdf_pages(file_path: str, file_name: str, base: Path) -> list[str]:
+    path = resolve_pdf(file_path, file_name, base)
     try:
         reader = PdfReader(path)
         if reader.is_encrypted and not reader.decrypt(""):
