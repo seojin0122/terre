@@ -1,0 +1,165 @@
+package kr.terre.domain.report.application;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
+import kr.terre.domain.evidence.model.ExplanationKind;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.report.model.IndicatorFulfillment;
+import kr.terre.domain.report.model.IndicatorFulfillment.SiteState;
+import kr.terre.domain.report.model.IndicatorFulfillment.Status;
+import kr.terre.domain.site.application.SiteAccess;
+import kr.terre.domain.site.application.SiteAccess.SiteRef;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.actor.Actor;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+/**
+ * 보고서 화면(GET /report/items)이 쓰는 조회 창구. 공시 기준에 속한 지금 쓰는 지표(disclosure) · 근거와 설명 완료 사유(evidence) ·
+ * 기업의 사업장 목록(site)을 모아, 근거항목마다 충족 · 설명 완료 · 미충족을 판정한다(IndicatorFulfillment). 판정 자체는 report 도메인의
+ * 순수 규칙(IndicatorFulfillment)에 맡기고, 이 서비스는 그 규칙에 넘길 사실을 모으는 일만 한다.
+ */
+@Service
+@RequiredArgsConstructor
+public class ReportItemQueryService {
+
+	// 공시 기준에 속한 지금 쓰는 지표를 읽는 공시 도메인 공개 서비스
+	private final IndicatorInputService indicatorInputService;
+	// 근거 · 설명 완료를 읽는 근거 도메인 공개 서비스
+	private final EvidenceReportQueryService evidenceReportQueryService;
+	// 기업의 사업장 목록을 읽는 사업장 도메인 공개 서비스
+	private final SiteAccess siteAccess;
+
+	// 기업 공통 설명 완료 사유의 사업장 열쇠(evidence 도메인과 같은 관례 — site_id 대신 0L)
+	private static final long ORG_SCOPE = 0L;
+
+	/** 보고서 화면이 읽는 근거항목 한 줄. model(disclosure.IndicatorSummary · evidence.EvidenceReportRow)을 직접 내보내지 않는다. */
+	public record Item(long indicatorId, String code, String name, String pillar, String evidenceClass, String guide,
+			String disclosureCode, String disclosureName, String leapStage, String inputType, boolean siteScoped,
+			Status status, EvidenceView evidence, ExplanationView explanation) {
+	}
+
+	/** 그 근거항목의 대표 근거(충족이면 그 근거, 아니면 null). 사업장 전체로 볼 때(사업장별 근거항목)는 대표를 하나로 고를 수 없어 항상 null. */
+	public record EvidenceView(String valueText, BigDecimal valueNum, String unit, String sourceKind,
+			String sourceLabel, String verification, Long uploadId, String fileName, OffsetDateTime updatedAt) {
+	}
+
+	/** 그 근거항목의 못 채운 이유(설명 완료일 때만, 아니면 null). */
+	public record ExplanationView(ExplanationKind kind, String reason, String plan, String estimateValue,
+			String method, String assumption, OffsetDateTime updatedAt) {
+	}
+
+	/**
+	 * 공시 기준 하나에 속한 근거항목 전체(대조표 순서)와 충족 판정.
+	 *
+	 * @param actor  요청한 사람. 기업 담당자는 org 와 상관없이 자기 기업, 컨설턴트 · 관리자는 org 로 고른 기업을 본다
+	 * @param org    컨설턴트 · 관리자가 고를 기업(기업 담당자는 쓰지 않는다)
+	 * @param site   사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체(사업장별 근거항목은 등록한 사업장을 모아 판정한다)
+	 * @param status 그 상태만 거를 때. null 이면 전체
+	 */
+	public List<Item> items(Actor actor, String frameworkCode, Long org, Long site, Status status) {
+		long orgId = targetOrg(actor, org);
+		// 1) 다른 기업의 사업장이거나 없는 번호면 404(다른 기업 자료가 나가지 않게 한다)
+		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
+			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+		}
+		// 2) 근거항목 전체를 판정하고 3) 상태 필터가 있으면 그 상태만 남긴다
+		List<Item> items = itemsOf(orgId, frameworkCode, site);
+		return status == null ? items : items.stream().filter(item -> item.status() == status).toList();
+	}
+
+	private List<Item> itemsOf(long orgId, String frameworkCode, Long siteId) {
+		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
+		Map<Long, List<EvidenceItem>> byIndicator = evidenceReportQueryService.evidenceOf(orgId, frameworkCode)
+				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
+		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
+				frameworkCode);
+		List<SiteRef> sites = siteAccess.sitesOf(orgId);
+
+		return activeIndicators.stream()
+				.map(indicator -> toItem(indicator, byIndicator.getOrDefault(indicator.id(), List.of()),
+						explanations.getOrDefault(indicator.id(), Map.of()), sites, siteId))
+				.toList();
+	}
+
+	private static Item toItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
+			List<SiteRef> sites, Long siteId) {
+		return indicator.siteScoped() ? siteScopedItem(indicator, rows, ex, sites, siteId)
+				: commonItem(indicator, rows, ex);
+	}
+
+	/** 기업 공통(또는 지도 · 진단처럼 사업장 구분 없이 정의된) 근거항목: singleScope 로 판정한다. 사업장 필터는 보지 않는다(기업 전체에 하나뿐). */
+	private static Item commonItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex) {
+		EvidenceItem qualifying = rows.stream().filter(EvidenceItem::qualifies).findFirst().orElse(null);
+		Explanation explanation = ex.get(ORG_SCOPE);
+		Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
+		return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
+	}
+
+	/** 사업장별 근거항목: site 로 좁히면 그 사업장만(singleScope), 아니면 등록한 사업장 전부를 모아(acrossSites) 판정한다. */
+	private static Item siteScopedItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
+			List<SiteRef> sites, Long siteId) {
+		if (siteId != null) {
+			EvidenceItem qualifying = rows.stream().filter(r -> siteId.equals(r.siteId()) && r.qualifies())
+					.findFirst().orElse(null);
+			Explanation explanation = ex.get(siteId);
+			Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
+			return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
+		}
+		List<SiteState> states = sites.stream()
+				.map(s -> new SiteState(s.id(), rows.stream().anyMatch(r -> r.siteId() != null && r.siteId() == s.id() && r.qualifies()),
+						ex.get(s.id()) != null))
+				.toList();
+		Status status = IndicatorFulfillment.acrossSites(states);
+		// 기업 전체 보기에서는 어느 사업장 값을 대표로 보여줄 수 없어 근거 · 설명은 비운다(사업장을 좁혀야 그 사업장 값이 나온다)
+		return build(indicator, status, null, null);
+	}
+
+	private static Item build(ActiveIndicator indicator, Status status, EvidenceItem evidence, Explanation explanation) {
+		return new Item(indicator.id(), indicator.code(), indicator.name(), indicator.pillar(),
+				indicator.evidenceClass(), indicator.guide(), indicator.disclosureCode(), indicator.disclosureName(),
+				indicator.leapStage(), indicator.inputType(), indicator.siteScoped(), status, evidenceViewOf(evidence),
+				explanationViewOf(explanation));
+	}
+
+	private static EvidenceView evidenceViewOf(EvidenceItem e) {
+		if (e == null) {
+			return null;
+		}
+		return new EvidenceView(e.valueText(), e.valueNum(), e.unit(), e.sourceKind(), e.sourceLabel(),
+				"VERIFIED".equals(e.verification()) ? "VERIFIED" : "POTENTIAL", e.uploadId(), e.fileName(),
+				e.updatedAt());
+	}
+
+	private static ExplanationView explanationViewOf(Explanation x) {
+		if (x == null) {
+			return null;
+		}
+		boolean estimate = x.kind() == ExplanationKind.ESTIMATE;
+		return new ExplanationView(x.kind(), estimate ? null : x.reason(), x.plan(), x.estimateValue(), x.method(),
+				x.assumption(), x.updatedAt());
+	}
+
+	/** 볼 기업 번호. 기업 담당자는 받은 org 를 쓰지 않고 늘 자기 기업, 직원(컨설턴트 · 관리자)은 org 로 고른 기업이다. */
+	private static long targetOrg(Actor actor, Long org) {
+		if (actor.role() == MemberRole.CORP) {
+			if (actor.orgId() == null) {
+				throw new CustomException(ErrorCode.FORBIDDEN);
+			}
+			return actor.orgId();
+		}
+		if (org == null) {
+			throw new CustomException(ErrorCode.INVALID_REQUEST, "기업을 먼저 골라 주세요.");
+		}
+		return org;
+	}
+}

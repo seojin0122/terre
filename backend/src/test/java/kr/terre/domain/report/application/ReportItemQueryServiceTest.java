@@ -1,0 +1,242 @@
+package kr.terre.domain.report.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
+import kr.terre.domain.evidence.model.ExplanationKind;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.domain.report.application.ReportItemQueryService.Item;
+import kr.terre.domain.report.model.IndicatorFulfillment.Status;
+import kr.terre.domain.site.application.SiteAccess;
+import kr.terre.domain.site.application.SiteAccess.SiteRef;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.security.actor.Actor;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+/** report 도메인의 조회 창구가 다른 도메인의 공개 값들을 모아 근거항목마다 충족 · 설명 완료 · 미충족을 판정하는지 확인한다. */
+@ExtendWith(MockitoExtension.class)
+class ReportItemQueryServiceTest {
+
+	@Mock IndicatorInputService indicatorInputService;
+	@Mock EvidenceReportQueryService evidenceReportQueryService;
+	@Mock SiteAccess siteAccess;
+	@InjectMocks ReportItemQueryService service;
+
+	private static final OffsetDateTime NOW = OffsetDateTime.now();
+	private static final Actor CORP = new Actor(1L, MemberRole.CORP, 3L);
+
+	// 기업 공통 근거항목(사업장 구분 없음)
+	private static final ActiveIndicator COMMON = new ActiveIndicator(1L, "TNFD", "GOV-1", "이사회 감독", "거버넌스", "corp",
+			"CORP_INPUT", "이사회 감독 절차", "GOV-1", "이사회 감독", null, "text", false);
+	// 사업장별 근거항목
+	private static final ActiveIndicator SITE_SCOPED = new ActiveIndicator(2L, "TNFD", "STR-1", "전략 통합", "전략", "corp",
+			"CORP_INPUT", "전략 통합 방식", "STR-1", "전략 통합", "A", "text", true);
+
+	@Test
+	void 기업_담당자는_org_파라미터와_무관하게_자기_기업_것만_본다() {
+		// 준비(Given): 3번 기업에 공통 근거항목 한 건, 근거 · 설명 없음
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		// 실행(When): org=9 를 줘도 기업 담당자는 자기 기업(3번)을 본다
+		List<Item> result = service.items(CORP, "TNFD", 9L, null, null);
+
+		// 검증(Then): 3번 기업 조회만 일어나고, 미충족 항목 하나가 나온다
+		assertThat(result).hasSize(1);
+		assertThat(result.get(0).status()).isEqualTo(Status.OPEN);
+	}
+
+	@Test
+	void 소속_기업이_없는_기업_담당자는_403이다() {
+		Actor noOrg = new Actor(1L, MemberRole.CORP, null);
+
+		assertThatThrownBy(() -> service.items(noOrg, "TNFD", null, null, null))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+	}
+
+	@Test
+	void 직원이_기업을_고르지_않으면_400이다() {
+		Actor consultant = new Actor(1L, MemberRole.CONSULTANT, null);
+
+		assertThatThrownBy(() -> service.items(consultant, "TNFD", null, null, null))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST)
+				.hasMessage("기업을 먼저 골라 주세요.");
+	}
+
+	@Test
+	void 다른_기업_사업장으로_좁히면_404다() {
+		when(siteAccess.belongsToOrg(99L, 3L)).thenReturn(false);
+
+		assertThatThrownBy(() -> service.items(CORP, "TNFD", null, 99L, null))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
+	}
+
+	@Test
+	void 공통_근거항목은_충족하는_근거가_있으면_충족이고_그_근거를_담는다() {
+		EvidenceItem qualifying = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책 있음", null,
+				null, 7L, "정책.pdf", true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(qualifying));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		assertThat(item.evidence().valueText()).isEqualTo("정책 있음");
+		assertThat(item.evidence().verification()).isEqualTo("VERIFIED");
+		assertThat(item.evidence().uploadId()).isEqualTo(7L);
+		assertThat(item.explanation()).isNull();
+	}
+
+	@Test
+	void 공통_근거항목은_충족하지_않고_설명이_있으면_설명완료이고_설명을_담는다() {
+		Explanation explanation = new Explanation(ExplanationKind.NOT_MATERIAL, "해당 없음", null, null, null, null, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(1L, Map.of(0L, explanation)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.EXPLAINED);
+		assertThat(item.evidence()).isNull();
+		assertThat(item.explanation().kind()).isEqualTo(ExplanationKind.NOT_MATERIAL);
+		assertThat(item.explanation().reason()).isEqualTo("해당 없음");
+	}
+
+	@Test
+	void 공통_근거항목은_근거도_설명도_없으면_미충족이고_둘다_비운다() {
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.OPEN);
+		assertThat(item.evidence()).isNull();
+		assertThat(item.explanation()).isNull();
+	}
+
+	@Test
+	void 사업장별_근거항목을_사업장으로_좁히면_그_사업장_근거만_본다() {
+		EvidenceItem siteA = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "PREDICTED", "값", null, null,
+				null, null, true, true, NOW);
+		EvidenceItem siteB = new EvidenceItem(2L, 20L, "MANUAL", "B공장", "CORP_INPUT", "PREDICTED", null, null, null,
+				null, null, true, false, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteA, siteB));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+
+		List<Item> result = service.items(CORP, "TNFD", null, 10L, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		assertThat(item.evidence().sourceLabel()).isEqualTo("A공장");
+		assertThat(item.evidence().verification()).isEqualTo("POTENTIAL");
+	}
+
+	@Test
+	void 사업장별_근거항목을_충족하지_못한_사업장으로_좁히고_그_사업장_설명이_있으면_설명완료다() {
+		Explanation explanation = new Explanation(ExplanationKind.NOT_MEASURABLE, "측정 불가", "다음에 측정", null, null, null,
+				NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(2L, Map.of(20L, explanation)));
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+
+		List<Item> result = service.items(CORP, "TNFD", null, 20L, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.EXPLAINED);
+		assertThat(item.explanation().plan()).isEqualTo("다음에 측정");
+	}
+
+	@Test
+	void 사업장별_근거항목을_기업_전체로_보면_등록한_사업장이_모두_충족해야_충족이고_근거는_비운다() {
+		EvidenceItem siteA = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "VERIFIED", "값", null, null, null,
+				null, true, true, NOW);
+		EvidenceItem siteB = new EvidenceItem(2L, 20L, "MANUAL", "B공장", "SECURED", "VERIFIED", "값", null, null, null,
+				null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteA, siteB));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		// 기업 전체 보기에서는 사업장 여러 곳 중 대표를 고를 수 없어 근거 · 설명을 모두 비운다
+		assertThat(item.evidence()).isNull();
+		assertThat(item.explanation()).isNull();
+	}
+
+	@Test
+	void 사업장별_근거항목을_기업_전체로_보면_미충족_사업장이_모두_설명했을때만_설명완료다() {
+		Explanation explanation = new Explanation(ExplanationKind.NOT_MATERIAL, "해당 없음", null, null, null, null, NOW);
+		EvidenceItem siteA = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "VERIFIED", "값", null, null, null,
+				null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteA));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(2L, Map.of(20L, explanation)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		assertThat(result.get(0).status()).isEqualTo(Status.EXPLAINED);
+	}
+
+	@Test
+	void 사업장별_근거항목인데_등록한_사업장이_없으면_기업_전체로_볼때_미충족이다() {
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		assertThat(result.get(0).status()).isEqualTo(Status.OPEN);
+	}
+
+	@Test
+	void 상태_필터를_주면_그_상태인_항목만_남는다() {
+		EvidenceItem qualifying = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책 있음", null,
+				null, null, null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(qualifying));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		// COMMON 은 충족(FULFILLED), SITE_SCOPED 는 등록 사업장 없어 미충족(OPEN)
+		List<Item> fulfilledOnly = service.items(CORP, "TNFD", null, null, Status.FULFILLED);
+		List<Item> openOnly = service.items(CORP, "TNFD", null, null, Status.OPEN);
+
+		assertThat(fulfilledOnly).extracting(Item::indicatorId).containsExactly(1L);
+		assertThat(openOnly).extracting(Item::indicatorId).containsExactly(2L);
+	}
+}
