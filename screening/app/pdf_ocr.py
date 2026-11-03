@@ -17,7 +17,8 @@ from app.pdf_screen import AnalysisError, resolve_pdf
 from app.pdf_vision import PDFIUM_LOCK, visible_annotations
 
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
-MAX_RENDER_SIDE = 2400
+MAX_RENDER_SIDE = 3000
+MAX_DETECTION_SIDE = 2400
 _OCR_LOCK = Lock()
 
 UnitFraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -60,7 +61,7 @@ def paddle_engine():
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
-        text_det_limit_side_len=MAX_RENDER_SIDE,
+        text_det_limit_side_len=MAX_DETECTION_SIDE,
         text_det_limit_type="max",
     )
 

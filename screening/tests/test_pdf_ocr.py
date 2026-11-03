@@ -30,8 +30,8 @@ def test_scan_returns_full_page_coordinates_and_original_page(sample, monkeypatc
     writer.write(sample)
 
     def lines(image):
-        assert image.size == (1200, 800)
-        return [("실측 7.7 mg/L", [(120, 80), (600, 80), (600, 160), (120, 160)], 0.97)]
+        assert image.size == (1500, 1000)
+        return [("실측 7.7 mg/L", [(150, 100), (750, 100), (750, 200), (150, 200)], 0.97)]
 
     monkeypatch.setattr(pdf_ocr, "predict_lines", lines)
     digest = hashlib.sha256(sample.read_bytes()).hexdigest()
