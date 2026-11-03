@@ -99,7 +99,12 @@ public class ReportItemQueryService {
 
 	private static Item toItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
 			List<SiteRef> sites, Long siteId) {
-		return indicator.siteScoped() ? siteScopedItem(indicator, rows, ex, sites, siteId)
+		// siteScoped는 기업 직접 입력의 범위다. 지도·진단·사업장 자동 근거는 항상 해당 사업장별로 판단한다.
+		boolean perSite = switch (indicator.evidenceRule()) {
+			case "map", "diag", "site" -> true;
+			default -> indicator.siteScoped();
+		};
+		return perSite ? siteScopedItem(indicator, rows, ex, sites, siteId)
 				: commonItem(indicator, rows, ex);
 	}
 
