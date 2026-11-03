@@ -1,8 +1,11 @@
 package kr.terre.domain.disclosure.infrastructure.repository;
 
+import java.util.List;
 import java.util.Optional;
+import kr.terre.domain.disclosure.infrastructure.entity.IndicatorEntity;
 import kr.terre.domain.disclosure.model.IndicatorInput;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.IndicatorSummary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
@@ -29,5 +32,28 @@ class IndicatorRepositoryAdapter implements IndicatorRepository {
 		return indicatorJpaRepository.findByIdAndActiveTrue(indicatorId)
 				.map(e -> new IndicatorInput(e.getId(), e.getFrameworkCode(), e.getEvidenceRule(), e.getInputType(),
 						e.isSiteScoped()));
+	}
+
+	@Override
+	public List<IndicatorSummary> findAllActiveByFramework(String frameworkCode) {
+		// 1) 공시 기준 코드로 지금 쓰는 지표만, 대조표 순서(정렬 번호·번호 순)로 찾는다
+		// 2) 보고서 화면이 읽는 모양(IndicatorSummary)으로 한 줄씩 바꾼다
+		return indicatorJpaRepository.findByFrameworkCodeAndActiveTrueOrderBySortAscIdAsc(frameworkCode).stream()
+				.map(this::toSummary)
+				.toList();
+	}
+
+	/** 지표 엔티티 한 줄을 보고서 화면이 읽는 요약으로 바꾼다. 공시 항목 칸이 비어 있으면 지표 자체의 코드·이름·요약으로 대신 채운다. */
+	private IndicatorSummary toSummary(IndicatorEntity e) {
+		// guide = 공시 항목이 요구하는 내용. summary 가 있으면 그걸 쓰고, 없으면 requiredData 로 대신한다
+		String guide = e.getSummary() != null ? e.getSummary() : e.getRequiredData();
+		// disclosureCode = 공시 항목 코드. 없으면 지표 코드(code)로 본다
+		String disclosureCode = e.getDisclosureCode() != null ? e.getDisclosureCode() : e.getCode();
+		// disclosureName = 공시 항목 이름. 없으면 지표 이름(name)으로 본다
+		String disclosureName = e.getDisclosureName() != null ? e.getDisclosureName() : e.getName();
+		// 위에서 정리한 값들로 보고서 화면용 레코드를 만들어 돌려준다
+		return new IndicatorSummary(e.getId(), e.getFrameworkCode(), e.getCode(), e.getName(), e.getPillar(),
+				e.getEvidenceRule(), e.getEvidenceClass(), guide, disclosureCode, disclosureName, e.getLeapStage(),
+				e.getInputType(), e.isSiteScoped());
 	}
 }

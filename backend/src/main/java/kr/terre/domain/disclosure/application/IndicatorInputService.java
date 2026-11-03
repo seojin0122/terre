@@ -1,7 +1,9 @@
 package kr.terre.domain.disclosure.application;
 
+import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.IndicatorSummary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -40,5 +42,11 @@ public class IndicatorInputService {
 		// 1) 지금 쓰는 지표만 찾아 2) 공개 값으로 옮긴다
 		return indicatorRepository.findActiveInput(indicatorId)
 				.map(i -> new Definition(i.id(), i.frameworkCode(), i.evidenceRule(), i.inputType(), i.siteScoped()));
+	}
+
+	/** 공시 기준 하나에 속한 지금 쓰는 지표 전체(대조표 순서). report 도메인이 보고서 화면 목록에 쓴다. */
+	public List<IndicatorSummary> listActive(String frameworkCode) {
+		// 저장소가 대조표 순서(정렬 번호·번호 순)로 이미 거른 목록을 그대로 돌려준다
+		return indicatorRepository.findAllActiveByFramework(frameworkCode);
 	}
 }
