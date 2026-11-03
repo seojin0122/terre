@@ -204,6 +204,9 @@ public class AssessmentService {
             row.put("group", r.priority().group().name());
             row.put("pressureLevel", r.priority().pressureLevel());
             row.put("noLocation", r.priority().noLocation());
+            // 열람 제한 없는 조회에서 근거를 보여줄 수 있도록, DB(issue_result.evidence)에 남기는 것과
+            // 같은 값을 결과 스냅샷에도 그대로 담는다(둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
+            row.put("evidence", evidenceOf(r.priority()));
             return row;
         }).toList();
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
@@ -248,9 +251,12 @@ public class AssessmentService {
         industrySummary.put("name", industryName);
         industrySummary.put("isicCodes", isicCodes);
         industrySummary.put("multiIsic", classification != null && classification.pressureIsics().size() > 1);
-        // ENCORE 활동 여러 개 중 최댓값으로 합치는 건 대조표 적용 때(S15P31C107-80) 이미 끝나 있어, 계산
-        // 시점에는 "여러 활동이 걸렸었는지"가 남지 않는다. 지금은 이 값을 추적하지 않아 항상 false 로 둔다.
-        industrySummary.put("multiActivity", false);
+        // ENCORE 기준 활동이 여러 개 걸려 대조표 적용 때 최댓값으로 합쳤는지(industry.encore_rows>=2) 표시한다.
+        // 발전원 맵을 실제로 썼으면(energySourceRows 가 있어 pressureSource 가 업종이 아니면) 이 업종-ENCORE
+        // 연결과 무관하므로 false 로 둔다.
+        Integer encoreRows = industries.findByCode(profile.industryCode()).map(m -> m.encoreRows()).orElse(null);
+        boolean multiActivity = INDUSTRY_SOURCE.equals(pressureSource) && encoreRows != null && encoreRows >= 2;
+        industrySummary.put("multiActivity", multiActivity);
         industrySummary.put("energySource", profile.energySource());
         if (industryMappingSnapshot != null) {
             industrySummary.put("industryMapping", industryMappingSnapshot);

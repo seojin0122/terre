@@ -27,6 +27,7 @@ import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.reference.application.PressureTypeQueryService;
 import kr.terre.domain.reference.model.ActiveTableVersion;
+import kr.terre.domain.reference.model.IndustryMatch;
 import kr.terre.domain.reference.model.PressureType;
 import kr.terre.domain.setting.application.Settings;
 import kr.terre.domain.site.application.SiteAccess;
@@ -264,6 +265,11 @@ class AssessmentServiceTest {
         assertThat(saved.settings()).containsEntry("coreRadiusM", 5000);
         assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
         assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
+        // 열람 제한 없는 조회에서도 근거를 보여줄 수 있도록, 결과 스냅샷의 이슈 행에도 근거가 담겨야 한다.
+        @SuppressWarnings("unchecked")
+        var issueSnapshotRow = (Map<String, Object>) ((List<?>) saved.resultSnapshot().get("issues")).get(0);
+        assertThat(issueSnapshotRow.get("evidence")).isNotNull();
+        assertThat((List<?>) issueSnapshotRow.get("evidence")).isNotEmpty();
 
         // 검증(Then): pressure_result·issue_result 표에도 저장된 진단 번호로 행이 남아야 한다.
         var pressureRowsCaptor = ArgumentCaptor.forClass(List.class);
@@ -289,6 +295,45 @@ class AssessmentServiceTest {
 
         // 검증(Then): 사업장 목록 정렬용 캐시도 갱신해야 한다 — 위치민감도 HIGH, ISSUE1 하나가 FIRST 이므로 first=1·check=0·ref=0.
         verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
+    }
+
+    @Test
+    void 업종의_ENCORE_활동이_둘_이상이고_발전원_맵을_안_썼으면_복수활동으로_표시한다() {
+        // 준비(Given): 9번 사업장은 업종 "35112"(ENCORE 기준 활동 2개, encore_rows=2), 발전원 미선택.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112")).willReturn(
+                List.of(new IndustryPressureRow("CLIMATE", "H4", new BigDecimal("0.800"))));
+        given(repository.issueDefinitionsInOrder()).willReturn(List.of());
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        given(hexMap.settings()).willReturn(settingsMap());
+        givenLocationContext(actor, 9L, 0d, true);
+        given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
+        given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
+                new SiteAccess.SiteInputSnapshot(null, null, null, null, null, null));
+        given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
+        given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
+        given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
+        given(industries.classificationOf("35112")).willReturn(Optional.empty());
+        // 준비(Given): 업종의 ENCORE 기준 활동 수(encoreRows=2).
+        given(industries.findByCode("35112"))
+                .willReturn(Optional.of(new IndustryMatch("35112", "섬유제품 제조업", List.of(), 2, null)));
+        given(tableVersions.active()).willReturn(Map.of());
+        given(repository.saveAssessment(any())).willReturn(100L);
+
+        // 실행(When)
+        var view = service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 발전원 맵을 안 썼고(업종 맵 사용) encoreRows>=2 이므로 복수 활동으로 표시돼야 한다.
+        @SuppressWarnings("unchecked")
+        var industrySummary = (Map<String, Object>) view.summary().get("industry");
+        assertThat(industrySummary.get("multiActivity")).isEqualTo(true);
     }
 
     @Test

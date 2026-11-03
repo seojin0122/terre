@@ -40,7 +40,7 @@ class AssessmentResponseTest {
         var pressures = List.of(row("code", "CLIMATE", "name", "기후", "driver", "기후 변화", "level", "H4",
                 "levelLabel", "높음", "source", "INDUSTRY"));
         var issues = List.of(row("code", "ISSUE1", "name", "이슈1", "group", "FIRST", "pressureLevel", "H4",
-                "noLocation", false));
+                "noLocation", false, "evidence", List.of("H4 수준 압력")));
         AssessmentView view = view(input, summary, pressures, issues);
 
         // 준비(Given): 유료 전환벽이 꺼져 있어 모든 이슈를 열어 준다.
@@ -50,7 +50,7 @@ class AssessmentResponseTest {
         // 실행(When)
         var response = AssessmentResponse.from(view, selection);
 
-        // 검증(Then): id·stale·input·summary.industry·pressures(저장된 driver 포함)·issues(locked 포함)·issueLimit 이 모두 옮겨져야 한다.
+        // 검증(Then): id·stale·input·summary.industry·pressures(저장된 driver 포함)·issues(locked·evidence 포함)·issueLimit 이 모두 옮겨져야 한다.
         assertThat(response.id()).isEqualTo(100L);
         assertThat(response.stale()).isFalse();
         assertThat(response.input().industryCode()).isEqualTo("35112");
@@ -62,6 +62,7 @@ class AssessmentResponseTest {
         assertThat(response.pressures().get(0).driver()).isEqualTo("기후 변화");
         assertThat(response.issues()).hasSize(1);
         assertThat(response.issues().get(0).locked()).isFalse();
+        assertThat(response.issues().get(0).evidence()).containsExactly("H4 수준 압력");
         assertThat(response.issueLimit()).isNull();
     }
 
@@ -138,8 +139,10 @@ class AssessmentResponseTest {
         var input = Map.<String, Object>of("industryCode", "35112");
         var summary = Map.<String, Object>of("industry", row("code", "35112", "name", "섬유제품 제조업"));
         var issues = List.of(
-                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false),
-                row("code", "ISSUE_CHECK", "name", "확인", "group", "CHECK", "pressureLevel", "M", "noLocation", true));
+                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false,
+                        "evidence", List.of("H4 수준 압력")),
+                row("code", "ISSUE_CHECK", "name", "확인", "group", "CHECK", "pressureLevel", "M", "noLocation", true,
+                        "evidence", List.of("M 수준 압력(위치 정보 없음)")));
         AssessmentView view = view(input, summary, List.of(), issues);
         var context = new IssueAccessService.Context(true, "FREE", true, "AVAILABLE", List.of("FIRST"), 1);
         var selection = new IssueAccessService.Selection(context, List.of("ISSUE_FIRST"));
@@ -150,16 +153,17 @@ class AssessmentResponseTest {
         JsonNode opened = body.path("issues").get(0);
         JsonNode locked = body.path("issues").get(1);
 
-        // 검증(Then): 잠긴 이슈는 순위·그룹·잠금표시(locked=true)만 있고, 이름·코드·압력수준·위치유무는 본문에 없어야 한다.
+        // 검증(Then): 잠긴 이슈는 순위·그룹·잠금표시(locked=true)만 있고, 이름·코드·압력수준·위치유무·근거는 본문에 없어야 한다.
         assertThat(locked.path("locked").asBoolean()).isTrue();
         assertThat(locked.path("rank").asInt()).isEqualTo(2);
         assertThat(locked.path("group").asString()).isEqualTo("CHECK");
-        for (String hidden : List.of("code", "name", "pressureLevel", "noLocation")) {
+        for (String hidden : List.of("code", "name", "pressureLevel", "noLocation", "evidence")) {
             assertThat(locked.has(hidden)).as("잠긴 이슈에 %s 가 없어야 한다", hidden).isFalse();
         }
-        // 검증(Then): 연 이슈는 locked=false 이고 미리보기(이름·그룹·압력수준)는 그대로 있다.
+        // 검증(Then): 연 이슈는 locked=false 이고 미리보기(이름·그룹·압력수준)·근거는 그대로 있다.
         assertThat(opened.path("locked").asBoolean()).isFalse();
         assertThat(opened.path("name").asString()).isEqualTo("우선");
         assertThat(opened.path("pressureLevel").asString()).isEqualTo("H4");
+        assertThat(opened.path("evidence").get(0).asString()).isEqualTo("H4 수준 압력");
     }
 }

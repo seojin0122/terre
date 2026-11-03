@@ -32,22 +32,22 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
     /**
      * 이슈 하나. locked=true 면 무료 열람 제한에 막힌 이슈라, 서버가 순위·그룹·잠금표시만 내려 보내고
-     * 코드·이름·압력수준·위치유무는 값 자체를 비워(null) 응답 본문에서 뺀다(화면 잠금만으로는 우회 열람이 된다).
+     * 코드·이름·압력수준·위치유무·근거는 값 자체를 비워(null) 응답 본문에서 뺀다(화면 잠금만으로는 우회 열람이 된다).
      * 프런트 표시 어댑터(diagnosisIssues.ts)가 읽는 잠금 필드 이름이 locked 다.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IssueView(int rank, String code, String name, String group, String pressureLevel,
-            Boolean noLocation, boolean locked) {
+            Boolean noLocation, List<String> evidence, boolean locked) {
 
-        /** 열린 이슈: 미리보기(코드·이름·그룹·압력수준·위치유무)를 그대로 담는다. */
+        /** 열린 이슈: 미리보기(코드·이름·그룹·압력수준·위치유무)와 저장 당시 판정 근거를 그대로 담는다. */
         static IssueView opened(int rank, String code, String name, String group, String pressureLevel,
-                boolean noLocation) {
-            return new IssueView(rank, code, name, group, pressureLevel, noLocation, false);
+                boolean noLocation, List<String> evidence) {
+            return new IssueView(rank, code, name, group, pressureLevel, noLocation, evidence, false);
         }
 
-        /** 잠긴 이슈: 순위·그룹만 남기고 상세는 담지 않는다(null 이라 JSON 에서 빠진다). */
+        /** 잠긴 이슈: 순위·그룹만 남기고 상세(근거 포함)는 담지 않는다(null 이라 JSON 에서 빠진다). */
         static IssueView lockedRow(int rank, String group) {
-            return new IssueView(rank, null, null, group, null, null, true);
+            return new IssueView(rank, null, null, group, null, null, null, true);
         }
     }
 
@@ -94,7 +94,7 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
             // 열람 제한(selection)이 연 이슈만 상세를 담고, 나머지는 순위·그룹만 담아 상세를 응답에서 뺀다.
             issues.add(openIssueIds.contains(code)
                     ? IssueView.opened(rank, code, string(row, "name"), string(row, "group"),
-                            string(row, "pressureLevel"), bool(row, "noLocation"))
+                            string(row, "pressureLevel"), bool(row, "noLocation"), evidence(row))
                     : IssueView.lockedRow(rank, string(row, "group")));
         }
         Integer issueLimit = selection.context().limited() ? selection.context().freeIssueLimit() : null;
@@ -130,5 +130,12 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
     private static boolean bool(Map<String, Object> map, String key) {
         return Boolean.TRUE.equals(map.get(key));
+    }
+
+    /** 이슈 행에 저장된 근거 문자열 목록을 읽는다. 예전 진단(저장 때 evidence 를 안 남겼던 자료)은 빈 목록이다. */
+    @SuppressWarnings("unchecked")
+    private static List<String> evidence(Map<String, Object> row) {
+        Object value = row.get("evidence");
+        return value instanceof List<?> list ? (List<String>) list : List.of();
     }
 }
