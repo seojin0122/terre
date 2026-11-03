@@ -1,5 +1,7 @@
 package kr.terre.domain.evidence.presentation;
 
+import static org.hamcrest.Matchers.nullValue;
+
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -60,7 +62,7 @@ class CompanyReviewIntegrationTest {
         item=item("A",false);
         file=dir.resolve(UUID.randomUUID()+".pdf");Files.writeString(file,"%PDF-1.7 synthetic");
         upload=jdbc.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'report.pdf',?,now(),?) RETURNING id",Long.class,org,file.toString(),member);
-        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v2");
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v3");
         when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> {
             List<PdfAnalysis.Definition> definitions=inv.getArgument(2);
             return new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,screener.version(),1,definitions.stream().map(d ->
@@ -138,7 +140,7 @@ class CompanyReviewIntegrationTest {
         verify(screener,times(1)).analyze(any(),anyString(),anyList());
     }
     @Test void 같은_입력_동시_요청은_한번만_확보하고_만료_토큰은_저장할_수_없다() {
-        var input=sources.capture(org,criteria,screener.version()+":company-review-v1");
+        var input=sources.capture(org,criteria,screener.version()+":company-review-v2");
         var a=reviews.claim(org,member,input,false);var b=reviews.claim(org,member,input,false);
         assertThat(a.acquired()).isTrue();assertThat(b.acquired()).isFalse();
         jdbc.update("UPDATE company_evidence_review SET lease_until=now()-interval '1 second' WHERE id=?",a.review().id());
@@ -202,6 +204,69 @@ class CompanyReviewIntegrationTest {
         mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON)
                 .content(omitted.replace("}",",\"retry\":null}"))).andExpect(status().isOk());
         verify(screener,times(1)).analyze(any(),anyString(),anyList());
+    }
+    @Test void 입력_한도를_넘어도_저장된_결과와_원문을_읽을_수_있다() throws Exception {
+        when(screener.renderPage(any(),anyString(),eq(1))).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
+        var original=start(false);
+        long id=original.get("id").asLong();
+        var previous=reviews.find(id).orElseThrow();
+        jdbc.update("""
+                INSERT INTO report_snapshot(org_id,framework_code,format,status,data)
+                VALUES(?,?,'PDF','DONE',jsonb_build_object('synthetic',repeat('x',9000000)))
+                """,org,framework);
+        mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(staff)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceChanged").value(true))
+                .andExpect(jsonPath("$.coverageComplete").value(false)).andExpect(jsonPath("$.status").value("SUCCEEDED"));
+        mvc.perform(get(url()).with(authentication(staff))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(id)).andExpect(jsonPath("$[0].sources").doesNotExist());
+        mvc.perform(get("/api/v1/evidence-reviews/"+id+"/documents/UPLOAD/"+upload+"/pages/1").with(authentication(owner)))
+                .andExpect(status().isOk());
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(false)))
+                .andExpect(status().isBadRequest());
+        assertThat(reviews.find(id).orElseThrow()).isEqualTo(previous);
+    }
+
+    @Test void 큰_검토_묶음은_나눠서_모든_항목의_결과를_남긴다() throws Exception {
+        for(int n=0;n<19;n++) item("C"+n,false);
+        for(int n=0;n<3;n++) {
+            long indicator=n==0?item:jdbc.queryForObject("SELECT id FROM indicator WHERE framework_code=? AND code=?",
+                    Long.class,framework,"C"+(n-1));
+            jdbc.update("""
+                    INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key)
+                    VALUES(?,?,repeat('x',4500),'MANUAL','HIGH','PREDICTED','CORP_INPUT',now(),'manual')
+                    """,org,indicator);
+        }
+        var accepted=new java.util.HashSet<Long>();
+        var rejected=new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(inv -> {
+            Request req=inv.getArgument(0);
+            if(json.writeValueAsString(req).length()>180000) {
+                rejected.incrementAndGet();return new Result(List.of(),"REVIEW_CONTEXT_LIMIT");
+            }
+            return new Result(req.items().stream().map(i -> {
+                assertThat(accepted.add(i.indicator().id())).isTrue();
+                return new Finding(i.indicator().id(),i.siteId(),Assessment.SUPPORT_FOUND,"확인할 자료가 있습니다.",
+                        List.of(),List.of(i.sources().get(0).ref()),null);
+            }).toList(),null);
+        }).when(analyzer).review(any());
+        var result=start(false);
+        assertThat(rejected.get()).isPositive();
+        assertThat(accepted).hasSize(20);
+        assertThat(result.get("findings").size()).isEqualTo(20);
+        assertThat(result.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(result.get("issues").size()).isZero();
+    }
+
+    @Test void 진행_조회는_신규_자료를_재수집하지_않는다() throws Exception {
+        doNothing().when(executor).execute(any());
+        long id=start(false).get("id").asLong();
+        jdbc.update("""
+                INSERT INTO report_snapshot(org_id,framework_code,format,status,data)
+                VALUES(?,?,'PDF','DONE',jsonb_build_object('synthetic',repeat('x',9000000)))
+                """,org,framework);
+        mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(staff)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PROCESSING"))
+                .andExpect(jsonPath("$.sourceChanged").value(nullValue()));
     }
     @Test void 실행_여유가_없으면_실패로_남겨_같은_입력으로_재시도한다() throws Exception {
         doThrow(new java.util.concurrent.RejectedExecutionException()).when(executor).execute(any());

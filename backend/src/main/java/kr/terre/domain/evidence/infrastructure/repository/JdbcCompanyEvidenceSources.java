@@ -114,9 +114,9 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         Snapshot snapshot=new Snapshot(criteria,targets,sites,List.copyOf(docs),List.copyOf(sources),analyzerVersion);
         try {
             byte[] bytes=json.writeValueAsBytes(snapshot);
-            if(bytes.length>8*1024*1024) throw new IllegalArgumentException("전체 자료가 분석 한도를 넘었습니다. 검토 범위를 나눠 주세요.");
+            if(bytes.length>8*1024*1024) throw new InputTooLarge();
             return new Captured(snapshot,HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-        } catch(IllegalArgumentException e) { throw e; }
+        } catch(InputTooLarge e) { throw e; }
         catch(Exception e) { throw new IllegalStateException("검토 입력의 지문을 만들지 못했습니다."); }
     }
 

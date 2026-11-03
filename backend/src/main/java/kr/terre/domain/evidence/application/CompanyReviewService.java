@@ -9,12 +9,14 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 @Service
+@Slf4j
 public class CompanyReviewService {
-    public record View(CompanyEvidenceReview review,boolean sourceChanged) {}
+    public record View(CompanyEvidenceReview review,Boolean sourceChanged) {}
     private final CompanyReviewRepository reviews;
     private final CompanyEvidenceSources sources;
     private final PdfScreener screener;
@@ -32,7 +34,7 @@ public class CompanyReviewService {
         access(actor,orgId);
         Captured input;
         try { input=sources.capture(orgId,criteria,version()); }
-        catch(IllegalArgumentException e) { throw new CustomException(ErrorCode.INVALID_REQUEST,e.getMessage()); }
+        catch(CompanyEvidenceSources.InputTooLarge e) { throw new CustomException(ErrorCode.INVALID_REQUEST,e.getMessage()); }
         if(input.snapshot().targets().isEmpty())
             throw new CustomException(ErrorCode.INVALID_REQUEST,"회사에서 사용할 공시 기준과 활성 항목을 먼저 골라 주세요.");
         CompanyReviewRepository.Claim claim;
@@ -45,24 +47,34 @@ public class CompanyReviewService {
                 throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
             }
         }
-        return new View(reviews.find(claim.review().id()).orElseThrow(),false);
+        var result=reviews.find(claim.review().id()).orElseThrow();
+        boolean changed="SOURCE_CHANGED".equals(result.errorCode()) || result.issues().contains("SOURCE_CHANGED");
+        return new View(result,result.status()==Status.PROCESSING?null:changed);
     }
     public View read(Actor actor,long id) {
-        var review=reviews.find(id).orElseThrow(() -> new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND));
-        access(actor,review.orgId());
-        return new View(review,!sources.capture(review.orgId(),review.snapshot().criteria(),version()).fingerprint().equals(review.inputHash()));
+        var review=authorizedReview(actor,id);
+        // 진행 조회는 저장 상태만 읽는다. 현재 입력의 비교 실패로 과거 결과를 막지 않는다.
+        if(review.status()==Status.PROCESSING) return new View(review,null);
+        if(!version().equals(review.snapshot().analyzerVersion())) return new View(review,true);
+        try {
+            return new View(review,!sources.capture(review.orgId(),review.snapshot().criteria(),version()).fingerprint().equals(review.inputHash()));
+        } catch(CompanyEvidenceSources.InputTooLarge e) {
+            return new View(review,true);
+        } catch(RuntimeException e) {
+            log.warn("회사 검토 자료 변경 여부 확인 실패 reviewId={}",id);
+            return new View(review,null);
+        }
     }
-    public List<View> list(Actor actor,long org) {
+    public List<History> list(Actor actor,long org) {
         access(actor,org);
-        return reviews.list(org).stream().map(r -> new View(r,
-                !sources.capture(org,r.snapshot().criteria(),version()).fingerprint().equals(r.inputHash()))).toList();
+        return reviews.list(org);
     }
     public byte[] page(Actor actor,long id,DocumentKind kind,long documentId,int page) {
-        var view=read(actor,id);
-        var document=view.review().snapshot().documents().stream().filter(d -> d.kind()==kind && d.id()==documentId)
+        var review=authorizedReview(actor,id);
+        var document=review.snapshot().documents().stream().filter(d -> d.kind()==kind && d.id()==documentId)
                 .findFirst().orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
         if(page<1 || page>100) throw new CustomException(ErrorCode.INVALID_REQUEST);
-        var path=sources.open(view.review().orgId(),document)
+        var path=sources.open(review.orgId(),document)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
         try {
             if(!files.fingerprint(path).equals(document.fingerprint())) throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
@@ -73,7 +85,12 @@ public class CompanyReviewService {
         } catch(CustomException e) { throw e; }
         catch(RuntimeException e) { throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE); }
     }
-    private String version() { return screener.version()+":company-review-v1"; }
+    private CompanyEvidenceReview authorizedReview(Actor actor,long id) {
+        var review=reviews.find(id).orElseThrow(() -> new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND));
+        access(actor,review.orgId());
+        return review;
+    }
+    private String version() { return screener.version()+":company-review-v2"; }
     private void access(Actor actor,long org) {
         if(actor.role()==MemberRole.CORP && (actor.orgId()==null || actor.orgId()!=org)
                 || organizations.nameOf(org).isEmpty()) throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);

@@ -66,8 +66,16 @@ public class JdbcCompanyReviewRepository implements CompanyReviewRepository {
     @Override public Optional<CompanyEvidenceReview> find(long id) {
         return jdbc.query("SELECT * FROM company_evidence_review WHERE id=?",this::map,id).stream().findFirst();
     }
-    @Override public List<CompanyEvidenceReview> list(long orgId) {
-        return jdbc.query("SELECT * FROM company_evidence_review WHERE org_id=? ORDER BY id DESC LIMIT 20",this::map,orgId);
+    @Override public List<History> list(long orgId) {
+        return jdbc.query("""
+                SELECT id,org_id,status,phase,snapshot->'criteria'->>'periodStart' AS period_start,
+                  snapshot->'criteria'->>'periodEnd' AS period_end,snapshot->>'analyzerVersion' AS analyzer_version,
+                  attempts,error_code,created_at,updated_at
+                FROM company_evidence_review WHERE org_id=? ORDER BY id DESC LIMIT 20
+                """,(r,n) -> new History(r.getLong("id"),r.getLong("org_id"),Status.valueOf(r.getString("status")),
+                Phase.valueOf(r.getString("phase")),new Criteria(java.time.LocalDate.parse(r.getString("period_start")),
+                java.time.LocalDate.parse(r.getString("period_end"))),r.getString("analyzer_version"),r.getInt("attempts"),
+                r.getString("error_code"),r.getObject("created_at",OffsetDateTime.class),r.getObject("updated_at",OffsetDateTime.class)),orgId);
     }
     private CompanyEvidenceReview map(ResultSet r,int row) throws SQLException {
         return new CompanyEvidenceReview(r.getLong("id"),r.getLong("org_id"),Status.valueOf(r.getString("status")),

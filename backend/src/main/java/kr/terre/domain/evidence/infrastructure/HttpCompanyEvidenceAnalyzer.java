@@ -14,6 +14,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 public class HttpCompanyEvidenceAnalyzer implements CompanyEvidenceAnalyzer {
+    private static final int MAX_CONTEXT_CHARS=180_000;
     private final ObjectMapper json;
     private final URI url;
     private final HttpClient http=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
@@ -23,8 +24,15 @@ public class HttpCompanyEvidenceAnalyzer implements CompanyEvidenceAnalyzer {
     }
     @Override public CompanyEvidenceReview.Result review(CompanyEvidenceReview.Request input) {
         try {
+            long sourceChars=0;
+            for(var item:input.items()) for(var source:item.sources()) {
+                sourceChars+=source.content().codePointCount(0,source.content().length());
+                if(sourceChars>MAX_CONTEXT_CHARS) return failure("REVIEW_CONTEXT_LIMIT");
+            }
+            String body=json.writeValueAsString(input);
+            if(body.codePointCount(0,body.length())>MAX_CONTEXT_CHARS) return failure("REVIEW_CONTEXT_LIMIT");
             var request=HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(150)).header("Content-Type","application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(input))).build();
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             return BoundedHttpExchange.send(http,request,Duration.ofSeconds(150),2*1024*1024,response -> {
                 if(response.statusCode()!=200) return failure("REVIEW_UNAVAILABLE");
                 return json.readValue(response.body(),CompanyEvidenceReview.Result.class);

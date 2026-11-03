@@ -30,8 +30,9 @@ public class CompanyReviewController {
         return ResponseEntity.status("PROCESSING".equals(result.status())?202:200).cacheControl(CacheControl.noStore()).body(result);
     }
     @GetMapping("/api/v1/organizations/{orgId}/evidence-reviews")
-    public ResponseEntity<List<CompanyReviewResponse>> list(@CurrentActor Actor actor,@PathVariable long orgId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reviews.list(actor,orgId).stream().map(CompanyReviewResponse::from).toList());
+    public ResponseEntity<List<CompanyReviewResponse.HistoryResponse>> list(@CurrentActor Actor actor,@PathVariable long orgId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reviews.list(actor,orgId).stream()
+                .map(CompanyReviewResponse.HistoryResponse::from).toList());
     }
     @GetMapping("/api/v1/evidence-reviews/{id}")
     public ResponseEntity<CompanyReviewResponse> read(@CurrentActor Actor actor,@PathVariable long id) {

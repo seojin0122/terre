@@ -1,5 +1,6 @@
 package kr.terre.domain.evidence.application;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,7 +29,7 @@ public class CompanyReviewWorker {
         List<String> issues=new ArrayList<>();
         try {
             if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
-            if(!sources.capture(review.orgId(),snapshot.criteria(),snapshot.analyzerVersion()).fingerprint().equals(review.inputHash())) {
+            if(inputChanged(review)) {
                 reviews.finish(id,token,Status.FAILED,"SOURCE_CHANGED");return;
             }
             var definitions=snapshot.targets().stream().map(Target::indicator).toList();
@@ -46,27 +47,48 @@ public class CompanyReviewWorker {
                 }
             }
             for(var d:documents) if(!complete(d.status())) issues.add(d.ref()+":"+d.status()+":"+d.errorCode());
+            boolean documentsComplete=issues.isEmpty();
             var items=CompanyReviewRules.items(snapshot,documents);
+            var pending=new ArrayDeque<List<ReviewItem>>();
             for(int offset=0;offset<items.size();offset+=20) {
-                var batch=items.subList(offset,Math.min(offset+20,items.size()));
-                var request=new Request(snapshot.criteria().periodStart().toString(),snapshot.criteria().periodEnd().toString(),batch,issues.isEmpty());
+                pending.addLast(items.subList(offset,Math.min(offset+20,items.size())));
+            }
+            int batchIndex=0;
+            while(!pending.isEmpty()) {
+                var batch=pending.removeFirst();
+                var request=new Request(snapshot.criteria().periodStart().toString(),snapshot.criteria().periodEnd().toString(),batch,documentsComplete);
                 boolean overLimit=batch.stream().anyMatch(i -> i.sources().size()>500
                         || i.sources().stream().anyMatch(s -> s.content().length()>30000));
+                if(!save(id,token,Phase.REVIEW,documents,findings,issues)) return;
                 var result=overLimit?new Result(List.of(),"REVIEW_CONTEXT_LIMIT"):analyzer.review(request);
+                if(result!=null && "REVIEW_CONTEXT_LIMIT".equals(result.errorCode()) && batch.size()>1) {
+                    int mid=batch.size()/2;
+                    pending.addFirst(batch.subList(mid,batch.size()));
+                    pending.addFirst(batch.subList(0,mid));
+                    continue;
+                }
                 try { findings.addAll(CompanyReviewRules.validate(request,result)); }
                 catch(IllegalArgumentException e) {
-                    issues.add("REVIEW_BATCH:"+(offset/20)+":"+(result==null || result.errorCode()==null?"INVALID_REVIEW_OUTPUT":result.errorCode()));
+                    issues.add("REVIEW_BATCH:"+batchIndex+":"+(result==null || result.errorCode()==null?"INVALID_REVIEW_OUTPUT":result.errorCode()));
                     for(var item:batch) findings.add(CompanyReviewRules.fallback(item,"종합 분석을 완료하지 못했습니다. 기존 자료를 직접 확인해 주세요.",TaskKind.UPDATE_ANALYSIS));
                 }
+                batchIndex++;
                 if(!save(id,token,Phase.REVIEW,documents,findings,issues)) return;
             }
             // 처리 중 추가·수정된 자료를 과거 입력에 섞지 않는다. 원래 시점의 결과를 남기고 다시 검토하도록 알린다.
-            if(!sources.capture(review.orgId(),snapshot.criteria(),snapshot.analyzerVersion()).fingerprint().equals(review.inputHash())) issues.add("SOURCE_CHANGED");
+            if(inputChanged(review)) issues.add("SOURCE_CHANGED");
             if(!save(id,token,Phase.REVIEW,documents,findings,issues)) return;
             reviews.finish(id,token,issues.isEmpty()?Status.SUCCEEDED:Status.PARTIAL,null);
         } catch(RuntimeException e) {
             reviews.finish(id,token,Status.FAILED,"REVIEW_PROCESSING_FAILED");
         }
+    }
+
+    private boolean inputChanged(CompanyEvidenceReview review) {
+        var snapshot=review.snapshot();
+        try {
+            return !sources.capture(review.orgId(),snapshot.criteria(),snapshot.analyzerVersion()).fingerprint().equals(review.inputHash());
+        } catch(CompanyEvidenceSources.InputTooLarge e) { return true; }
     }
 
     private DocumentResult analyze(Actor actor,long org,Document doc,String ref,List<PdfAnalysis.Definition> definitions) {
@@ -78,6 +100,8 @@ public class CompanyReviewWorker {
                 return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
             if(doc.kind()==DocumentKind.UPLOAD) {
                 var pdf=pdfs.analyze(actor,doc.id(),definitions.stream().map(PdfAnalysis.Definition::id).toList());
+                if(!pdf.fileSha256().equals(doc.fingerprint()))
+                    return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
                 if(!pdf.indicators().equals(definitions))
                     return new DocumentResult(ref,"FAILED",pdf.id(),List.of(),definitions,"INDICATORS_CHANGED");
                 return new DocumentResult(ref,pdf.status().name(),pdf.id(),pdf.candidates(),definitions,pdf.errorCode());

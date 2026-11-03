@@ -10,5 +10,5 @@ public interface CompanyReviewRepository {
             List<CompanyEvidenceReview.DocumentResult> documents,List<CompanyEvidenceReview.Finding> findings,List<String> issues);
     void finish(long id,String token,CompanyEvidenceReview.Status status,String errorCode);
     Optional<CompanyEvidenceReview> find(long id);
-    List<CompanyEvidenceReview> list(long orgId);
+    List<CompanyEvidenceReview.History> list(long orgId);
 }

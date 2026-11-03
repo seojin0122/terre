@@ -15,6 +15,8 @@ public record CompanyEvidenceReview(long id,long orgId,Status status,Phase phase
     public enum TaskKind { VERIFY_EVIDENCE, REQUEST_DOCUMENT, COMPLETE_PERIOD, CONFIRM_SCOPE,
         CONFIRM_IMPLEMENTATION, MEASUREMENT_PLAN, UPDATE_ANALYSIS, REVIEW_EXPLANATION }
     public enum Priority { HIGH, MEDIUM, LOW }
+    public record History(long id,long orgId,Status status,Phase phase,Criteria criteria,String analyzerVersion,
+            int attempts,String errorCode,OffsetDateTime createdAt,OffsetDateTime updatedAt) {}
     public record Criteria(LocalDate periodStart,LocalDate periodEnd) {
         public Criteria {
             if(periodStart==null || periodEnd==null || periodStart.isAfter(periodEnd))

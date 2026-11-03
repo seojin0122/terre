@@ -12,7 +12,7 @@ public final class CompanyReviewRules {
     private CompanyReviewRules() {}
     public static String key(long indicator,Long site) { return indicator+":"+site; }
 
-    public static List<ReviewItem> items(Snapshot snapshot,List<DocumentResult> documents) {
+    public static List<Source> sources(Snapshot snapshot,List<DocumentResult> documents) {
         List<Source> sources=new ArrayList<>(snapshot.sources());
         for(var d:documents) for(int n=0;n<d.candidates().size();n++) {
             var c=d.candidates().get(n);
@@ -22,6 +22,11 @@ public final class CompanyReviewRules {
                     c.evidenceType()==PdfAnalysis.EvidenceType.TEXT?"PREDICTED":"VISUAL_UNVERIFIED",
                     null,c.statementKind().name(),c.indicatorId(),true));
         }
+        return List.copyOf(sources);
+    }
+
+    public static List<ReviewItem> items(Snapshot snapshot,List<DocumentResult> documents) {
+        var sources=sources(snapshot,documents);
         List<ReviewItem> items=new ArrayList<>();
         for(var target:snapshot.targets()) {
             var d=target.indicator();
