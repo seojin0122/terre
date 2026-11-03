@@ -1,6 +1,16 @@
 # Screening 서비스 실행과 연결 확인
 
-S15P31C107-33은 FastAPI 서비스의 실행 골격과 백엔드 연결을 구성해요. 135번에서 추가한 PDF 공시 근거 추출·GMS Responses 연결·후보 저장 API는 [기업 PDF 분석](pdf-evidence-screening.md)을 참고해요. 종명 추출은 별도 범위예요.
+S15P31C107-33에서 FastAPI와 백엔드의 연결을 구성했어요. 기업 PDF 공시 후보 분석은 [135번 계약](pdf-evidence-screening.md), 고객 프로젝트 문서에서 종명 후보를 찾는 기능은 아래 48번 계약을 따릅니다.
+
+## 고객 프로젝트의 문서 종 후보 (S15P31C107-48)
+
+- 컨설턴트와 관리자가 `POST /api/v1/projects/{id}/candidates/document`에 multipart 필드 `file`로 PDF·DOCX를 올려요. 백엔드는 프로젝트의 읍면동과 보호등급이 있는 국가생물종 국명·KTSN을 읽고 내부 FastAPI `POST /species`에 파일과 종 목록을 넘겨요. 규칙 추출에는 모델 설정이나 API 키가 필요 없어요.
+- 내부 요청은 `{filePath, fileName, species: [{ktsn, name, grade}]}`예요. 내부 응답은 `{fileKind, units, extractor, mentions: [{ktsn, name, grade, page, count, quote}], warnings}`예요. `extractor`는 `rules:species-name-match/1`이고 출처 위치는 PDF의 `p.3`, DOCX의 `단락 1` 또는 `단락 1-4` 형식이에요.
+- 프로젝트 API는 201과 `{fileName, fileKind, units, extractor, mentions, created, duplicates, warnings}`를 반환해요. `units`는 PDF 전체 쪽 수 또는 DOCX의 비어 있지 않은 본문 문단과 표 행의 수예요. 표는 한 행의 셀에 문단이 여러 개 있어도 한 단위로 세고, 완성본과 같이 약 3,000자씩 묶어 출처 범위를 표시해요.
+- 문서의 언급은 관측 여부와 별개예요. ‘수달이 발견되지 않았다’도 직원이 판단할 후보예요. 숫자, 좌표 표지, Geohash나 Plus Code 형식이 포함된 인용문은 생략하고, 그런 정보가 있는 파일 이름은 일반 이름으로 표시해요. 후보에는 종명·읍면동 코드와 페이지 또는 문단 위치를 남겨요. 원본은 기존 직원 전용 후보 파일 API에서 확인할 수 있어요.
+- 새 후보는 `DOCUMENT / UNREVIEWED`로 저장해 [61번 후보 검토](candidate-review.md)에 연결해요. 프로젝트·파일 SHA-256·KTSN·출처 위치가 같은 후보는 기존 검토 상태를 보존해요. 파일 이름이 같아도 파일 내용이나 프로젝트가 다르면 별개예요. 후보가 생기지 않은 업로드는 요약 로그만 남기고 파일을 정리해요.
+- PDF는 앞에서부터 최대 500쪽·텍스트 160,000자를 읽어요. 일부만 읽은 경우에도 그 범위의 후보를 반환하며, 내부 경고 `PDF_PARTIAL:<읽은 쪽 수>`는 프로젝트 응답에서 전체 쪽 수와 읽은 쪽 수를 안내하는 문장으로 표시해요. 문서를 전부 읽고 텍스트가 없으면 `NO_TEXT`를 표시하고, 텍스트가 있으나 후보가 없으면 빈 경고와 0건을 반환해요.
+- 파일은 30MiB 이하, DOCX 본문 XML 4MiB·텍스트 160,000자, 결과 2,000건까지 처리해요. 이 상한을 초과하면 413, 지원하지 않는 형식은 415, 손상·암호화 문서는 422, 분석 서비스 장애는 503이에요.
 
 ## API와 설정
 

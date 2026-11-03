@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.config import load_settings
 from app.pdf_models import ScreenRequest, ScreenResponse, PageRequest
 from app.pdf_screen import screen_pdf
+from app.species_screen import SpeciesRequest, SpeciesResponse, screen_species
 
 
 @asynccontextmanager
@@ -25,6 +26,11 @@ def health() -> dict[str, str]:
 @app.post("/screen", response_model=ScreenResponse)
 def screen(req: ScreenRequest) -> ScreenResponse:
     return screen_pdf(req, app.state.settings)
+
+
+@app.post("/species", response_model=SpeciesResponse)
+def species(req: SpeciesRequest) -> SpeciesResponse:
+    return screen_species(req, app.state.settings.upload_dir)
 
 
 @app.post("/screen/page")

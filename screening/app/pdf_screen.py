@@ -130,7 +130,7 @@ def measured_pairs(source: str):
         yield Decimal(value), compact(token.group()), match.start(), token.end()
 
 
-def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
+def resolve_document(file_path: str, base: Path) -> Path:
     # 레퍼런스처럼 업로드 폴더를 벗어나는 상대·절대·심볼릭 링크 경로를 거절한다.
     if "\x00" in file_path or file_path.startswith(("//", "\\\\")):
         raise AnalysisError("FILE_UNAVAILABLE")
@@ -140,15 +140,10 @@ def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
         path = (raw if raw.is_absolute() else root / raw).resolve(strict=True)
         if not path.is_relative_to(root) or not path.is_file():
             raise AnalysisError("FILE_UNAVAILABLE")
-        if path.suffix.lower() != ".pdf" or Path(file_name).suffix.lower() != ".pdf":
-            raise AnalysisError("UNSUPPORTED_FILE")
         if path.stat().st_size > MAX_BYTES:
             raise AnalysisError("DOCUMENT_LIMIT")
         if path.stat().st_size == 0:
             raise AnalysisError("EMPTY_FILE")
-        with path.open("rb") as stream:
-            if not stream.read(8).startswith(b"%PDF-"):
-                raise AnalysisError("INVALID_PDF")
         return path
     except AnalysisError:
         raise
@@ -156,19 +151,45 @@ def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
         raise AnalysisError("FILE_UNAVAILABLE") from None
 
 
+def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
+    path = resolve_document(file_path, base)
+    if path.suffix.lower() != ".pdf" or Path(file_name).suffix.lower() != ".pdf":
+        raise AnalysisError("UNSUPPORTED_FILE")
+    try:
+        with path.open("rb") as stream:
+            if not stream.read(8).startswith(b"%PDF-"):
+                raise AnalysisError("INVALID_PDF")
+    except OSError:
+        raise AnalysisError("FILE_UNAVAILABLE") from None
+    return path
+
+
 def read_pages(req: ScreenRequest, base: Path) -> list[str]:
-    path = resolve_pdf(req.filePath, req.fileName, base)
+    pages, _ = read_pdf_pages(req.filePath, req.fileName, base, page_limit=MAX_PAGES)
+    return pages
+
+
+def read_pdf_pages(file_path: str, file_name: str, base: Path, *,
+                   page_limit: int, allow_partial: bool = False) -> tuple[list[str], int]:
+    path = resolve_pdf(file_path, file_name, base)
     try:
         reader = PdfReader(path)
         if reader.is_encrypted and not reader.decrypt(""):
             raise AnalysisError("ENCRYPTED_PDF")
-        if len(reader.pages) > MAX_PAGES:
+        total = len(reader.pages)
+        if total > page_limit and not allow_partial:
             raise AnalysisError("DOCUMENT_LIMIT")
-        # 읽지 못한 페이지를 조용히 생략해 정상 완료로 보고하지 않는다.
-        pages = [(page.extract_text() or "").replace("\r\n", "\n") for page in reader.pages]
-        if sum(map(len, pages)) > MAX_CHARS:
-            raise AnalysisError("DOCUMENT_LIMIT")
-        return pages
+        pages = []
+        chars = 0
+        for index in range(min(total, page_limit)):
+            text = (reader.pages[index].extract_text() or "").replace("\r\n", "\n")
+            chars += len(text)
+            if chars > MAX_CHARS:
+                if allow_partial:
+                    break
+                raise AnalysisError("DOCUMENT_LIMIT")
+            pages.append(text)
+        return pages, total
     except AnalysisError:
         raise
     except (OSError, ValueError, RuntimeError):

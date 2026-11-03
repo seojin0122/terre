@@ -58,9 +58,13 @@ public class SpeciesCandidateEntity extends BaseTimeEntity {
 	@Column(name = "source_kind", length = 20, nullable = false)
 	private CandidateSourceKind sourceKind;
 
-	/** 출처 표시 */
+	/** 기존 출처 표시 또는 신규 문서 후보의 중복 식별값 */
 	@Column(name = "source_label", length = 300, nullable = false)
 	private String sourceLabel;
+
+	/** 신규 문서 후보에 표시하는 파일 이름 */
+	@Column(name = "document_name", length = 300)
+	private String documentName;
 
 	/** 출처 위치 */
 	@Column(name = "source_ref", length = 100, nullable = false)
