@@ -67,4 +67,16 @@ class EvidenceAssessmentServiceTest {
 		// 검증(Then): 남길 지표가 없으므로 저장소를 한 번도 부르면 안 된다.
 		verifyNoInteractions(repository);
 	}
+
+	@Test
+	void 진단_후에는_map과_site_규칙_지표도_자동_근거_대상으로_읽는다() {
+		// 지도 분석과 사업장 등록 값도 같은 진단에서 자동 근거를 만드는 대상이다.
+		given(indicatorInputService.listActiveByRule("diag")).willReturn(List.of());
+		EvidenceAssessmentService service = new EvidenceAssessmentService(indicatorInputService, repository);
+
+		service.recordFromAssessment(3L, 9L, 100L);
+
+		verify(indicatorInputService).listActiveByRule("map");
+		verify(indicatorInputService).listActiveByRule("site");
+	}
 }
