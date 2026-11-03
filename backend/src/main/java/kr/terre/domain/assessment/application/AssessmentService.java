@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import kr.terre.domain.assessment.model.AssessmentRepository;
 import kr.terre.domain.assessment.model.HexMapRepository;
 import kr.terre.domain.assessment.model.HexMapRules;
@@ -17,6 +18,8 @@ import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryClassificationView;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.site.application.SiteAccess;
+import kr.terre.global.exception.CustomException;
+import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.permission.RequireRole;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AssessmentService {
+
+    // 진단을 계산할 수 있는 업종 분류 체계. 완성본은 이 체계가 아니면(미선택·LEGACY 등) 계산 전에 거절한다.
+    private static final String KSIC11_SCHEME = "KSIC11";
 
     private final SiteAccess siteAccess;
     private final AssessmentRepository repository;
@@ -114,6 +120,10 @@ public class AssessmentService {
     @RequireRole({MemberRole.CORP, MemberRole.CONSULTANT, MemberRole.ADMIN})
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public long saveAssessment(Actor actor, long siteId) {
+        // 0) 업종을 선택했는지, KSIC11 분류인지 미리 확인한다(완성본은 이 두 경우를 계산 전에 거절한다).
+        // 81이 46(압력 계산)을 부르기 전에 보장하는 사전조건이다.
+        requireDiagnosableIndustry(siteAccess.industryProfile(actor, siteId).industryCode());
+
         // 1) 압력 13개와 이슈별 확인 우선 그룹을 계산한다(같은 트랜잭션, 대조표 버전이 중간에 안 바뀐다).
         List<PressureResult> pressureResults = pressures(actor, siteId);
         List<IssuePriorityRules.IssueResult> issueResults = issuePriorities(actor, siteId);
@@ -231,6 +241,45 @@ public class AssessmentService {
         return priority.noLocation()
                 ? List.of(priority.pressureLevel() + " 수준 압력(위치 정보 없음)")
                 : List.of(priority.pressureLevel() + " 수준 압력");
+    }
+
+    /**
+     * 사업장의 가장 최근 진단을 읽는다. 저장 당시 사업장 입력 번호(site_input_revision)가 지금 사업장의
+     * 입력 변경 번호와 다르거나 확인할 수 없으면(null, 예전 자료) 과거 결과로 구분한다(stale=true) —
+     * 지우거나 자동으로 다시 진단하지 않고, 저장된 결과를 그대로 돌려준다.
+     *
+     * @param actor  지금 요청한 사람(역할·소속 기업). 사업장 소유권 확인에 쓰인다.
+     * @param siteId 조회할 사업장 번호. 다른 기업 사업장이면 404.
+     * @return 가장 최근 진단. 한 번도 진단한 적 없으면 빈 Optional.
+     */
+    @RequireRole({MemberRole.CORP, MemberRole.CONSULTANT, MemberRole.ADMIN})
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Optional<AssessmentView> latest(Actor actor, long siteId) {
+        SiteAccess.IndustryProfile profile = siteAccess.industryProfile(actor, siteId);
+        return repository.latestAssessment(siteId).map(stored -> {
+            boolean stale = stored.siteInputRevision() == null
+                    || !stored.siteInputRevision().equals(profile.inputRevision());
+            return new AssessmentView(stored.id(), stale, stored.input(), stored.summary(),
+                    stored.spatial(), stored.resultSnapshot());
+        });
+    }
+
+    /** 사업장의 가장 최근 진단 조회 결과. stale=true 면 지금 사업장 정보와 다른(또는 확인 불가한) 과거 결과다. */
+    public record AssessmentView(long id, boolean stale, Map<String, Object> input, Map<String, Object> summary,
+            Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
+
+    /**
+     * 업종을 선택했는지, 그 업종이 KSIC11 분류인지 확인한다. 업종 미선택이거나 KSIC11이 아닌 분류(LEGACY 등)면
+     * 압력·이슈 계산을 시작하기 전에 거절한다(완성본과 같은 사전조건).
+     */
+    private void requireDiagnosableIndustry(String industryCode) {
+        if (industryCode == null || industryCode.isBlank()) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "업종을 먼저 선택해 주세요.");
+        }
+        String scheme = industries.schemeOf(industryCode).orElse(null);
+        if (!KSIC11_SCHEME.equals(scheme)) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "KSIC11 분류가 아닌 업종은 진단할 수 없습니다.");
+        }
     }
 
     /** 업종의 ISIC5 연결 현황(후보 전체·상태·버전·출처)을 JSONB 에 담을 수 있는 모양으로 바꾼다. */

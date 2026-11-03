@@ -1,8 +1,10 @@
 package kr.terre.domain.assessment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
@@ -20,6 +22,7 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.site.application.SiteAccess;
+import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -147,6 +150,7 @@ class AssessmentServiceTest {
         Actor actor = new Actor(7L, MemberRole.CORP, 3L);
         given(siteAccess.industryProfile(actor, 9L))
                 .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         given(repository.industryPressureRows("35112")).willReturn(
                 List.of(new IndustryPressureRow("CLIMATE", "H4", new BigDecimal("0.800"))));
@@ -207,5 +211,101 @@ class AssessmentServiceTest {
 
         // 검증(Then): 사업장 목록 정렬용 캐시도 갱신해야 한다 — 위치민감도 HIGH, ISSUE1 하나가 FIRST 이므로 first=1·check=0·ref=0.
         verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
+    }
+
+    @Test
+    void 저장때_입력번호와_지금_입력번호가_같으면_최신_결과다() {
+        // 준비(Given): 7번 회원, 9번 사업장. 지금 사업장 입력 변경 번호는 5다.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        // 준비(Given): 저장된 진단도 그때 입력 변경 번호가 5였다(같음).
+        given(repository.latestAssessment(9L)).willReturn(Optional.of(
+                new AssessmentRepository.StoredAssessment(100L, 5L, Map.of("industryCode", "35112"),
+                        Map.of(), Map.of(), Map.of("pressures", List.of()))));
+
+        // 실행(When): 9번 사업장의 가장 최근 진단을 읽는다.
+        var view = service.latest(actor, 9L);
+
+        // 검증(Then): 입력 변경 번호가 같으므로 최신 결과(stale=false)여야 한다.
+        assertThat(view).isPresent();
+        assertThat(view.get().id()).isEqualTo(100L);
+        assertThat(view.get().stale()).isFalse();
+    }
+
+    @Test
+    void 저장때_입력번호가_지금과_다르면_과거_결과로_구분한다() {
+        // 준비(Given): 지금 사업장 입력 변경 번호는 6인데, 저장된 진단은 5일 때 했다(그 사이 사업장 입력이 바뀜).
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 6L));
+        given(repository.latestAssessment(9L)).willReturn(Optional.of(
+                new AssessmentRepository.StoredAssessment(100L, 5L, Map.of(), Map.of(), Map.of(), Map.of())));
+
+        // 실행(When): 9번 사업장의 가장 최근 진단을 읽는다.
+        var view = service.latest(actor, 9L);
+
+        // 검증(Then): 입력 변경 번호가 다르므로 과거 결과(stale=true)여야 하고, 결과 자체는 지우지 않고 그대로 돌려줘야 한다.
+        assertThat(view).isPresent();
+        assertThat(view.get().stale()).isTrue();
+    }
+
+    @Test
+    void 저장때_입력번호가_없으면_확인할_수_없어_과거_결과로_구분한다() {
+        // 준비(Given): 저장된 진단에 site_input_revision 이 없다(예전 자료).
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(repository.latestAssessment(9L)).willReturn(Optional.of(
+                new AssessmentRepository.StoredAssessment(100L, null, Map.of(), Map.of(), Map.of(), Map.of())));
+
+        // 실행(When): 9번 사업장의 가장 최근 진단을 읽는다.
+        var view = service.latest(actor, 9L);
+
+        // 검증(Then): 비교할 입력 변경 번호가 없으므로 과거 결과(stale=true)로 봐야 한다.
+        assertThat(view).isPresent();
+        assertThat(view.get().stale()).isTrue();
+    }
+
+    @Test
+    void 진단을_한번도_안했으면_빈_결과다() {
+        // 준비(Given): 9번 사업장에 저장된 진단이 없다.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(repository.latestAssessment(9L)).willReturn(Optional.empty());
+
+        // 실행(When): 9번 사업장의 가장 최근 진단을 읽는다.
+        var view = service.latest(actor, 9L);
+
+        // 검증(Then): 빈 결과여야 한다(자동으로 진단을 만들지 않는다).
+        assertThat(view).isEmpty();
+    }
+
+    @Test
+    void 업종을_선택하지_않았으면_진단_저장을_거절한다() {
+        // 준비(Given): 7번 회원, 9번 사업장인데 업종코드가 없다(업종 미선택).
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, null, null, 1L));
+
+        // 실행(When)+검증(Then): 저장을 시도하면 거절돼야 하고, 계산은 아예 시작되면 안 된다.
+        assertThatThrownBy(() -> service.saveAssessment(actor, 9L)).isInstanceOf(CustomException.class);
+        verify(repository, never()).pressureCodesInOrder();
+        verify(repository, never()).saveAssessment(any());
+    }
+
+    @Test
+    void KSIC11이_아닌_분류의_업종이면_진단_저장을_거절한다() {
+        // 준비(Given): 9번 사업장의 업종코드는 있지만, 그 업종의 분류 체계가 KSIC11이 아니다(LEGACY).
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "OLD001", null, 1L));
+        given(industries.schemeOf("OLD001")).willReturn(Optional.of("LEGACY"));
+
+        // 실행(When)+검증(Then): 저장을 시도하면 거절돼야 하고, 계산은 아예 시작되면 안 된다.
+        assertThatThrownBy(() -> service.saveAssessment(actor, 9L)).isInstanceOf(CustomException.class);
+        verify(repository, never()).pressureCodesInOrder();
+        verify(repository, never()).saveAssessment(any());
     }
 }

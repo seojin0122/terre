@@ -3,6 +3,7 @@ package kr.terre.domain.assessment.infrastructure.repository;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import kr.terre.domain.assessment.infrastructure.entity.AssessmentEntity;
 import kr.terre.domain.assessment.infrastructure.entity.IssueResultEntity;
 import kr.terre.domain.assessment.infrastructure.entity.IssueResultId;
@@ -12,6 +13,7 @@ import kr.terre.domain.assessment.model.AssessmentRepository;
 import kr.terre.domain.assessment.model.AssessmentRepository.IssueResultRow;
 import kr.terre.domain.assessment.model.AssessmentRepository.NewAssessment;
 import kr.terre.domain.assessment.model.AssessmentRepository.PressureResultRow;
+import kr.terre.domain.assessment.model.AssessmentRepository.StoredAssessment;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
@@ -183,5 +185,12 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 						.build())
 				.toList();
 		issueResultJpa.saveAll(entities);
+	}
+
+	@Override
+	public Optional<StoredAssessment> latestAssessment(long siteId) {
+		return assessmentJpa.findFirstBySiteIdOrderByIdDesc(siteId).map(entity -> new StoredAssessment(
+				entity.getId(), entity.getSiteInputRevision(), entity.getInput(), entity.getSummary(),
+				entity.getSpatial(), entity.getResultSnapshot()));
 	}
 }

@@ -3,6 +3,7 @@ package kr.terre.domain.assessment.model;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 압력 계산에 필요한 대조표(업종-압력, 발전원-압력)를 읽는 포트다. 실제 DB 조회는 infrastructure 의
@@ -117,4 +118,25 @@ public interface AssessmentRepository {
      */
     record IssueResultRow(String issueCode, int rank, List<String> evidence, String pressureLevel,
             String locationLevel, String priorityGroup, boolean noLocation) {}
+
+    /**
+     * 사업장의 가장 최근 진단(저장된 스냅샷)을 읽는다. 여러 번 저장됐어도 가장 나중 번호(id)가 최신이다.
+     *
+     * @param siteId 사업장 번호
+     * @return 가장 최근 진단. 한 번도 저장한 적 없으면 빈 Optional.
+     */
+    Optional<StoredAssessment> latestAssessment(long siteId);
+
+    /**
+     * 저장된 진단 하나(조회용). assessment 표의 칼럼 중 "지금 진단을 보여주는 데" 필요한 것만 담는다.
+     *
+     * @param id                진단 번호
+     * @param siteInputRevision 진단 때 사업장 입력 번호. null 이면(예전 자료) 지금 정보와 비교할 수 없다.
+     * @param input             진단 입력 전체(업종코드·발전원·ISIC5 연결 등)
+     * @param summary           요약(업종 등)
+     * @param spatial           공간 분석 값(위치 민감도 등)
+     * @param resultSnapshot    고정한 결과(압력·이슈)
+     */
+    record StoredAssessment(long id, Long siteInputRevision, Map<String, Object> input, Map<String, Object> summary,
+            Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
 }

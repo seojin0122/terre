@@ -44,6 +44,11 @@ public class IndustryQueryService {
 		return industries.findEnergySourceByCode(code);
 	}
 
+	/** 업종의 분류 체계(KSIC11/LEGACY/BASIC 등). 없는 코드면 빈 Optional. */
+	public Optional<String> schemeOf(String code) {
+		return industries.findSchemeByCode(code);
+	}
+
 	/** 검색어에 맞는 업종을 찾는다(최대 30개). 검색어가 비어 있으면 찾지 않고 빈 목록을 돌려준다. */
 	public List<IndustryMatch> search(String keyword) {
 		// 1) 검색어가 없거나 공백뿐이면 저장소에 묻지 않고 빈 목록
