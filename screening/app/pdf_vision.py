@@ -7,7 +7,7 @@ import pypdfium2 as pdfium
 from pypdfium2 import raw
 
 # PDFium의 스레드 안전성을 위해 프로세스 안의 렌더링만 직렬화한다.
-_RENDER_LOCK = threading.Lock()
+PDFIUM_LOCK = threading.Lock()
 MAX_IMAGE_PAGES = 20
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 OBJECT_DEPTH = 15
@@ -40,7 +40,7 @@ def visible_annotations(page) -> bool:
 def images_for_pdf(path: Path | bytes, only_page: int | None = None, *, page_text: list[str] | None = None) -> dict[int, bytes]:
     from .pdf_screen import AnalysisError
     result = {}
-    with _RENDER_LOCK:
+    with PDFIUM_LOCK:
         try:
             with pdfium.PdfDocument(path) as document:
                 if page_text is not None and len(page_text) != len(document):
