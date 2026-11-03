@@ -55,7 +55,6 @@ class EvidenceReportQueryServiceTest {
 
 		// 검증(Then): 저장소가 돌려준 값을 그대로 공개 값(Explanation)으로 옮겨 돌려준다
 		assertThat(result).isEqualTo(
-				Map.of(5L, Map.of(0L, new Explanation(ExplanationKind.NOT_MATERIAL, "해당 없음", null, null, null, null,
-						now))));
+				Map.of(5L, Map.of(0L, new Explanation("NOT_MATERIAL", "해당 없음", null, null, null, null, now))));
 	}
 }

@@ -10,7 +10,6 @@ import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndica
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
-import kr.terre.domain.evidence.model.ExplanationKind;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.report.model.IndicatorFulfillment;
 import kr.terre.domain.report.model.IndicatorFulfillment.SiteState;
@@ -53,9 +52,9 @@ public class ReportItemQueryService {
 			String sourceLabel, String verification, Long uploadId, String fileName, OffsetDateTime updatedAt) {
 	}
 
-	/** 그 근거항목의 못 채운 이유(설명 완료일 때만, 아니면 null). */
-	public record ExplanationView(ExplanationKind kind, String reason, String plan, String estimateValue,
-			String method, String assumption, OffsetDateTime updatedAt) {
+	/** 그 근거항목의 못 채운 이유(설명 완료일 때만, 아니면 null). kind 는 evidence 의 model enum 대신 이름(name())만 담는다. */
+	public record ExplanationView(String kind, String reason, String plan, String estimateValue, String method,
+			String assumption, OffsetDateTime updatedAt) {
 	}
 
 	/**
@@ -144,7 +143,7 @@ public class ReportItemQueryService {
 		if (x == null) {
 			return null;
 		}
-		boolean estimate = x.kind() == ExplanationKind.ESTIMATE;
+		boolean estimate = "ESTIMATE".equals(x.kind());
 		return new ExplanationView(x.kind(), estimate ? null : x.reason(), x.plan(), x.estimateValue(), x.method(),
 				x.assumption(), x.updatedAt());
 	}

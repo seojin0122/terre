@@ -55,7 +55,7 @@ public record ReportItemResponse(long id, String code, String name, String pilla
 		if (x == null) {
 			return null;
 		}
-		return new Explanation(x.kind().name(), x.reason(), x.plan(), x.estimateValue(), x.method(), x.assumption(),
+		return new Explanation(x.kind(), x.reason(), x.plan(), x.estimateValue(), x.method(), x.assumption(),
 				x.updatedAt());
 	}
 }

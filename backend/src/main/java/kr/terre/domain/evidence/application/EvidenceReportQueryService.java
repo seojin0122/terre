@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import kr.terre.domain.evidence.model.EvidenceReportRepository;
 import kr.terre.domain.evidence.model.EvidenceReportRow;
-import kr.terre.domain.evidence.model.ExplanationKind;
 import kr.terre.domain.evidence.model.SavedExplanation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,8 +33,8 @@ public class EvidenceReportQueryService {
 			Long uploadId, String fileName, boolean current, boolean qualifies, OffsetDateTime updatedAt) {
 	}
 
-	/** 저장된 못 채운 이유(설명 완료) 한 줄의 공개 값. */
-	public record Explanation(ExplanationKind kind, String reason, String plan, String estimateValue, String method,
+	/** 저장된 못 채운 이유(설명 완료) 한 줄의 공개 값. kind 는 model.ExplanationKind 대신 이름(name())만 내보낸다. */
+	public record Explanation(String kind, String reason, String plan, String estimateValue, String method,
 			String assumption, OffsetDateTime updatedAt) {
 	}
 
@@ -60,7 +59,7 @@ public class EvidenceReportQueryService {
 	}
 
 	private static Explanation toExplanation(SavedExplanation explanation) {
-		return new Explanation(explanation.kind(), explanation.reason(), explanation.plan(),
+		return new Explanation(explanation.kind().name(), explanation.reason(), explanation.plan(),
 				explanation.estimateValue(), explanation.method(), explanation.assumption(),
 				explanation.updatedAt());
 	}

@@ -12,7 +12,6 @@ import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndica
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
-import kr.terre.domain.evidence.model.ExplanationKind;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.report.application.ReportItemQueryService.Item;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
@@ -111,7 +110,7 @@ class ReportItemQueryServiceTest {
 
 	@Test
 	void 공통_근거항목은_충족하지_않고_설명이_있으면_설명완료이고_설명을_담는다() {
-		Explanation explanation = new Explanation(ExplanationKind.NOT_MATERIAL, "해당 없음", null, null, null, null, NOW);
+		Explanation explanation = new Explanation("NOT_MATERIAL", "해당 없음", null, null, null, null, NOW);
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
 		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(1L, Map.of(0L, explanation)));
@@ -122,7 +121,7 @@ class ReportItemQueryServiceTest {
 		Item item = result.get(0);
 		assertThat(item.status()).isEqualTo(Status.EXPLAINED);
 		assertThat(item.evidence()).isNull();
-		assertThat(item.explanation().kind()).isEqualTo(ExplanationKind.NOT_MATERIAL);
+		assertThat(item.explanation().kind()).isEqualTo("NOT_MATERIAL");
 		assertThat(item.explanation().reason()).isEqualTo("해당 없음");
 	}
 
@@ -162,8 +161,7 @@ class ReportItemQueryServiceTest {
 
 	@Test
 	void 사업장별_근거항목을_충족하지_못한_사업장으로_좁히고_그_사업장_설명이_있으면_설명완료다() {
-		Explanation explanation = new Explanation(ExplanationKind.NOT_MEASURABLE, "측정 불가", "다음에 측정", null, null, null,
-				NOW);
+		Explanation explanation = new Explanation("NOT_MEASURABLE", "측정 불가", "다음에 측정", null, null, null, NOW);
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
 		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(2L, Map.of(20L, explanation)));
@@ -198,7 +196,7 @@ class ReportItemQueryServiceTest {
 
 	@Test
 	void 사업장별_근거항목을_기업_전체로_보면_미충족_사업장이_모두_설명했을때만_설명완료다() {
-		Explanation explanation = new Explanation(ExplanationKind.NOT_MATERIAL, "해당 없음", null, null, null, null, NOW);
+		Explanation explanation = new Explanation("NOT_MATERIAL", "해당 없음", null, null, null, null, NOW);
 		EvidenceItem siteA = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "VERIFIED", "값", null, null, null,
 				null, true, true, NOW);
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
