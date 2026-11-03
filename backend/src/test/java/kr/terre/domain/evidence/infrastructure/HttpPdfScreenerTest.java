@@ -17,7 +17,7 @@ class HttpPdfScreenerTest {
     private HttpServer server;
     private HttpPdfScreener client;
     private final ObjectMapper json=new ObjectMapper();
-    private final String version="gms-responses:gpt-6-luna:pdf-evidence-v2";
+    private final String version="gms-responses:gpt-6-luna:pdf-evidence-v3";
     private int status=200;
     private String response;
     private final AtomicReference<String> protocol=new AtomicReference<>();

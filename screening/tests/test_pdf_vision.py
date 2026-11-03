@@ -110,3 +110,118 @@ def test_strict_schema_requires_new_fields_without_defaults():
     c=schema["$defs"]["Candidate"]
     assert {"evidenceType","visualEvidence"}<=set(c["required"])
     assert "default" not in c["properties"]["evidenceType"]
+
+
+def annotated_pdf(path, photo, subtype="/Stamp", flags=0):
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+    name = NameObject
+    writer = PdfWriter()
+    page = writer.add_blank_page(400, 300)
+    if subtype == "/Redact":
+        font = DictionaryObject({name("/Type"): name("/Font"), name("/Subtype"): name("/Type1"),
+                                 name("/BaseFont"): name("/Helvetica")})
+        page[name("/Resources")] = DictionaryObject({name("/Font"): DictionaryObject({name("/F1"): font})})
+        text = DecodedStreamObject()
+        text.set_data(b"BT /F1 12 Tf 40 100 Td (SYNTHETIC REDACTION TEST) Tj ET")
+        page[name("/Contents")] = writer._add_object(text)
+    images = PdfReader(photo).pages[0]["/Resources"]["/XObject"]
+    image = next(iter(images.values())).clone(writer)
+    appearance = DecodedStreamObject()
+    appearance.update({name("/Type"): name("/XObject"), name("/Subtype"): name("/Form"),
+                       name("/BBox"): ArrayObject([NumberObject(n) for n in (0, 0, 300, 200)]),
+                       name("/Resources"): DictionaryObject({name("/XObject"): DictionaryObject({name("/Photo"): image})})})
+    appearance.set_data(b"q 300 0 0 200 0 0 cm /Photo Do Q")
+    writer.add_annotation(0, DictionaryObject({
+        name("/Type"): name("/Annot"), name("/Subtype"): name(subtype), name("/F"): NumberObject(flags),
+        name("/Rect"): ArrayObject([NumberObject(n) for n in (30, 30, 330, 230)]),
+        name("/AP"): DictionaryObject({name("/N"): writer._add_object(appearance)}),
+    }))
+    writer.write(path)
+
+
+def test_photo_in_stamp_appears_in_the_model_input(fixture, monkeypatch):
+    settings, req = fixture
+    path = settings.upload_dir / "stamp.pdf"
+    annotated_pdf(path, settings.upload_dir / "photo.pdf")
+    req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
+    def extract(req, pages, settings, images):
+        assert not any(pages) and list(images) == [1]
+        with Image.open(io.BytesIO(images[1])) as jpeg:
+            assert jpeg.convert("RGB").getextrema() != ((255, 255),) * 3
+        return Extraction(candidates=[visual(period="2026", scope="unverified")])
+    monkeypatch.setattr(engine, "responses_extract", extract)
+    result = engine.screen_pdf(req, settings)
+    assert result.status == "SUCCEEDED"
+    assert result.candidates[0].period is None and result.candidates[0].scope is None
+
+
+def test_hidden_stamp_is_not_an_image_source(fixture, monkeypatch):
+    from pypdfium2 import raw
+    settings, req = fixture
+    path = settings.upload_dir / "hidden.pdf"
+    annotated_pdf(path, settings.upload_dir / "photo.pdf", flags=raw.FPDF_ANNOT_FLAG_HIDDEN)
+    req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
+    monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("숨긴 주석을 전송"))
+    assert engine.screen_pdf(req, settings).status == "NO_TEXT"
+
+
+def test_textless_vector_page_is_distinct_from_empty_page(fixture, monkeypatch):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, NameObject
+    settings, req = fixture
+    path = settings.upload_dir / "vector.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    vector = writer.add_blank_page(100, 100)
+    stream = DecodedStreamObject()
+    stream.set_data(b"0 0.6 0 rg 10 10 70 70 re f")
+    vector[NameObject("/Contents")] = writer._add_object(stream)
+    writer.write(path)
+    req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
+    def extract(req, pages, settings, images):
+        assert list(images) == [2]
+        return Extraction(candidates=[visual(page=2, visualEvidence=[dict(page=2, observation="Green area", transcribedText=None)])])
+    monkeypatch.setattr(engine, "responses_extract", extract)
+    assert engine.screen_pdf(req, settings).candidates[0].page == 2
+
+
+def test_unapplied_redaction_is_blocked_before_model_or_preview(fixture, monkeypatch):
+    settings, req = fixture
+    path = settings.upload_dir / "redact.pdf"
+    annotated_pdf(path, settings.upload_dir / "photo.pdf", subtype="/Redact")
+    req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
+    assert "SYNTHETIC REDACTION TEST" in engine.read_pages(req, settings.upload_dir)[0]
+    monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("미적용 가림 문서를 전송"))
+    result = engine.screen_pdf(req, settings)
+    assert result.errorCode == "UNAPPLIED_REDACTION" and result.candidates == []
+    with pytest.raises(engine.AnalysisError, match="UNAPPLIED_REDACTION"):
+        images_for_pdf(path, 1)
+
+
+def test_mixed_page_keeps_literal_caption_separate_from_image_reading(fixture, monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    settings, req = fixture
+    path = settings.upload_dir / "mixed.pdf"
+    writer = PdfWriter()
+    page = writer.add_page(PdfReader(settings.upload_dir / "photo.pdf").pages[0])
+    name = NameObject
+    page["/Resources"][name("/Font")] = DictionaryObject({name("/F1"): DictionaryObject({
+        name("/Type"): name("/Font"), name("/Subtype"): name("/Type1"), name("/BaseFont"): name("/Helvetica")
+    })})
+    contents = DecodedStreamObject()
+    contents.set_data(page.get_contents().get_data() + b"\nBT /F1 12 Tf 25 30 Td (Pilot design under review.) Tj ET")
+    page[name("/Contents")] = writer._add_object(contents)
+    writer.write(path)
+    req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
+    def extract(req, pages, settings, images):
+        assert "Pilot design under review." in pages[0] and list(images) == [1]
+        return Extraction(candidates=[visual(evidenceType="MIXED", quote="Pilot design under review.",
+            visualEvidence=[dict(page=1, observation="Diagram shows a tank and treatment bed.", transcribedText="proposal")])])
+    monkeypatch.setattr(engine, "responses_extract", extract)
+    result = engine.screen_pdf(req, settings)
+    assert result.status == "SUCCEEDED"
+    candidate = result.candidates[0]
+    assert candidate.quote == candidate.valueText == "Pilot design under review."
+    assert candidate.visualEvidence[0].transcribedText == "proposal" and candidate.measurements == []

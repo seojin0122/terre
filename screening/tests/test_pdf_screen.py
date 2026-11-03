@@ -78,7 +78,10 @@ def test_symlink_outside_upload_root_is_rejected(settings, screen_request, tmp_p
 
 
 def test_no_text_does_not_call_model(settings, screen_request, monkeypatch):
-    monkeypatch.setattr(engine, "read_pages", lambda *args: ["", "  "])
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(100, 100)
+    writer.write(settings.upload_dir / "report.pdf")
     monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("본문이 없는데 호출"))
     result = engine.screen_pdf(screen_request, settings)
     assert result.status == "NO_TEXT" and result.pageCount == 2
@@ -371,6 +374,37 @@ def test_complete_unit_preserves_decimal_comma_linebreak_and_korean_suffix(scree
     c=candidate(quote=source);c.measurements=[Measurement(**measurement(quote=source,value=value,unit=unit))]
     result=engine.validate_candidates([c],screen_request,[source])
     assert result[0].measurements[0].unit==unit
+
+
+@pytest.mark.parametrize("page,quote,claimed,value,unit", [
+    ("Temperature −18 °C", "Temperature −18 °C", "Temperature −18 °C", "18", "°C"),
+    ("Temperature −18 °C", "18 °C", "18 °C", "18", "°C"),
+    ("Volume 1 000 m³", "Volume 1 000 m³", "000 m³", "0", "m³"),
+    ("Volume 1\n  000 m³", "Volume 1\n  000 m³", "000 m³", "0", "m³"),
+    ("Volume 1/2 m³", "Volume 1/2 m³", "2 m³", "2", "m³"),
+    ("COD 18 mg/L", "COD 18 mg", "18 mg", "18", "mg"),
+    ("Volume 1–2 m³", "Volume 1–2 m³", "2 m³", "2", "m³"),
+    ("Volume 1 -2 m³", "Volume 1 -2 m³", "-2 m³", "-2", "m³"),
+    ("Volume 1 to 2 m³", "Volume 1 to 2 m³", "2 m³", "2", "m³"),
+    ("Volume 3 × 10^2 m³", "Volume 3 × 10^2 m³", "2 m³", "2", "m³"),
+    ("Temperature ±18 °C", "Temperature ±18 °C", "18 °C", "18", "°C"),
+])
+def test_numeric_fragment_or_cut_quote_cannot_change_original_value(screen_request,page,quote,claimed,value,unit):
+    c=candidate(quote=quote)
+    c.measurements=[Measurement(**measurement(quote=claimed,value=value,unit=unit))]
+    with pytest.raises(engine.AnalysisError,match="UNGROUNDED_MEASUREMENT"):
+        engine.validate_candidates([c],screen_request,[page])
+
+
+@pytest.mark.parametrize("source,value,unit", [
+    ("Temperature −18 °C", "-18", "°C"), ("Volume 1 000 m³", "1000", "m³"),
+    ("Volume .5 m³", "0.5", "m³"), ("Volume 1\u202f000.5 m³", "1000.5", "m³"),
+])
+def test_numeric_token_keeps_sign_grouping_and_leading_decimal(screen_request,source,value,unit):
+    c=candidate(quote=source)
+    c.measurements=[Measurement(**measurement(quote=source,value=value,unit=unit))]
+    result=engine.validate_candidates([c],screen_request,[source])
+    assert result[0].measurements[0].sourceQuote==source
 
 
 def test_redirect_or_upstream_rejection_is_not_followed(settings, screen_request, monkeypatch):

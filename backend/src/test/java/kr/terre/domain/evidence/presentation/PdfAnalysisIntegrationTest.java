@@ -51,7 +51,7 @@ class PdfAnalysisIntegrationTest {
     private long org, member, otherOrg, otherMember, upload, item, otherItem;
     private Path file;
     private ActorAuthenticationToken owner, outsider;
-    private final String version = "gms-responses:gpt-6-luna:pdf-evidence-v2";
+    private final String version = "gms-responses:gpt-6-luna:pdf-evidence-v3";
 
     @BeforeEach void prepare() throws Exception {
         org = organization(); otherOrg = organization();
