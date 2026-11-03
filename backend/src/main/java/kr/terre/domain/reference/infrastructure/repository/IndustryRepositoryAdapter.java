@@ -108,6 +108,11 @@ class IndustryRepositoryAdapter implements IndustryRepository {
     }
 
     @Override
+    public Optional<String> findSchemeByCode(String code) {
+        return jpa.findById(code).map(IndustryEntity::getScheme);
+    }
+
+    @Override
     public List<IndustryMatch> search(String keyword, int limit) {
         String escaped = escapeLike(keyword);
         String lower = escaped.toLowerCase(Locale.ROOT);

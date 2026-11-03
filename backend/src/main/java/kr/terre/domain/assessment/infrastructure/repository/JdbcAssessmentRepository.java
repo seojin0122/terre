@@ -1,7 +1,20 @@
 package kr.terre.domain.assessment.infrastructure.repository;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import kr.terre.domain.assessment.infrastructure.entity.AssessmentEntity;
+import kr.terre.domain.assessment.infrastructure.entity.IssueResultEntity;
+import kr.terre.domain.assessment.infrastructure.entity.IssueResultId;
+import kr.terre.domain.assessment.infrastructure.entity.PressureResultEntity;
+import kr.terre.domain.assessment.infrastructure.entity.PressureResultId;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.AssessmentRepository.IssueResultRow;
+import kr.terre.domain.assessment.model.AssessmentRepository.NewAssessment;
+import kr.terre.domain.assessment.model.AssessmentRepository.PressureResultRow;
+import kr.terre.domain.assessment.model.AssessmentRepository.StoredAssessment;
+import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import lombok.RequiredArgsConstructor;
@@ -21,8 +34,13 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	private static final String INDUSTRY_PRESSURE_KIND = "INDUSTRY_PRESSURE";
 	// 압력 계산에 쓰는 압력 기준 분류 체계. pressure_type 에는 다른 체계(BASIC 등)도 섞여 있을 수 있어 걸러야 한다.
 	private static final String ENCORE_SCHEME = "ENCORE";
+	// 이슈-활동 대조표 버전 종류. 진단은 이 종류의 활성 버전에 실제로 연결된 이슈만 다룬다.
+	private static final String ISSUE_ACTIVITY_KIND = "ISSUE_ACTIVITY";
 
 	private final JdbcTemplate jdbc;
+	private final AssessmentJpaRepository assessmentJpa;
+	private final PressureResultJpaRepository pressureResultJpa;
+	private final IssueResultJpaRepository issueResultJpa;
 
 	@Override
 	public List<String> pressureCodesInOrder() {
@@ -67,5 +85,122 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 						rs.getString("source_code"), rs.getString("pressure_code"),
 						rs.getString("level"), rs.getBigDecimal("score")),
 				energySourceCode, INDUSTRY_PRESSURE_KIND);
+	}
+
+	@Override
+	public List<IssuePriorityRules.IssueDefinition> issueDefinitionsInOrder() {
+		// 1) issue_type 표 전체가 아니라, 지금 활성화된 ISSUE_ACTIVITY 대조표 버전에 실제로 연결(issue_activity)된
+		// 이슈만 읽는다. 활성 버전이 없거나 연결된 행이 없으면(비어 있으면) issue_type 전체로 대체하지 않고 빈 목록을 돌려준다.
+		// pressure_codes 는 varchar(40)[] 배열 칼럼이라 JDBC 로는 평범한 String 으로 못 받고 rs.getArray(...) 로 받아야 한다.
+		return jdbc.query("""
+				SELECT it.code, it.name, it.pressure_codes, it.location_note
+				FROM issue_type it
+				WHERE EXISTS (
+				    SELECT 1 FROM issue_activity ia
+				    WHERE ia.issue_code = it.code
+				      AND ia.version_id = (SELECT id FROM table_version
+				                           WHERE kind = ? AND active
+				                           ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				)
+				ORDER BY it.sort, it.code
+				""", (rs, rowNum) -> {
+					// 2) java.sql.Array 를 String[] 로 꺼낸 뒤 List<String> 으로 바꾼다.
+					// 예: pressure_codes 가 {"CLIMATE","WATER"} 면 List.of("CLIMATE","WATER") 가 된다.
+					String[] pressureCodes = (String[]) rs.getArray("pressure_codes").getArray();
+					return new IssuePriorityRules.IssueDefinition(
+							rs.getString("code"), rs.getString("name"), List.of(pressureCodes), rs.getString("location_note"));
+				}, ISSUE_ACTIVITY_KIND);
+	}
+
+	@Override
+	public Map<String, Integer> pressureLevelScores() {
+		Map<String, Integer> scores = new HashMap<>();
+		jdbc.query("SELECT code, score FROM pressure_level", rs -> { scores.put(rs.getString(1), rs.getInt(2)); });
+		return scores;
+	}
+
+	@Override
+	public Map<String, Integer> locationLevelScores() {
+		Map<String, Integer> scores = new HashMap<>();
+		jdbc.query("SELECT code, score FROM location_level", rs -> { scores.put(rs.getString(1), rs.getInt(2)); });
+		return scores;
+	}
+
+	@Override
+	public Map<String, Map<String, String>> priorityMatrix() {
+		Map<String, Map<String, String>> matrix = new HashMap<>();
+		jdbc.query("SELECT pressure_level, location_level, group_code FROM priority_matrix", rs -> {
+			matrix.computeIfAbsent(rs.getString(1), k -> new HashMap<>()).put(rs.getString(2), rs.getString(3));
+		});
+		return matrix;
+	}
+
+	@Override
+	public Map<String, String> pressureNames() {
+		Map<String, String> names = new HashMap<>();
+		jdbc.query("SELECT code, name FROM pressure_type WHERE scheme = ?",
+				rs -> { names.put(rs.getString(1), rs.getString(2)); }, ENCORE_SCHEME);
+		return names;
+	}
+
+	@Override
+	public Map<String, String> pressureLevelLabels() {
+		Map<String, String> labels = new HashMap<>();
+		jdbc.query("SELECT code, label FROM pressure_level", rs -> { labels.put(rs.getString(1), rs.getString(2)); });
+		return labels;
+	}
+
+	@Override
+	public long saveAssessment(NewAssessment data) {
+		var entity = AssessmentEntity.builder()
+				.siteId(data.siteId())
+				.createdBy(data.createdBy())
+				.tableVersions(data.tableVersions())
+				.radiusM(data.radiusM().toArray(new Integer[0]))
+				.summary(data.summary())
+				.input(data.input())
+				.spatial(data.spatial())
+				.settings(data.settings())
+				.siteInputRevision(data.siteInputRevision())
+				.resultSnapshot(data.resultSnapshot())
+				.build();
+		return assessmentJpa.save(entity).getId();
+	}
+
+	@Override
+	public void savePressureResults(long assessmentId, List<PressureResultRow> rows) {
+		var entities = rows.stream()
+				.map(row -> PressureResultEntity.builder()
+						.id(new PressureResultId(assessmentId, row.pressureCode()))
+						.score(row.score())
+						.level(row.level())
+						.source(row.source())
+						.build())
+				.toList();
+		pressureResultJpa.saveAll(entities);
+	}
+
+	@Override
+	public void saveIssueResults(long assessmentId, List<IssueResultRow> rows) {
+		var entities = rows.stream()
+				.map(row -> IssueResultEntity.builder()
+						.id(new IssueResultId(assessmentId, row.issueCode()))
+						.rank(row.rank())
+						.evidence(List.copyOf(row.evidence()))
+						.locked(false)
+						.pressureLevel(row.pressureLevel())
+						.locationLevel(row.locationLevel())
+						.priorityGroup(row.priorityGroup())
+						.noLocation(row.noLocation())
+						.build())
+				.toList();
+		issueResultJpa.saveAll(entities);
+	}
+
+	@Override
+	public Optional<StoredAssessment> latestAssessment(long siteId) {
+		return assessmentJpa.findFirstBySiteIdOrderByIdDesc(siteId).map(entity -> new StoredAssessment(
+				entity.getId(), entity.getCreatedAt(), entity.getSiteInputRevision(), entity.getInput(),
+				entity.getSummary(), entity.getSpatial(), entity.getResultSnapshot()));
 	}
 }

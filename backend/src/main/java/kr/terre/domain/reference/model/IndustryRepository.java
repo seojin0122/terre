@@ -21,6 +21,9 @@ public interface IndustryRepository {
 	/** 업종 코드로 기본(자동) 발전원 코드를 찾는다. 처리 방식이 auto일 때 쓰는 값이다. 없으면 빈 Optional. */
 	Optional<String> findEnergySourceByCode(String code);
 
+	/** 업종 코드로 분류 체계(KSIC11/LEGACY/BASIC 등)를 찾는다. 없으면 빈 Optional. */
+	Optional<String> findSchemeByCode(String code);
+
 	/**
 	 * 검색어에 맞는 업종을 최대 limit 개 찾는다. 업종 코드가 검색어로 시작하거나, 업종 이름이나
 	 * 연결된 국제 업종 이름에 검색어가 들어 있으면 걸린다. 맞는 것이 없으면 빈 목록.

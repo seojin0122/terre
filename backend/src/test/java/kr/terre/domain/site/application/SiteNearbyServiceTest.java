@@ -288,5 +288,18 @@ class SiteNearbyServiceTest {
             // 1) 권한 확인은 요청한 사업장 번호로 한 건을 찾아야 한다.
             throw new UnsupportedOperationException("목록 조회는 사용하지 않습니다.");
         }
+
+        @Override
+        public Optional<Long> inputRevisionOf(long siteId) {
+            // 1) 주변 정보 조회는 입력 변경 번호를 쓰지 않는다.
+            throw new UnsupportedOperationException("입력 변경 번호 조회는 사용하지 않습니다.");
+        }
+
+        @Override
+        public void updateDiagnosisSummary(long siteId, String locationLevel, int priorityFirst, int priorityCheck,
+                int priorityRef) {
+            // 1) 주변 정보 조회는 진단 요약 캐시를 갱신하지 않는다.
+            throw new UnsupportedOperationException("진단 요약 캐시 갱신은 사용하지 않습니다.");
+        }
     }
 }
