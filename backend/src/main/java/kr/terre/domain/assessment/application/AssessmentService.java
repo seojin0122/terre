@@ -17,6 +17,7 @@ import kr.terre.domain.assessment.model.HexSettings;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
+import kr.terre.domain.evidence.application.EvidenceAssessmentService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryClassificationView;
@@ -58,6 +59,8 @@ public class AssessmentService {
     private final Settings appSettings;
     // 사업장 주변 보호종 양성 기록 집계. species 도메인 공개 서비스.
     private final NearbySpeciesService speciesService;
+    // 진단 저장 때 diag 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
+    private final EvidenceAssessmentService evidenceAssessmentService;
 
     /**
      * 사업장의 업종(KSIC)으로 압력 13개의 수준을 계산한다. 발전원을 골랐고(energySource != null) 그
@@ -305,6 +308,9 @@ public class AssessmentService {
         var newAssessment = new AssessmentRepository.NewAssessment(siteId, actor.memberId(), tableVersionsSnapshot,
                 radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), resultSnapshot);
         long assessmentId = repository.saveAssessment(newAssessment);
+
+        // 12-1) diag 규칙 지표의 자동 근거를 evidence 테이블에 남긴다(보고서 충족 판정이 이 진단을 "현재 근거"로 본다).
+        evidenceAssessmentService.recordFromAssessment(siteAccess.orgIdOf(actor, siteId), siteId, assessmentId);
 
         // 13) 압력 13개를 pressure_result 에, 이슈 전체를 issue_result 에 행 단위로도 남긴다 — JSON 스냅샷과
         // 달리, 나중에 "확인 우선 그룹이 FIRST인 이슈만" 같은 조회를 표로 바로 할 수 있게 하기 위해서다.

@@ -22,6 +22,7 @@ import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
+import kr.terre.domain.evidence.application.EvidenceAssessmentService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryQueryService;
@@ -76,6 +77,10 @@ class AssessmentServiceTest {
     // 사업장 주변 보호종 양성 기록 집계를 가짜로 대체한다.
     @Mock
     NearbySpeciesService speciesService;
+
+    // 진단 저장 때 diag 규칙 지표의 자동 근거를 남기는 근거 도메인 공개 서비스를 가짜로 대체한다.
+    @Mock
+    EvidenceAssessmentService evidenceAssessmentService;
 
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
@@ -213,6 +218,8 @@ class AssessmentServiceTest {
         given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
         given(siteAccess.industryProfile(actor, 9L))
                 .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        // 준비(Given): 9번 사업장이 실제로 속한 기업 번호는 3(이 테스트의 actor 도 기업 3 소속이라 같은 값).
+        given(siteAccess.orgIdOf(actor, 9L)).willReturn(3L);
         given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         given(repository.industryPressureRows("35112")).willReturn(
@@ -302,6 +309,9 @@ class AssessmentServiceTest {
 
         // 검증(Then): 사업장 목록 정렬용 캐시도 갱신해야 한다 — 위치민감도 HIGH, ISSUE1 하나가 FIRST 이므로 first=1·check=0·ref=0.
         verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
+
+        // 검증(Then): diag 규칙 지표의 자동 근거도 남겨야 한다 — 사업장이 속한 기업(3), 사업장(9), 방금 저장된 진단 번호(100) 그대로.
+        verify(evidenceAssessmentService).recordFromAssessment(3L, 9L, 100L);
     }
 
     @Test
