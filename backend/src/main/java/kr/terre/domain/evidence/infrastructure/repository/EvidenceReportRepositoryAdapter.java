@@ -36,7 +36,7 @@ class EvidenceReportRepositoryAdapter implements EvidenceReportRepository {
 				left join upload u on u.id = e.upload_id
 				left join assessment a on a.id = e.assessment_id
 				left join site s on s.id = e.site_id
-				where e.org_id = ? and i.framework_code = ?
+				where e.org_id = ? and i.framework_code = ? and i.active
 				order by e.updated_at desc""",
 				(rs, i) -> new EvidenceReportRow(rs.getLong("indicator_id"), rs.getObject("site_id", Long.class),
 						rs.getString("source_kind"), rs.getString("source_label"), rs.getString("evidence_class"),
@@ -55,7 +55,7 @@ class EvidenceReportRepositoryAdapter implements EvidenceReportRepository {
 				select x.indicator_id, coalesce(x.site_id, 0) as site, x.kind, x.reason, x.plan, x.estimate_value,
 				       x.method, x.assumption, x.updated_at
 				from indicator_explanation x join indicator i on i.id = x.indicator_id
-				where x.org_id = ? and i.framework_code = ?""",
+				where x.org_id = ? and i.framework_code = ? and i.active""",
 				(rs) -> {
 					long indicatorId = rs.getLong("indicator_id");
 					long site = rs.getLong("site");

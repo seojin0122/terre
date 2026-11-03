@@ -31,7 +31,7 @@ public final class IndicatorFulfillment {
 	 * 충족했으면 설명은 보지 않는다(충족과 설명 완료는 겹치지 않는다).
 	 */
 	public static Status singleScope(boolean qualifies, boolean explained) {
-		return statusOf(qualifies, !qualifies && explained);
+		return statusOf(qualifies, explained);
 	}
 
 	/**
@@ -39,9 +39,11 @@ public final class IndicatorFulfillment {
 	 * 충족하지 못한 사업장이 모두(남은 사업장 전부) 설명을 적었으면 설명 완료다. 등록한 사업장이 없으면 미충족이다.
 	 */
 	public static Status acrossSites(List<SiteState> sites) {
-		boolean fulfilled = !sites.isEmpty() && sites.stream().allMatch(SiteState::qualifies);
-		boolean explained = !fulfilled && !sites.isEmpty()
-				&& sites.stream().allMatch(s -> s.qualifies() || s.explained());
+		if (sites.isEmpty()) {
+			return Status.OPEN;
+		}
+		boolean fulfilled = sites.stream().allMatch(SiteState::qualifies);
+		boolean explained = !fulfilled && sites.stream().allMatch(s -> s.qualifies() || s.explained());
 		return statusOf(fulfilled, explained);
 	}
 }
