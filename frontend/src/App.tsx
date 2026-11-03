@@ -19,6 +19,7 @@ import { Projects, ProjectsDenied } from './pages/Projects';
 import { ProjectDetailPage } from './pages/ProjectDetail';
 import { AdminIsic5Mappings } from './pages/AdminIsic5Mappings';
 import { AdminFrameworks } from './pages/AdminFrameworks';
+import { AdminServiceSettings } from './pages/AdminServiceSettings';
 
 /**
  * 진단 · 액션 · 보고서 (기업 담당자 · 컨설턴트). 지도(/map)와 함께 지도 화면(AnalysisPage) 하나 안에서
@@ -72,6 +73,8 @@ export function App() {
               <Route path="isic5" element={<AdminIsic5Mappings />} />
               <Route path="uploads" element={<Blank title="업로드 현황" desc="올라온 파일과 분석 상태를 확인합니다." />} />
               <Route path="frameworks" element={<AdminFrameworks />} />
+              {/* 무료 열람 범위 · 역할별 종 정보 표시 항목(#98) */}
+              <Route path="settings" element={<AdminServiceSettings />} />
             </Route>
           </Route>
 
