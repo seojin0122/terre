@@ -9,6 +9,8 @@ import java.util.Map;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.setting.application.IssueAccessService;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 class AssessmentResponseTest {
 
@@ -86,5 +88,36 @@ class AssessmentResponseTest {
                         org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", true),
                         org.assertj.core.groups.Tuple.tuple("ISSUE_CHECK", false));
         assertThat(response.issueLimit()).isEqualTo(1);
+    }
+
+    @Test
+    void 무료_제한에_막힌_이슈는_응답_본문에_순위_그룹_잠금표시만_남고_상세는_빠진다() throws Exception {
+        // 준비(Given): 이슈 둘(FIRST, CHECK). 무료 열람은 FIRST 하나만 허용된다.
+        var input = Map.<String, Object>of("industryCode", "35112");
+        var summary = Map.<String, Object>of("industry", row("code", "35112", "name", "섬유제품 제조업"));
+        var issues = List.of(
+                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false),
+                row("code", "ISSUE_CHECK", "name", "확인", "group", "CHECK", "pressureLevel", "M", "noLocation", true));
+        AssessmentView view = view(input, summary, List.of(), issues);
+        var context = new IssueAccessService.Context(true, "FREE", true, "AVAILABLE", List.of("FIRST"), 1);
+        var selection = new IssueAccessService.Selection(context, List.of("ISSUE_FIRST"));
+
+        // 실행(When): 응답으로 바꾼 뒤, 실제로 내려가는 JSON 본문으로 직렬화한다(화면 잠금이 아니라 본문 자체를 본다).
+        var response = AssessmentResponse.from(view, selection, Map.of(), List.of());
+        JsonNode body = new ObjectMapper().readTree(new ObjectMapper().writeValueAsString(response));
+        JsonNode opened = body.path("issues").get(0);
+        JsonNode locked = body.path("issues").get(1);
+
+        // 검증(Then): 잠긴 이슈는 순위·그룹·잠금표시(locked=true)만 있고, 이름·코드·압력수준·위치유무는 본문에 없어야 한다.
+        assertThat(locked.path("locked").asBoolean()).isTrue();
+        assertThat(locked.path("rank").asInt()).isEqualTo(2);
+        assertThat(locked.path("group").asString()).isEqualTo("CHECK");
+        for (String hidden : List.of("code", "name", "pressureLevel", "noLocation")) {
+            assertThat(locked.has(hidden)).as("잠긴 이슈에 %s 가 없어야 한다", hidden).isFalse();
+        }
+        // 검증(Then): 연 이슈는 locked=false 이고 미리보기(이름·그룹·압력수준)는 그대로 있다.
+        assertThat(opened.path("locked").asBoolean()).isFalse();
+        assertThat(opened.path("name").asString()).isEqualTo("우선");
+        assertThat(opened.path("pressureLevel").asString()).isEqualTo("H4");
     }
 }
