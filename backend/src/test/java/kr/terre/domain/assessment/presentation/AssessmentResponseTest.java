@@ -1,0 +1,90 @@
+package kr.terre.domain.assessment.presentation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
+import kr.terre.domain.setting.application.IssueAccessService;
+import org.junit.jupiter.api.Test;
+
+class AssessmentResponseTest {
+
+    private static AssessmentView view(Map<String, Object> input, Map<String, Object> summary,
+            List<Map<String, Object>> pressures, List<Map<String, Object>> issues) {
+        Map<String, Object> resultSnapshot = new LinkedHashMap<>();
+        resultSnapshot.put("pressures", pressures);
+        resultSnapshot.put("issues", issues);
+        return new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null, input, summary,
+                Map.of(), resultSnapshot);
+    }
+
+    private static Map<String, Object> row(Object... kv) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) row.put((String) kv[i], kv[i + 1]);
+        return row;
+    }
+
+    @Test
+    void 저장된_스냅샷을_프런트_계약_모양으로_옮긴다() {
+        // 준비(Given): 저장된 진단 스냅샷 — 압력 하나(CLIMATE), 이슈 하나(ISSUE1, FIRST).
+        var input = Map.<String, Object>of("industryCode", "35112", "processText", "공정", "scaleText", "규모",
+                "materialText", "원료");
+        var industry = row("code", "35112", "name", "섬유제품 제조업", "isicCodes", "1311,1312", "multiIsic", true,
+                "multiActivity", false, "energySource", null);
+        var summary = Map.<String, Object>of("industry", industry);
+        var pressures = List.of(row("code", "CLIMATE", "name", "기후", "level", "H4", "levelLabel", "높음",
+                "source", "INDUSTRY"));
+        var issues = List.of(row("code", "ISSUE1", "name", "이슈1", "group", "FIRST", "pressureLevel", "H4",
+                "noLocation", false));
+        AssessmentView view = view(input, summary, pressures, issues);
+
+        // 준비(Given): 유료 전환벽이 꺼져 있어 모든 이슈를 열어 준다.
+        var context = new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0);
+        var selection = new IssueAccessService.Selection(context, List.of("ISSUE1"));
+
+        // 실행(When)
+        var response = AssessmentResponse.from(view, selection, Map.of("CLIMATE", "기후 변화"), List.of());
+
+        // 검증(Then): id·stale·input·summary.industry·pressures(driver 포함)·issues(open 포함)·issueLimit 이 모두 옮겨져야 한다.
+        assertThat(response.id()).isEqualTo(100L);
+        assertThat(response.stale()).isFalse();
+        assertThat(response.input().industryCode()).isEqualTo("35112");
+        assertThat(response.input().processText()).isEqualTo("공정");
+        assertThat(response.summary().industry().isicCodes()).isEqualTo("1311,1312");
+        assertThat(response.summary().industry().multiIsic()).isTrue();
+        assertThat(response.pressures()).hasSize(1);
+        assertThat(response.pressures().get(0).code()).isEqualTo("CLIMATE");
+        assertThat(response.pressures().get(0).driver()).isEqualTo("기후 변화");
+        assertThat(response.issues()).hasSize(1);
+        assertThat(response.issues().get(0).open()).isTrue();
+        assertThat(response.issueLimit()).isNull();
+    }
+
+    @Test
+    void 유료전환벽에_막힌_이슈는_open이_false이고_issueLimit이_나온다() {
+        // 준비(Given): 이슈 둘(FIRST, CHECK). 무료 열람은 FIRST 하나만 허용된다(openIssueIds 에 ISSUE_FIRST 만 있음).
+        var input = Map.<String, Object>of("industryCode", "35112");
+        var summary = Map.<String, Object>of("industry", row("code", "35112", "name", "섬유제품 제조업"));
+        var pressures = List.<Map<String, Object>>of();
+        var issues = List.of(
+                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false),
+                row("code", "ISSUE_CHECK", "name", "확인", "group", "CHECK", "pressureLevel", "M", "noLocation", false));
+        AssessmentView view = view(input, summary, pressures, issues);
+
+        var context = new IssueAccessService.Context(true, "FREE", true, "AVAILABLE", List.of("FIRST"), 1);
+        var selection = new IssueAccessService.Selection(context, List.of("ISSUE_FIRST"));
+
+        // 실행(When)
+        var response = AssessmentResponse.from(view, selection, Map.of(), List.of());
+
+        // 검증(Then): ISSUE_FIRST 만 open=true, ISSUE_CHECK 는 open=false 여야 하고, issueLimit 은 1이어야 한다.
+        assertThat(response.issues()).extracting(AssessmentResponse.IssueView::code, AssessmentResponse.IssueView::open)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", true),
+                        org.assertj.core.groups.Tuple.tuple("ISSUE_CHECK", false));
+        assertThat(response.issueLimit()).isEqualTo(1);
+    }
+}
