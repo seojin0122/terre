@@ -1,6 +1,7 @@
 """Read text from a selected PDF region without changing the source file."""
 import math
 import os
+import re
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
@@ -20,6 +21,17 @@ MAX_SOURCE_BYTES = 512 * 1024 * 1024
 MAX_RENDER_SIDE = 3000
 MAX_DETECTION_SIDE = 2400
 _OCR_LOCK = Lock()
+
+# shortcut: use explicit text labels until the OCR path can verify table headers and columns.
+_SPECIES_LIST = re.compile(
+    r"^(\s*[-•]?\s*(?:(?:확인된|관찰된)\s*)?"
+    r"(?:종명|포유류|법정\s*보호종|보호종)\s*[:：]\s*)([^;；\r\n]*)"
+)
+_LISTED_LIFE = re.compile(r"(^|[,，·ㆍ]\s*)삶(?=\s*(?:[,，·ㆍ]|$))")
+_PROTECTED_SPECIES_COUNT = re.compile(
+    r"((?<!\w)법정\s*보호종(?:인|은|으로는)?\s*[:：]?\s+"
+    r"(?:수달\s*[,，·ㆍ]\s*)?)삶(?=\s+(?:총\s*)?[0-9]+\s*종(?!류))"
+)
 
 UnitFraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Region = tuple[UnitFraction, UnitFraction, UnitFraction, UnitFraction]
@@ -41,6 +53,7 @@ class TextBlock(StrictModel):
     text: str
     region: Region
     confidence: UnitFraction | None
+    suggestedText: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class OcrResponse(StrictModel):
@@ -74,6 +87,16 @@ def predict_lines(image: Image.Image):
     return zip(result["rec_texts"], result["rec_polys"], result["rec_scores"], strict=True)
 
 
+def suggest_species_text(text: str) -> str | None:
+    if "삶" not in text or "\n" in text or "\r" in text:
+        return None
+    suggested = _SPECIES_LIST.sub(
+        lambda match: match[1] + _LISTED_LIFE.sub(r"\g<1>삵", match[2]), text,
+    )
+    suggested = _PROTECTED_SPECIES_COUNT.sub(r"\g<1>삵", suggested)
+    return suggested if suggested != text else None
+
+
 def recognize(image: Image.Image, crop: tuple[int, int, int, int],
               size: tuple[int, int]) -> list[TextBlock]:
     if not _OCR_LOCK.acquire(blocking=False):
@@ -91,7 +114,10 @@ def recognize(image: Image.Image, crop: tuple[int, int, int, int],
                     min(right, max(left, left + float(max(xs)))) / width,
                     min(bottom, max(top, top + float(max(ys)))) / height,
                 )
-                blocks.append(TextBlock(text=text, region=region, confidence=float(score)))
+                blocks.append(TextBlock(
+                    text=text, region=region, confidence=float(score),
+                    suggestedText=suggest_species_text(text),
+                ))
         return blocks
     except ImportError:
         raise AnalysisError("OCR_UNAVAILABLE") from None

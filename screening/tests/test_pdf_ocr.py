@@ -46,6 +46,36 @@ def test_scan_returns_full_page_coordinates_and_original_page(sample, monkeypatc
     }
 
 
+def test_species_suggestions_keep_ocr_text_and_only_use_clear_line_context(sample, monkeypatch):
+    cases = [
+        ("확인된 포유류: 삶, 수달; 주민의 삶의 질", "확인된 포유류: 삵, 수달; 주민의 삶의 질"),
+        ("종명：수달 · 삶", "종명：수달 · 삵"),
+        ("조사 결과 법정보호종 삶 1종이 확인됨", "조사 결과 법정보호종 삵 1종이 확인됨"),
+        ("법정 보호종 수달, 삶 총 2종 확인", "법정 보호종 수달, 삵 총 2종 확인"),
+        ("주민의 삶의 질과 수달의 서식 여건", None),
+        ("삶은 조사 시기에 따라 달랐다", None),
+        ("삶", None),
+        ("수달, 삶", None),
+        ("종명: 삶의 질", None),
+        ("확인된 포유류:\n삶, 수달", None),
+        ("포유류: 삵, 수달", None),
+    ]
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: [
+        (line, [(150, y), (450, y), (450, y + 20), (150, y + 20)], 0.95)
+        for y, (line, _) in enumerate(cases, start=100)
+    ])
+
+    with TestClient(app) as client:
+        response = client.post("/ocr", json=request(sample))
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["page"] == 1 and data["source"] == "OCR"
+    assert data["blocks"][0]["region"] == [0.05, 0.05, 0.15, 0.06]
+    assert data["blocks"][0]["confidence"] == 0.95
+    assert [(block["text"], block.get("suggestedText")) for block in data["blocks"]] == cases
+
+
 def text_pdf(path, redact=False):
     writer = PdfWriter()
     page = writer.add_blank_page(600, 400)
