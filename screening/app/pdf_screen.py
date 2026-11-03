@@ -165,22 +165,31 @@ def resolve_pdf(file_path: str, file_name: str, base: Path) -> Path:
 
 
 def read_pages(req: ScreenRequest, base: Path) -> list[str]:
-    return read_pdf_pages(req.filePath, req.fileName, base)
+    pages, _ = read_pdf_pages(req.filePath, req.fileName, base, page_limit=MAX_PAGES)
+    return pages
 
 
-def read_pdf_pages(file_path: str, file_name: str, base: Path) -> list[str]:
+def read_pdf_pages(file_path: str, file_name: str, base: Path, *,
+                   page_limit: int, allow_partial: bool = False) -> tuple[list[str], int]:
     path = resolve_pdf(file_path, file_name, base)
     try:
         reader = PdfReader(path)
         if reader.is_encrypted and not reader.decrypt(""):
             raise AnalysisError("ENCRYPTED_PDF")
-        if len(reader.pages) > MAX_PAGES:
+        total = len(reader.pages)
+        if total > page_limit and not allow_partial:
             raise AnalysisError("DOCUMENT_LIMIT")
-        # 읽지 못한 페이지를 조용히 생략해 정상 완료로 보고하지 않는다.
-        pages = [(page.extract_text() or "").replace("\r\n", "\n") for page in reader.pages]
-        if sum(map(len, pages)) > MAX_CHARS:
-            raise AnalysisError("DOCUMENT_LIMIT")
-        return pages
+        pages = []
+        chars = 0
+        for index in range(min(total, page_limit)):
+            text = (reader.pages[index].extract_text() or "").replace("\r\n", "\n")
+            chars += len(text)
+            if chars > MAX_CHARS:
+                if allow_partial:
+                    break
+                raise AnalysisError("DOCUMENT_LIMIT")
+            pages.append(text)
+        return pages, total
     except AnalysisError:
         raise
     except (OSError, ValueError, RuntimeError):

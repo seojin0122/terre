@@ -3,7 +3,7 @@ from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from app.config import Settings
 from app.main import app
@@ -53,6 +53,7 @@ def test_rules_preserve_mentions_and_skip_embedded_names():
 @pytest.mark.parametrize("coordinate", [
     "37.501234, 127.123456", "북위 37°30′12″", "X 953184 Y 1952045",
     "３７．５０００", "latitude 삼십칠도", "52S CF 12345 67890",
+    "geohash wydmdbbhhd", "wydmdbbhhd", "ｗｙｄｍｄｂｂｈｈｄ", "ｗｙｄ\u200bｍｄｂｂｈｈｄ", "CFGHJMPQ+RVX",
 ])
 def test_coordinate_context_is_omitted(coordinate):
     mention, = find_mentions([("p.1", "수달을 확인했다. " + coordinate)], CATALOG)
@@ -70,6 +71,39 @@ def test_real_pdf_endpoint_extracts_a_page_without_a_model(client, tmp_path):
     assert any(m["ktsn"] == "TEST" and m["page"] == "p.1" for m in data["mentions"])
 
 
+@pytest.mark.parametrize(("total", "expected_pages", "warnings"), [
+    (101, ["p.1", "p.101"], []),
+    (501, ["p.1"], ["PDF_PARTIAL:500"]),
+])
+def test_long_pdf_keeps_mentions_from_the_pages_actually_read(client, tmp_path, total, expected_pages, warnings):
+    source = Path(__file__).parent / "fixtures" / "disclosure" / "synthetic-report.pdf"
+    page = PdfReader(source).pages[0]
+    writer = PdfWriter()
+    writer.add_page(page)
+    for _ in range(total - 2):
+        writer.add_blank_page(100, 100)
+    writer.add_page(page)
+    writer.write(tmp_path / "long.pdf")
+    response = post(client, "long.pdf", [SpeciesItem(ktsn="TEST", name="이사회", grade="I")])
+    assert response.status_code == 200
+    data = response.json()
+    assert data["units"] == total and data["warnings"] == warnings
+    assert [mention["page"] for mention in data["mentions"]] == expected_pages
+
+
+def test_pdf_text_budget_keeps_complete_pages_and_reports_the_read_range(client, tmp_path, monkeypatch):
+    source = Path(__file__).parent / "fixtures" / "disclosure" / "synthetic-report.pdf"
+    page = PdfReader(source).pages[0]
+    monkeypatch.setattr("app.pdf_screen.MAX_CHARS", len(page.extract_text()))
+    writer = PdfWriter()
+    writer.add_page(page)
+    writer.add_page(page)
+    writer.write(tmp_path / "bounded.pdf")
+    data = post(client, "bounded.pdf", [SpeciesItem(ktsn="TEST", name="이사회", grade="I")]).json()
+    assert data["units"] == 2 and data["warnings"] == ["PDF_PARTIAL:1"]
+    assert [mention["page"] for mention in data["mentions"]] == ["p.1"]
+
+
 def test_docx_runs_and_table_cells_are_read_without_coordinates(client, tmp_path):
     docx(tmp_path / "fixture.docx", """
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -83,6 +117,38 @@ def test_docx_runs_and_table_cells_are_read_without_coordinates(client, tmp_path
     assert [(m["ktsn"], m["page"], m["quote"]) for m in data["mentions"]] == [
         ("K1", "단락 1-2", None), ("K2", "단락 1-2", None)]
     assert "37.1234" not in response.text
+
+
+def test_docx_table_rows_keep_reference_units_and_group_boundaries(client, tmp_path):
+    docx(tmp_path / "table.docx", """
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:tbl><w:tr>
+            <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>수달</w:t></w:r></w:p>
+              <w:p><w:r><w:t>""" + "가" * 2998 + """</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>삵</w:t></w:r></w:p></w:tc>
+          </w:tr></w:tbl>
+          <w:p><w:r><w:t>검은머리물떼새</w:t></w:r></w:p></w:body>
+        </w:document>""")
+    response = post(client, "table.docx")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["units"] == 2
+    assert [(m["ktsn"], m["page"], m["count"]) for m in data["mentions"]] == [
+        ("K1", "단락 1", 1), ("K2", "단락 1", 1), ("K3", "단락 2", 1)]
+
+
+def test_docx_vertical_merge_counts_the_cell_once_in_each_row(client, tmp_path):
+    docx(tmp_path / "merged.docx", """
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:tbl>
+            <w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr>
+              <w:p><w:r><w:t>수달</w:t></w:r></w:p></w:tc></w:tr>
+            <w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>
+          </w:tbl></w:body>
+        </w:document>""")
+    data = post(client, "merged.docx").json()
+    assert data["units"] == 2
+    assert [(m["ktsn"], m["page"], m["count"]) for m in data["mentions"]] == [("K1", "단락 1-2", 2)]
 
 
 def test_empty_text_is_distinct_from_no_species_and_invalid_document(client, tmp_path):

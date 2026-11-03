@@ -192,6 +192,45 @@ class CandidateApiIntegrationTest {
         assertThat(savedDocuments()).isEqualTo(before);
     }
 
+    @Test void 위치_코드는_문서명과_인용문에서_제외하고_DOCX_단일_출처를_저장한다() throws Exception {
+        db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
+        String code = "wydmdbbhhd";
+        var mention = new Mention("T100", "합성보호종", "I", "단락 1", 1, "수달 관측 " + code);
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(
+                new Result("DOCX", 1, DocumentSpeciesScreener.EXTRACTOR, List.of(mention), List.of()));
+        var created = uploadDocument(STAFF, 10, "현장-" + code + ".docx", new byte[]{'P', 'K', 3, 4}, 201);
+        assertThat(created.path("fileName").asString()).isEqualTo("후보 문서.docx");
+        assertThat(created.toString()).doesNotContain(code);
+        var stored = db.queryForMap("SELECT quote, document_name, source_label, file_path, source_ref "
+                + "FROM species_candidate WHERE document_name IS NOT NULL");
+        assertThat(stored).containsEntry("quote", null).containsEntry("document_name", "후보 문서.docx")
+                .containsEntry("source_ref", "단락 1");
+        assertThat(stored.toString()).doesNotContain(code);
+        assertThat(db.queryForObject("SELECT file_name FROM upload_log", String.class)).isEqualTo("후보 문서.docx");
+        var listed = call(STAFF, get("/api/v1/candidates?projectId=10&sourceKind=DOCUMENT"), 200);
+        assertThat(listed.get(0).path("sourceRef").asString()).isEqualTo("단락 1");
+        assertThat(listed.get(0).path("quote").isNull()).isTrue();
+        assertThat(listed.toString()).doesNotContain(code);
+    }
+
+    @Test void 긴_PDF는_읽은_범위만_저장하고_읽지_않은_출처는_거절한다() throws Exception {
+        db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
+        var inRange = new Mention("T100", "합성보호종", "I", "p.101", 1, "합성보호종 관찰");
+        var outOfRange = new Mention("T100", "합성보호종", "I", "p.501", 1, "합성보호종 관찰");
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(
+                new Result("PDF", 501, DocumentSpeciesScreener.EXTRACTOR, List.of(inRange), List.of("PDF_PARTIAL:500")),
+                new Result("PDF", 501, DocumentSpeciesScreener.EXTRACTOR, List.of(outOfRange), List.of("PDF_PARTIAL:500")));
+        byte[] pdf = "%PDF-1.7\nsynthetic".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var accepted = uploadDocument(STAFF, 10, "long.pdf", pdf, 201);
+        assertThat(accepted.path("units").asInt()).isEqualTo(501);
+        assertThat(accepted.path("warnings").get(0).asString()).contains("앞의 500쪽");
+        assertThat(db.queryForObject("SELECT source_ref FROM species_candidate WHERE document_name IS NOT NULL", String.class))
+                .isEqualTo("p.101");
+        uploadDocument(STAFF, 10, "long.pdf", pdf, 503);
+        assertThat(db.queryForObject("SELECT count(*) FROM species_candidate WHERE document_name IS NOT NULL", Long.class))
+                .isEqualTo(1);
+    }
+
     @Test void 동시_재업로드와_후보_중간_저장_실패에서_부분_저장을_남기지_않는다() throws Exception {
         long before = savedDocuments();
         db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
