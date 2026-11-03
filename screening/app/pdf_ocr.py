@@ -11,11 +11,12 @@ from typing import Annotated, Literal
 import pypdfium2 as pdfium
 from fastapi import HTTPException
 from PIL import Image
+from pypdfium2 import raw
 from pydantic import Field, model_validator
 
 from app.pdf_models import PageRequest, StrictModel
 from app.pdf_screen import AnalysisError, resolve_pdf
-from app.pdf_vision import PDFIUM_LOCK, visible_annotations
+from app.pdf_vision import OBJECT_DEPTH, PDFIUM_LOCK, visible_annotations
 
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
 MAX_RENDER_SIDE = 3000
@@ -24,13 +25,17 @@ _OCR_LOCK = Lock()
 
 # shortcut: use explicit text labels until the OCR path can verify table headers and columns.
 _SPECIES_LIST = re.compile(
-    r"^(\s*[-•]?\s*(?:(?:확인된|관찰된)\s*)?"
-    r"(?:종명|포유류|법정\s*보호종|보호종)\s*[:：]\s*)([^;；\r\n]*)"
+    r"^[ \t]*(?:[-•]\s*)?(?P<label>(?:(?:확인된|관찰된)\s*)?"
+    r"(?:종명|포유류|법정\s*보호종|보호종))\s*[:：]\s*"
 )
-_LISTED_LIFE = re.compile(r"(^|[,，·ㆍ]\s*)삶(?=\s*(?:[,，·ㆍ]|$))")
+_SEPARATOR = r"[,，·ㆍ/／、]"
+_COMPANION_SPECIES = ("수달", "담비")
+_LIST_END = re.compile(rf"[;；]|(?:^|(?<=\s)|{_SEPARATOR})\s*[\w-]{{1,24}}\s*[:：]")
+_LISTED_LIFE = re.compile(rf"(^|{_SEPARATOR}\s*)삶(?=\s*(?:{_SEPARATOR}|[.!?。]?\s*$))")
 _PROTECTED_SPECIES_COUNT = re.compile(
-    r"((?<!\w)법정\s*보호종(?:인|은|으로는)?\s*[:：]?\s+"
-    r"(?:수달\s*[,，·ㆍ]\s*)?)삶(?=\s+(?:총\s*)?[0-9]+\s*종(?!류))"
+    r"((?<!\w)법정\s*보호종(?:인|은|으로는)?(?:\s*[:：]\s*|\s+)"
+    rf"(?:(?:{'|'.join(_COMPANION_SPECIES)})\s*{_SEPARATOR}\s*)?)"
+    r"삶(?=\s*(?:총\s*)?[0-9]+\s*종(?!류))"
 )
 
 UnitFraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -59,7 +64,7 @@ class TextBlock(StrictModel):
 class OcrResponse(StrictModel):
     fileSha256: str
     page: int
-    source: Literal["PDF_TEXT", "OCR"]
+    source: Literal["PDF_TEXT", "OCR", "MIXED"]
     blocks: list[TextBlock]
 
 
@@ -90,9 +95,17 @@ def predict_lines(image: Image.Image):
 def suggest_species_text(text: str) -> str | None:
     if "삶" not in text or "\n" in text or "\r" in text:
         return None
-    suggested = _SPECIES_LIST.sub(
-        lambda match: match[1] + _LISTED_LIFE.sub(r"\g<1>삵", match[2]), text,
-    )
+    suggested = text
+    label = _SPECIES_LIST.match(text)
+    if label:
+        values = text[label.end():]
+        boundary = _LIST_END.search(values)
+        end = boundary.start() if boundary else len(values)
+        items = values[:end]
+        names = {item.strip().rstrip(".!?。").rstrip() for item in re.split(_SEPARATOR, items)}
+        peers = names - {"", "삶", "삵"}
+        if label["label"] != "포유류" or (peers and peers.issubset(_COMPANION_SPECIES)):
+            suggested = label[0] + _LISTED_LIFE.sub(r"\g<1>삵", items) + values[end:]
     suggested = _PROTECTED_SPECIES_COUNT.sub(r"\g<1>삵", suggested)
     return suggested if suggested != text else None
 
@@ -127,6 +140,36 @@ def recognize(image: Image.Image, crop: tuple[int, int, int, int],
         _OCR_LOCK.release()
 
 
+def intersect(first, second):
+    left, top = max(first[0], second[0]), max(first[1], second[1])
+    right, bottom = min(first[2], second[2]), min(first[3], second[3])
+    return (left, top, right, bottom) if left < right and top < bottom else None
+
+
+def has_raster(page, bounds) -> bool:
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM],
+                                max_depth=OBJECT_DEPTH):
+        if obj.type == raw.FPDF_PAGEOBJ_IMAGE or obj.level == OBJECT_DEPTH - 1:
+            # Nested objects may use their form's coordinate system.
+            while obj.container is not None:
+                obj = obj.container
+            if intersect(bounds, obj.get_bounds()):
+                return True
+    return False
+
+
+def native_rects(textpage, convert, crop):
+    for index in range(textpage.count_rects()):
+        left, bottom, right, top = textpage.get_rect(index)
+        x1, y1 = convert.to_bitmap(left, bottom)
+        x2, y2 = convert.to_bitmap(right, top)
+        # Pixel rounding and antialiasing can leave parts of a glyph outside its box.
+        bounds = intersect(crop, (min(x1, x2) - 2, min(y1, y2) - 2,
+                                  max(x1, x2) + 2, max(y1, y2) + 2))
+        if bounds is not None:
+            yield bounds
+
+
 def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
     try:
         path = resolve_pdf(req.filePath, req.fileName, root, max_bytes=MAX_SOURCE_BYTES)
@@ -155,18 +198,29 @@ def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
                 convert = bitmap.get_posconv(page)
                 x1, y1 = convert.to_page(*crop[:2])
                 x2, y2 = convert.to_page(*crop[2:])
+                bounds = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
                 textpage = page.get_textpage()
-                native_text = textpage.get_text_bounded(
-                    min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2),
-                ).strip()
+                native_text = textpage.get_text_bounded(*bounds).strip()
+                native_block = None
+                native_boxes = []
                 if native_text:
-                    return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
-                                       blocks=[TextBlock(text=native_text, region=req.region,
-                                                         confidence=None)])
+                    native_block = TextBlock(text=native_text, region=req.region, confidence=None)
+                    if not has_raster(page, bounds):
+                        return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
+                                           blocks=[native_block])
+                    native_boxes = list(native_rects(textpage, convert, crop))
                 with bitmap.to_pil().convert("RGB") as rendered:
                     image = rendered.crop(crop)
         with image:
+            # Read the scan without running OCR a second time on extracted PDF text.
+            for left, top, right, bottom in native_boxes:
+                image.paste("white", (left - crop[0], top - crop[1],
+                                      right - crop[0], bottom - crop[1]))
             blocks = recognize(image, crop, (width, height))
+        if native_block is not None:
+            return OcrResponse(fileSha256=fingerprint, page=req.page,
+                               source="MIXED" if blocks else "PDF_TEXT",
+                               blocks=[native_block, *blocks])
         return OcrResponse(fileSha256=fingerprint, page=req.page, source="OCR", blocks=blocks)
     except OSError:
         raise HTTPException(status_code=404, detail="FILE_UNAVAILABLE") from None

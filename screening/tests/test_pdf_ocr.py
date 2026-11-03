@@ -52,6 +52,17 @@ def test_species_suggestions_keep_ocr_text_and_only_use_clear_line_context(sampl
         ("종명：수달 · 삶", "종명：수달 · 삵"),
         ("조사 결과 법정보호종 삶 1종이 확인됨", "조사 결과 법정보호종 삵 1종이 확인됨"),
         ("법정 보호종 수달, 삶 총 2종 확인", "법정 보호종 수달, 삵 총 2종 확인"),
+        ("법정보호종 담비, 삶 총 2종 확인", "법정보호종 담비, 삵 총 2종 확인"),
+        ("법정 보호종 :담비／삶1종", "법정 보호종 :담비／삵1종"),
+        ("법정보호종:삶 1종 확인", "법정보호종:삵 1종 확인"),
+        ("종명: 수달, 삶.", "종명: 수달, 삵."),
+        ("포유류:삶／담비。", "포유류:삵／담비。"),
+        ("포유류: 담비· 삶,", "포유류: 담비· 삵,"),
+        ("포유류:삶,죽음", None),
+        ("포유류: 수달, 삶, 죽음", None),
+        ("종명: 수달, 설명: 사육 동물의 행동, 삶, 죽음을 조사함", None),
+        ("종명: 수달 설명: 행동, 삶, 죽음을 조사함", None),
+        ("종명: 삶, 설명: 행동, 삶, 죽음", "종명: 삵, 설명: 행동, 삶, 죽음"),
         ("주민의 삶의 질과 수달의 서식 여건", None),
         ("삶은 조사 시기에 따라 달랐다", None),
         ("삶", None),
@@ -76,17 +87,23 @@ def test_species_suggestions_keep_ocr_text_and_only_use_clear_line_context(sampl
     assert [(block["text"], block.get("suggestedText")) for block in data["blocks"]] == cases
 
 
-def text_pdf(path, redact=False):
-    writer = PdfWriter()
-    page = writer.add_blank_page(600, 400)
+def text_pdf(path, redact=False, scan=False):
+    writer = PdfWriter(clone_from=path) if scan else PdfWriter()
+    page = writer.pages[0] if scan else writer.add_blank_page(600, 400)
     name = NameObject
-    page[name("/Resources")] = DictionaryObject({name("/Font"): DictionaryObject({
+    resources = page["/Resources"]
+    resources[name("/Font")] = DictionaryObject({
         name("/F1"): DictionaryObject({name("/Type"): name("/Font"), name("/Subtype"): name("/Type1"),
                                        name("/BaseFont"): name("/Helvetica")}),
-    })})
+    })
     contents = DecodedStreamObject()
-    contents.set_data(b"BT /F1 20 Tf 40 300 Td (UPPER TEXT) Tj 0 -220 Td (LOWER TEXT) Tj ET")
-    page[name("/Contents")] = writer._add_object(contents)
+    upper = b"BT /F1 20 Tf 40 300 Td (UPPER TEXT) Tj"
+    if scan:
+        image = page.get_contents().get_data()
+        contents.set_data(b"q 1 0 0 .65 0 0 cm\n" + image + b"\nQ\n" + upper + b" ET")
+    else:
+        contents.set_data(upper + b" 0 -220 Td (LOWER TEXT) Tj ET")
+    page.replace_contents(contents)
     if redact:
         writer.add_annotation(0, DictionaryObject({
             name("/Type"): name("/Annot"), name("/Subtype"): name("/Redact"),
@@ -111,6 +128,35 @@ def test_native_region_bypasses_paddle_and_existing_species_still_reads_text(sam
     ]
     assert species.status_code == 200
     assert species.json()["mentions"][0]["page"] == "p.1"
+
+
+def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch):
+    text_pdf(sample, scan=True)
+    calls = []
+
+    def lines(image):
+        calls.append(image.size)
+        with image.crop((200, 380, 1000, 510)) as header:
+            assert header.getextrema() == ((255, 255), (255, 255), (255, 255))
+        return [("종명: 삶.", [(150, 900), (750, 900), (750, 950), (150, 950)], 0.97)]
+
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lines)
+    with TestClient(app) as client:
+        whole = client.post("/ocr", json=request(sample))
+        header = client.post("/ocr", json=request(sample, region=[0, 0, 1, 0.3]))
+
+    assert calls == [(3000, 2000)]
+    assert whole.status_code == header.status_code == 200
+    assert whole.json()["source"] == "MIXED"
+    assert whole.json()["blocks"] == [
+        {"text": "UPPER TEXT", "region": [0, 0, 1, 1], "confidence": None},
+        {"text": "종명: 삶.", "region": [0.05, 0.45, 0.25, 0.475], "confidence": 0.97,
+         "suggestedText": "종명: 삵."},
+    ]
+    assert header.json()["source"] == "PDF_TEXT"
+    assert header.json()["blocks"] == [
+        {"text": "UPPER TEXT", "region": [0, 0, 1, 0.3], "confidence": None},
+    ]
 
 
 @pytest.mark.parametrize(("fields", "status", "code"), [
