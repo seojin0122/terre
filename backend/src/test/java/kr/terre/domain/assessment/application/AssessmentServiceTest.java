@@ -213,13 +213,14 @@ class AssessmentServiceTest {
 
     @Test
     void 진단을_저장하면_압력_이슈_결과와_입력_대조표버전_스냅샷을_함께_남긴다() {
-        // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP), 9번 사업장(지금 입력 변경 번호 5)
-        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        // 준비(Given): 7번 회원은 소속 기업 없는 컨설턴트(CONSULTANT), 9번 사업장(지금 입력 변경 번호 5)은 실제로 6번 기업 것이다.
+        // actor.orgId() 는 null 인데도 자동 근거는 orgIdOf 가 돌려준 6(사업장이 속한 기업)으로 남아야 한다 —
+        // actor.orgId() 를 그대로 쓰도록 잘못 고쳐도 이 테스트가 바로 잡아낸다(둘이 다른 값이라 섞어 쓰면 검증이 깨진다).
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
         given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
         given(siteAccess.industryProfile(actor, 9L))
                 .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
-        // 준비(Given): 9번 사업장이 실제로 속한 기업 번호는 3(이 테스트의 actor 도 기업 3 소속이라 같은 값).
-        given(siteAccess.orgIdOf(actor, 9L)).willReturn(3L);
+        given(siteAccess.orgIdOf(actor, 9L)).willReturn(6L);
         given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         given(repository.industryPressureRows("35112")).willReturn(
@@ -311,7 +312,7 @@ class AssessmentServiceTest {
         verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
 
         // 검증(Then): diag 규칙 지표의 자동 근거도 남겨야 한다 — 사업장이 속한 기업(3), 사업장(9), 방금 저장된 진단 번호(100) 그대로.
-        verify(evidenceAssessmentService).recordFromAssessment(3L, 9L, 100L);
+        verify(evidenceAssessmentService).recordFromAssessment(6L, 9L, 100L);
     }
 
     @Test
