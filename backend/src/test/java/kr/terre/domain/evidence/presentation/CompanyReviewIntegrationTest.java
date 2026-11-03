@@ -1,0 +1,290 @@
+package kr.terre.domain.evidence.presentation;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+import kr.terre.domain.evidence.model.*;
+import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
+import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Tag("integration") @SpringBootTest @AutoConfigureMockMvc
+class CompanyReviewIntegrationTest {
+    @TempDir static Path dir;
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry r) { r.add("terre.upload-dir",()->dir.toString()); }
+    @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired CompanyReviewRepository reviews;
+    @Autowired CompanyEvidenceSources sources;
+    @MockitoBean PdfScreener screener;
+    @MockitoBean CompanyEvidenceAnalyzer analyzer;
+    @MockitoBean(name="companyReviewExecutor") Executor executor;
+    private long org,other,member,item,upload;
+    private String framework,region;
+    private Path file;
+    private ActorAuthenticationToken staff,owner,outsider;
+    private final Criteria criteria=new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31));
+    @BeforeEach void setup() throws Exception {
+        org=org();other=org();
+        member=jdbc.queryForObject("INSERT INTO member(org_id,email,password_hash,name,role,status) VALUES(?,?,'x','synthetic','CORP','ACTIVE') RETURNING id",Long.class,org,UUID.randomUUID()+"@example.test");
+        staff=token(MemberRole.CONSULTANT,null);owner=token(MemberRole.CORP,org);outsider=token(MemberRole.CORP,other);
+        framework="T"+UUID.randomUUID().toString().substring(0,8);
+        jdbc.update("INSERT INTO framework(code,name,sort) VALUES(?,'synthetic',999)",framework);
+        jdbc.update("INSERT INTO org_framework VALUES(?,?)",org,framework);
+        item=item("A",false);
+        file=dir.resolve(UUID.randomUUID()+".pdf");Files.writeString(file,"%PDF-1.7 synthetic");
+        upload=jdbc.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'report.pdf',?,now(),?) RETURNING id",Long.class,org,file.toString(),member);
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v2");
+        when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> {
+            List<PdfAnalysis.Definition> definitions=inv.getArgument(2);
+            return new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,screener.version(),1,definitions.stream().map(d ->
+                    new PdfAnalysis.Candidate(d.id(),1,"registered text","registered text",PdfAnalysis.StatementKind.DOCUMENTED,"2026","company",List.of())).toList(),List.of(),null);
+        });
+        doAnswer(inv -> {
+            Request req=inv.getArgument(0);
+            return new Result(req.items().stream().map(i -> new Finding(i.indicator().id(),i.siteId(),Assessment.PARTIAL,"기간 확인 필요",
+                    List.of("전체 기간"),List.of(i.sources().get(i.sources().size()-1).ref()),new SuggestedTask(TaskKind.COMPLETE_PERIOD,"기간 보완","연간 자료를 확인해 주세요.",Priority.MEDIUM))).toList(),null);
+        }).when(analyzer).review(any());
+        doAnswer(inv -> { ((Runnable)inv.getArgument(0)).run();return null; }).when(executor).execute(any());
+    }
+    @AfterEach void cleanup() throws Exception {
+        jdbc.update("DELETE FROM company_evidence_review WHERE org_id IN (?,?)",org,other);
+        jdbc.update("DELETE FROM pdf_analysis WHERE org_id IN (?,?)",org,other);
+        jdbc.update("DELETE FROM evidence WHERE org_id IN (?,?)",org,other);
+        jdbc.update("DELETE FROM indicator_explanation WHERE org_id=?",org);
+        jdbc.update("DELETE FROM report_snapshot WHERE org_id=?",org);
+        jdbc.update("DELETE FROM assessment WHERE site_id IN (SELECT id FROM site WHERE org_id=?)",org);
+        jdbc.update("DELETE FROM species_candidate WHERE project_id IN (SELECT id FROM customer_project WHERE org_id=?)",org);
+        jdbc.update("DELETE FROM monitoring_value WHERE kpi_id IN (SELECT k.id FROM monitoring_kpi k JOIN customer_project p ON p.id=k.project_id WHERE p.org_id=?)",org);
+        jdbc.update("DELETE FROM monitoring_kpi WHERE project_id IN (SELECT id FROM customer_project WHERE org_id=?)",org);
+        jdbc.update("DELETE FROM customer_project WHERE org_id=?",org);
+        if(region!=null) jdbc.update("DELETE FROM admin_region WHERE code=?",region);
+        jdbc.update("DELETE FROM upload WHERE org_id=?",org);
+        jdbc.update("DELETE FROM site WHERE org_id=?",org);
+        jdbc.update("DELETE FROM indicator WHERE framework_code=?",framework);
+        jdbc.update("DELETE FROM org_framework WHERE org_id=?",org);
+        jdbc.update("DELETE FROM framework WHERE code=?",framework);
+        jdbc.update("DELETE FROM member WHERE id=?",member);
+        jdbc.update("DELETE FROM organization WHERE id IN (?,?)",org,other);
+        Files.deleteIfExists(file);
+    }
+    @Test void 전체_자료_결과와_작업_출처를_저장하고_재조회한다() throws Exception {
+        var result=start(false);
+        assertThat(result.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(result.at("/findings/0/task/suggested").asBoolean()).isTrue();
+        assertThat(result.at("/findings/0/sourceRefs/0").asString()).startsWith("pdf:UPLOAD:");
+        assertThat(result.get("requiresHumanReview").asBoolean()).isTrue();
+        assertThat(result.toString()).doesNotContain(dir.toString());
+        mvc.perform(get("/api/v1/evidence-reviews/"+result.get("id").asLong()).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.sourceChanged").value(false));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isZero();
+    }
+    @Test void 재실행은_같은_결과를_반환하고_자료_변경은_새_검토다() throws Exception {
+        var a=start(false);var b=start(false);
+        assertThat(a.get("id").asLong()).isEqualTo(b.get("id").asLong());
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+        Files.writeString(file,"%PDF-1.7 changed");
+        mvc.perform(get("/api/v1/evidence-reviews/"+a.get("id").asLong()).with(authentication(staff)))
+                .andExpect(jsonPath("$.sourceChanged").value(true));
+        assertThat(start(false).get("id").asLong()).isNotEqualTo(a.get("id").asLong());
+    }
+    @Test void 기업은_시작할_수_없고_다른_기업은_조회할_수_없다() throws Exception {
+        var result=start(false);long id=result.get("id").asLong();
+        mvc.perform(post(url()).with(authentication(owner)).contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(outsider))).andExpect(status().isNotFound());
+        mvc.perform(get(url()).with(authentication(outsider))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/evidence-reviews/"+id)).andExpect(status().isUnauthorized());
+    }
+    @Test void 기간과_선택_기준이_없으면_거부한다() throws Exception {
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"periodStart\":\"2026-12-31\",\"periodEnd\":\"2026-01-01\"}")).andExpect(status().isBadRequest());
+        jdbc.update("DELETE FROM org_framework WHERE org_id=?",org);
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isBadRequest());
+    }
+    @Test void 미지원_파일은_종합_완료가_아니고_재시도도_완료_문서는_재사용한다() throws Exception {
+        jdbc.update("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'manual.xlsx',?,now(),?)",org,file.toString(),member);
+        var a=start(false);
+        assertThat(a.get("status").asString()).isEqualTo("PARTIAL");
+        assertThat(a.get("coverageComplete").asBoolean()).isFalse();
+        var b=start(true);
+        assertThat(a.get("id").asLong()).isEqualTo(b.get("id").asLong());
+        assertThat(b.get("attempts").asInt()).isEqualTo(2);
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+    }
+    @Test void 같은_입력_동시_요청은_한번만_확보하고_만료_토큰은_저장할_수_없다() {
+        var input=sources.capture(org,criteria,screener.version()+":company-review-v1");
+        var a=reviews.claim(org,member,input,false);var b=reviews.claim(org,member,input,false);
+        assertThat(a.acquired()).isTrue();assertThat(b.acquired()).isFalse();
+        jdbc.update("UPDATE company_evidence_review SET lease_until=now()-interval '1 second' WHERE id=?",a.review().id());
+        assertThat(reviews.checkpoint(a.review().id(),a.token(),Phase.REVIEW,List.of(),List.of(),List.of())).isFalse();
+        var c=reviews.claim(org,member,input,false);
+        assertThat(c.acquired()).isTrue();
+        assertThat(reviews.checkpoint(a.review().id(),a.token(),Phase.REVIEW,List.of(),List.of(),List.of())).isFalse();
+    }
+    @Test void 다른_입력_검토는_현재_실행중일_때_거부한다() throws Exception {
+        doNothing().when(executor).execute(any());
+        assertThat(start(false).get("status").asString()).isEqualTo("PROCESSING");
+        Files.writeString(file,"%PDF-1.7 changed");
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isConflict());
+    }
+    @Test void 기존_설명과_계획을_보존하고_자료없음_제안을_교정한다() throws Exception {
+        jdbc.update("INSERT INTO indicator_explanation(org_id,indicator_id,kind,reason,plan,updated_at) VALUES(?,?,'NOT_MEASURABLE','미측정','2027 계획',now())",org,item);
+        doAnswer(inv -> {
+            Request req=inv.getArgument(0);
+            return new Result(req.items().stream().map(i -> new Finding(i.indicator().id(),i.siteId(),Assessment.NOT_FOUND,"없음",List.of(),List.of(),null)).toList(),null);
+        }).when(analyzer).review(any());
+        var result=start(false);
+        assertThat(result.at("/findings/0/assessment").asString()).isEqualTo("UNCLEAR");
+        assertThat(result.at("/findings/0/task/kind").asString()).isEqualTo("VERIFY_EVIDENCE");
+        assertThat(jdbc.queryForObject("SELECT plan FROM indicator_explanation WHERE org_id=?",String.class,org)).isEqualTo("2027 계획");
+    }
+    @Test void 외부_분석이_없는_출처를_반환하면_부분실패로_남긴다() throws Exception {
+        doReturn(new Result(List.of(new Finding(item,null,Assessment.SUPPORT_FOUND,"wrong",List.of(),List.of("foreign"),null)),null)).when(analyzer).review(any());
+        var result=start(false);
+        assertThat(result.get("status").asString()).isEqualTo("PARTIAL");
+        assertThat(result.at("/findings/0/assessment").asString()).isEqualTo("UNCLEAR");
+    }
+    @Test void 백개_초과_항목을_모두_분석하고_20개씩_종합한다() throws Exception {
+        for(int n=0;n<100;n++) item("B"+n,false);
+        var result=start(false);
+        assertThat(result.get("findings").size()).isEqualTo(101);
+        verify(screener,times(2)).analyze(any(),anyString(),anyList());
+        verify(analyzer,times(6)).review(any());
+    }
+    @Test void 사업장별_항목은_각_사업장과_연결하고_미등록이면_범위확인이다() throws Exception {
+        jdbc.update("UPDATE indicator SET site_scoped=true WHERE id=?",item);
+        var first=start(false);
+        assertThat(first.at("/findings/0/task/kind").asString()).isEqualTo("CONFIRM_SCOPE");
+        jdbc.update("INSERT INTO site(org_id,name,geom) VALUES(?,'A',ST_SetSRID(ST_Point(127,37),4326)),(?,'B',ST_SetSRID(ST_Point(128,37),4326))",org,org);
+        var second=start(false);
+        assertThat(second.get("findings").size()).isEqualTo(2);
+        assertThat(second.at("/findings/0/siteId").asLong()).isNotEqualTo(second.at("/findings/1/siteId").asLong());
+    }
+    @Test void 페이지_미리보기는_원본_권한과_범위를_지킨다() throws Exception {
+        when(screener.renderPage(any(),anyString(),eq(1))).thenReturn(java.util.Optional.of(new byte[]{(byte)0xff,(byte)0xd8}));
+        var result=start(false);long id=result.get("id").asLong();
+        String path="/api/v1/evidence-reviews/"+id+"/documents/UPLOAD/"+upload+"/pages/1";
+        mvc.perform(get(path).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg")).andExpect(header().string("Cache-Control","no-store"));
+        mvc.perform(get(path).with(authentication(outsider))).andExpect(status().isNotFound());
+        mvc.perform(get(path.replace("/pages/1","/pages/0")).with(authentication(owner))).andExpect(status().isBadRequest());
+        Files.writeString(file,"%PDF-1.7 later file");
+        mvc.perform(get(path).with(authentication(owner))).andExpect(status().isNotFound());
+    }
+    @Test void 재시도_생략과_null은_기본값_false로_받는다() throws Exception {
+        String omitted="{\"periodStart\":\"2026-01-01\",\"periodEnd\":\"2026-12-31\"}";
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(omitted)).andExpect(status().isOk());
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON)
+                .content(omitted.replace("}",",\"retry\":null}"))).andExpect(status().isOk());
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+    }
+    @Test void 실행_여유가_없으면_실패로_남겨_같은_입력으로_재시도한다() throws Exception {
+        doThrow(new java.util.concurrent.RejectedExecutionException()).when(executor).execute(any());
+        mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isServiceUnavailable());
+        var failed=reviews.list(org).get(0);
+        assertThat(failed.status()).isEqualTo(Status.FAILED);
+        assertThat(failed.errorCode()).isEqualTo("REVIEW_QUEUE_FULL");
+        doAnswer(inv -> { ((Runnable)inv.getArgument(0)).run();return null; }).when(executor).execute(any());
+        assertThat(start(false).get("id").asLong()).isEqualTo(failed.id());
+    }
+    @Test void 기업입력_분류라도_실제_기존_근거가_있으면_자료로_읽는다() {
+        jdbc.update("""
+                INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key)
+                VALUES(?,?,'기존 승인 문서','MANUAL','HIGH','PREDICTED','CORP_INPUT',now(),'manual'),
+                      (?,?,'다른 회사 비공개','MANUAL','HIGH','PREDICTED','CORP_INPUT',now(),'manual')
+                """,org,item,other,item);
+        var input=sources.capture(org,criteria,"v");
+        assertThat(input.snapshot().sources()).hasSize(1);
+        assertThat(input.snapshot().sources().get(0).state()).isEqualTo("DOCUMENTED");
+        assertThat(input.snapshot().sources().get(0).content()).contains("기존 승인 문서").doesNotContain("다른 회사 비공개");
+    }
+    @Test void 프로젝트_문서는_중복경로를_묶고_소속과_파일경계를_확인한다() throws Exception {
+        long project=project();
+        for(int n=0;n<2;n++) jdbc.update("""
+                INSERT INTO species_candidate(region_code,project_id,species_name,source_kind,source_label,source_ref,file_path,status)
+                VALUES(?,?,?,'DOCUMENT','test','p.1',?,'UNREVIEWED')
+                """,region,project,"합성 종"+n,file.toString());
+        var input=sources.capture(org,criteria,"v");
+        var docs=input.snapshot().documents().stream().filter(d -> d.kind()==DocumentKind.PROJECT_DOCUMENT).toList();
+        assertThat(docs).hasSize(1);
+        assertThat(sources.open(org,docs.get(0))).contains(file.toRealPath());
+        assertThat(sources.open(other,docs.get(0))).isEmpty();
+        jdbc.update("UPDATE species_candidate SET file_path=? WHERE project_id=?",dir.resolve("../outside.pdf").normalize().toString(),project);
+        assertThat(sources.open(org,docs.get(0))).isEmpty();
+    }
+    @Test void 진단_모니터링_과거보고서를_구조화하고_과거와_현재를_구분한다() {
+        long project=project();
+        long site=jdbc.queryForObject("INSERT INTO site(org_id,name,geom) VALUES(?,'A',ST_SetSRID(ST_Point(127,37),4326)) RETURNING id",Long.class,org);
+        jdbc.update("""
+                INSERT INTO assessment(site_id,table_versions,radius_m,summary,input,spatial,site_input_revision,result_snapshot)
+                VALUES(?,'{}',ARRAY[1000],'{}','{}','{}',0,'{"note":"synthetic current"}')
+                """,site);
+        jdbc.update("INSERT INTO report_snapshot(org_id,framework_code,format,status,data,file_path) VALUES(?,?,'PDF','DONE','{\"past\":true}','private-server-path')",org,framework);
+        long kpi=jdbc.queryForObject("""
+                INSERT INTO monitoring_kpi(project_id,name,unit,baseline,baseline_month,target,indicator_codes)
+                VALUES(?,'Water','m³',12,'2025-01',10,ARRAY['A']) RETURNING id
+                """,Long.class,project);
+        jdbc.update("INSERT INTO monitoring_value(kpi_id,month,value,source,updated_at) VALUES(?,'2026-01',11,'DIRECT',now())",kpi);
+        var input=sources.capture(org,criteria,"v");
+        var byKind=input.snapshot().sources().stream().collect(java.util.stream.Collectors.toMap(Source::kind,s -> s));
+        assertThat(byKind.get("ASSESSMENT").current()).isTrue();
+        assertThat(byKind.get("PAST_REPORT").current()).isFalse();
+        assertThat(byKind.get("PAST_REPORT").content()).doesNotContain("private-server-path");
+        assertThat(json.readTree(byKind.get("MONITORING").content()).get("values").size()).isEqualTo(1);
+        jdbc.update("UPDATE site SET area_ha=3 WHERE id=?",site);
+        assertThat(sources.capture(org,criteria,"v").snapshot().sources().stream().filter(s -> s.kind().equals("ASSESSMENT")).findFirst().orElseThrow().current()).isFalse();
+    }
+    @Test void 재기동과_같은_입력에서도_DB_실행_식별자를_재사용한다() throws Exception {
+        var first=start(false);
+        var reader=new kr.terre.domain.evidence.infrastructure.repository.JdbcCompanyReviewRepository(jdbc,json);
+        var saved=reader.find(first.get("id").asLong()).orElseThrow();
+        var input=sources.capture(org,criteria,saved.snapshot().analyzerVersion());
+        var again=reader.claim(org,member,input,false);
+        assertThat(again.acquired()).isFalse();
+        assertThat(again.review().id()).isEqualTo(saved.id());
+        assertThat(again.review().findings()).isEqualTo(saved.findings());
+    }
+    private long project() {
+        region="135-"+UUID.randomUUID().toString().substring(0,12);
+        jdbc.update("INSERT INTO admin_region(code,name,full_name,level,geom,source) VALUES(?,'test','test','EMD',ST_GeomFromText('MULTIPOLYGON EMPTY',4326),'test')",region);
+        return jdbc.queryForObject("INSERT INTO customer_project(org_id,region_code,start_month) VALUES(?,?,'2026-01') RETURNING id",Long.class,org,region);
+    }
+    private JsonNode start(boolean retry) throws Exception {
+        var response=mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(retry))).andReturn().getResponse();
+        assertThat(response.getStatus()).isIn(200,202);
+        return json.readTree(response.getContentAsString());
+    }
+    private String url() { return "/api/v1/organizations/"+org+"/evidence-reviews"; }
+    private String body(boolean retry) { return "{\"periodStart\":\"2026-01-01\",\"periodEnd\":\"2026-12-31\",\"retry\":"+retry+"}"; }
+    private long org() { return jdbc.queryForObject("INSERT INTO organization(name,plan,contract_status) VALUES('synthetic','FREE','ACTIVE') RETURNING id",Long.class); }
+    private long item(String code,boolean scoped) { return jdbc.queryForObject("INSERT INTO indicator(framework_code,code,name,evidence_rule,input_type,sort,active,site_scoped) VALUES(?,?,'synthetic','corp','file',999,true,?) RETURNING id",Long.class,framework,code,scoped); }
+    private ActorAuthenticationToken token(MemberRole role,Long organization) {
+        var jwt=Jwt.withTokenValue("company135-"+role).header("alg","none").subject(Long.toString(member)).build();
+        return new ActorAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority("ROLE_"+role)),new Actor(member,role,organization));
+    }
+}

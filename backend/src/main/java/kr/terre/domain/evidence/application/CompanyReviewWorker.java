@@ -1,0 +1,95 @@
+package kr.terre.domain.evidence.application;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import kr.terre.domain.evidence.model.*;
+import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
+import kr.terre.global.security.actor.Actor;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+/** 외부 호출 사이에 진행을 저장한다. 재시도는 완료 문서 분석을 재사용한다. */
+@Service
+@RequiredArgsConstructor
+public class CompanyReviewWorker {
+    private final CompanyReviewRepository reviews;
+    private final CompanyEvidenceSources sources;
+    private final PdfAnalysisService pdfs;
+    private final PdfScreener screener;
+    private final FileStore files;
+    private final CompanyEvidenceAnalyzer analyzer;
+
+    public void run(Actor actor,long id,String token) {
+        var review=reviews.find(id).orElseThrow();
+        var snapshot=review.snapshot();
+        List<DocumentResult> documents=new ArrayList<>(review.documents());
+        List<Finding> findings=new ArrayList<>();
+        List<String> issues=new ArrayList<>();
+        try {
+            if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
+            if(!sources.capture(review.orgId(),snapshot.criteria(),snapshot.analyzerVersion()).fingerprint().equals(review.inputHash())) {
+                reviews.finish(id,token,Status.FAILED,"SOURCE_CHANGED");return;
+            }
+            var definitions=snapshot.targets().stream().map(Target::indicator).toList();
+            for(var doc:snapshot.documents()) {
+                for(int offset=0;offset<definitions.size();offset+=100) {
+                    var batch=definitions.subList(offset,Math.min(offset+100,definitions.size()));
+                    String ref=doc.ref()+"#"+(offset/100);
+                    var previous=documents.stream().filter(d -> d.ref().equals(ref)).findFirst();
+                    if(previous.isPresent() && complete(previous.get().status())) continue;
+                    if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
+                    documents.removeIf(d -> d.ref().equals(ref));
+                    DocumentResult result=analyze(actor,review.orgId(),doc,ref,batch);
+                    documents.add(result);
+                    if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
+                }
+            }
+            for(var d:documents) if(!complete(d.status())) issues.add(d.ref()+":"+d.status()+":"+d.errorCode());
+            var items=CompanyReviewRules.items(snapshot,documents);
+            for(int offset=0;offset<items.size();offset+=20) {
+                var batch=items.subList(offset,Math.min(offset+20,items.size()));
+                var request=new Request(snapshot.criteria().periodStart().toString(),snapshot.criteria().periodEnd().toString(),batch,issues.isEmpty());
+                boolean overLimit=batch.stream().anyMatch(i -> i.sources().size()>500
+                        || i.sources().stream().anyMatch(s -> s.content().length()>30000));
+                var result=overLimit?new Result(List.of(),"REVIEW_CONTEXT_LIMIT"):analyzer.review(request);
+                try { findings.addAll(CompanyReviewRules.validate(request,result)); }
+                catch(IllegalArgumentException e) {
+                    issues.add("REVIEW_BATCH:"+(offset/20)+":"+(result==null || result.errorCode()==null?"INVALID_REVIEW_OUTPUT":result.errorCode()));
+                    for(var item:batch) findings.add(CompanyReviewRules.fallback(item,"종합 분석을 완료하지 못했습니다. 기존 자료를 직접 확인해 주세요.",TaskKind.UPDATE_ANALYSIS));
+                }
+                if(!save(id,token,Phase.REVIEW,documents,findings,issues)) return;
+            }
+            // 처리 중 추가·수정된 자료를 과거 입력에 섞지 않는다. 원래 시점의 결과를 남기고 다시 검토하도록 알린다.
+            if(!sources.capture(review.orgId(),snapshot.criteria(),snapshot.analyzerVersion()).fingerprint().equals(review.inputHash())) issues.add("SOURCE_CHANGED");
+            if(!save(id,token,Phase.REVIEW,documents,findings,issues)) return;
+            reviews.finish(id,token,issues.isEmpty()?Status.SUCCEEDED:Status.PARTIAL,null);
+        } catch(RuntimeException e) {
+            reviews.finish(id,token,Status.FAILED,"REVIEW_PROCESSING_FAILED");
+        }
+    }
+
+    private DocumentResult analyze(Actor actor,long org,Document doc,String ref,List<PdfAnalysis.Definition> definitions) {
+        if(!doc.fileName().toLowerCase(Locale.ROOT).endsWith(".pdf"))
+            return new DocumentResult(ref,"UNSUPPORTED",null,List.of(),definitions,"MANUAL_REVIEW_REQUIRED");
+        try {
+            var path=sources.open(org,doc);
+            if(path.isEmpty() || !files.fingerprint(path.get()).equals(doc.fingerprint()))
+                return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
+            if(doc.kind()==DocumentKind.UPLOAD) {
+                var pdf=pdfs.analyze(actor,doc.id(),definitions.stream().map(PdfAnalysis.Definition::id).toList());
+                if(!pdf.indicators().equals(definitions))
+                    return new DocumentResult(ref,"FAILED",pdf.id(),List.of(),definitions,"INDICATORS_CHANGED");
+                return new DocumentResult(ref,pdf.status().name(),pdf.id(),pdf.candidates(),definitions,pdf.errorCode());
+            }
+            var result=screener.analyze(path.get(),doc.fileName(),definitions);
+            return new DocumentResult(ref,result.status().name(),null,result.candidates(),definitions,result.errorCode());
+        } catch(Exception e) {
+            return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"DOCUMENT_PROCESSING_FAILED");
+        }
+    }
+    private boolean save(long id,String token,Phase phase,List<DocumentResult> docs,List<Finding> items,List<String> issues) {
+        return reviews.checkpoint(id,token,phase,List.copyOf(docs),List.copyOf(items),List.copyOf(issues));
+    }
+    private boolean complete(String status) { return "SUCCEEDED".equals(status)||"NO_EVIDENCE".equals(status); }
+}

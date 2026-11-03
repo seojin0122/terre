@@ -38,3 +38,11 @@ def page_image(req: PageRequest):
         return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
     except AnalysisError as e:
         raise HTTPException(status_code=404 if e.code in {"PAGE_NOT_FOUND","FILE_UNAVAILABLE"} else 422, detail=e.code) from None
+
+
+from app.company_review import ReviewRequest, ReviewResponse, review_company
+
+
+@app.post("/review", response_model=ReviewResponse)
+def company_review(req: ReviewRequest) -> ReviewResponse:
+    return review_company(req, app.state.settings)

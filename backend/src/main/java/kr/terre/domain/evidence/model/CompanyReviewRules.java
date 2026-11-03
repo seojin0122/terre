@@ -1,0 +1,95 @@
+package kr.terre.domain.evidence.model;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
+
+/** 작업 제안은 기존 설명·근거를 없다고 바꾸거나 미처리 자료를 검토 완료로 바꾸지 않는다. */
+public final class CompanyReviewRules {
+    private CompanyReviewRules() {}
+    public static String key(long indicator,Long site) { return indicator+":"+site; }
+
+    public static List<ReviewItem> items(Snapshot snapshot,List<DocumentResult> documents) {
+        List<Source> sources=new ArrayList<>(snapshot.sources());
+        for(var d:documents) for(int n=0;n<d.candidates().size();n++) {
+            var c=d.candidates().get(n);
+            String content="문서="+d.ref()+", 페이지="+c.page()+", 원문="+c.quote()+", 후보="+c.valueText()
+                    +", 기간="+c.period()+", 범위="+c.scope()+", 수치="+c.measurements()+", 사진="+c.visualEvidence();
+            sources.add(new Source("pdf:"+d.ref()+":"+n,"PDF_CANDIDATE",content,true,
+                    c.evidenceType()==PdfAnalysis.EvidenceType.TEXT?"PREDICTED":"VISUAL_UNVERIFIED",
+                    null,c.statementKind().name(),c.indicatorId(),true));
+        }
+        List<ReviewItem> items=new ArrayList<>();
+        for(var target:snapshot.targets()) {
+            var d=target.indicator();
+            if((d.siteScoped() || automatic(target.evidenceRule())) && !snapshot.sites().isEmpty()) {
+                for(var site:snapshot.sites()) items.add(item(target,site.id(),site.name(),sources));
+            } else items.add(item(target,null,null,sources));
+        }
+        return List.copyOf(items);
+    }
+
+    private static boolean automatic(String rule) { return rule!=null && Set.of("map","diag","site").contains(rule); }
+    private static ReviewItem item(Target target,Long site,String name,List<Source> sources) {
+        var d=target.indicator();
+        List<Source> applicable=sources.stream()
+                .filter(s -> s.siteId()==null || site==null || Objects.equals(s.siteId(),site))
+                // 다른 항목 자료도 함께 대조하되, 그 항목에 직접 연결된 것으로 표시하지 않는다.
+                .map(s -> new Source(s.ref(),s.kind(),s.content(),s.current(),s.verification(),s.siteId(),s.state(),
+                        s.indicatorId(),s.direct() && Objects.equals(s.indicatorId(),d.id())
+                        && (s.siteId()==null || Objects.equals(s.siteId(),site))))
+                .toList();
+        return new ReviewItem(d,target.evidenceRule(),site,name,applicable);
+    }
+
+    public static List<Finding> validate(Request request,Result result) {
+        if(result==null || result.errorCode()!=null || result.items()==null || result.items().size()!=request.items().size())
+            throw new IllegalArgumentException("INVALID_REVIEW_OUTPUT");
+        Set<String> seen=new HashSet<>();
+        List<Finding> safe=new ArrayList<>();
+        for(var f:result.items()) {
+            var input=request.items().stream().filter(i -> i.indicator().id()==f.indicatorId() && Objects.equals(i.siteId(),f.siteId()))
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException("INVALID_REVIEW_OUTPUT"));
+            if(!seen.add(key(f.indicatorId(),f.siteId())) || f.assessment()==null || f.summary()==null || f.summary().isBlank()
+                    || f.summary().length()>3000 || f.sourceRefs()==null || f.missingFacts()==null
+                    || f.sourceRefs().size()>100 || f.missingFacts().size()>20
+                    || f.missingFacts().stream().anyMatch(x -> x==null || x.isBlank() || x.length()>3000)
+                    || f.sourceRefs().stream().anyMatch(ref -> input.sources().stream().noneMatch(s -> s.ref().equals(ref))))
+                throw new IllegalArgumentException("UNGROUNDED_REVIEW");
+            if(Set.of(Assessment.SUPPORT_FOUND,Assessment.PARTIAL,Assessment.EXPLAINED,Assessment.EXPLICIT_GAP).contains(f.assessment())
+                    && f.sourceRefs().isEmpty()) throw new IllegalArgumentException("UNGROUNDED_REVIEW");
+            var direct=input.sources().stream().filter(s -> s.direct() && s.current()
+                    && !Set.of("EMPTY","CORP_INPUT").contains(Objects.toString(s.state(),""))).toList();
+            if((input.indicator().siteScoped() || automatic(input.evidenceRule())) && input.siteId()==null) {
+                safe.add(fallback(input,"사업장 등록과 검토 범위를 먼저 확인해 주세요.",TaskKind.CONFIRM_SCOPE));
+            } else if(f.assessment()==Assessment.NOT_FOUND && (!request.coverageComplete() || !direct.isEmpty())) {
+                safe.add(fallback(input,!direct.isEmpty()?"이미 등록된 자료·설명을 먼저 검토해 주세요.":"미처리 자료를 먼저 확인해 주세요.",
+                        !direct.isEmpty()?TaskKind.VERIFY_EVIDENCE:TaskKind.UPDATE_ANALYSIS));
+            } else if(f.assessment()==Assessment.SUPPORT_FOUND && f.sourceRefs().stream()
+                    .map(ref -> input.sources().stream().filter(s -> s.ref().equals(ref)).findFirst().orElseThrow())
+                    .noneMatch(s -> s.current() && !"VISUAL_UNVERIFIED".equals(s.verification())
+                            && !Set.of("NEGATIVE","PLANNED","NOT_MEASURED").contains(Objects.toString(s.state(),"")))) {
+                safe.add(fallback(input,"과거 자료·사진·계획을 현재 실적으로 확정할 수 없습니다.",TaskKind.VERIFY_EVIDENCE));
+            } else if(f.assessment()==Assessment.EXPLAINED && input.sources().stream().noneMatch(s ->
+                    f.sourceRefs().contains(s.ref()) && s.current() && "EXPLANATION".equals(s.kind()) && s.direct())) {
+                safe.add(fallback(input,"적용 가능한 기존 설명인지 먼저 확인해 주세요.",TaskKind.REVIEW_EXPLANATION));
+            } else if(f.task()!=null && (f.task().kind()==null || f.task().priority()==null || f.task().title()==null
+                    || f.task().title().isBlank() || f.task().title().length()>300 || f.task().description()==null
+                    || f.task().description().isBlank() || f.task().description().length()>3000)) {
+                throw new IllegalArgumentException("INVALID_SUGGESTED_TASK");
+            } else if(f.assessment()!=Assessment.SUPPORT_FOUND && f.task()==null) {
+                throw new IllegalArgumentException("MISSING_SUGGESTED_TASK");
+            } else safe.add(f);
+        }
+        return List.copyOf(safe);
+    }
+
+    public static Finding fallback(ReviewItem input,String reason,TaskKind task) {
+        return new Finding(input.indicator().id(),input.siteId(),Assessment.UNCLEAR,reason,List.of(reason),
+                input.sources().stream().filter(Source::direct).limit(100).map(Source::ref).toList(),
+                new SuggestedTask(task,input.indicator().name()+" 확인",reason,Priority.MEDIUM));
+    }
+}
