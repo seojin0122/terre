@@ -155,10 +155,28 @@ public class SiteAccess {
         return sites.findById(siteId).filter(site -> site.orgId() == orgId).isPresent();
     }
 
+    /**
+     * 한 기업(orgId)의 사업장 번호·이름만 좁게 돌려준다. belongsToOrg 와 같은 성격이라 Actor 를 받지 않는다 —
+     * 호출자(report 도메인의 조회 서비스 등)가 이미 Actor 로 orgId 를 정했다고 보고, 여기서는 소유권(다른
+     * 기업인지)을 다시 확인하지 않는다.
+     *
+     * @param orgId 기업 번호
+     * @return 그 기업의 사업장 목록(저장소가 준 순서 그대로). 없으면 빈 목록.
+     */
+    public List<SiteRef> sitesOf(long orgId) {
+        // 1) 저장소에서 그 기업의 사업장 전체를 읽는다(지운 사업장은 저장소가 이미 걸러 준다).
+        var found = sites.findAllByOrgId(orgId);
+        // 2) 사업장마다 번호·이름만 꺼내 SiteRef 로 옮긴다. 저장소가 준 순서를 그대로 유지한다(map 은 순서를 바꾸지 않는다).
+        return found.stream().map(site -> new SiteRef(site.id(), site.name())).toList();
+    }
+
     public record Point(long id, double lat, double lng) {}
 
     /** 사업장 식별 정보(번호·소속 기업 번호·이름). 응답에 사업장 헤더를 보여줄 때 쓴다. */
     public record SiteHeader(long id, long orgId, String name) {}
+
+    /** 한 기업의 사업장 번호·이름만 담은 공개 조회 결과(report 도메인이 기업 전체 충족 판정에 쓴다). */
+    public record SiteRef(long id, String name) {}
 
     /** 업종코드(KSIC)·발전원 코드(없으면 null)·지금 입력 변경 번호(input_revision)를 담은 공개 조회 결과. */
     public record IndustryProfile(long id, String industryCode, String energySource, long inputRevision) {}
