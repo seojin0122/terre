@@ -118,8 +118,10 @@ public class JdbcCandidateRepository implements CandidateRepository {
     @Transactional
     public int insertDocument(DocumentUpload upload, String extractor, List<DocumentSpeciesScreener.Mention> mentions) {
         return safely(() -> {
+            // The document index and the existing public-source constraint can both match a retry.
+            if (db.queryForList("SELECT id FROM customer_project WHERE id=? FOR NO KEY UPDATE",
+                    Long.class, upload.projectId()).isEmpty()) throw new CustomException(ErrorCode.PROJECT_NOT_FOUND);
             int created = 0;
-            // Stable order also prevents opposite lock orders if the same file is uploaded concurrently.
             for (var mention : mentions.stream().sorted(java.util.Comparator.comparing(DocumentSpeciesScreener.Mention::ktsn)
                     .thenComparing(DocumentSpeciesScreener.Mention::page)).toList()) {
                 String source = "doc:" + upload.projectId() + ":" + upload.sha256() + ":" + mention.ktsn();

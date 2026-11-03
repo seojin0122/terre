@@ -257,7 +257,11 @@ class CandidateApiIntegrationTest {
         }
         var pool = Executors.newFixedThreadPool(2);
         var ready = new CountDownLatch(2);
-        try {
+        try (var blocker = db.getDataSource().getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var statement = blocker.prepareStatement("SELECT id FROM customer_project WHERE id=10 FOR NO KEY UPDATE")) {
+                statement.executeQuery().close();
+            }
             java.util.concurrent.Callable<Integer> request = () -> {
                 ready.countDown();
                 assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
@@ -265,6 +269,19 @@ class CandidateApiIntegrationTest {
             };
             var one = pool.submit(request);
             var two = pool.submit(request);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            int waiting;
+            do {
+                waiting = db.queryForObject("""
+                        SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+                          AND usename=current_user AND wait_event_type='Lock' AND state='active'
+                          AND query LIKE '%customer_project WHERE id=%FOR NO KEY UPDATE%'
+                          AND query NOT LIKE '%pg_stat_activity%'
+                        """, Integer.class);
+                if (waiting < 2) Thread.sleep(20);
+            } while (waiting < 2 && System.nanoTime() < deadline);
+            assertThat(waiting).isGreaterThanOrEqualTo(2);
+            blocker.commit();
             assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS))).containsExactlyInAnyOrder(2, 0);
             assertThat(count("species_candidate")).isEqualTo(6);
             assertThat(savedDocuments()).isEqualTo(before + 1);
