@@ -2,9 +2,11 @@ package kr.terre.domain.report.presentation;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import kr.terre.domain.report.application.ReportItemQueryService.EvidenceView;
 import kr.terre.domain.report.application.ReportItemQueryService.ExplanationView;
 import kr.terre.domain.report.application.ReportItemQueryService.Item;
+import kr.terre.domain.report.application.ReportItemQueryService.SiteView;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 
 /**
@@ -16,7 +18,11 @@ import kr.terre.domain.report.model.IndicatorFulfillment.Status;
  */
 public record ReportItemResponse(long id, String code, String name, String pillar, String disclosureCode,
 		String disclosureName, String leapStage, String evidenceClass, String inputType, String requiredData,
-		String status, Evidence evidence, Explanation explanation) {
+		String status, Evidence evidence, Explanation explanation, List<Site> sites) {
+
+	/** 사업장별 지표에서 각 사업장의 판정과 실제 근거·설명을 잃지 않고 제공한다. */
+	public record Site(long siteId, String siteName, String status, Evidence evidence, Explanation explanation) {
+	}
 
 	/** frontend 의 ItemEvidence 와 같은 이름. 충족일 때만 있고, 아니면 null. */
 	public record Evidence(String valueText, BigDecimal valueNum, String unit, String sourceKind, String sourceLabel,
@@ -32,7 +38,12 @@ public record ReportItemResponse(long id, String code, String name, String pilla
 		return new ReportItemResponse(item.indicatorId(), item.code(), item.name(), item.pillar(),
 				item.disclosureCode(), item.disclosureName(), item.leapStage(), item.evidenceClass(),
 				item.inputType(), item.guide(), statusOf(item.status()), evidenceOf(item.evidence()),
-				explanationOf(item.explanation()));
+				explanationOf(item.explanation()), item.sites().stream().map(ReportItemResponse::siteOf).toList());
+	}
+
+	private static Site siteOf(SiteView site) {
+		return new Site(site.siteId(), site.siteName(), statusOf(site.status()), evidenceOf(site.evidence()),
+				explanationOf(site.explanation()));
 	}
 
 	private static String statusOf(Status status) {

@@ -247,7 +247,12 @@ class ReportItemQueryServiceTest {
 
 		List<Item> result = service.items(CORP, "TNFD", null, null, null);
 
-		assertThat(result.get(0).status()).isEqualTo(Status.EXPLAINED);
+		Item item = result.get(0);
+		assertThat(item.status()).isEqualTo(Status.EXPLAINED);
+		assertThat(item.sites()).extracting(ReportItemQueryService.SiteView::status)
+				.containsExactly(Status.FULFILLED, Status.EXPLAINED);
+		assertThat(item.sites().get(0).evidence().valueText()).isEqualTo("값");
+		assertThat(item.sites().get(1).explanation().reason()).isEqualTo("해당 없음");
 	}
 
 	@Test

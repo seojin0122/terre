@@ -48,7 +48,12 @@ public class ReportItemQueryService {
 	/** 보고서 화면이 읽는 근거항목 한 줄. model(disclosure.IndicatorSummary · evidence.EvidenceReportRow)을 직접 내보내지 않는다. */
 	public record Item(long indicatorId, String code, String name, String pillar, String evidenceClass, String guide,
 			String disclosureCode, String disclosureName, String leapStage, String inputType, boolean siteScoped,
-			Status status, EvidenceView evidence, ExplanationView explanation) {
+			Status status, EvidenceView evidence, ExplanationView explanation, List<SiteView> sites) {
+	}
+
+	/** 사업장별 지표의 실제 근거·설명과 개별 판정. 기업 전체 상태를 합쳐도 원본 값을 잃지 않는다. */
+	public record SiteView(long siteId, String siteName, Status status, EvidenceView evidence,
+			ExplanationView explanation) {
 	}
 
 	/** 그 근거항목의 대표 근거(충족이면 그 근거, 아니면 null). 사업장 전체로 볼 때(사업장별 근거항목)는 대표를 하나로 고를 수 없어 항상 null. */
@@ -115,7 +120,7 @@ public class ReportItemQueryService {
 				.findFirst().orElse(null);
 		Explanation explanation = ex.get(ORG_SCOPE);
 		Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
-		return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
+		return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null, List.of());
 	}
 
 	/** 사업장별 근거항목: site 로 좁히면 그 사업장만(singleScope), 아니면 등록한 사업장 전부를 모아(acrossSites) 판정한다. */
@@ -126,15 +131,26 @@ public class ReportItemQueryService {
 					.findFirst().orElse(null);
 			Explanation explanation = ex.get(siteId);
 			Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
-			return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
+			String siteName = sites.stream().filter(s -> s.id() == siteId).map(SiteRef::name).findFirst().orElse(null);
+			SiteView selected = new SiteView(siteId, siteName, status, evidenceViewOf(qualifying),
+					explanationViewOf(status == Status.EXPLAINED ? explanation : null));
+			return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null,
+					List.of(selected));
 		}
-		List<SiteState> states = sites.stream()
-				.map(s -> new SiteState(s.id(), rows.stream().anyMatch(r -> r.siteId() != null && r.siteId() == s.id() && qualifies(indicator, r)),
-						ex.get(s.id()) != null))
+		List<SiteView> siteViews = sites.stream().map(s -> {
+			EvidenceItem qualifying = rows.stream().filter(r -> r.siteId() != null && r.siteId() == s.id()
+					&& qualifies(indicator, r)).findFirst().orElse(null);
+			Explanation explanation = ex.get(s.id());
+			Status state = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
+			return new SiteView(s.id(), s.name(), state, evidenceViewOf(qualifying),
+					explanationViewOf(state == Status.EXPLAINED ? explanation : null));
+		}).toList();
+		List<SiteState> states = siteViews.stream()
+				.map(s -> new SiteState(s.siteId(), s.status() == Status.FULFILLED, s.status() == Status.EXPLAINED))
 				.toList();
 		Status status = IndicatorFulfillment.acrossSites(states);
-		// 기업 전체 보기에서는 어느 사업장 값을 대표로 보여줄 수 없어 근거 · 설명은 비운다(사업장을 좁혀야 그 사업장 값이 나온다)
-		return build(indicator, status, null, null);
+		// 기업 전체에는 임의 사업장의 근거를 대표라고 내세우지 않고, 각 사업장의 근거·설명을 함께 내보낸다.
+		return build(indicator, status, null, null, siteViews);
 	}
 
 	private static boolean qualifies(ActiveIndicator indicator, EvidenceItem row) {
@@ -143,11 +159,12 @@ public class ReportItemQueryService {
 				row.current(), row.valueText(), row.valueNum(), row.uploadId());
 	}
 
-	private static Item build(ActiveIndicator indicator, Status status, EvidenceItem evidence, Explanation explanation) {
+	private static Item build(ActiveIndicator indicator, Status status, EvidenceItem evidence, Explanation explanation,
+			List<SiteView> sites) {
 		return new Item(indicator.id(), indicator.code(), indicator.name(), indicator.pillar(),
 				indicator.evidenceClass(), indicator.guide(), indicator.disclosureCode(), indicator.disclosureName(),
 				indicator.leapStage(), indicator.inputType(), indicator.siteScoped(), status, evidenceViewOf(evidence),
-				explanationViewOf(explanation));
+				explanationViewOf(explanation), sites);
 	}
 
 	private static EvidenceView evidenceViewOf(EvidenceItem e) {
