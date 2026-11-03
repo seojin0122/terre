@@ -165,20 +165,24 @@ def find_mentions(pages: list[tuple[str, str]], species: list[SpeciesItem]) -> l
             by_name.setdefault(key, {})[item.ktsn] = item
     if not by_name:
         return []
-    names = sorted(by_name, key=lambda name: (-len(name), name))
-    boundary = r"(?![가-힣])|(?=[" + "".join(sorted(PARTICLES)) + "])"
-    alternatives = [re.escape(name) + (f"(?:{boundary})" if len(name) == 1 else "") for name in names]
-    pattern = re.compile(r"(?<![가-힣])(?:" + "|".join(alternatives) + ")")
+    patterns = [(name, re.compile(re.escape(name))) for name in sorted(by_name, key=lambda name: (-len(name), name))]
     mentions = []
     for ref, raw in pages:
         text = unicodedata.normalize("NFC", " ".join(raw.split()))
-        hits: dict[str, tuple[int, int]] = {}
-        for match in pattern.finditer(text):
-            start = match.start()
-            name = match.group()
-            count, first = hits.get(name, (0, start))
-            hits[name] = (count + 1, first)
-        for name, (count, first) in hits.items():
+        for name, pattern in patterns:
+            # A longer spelling at the same position must not consume a shorter name's hit.
+            count, first = 0, 0
+            for match in pattern.finditer(text):
+                start, end = match.span()
+                if start and "가" <= text[start - 1] <= "힣":
+                    continue
+                if len(name) == 1 and end < len(text) and "가" <= text[end] <= "힣" and text[end] not in PARTICLES:
+                    continue
+                if count == 0:
+                    first = start
+                count += 1
+            if count == 0:
+                continue
             start, end = max(0, first - 60), first + len(name) + 60
             # Inspect across the excerpt edges so clipping a location code cannot hide its format.
             quote = None if contains_location(text[max(0, start - 12):end + 12]) else text[start:end]

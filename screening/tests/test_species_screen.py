@@ -1,3 +1,4 @@
+import unicodedata
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -48,6 +49,24 @@ def test_rules_preserve_mentions_and_skip_embedded_names():
     assert [(m.ktsn, m.page, m.count) for m in found] == [
         ("K1", "p.2", 2), ("K2", "p.2", 1), ("K3", "p.3", 1), ("K4", "p.3", 1)]
     assert "보이지 않았다" in found[0].quote
+
+
+@pytest.mark.parametrize(("text", "short_count"), [
+    ("테스트종큰형을 확인했다.", 1),
+    ("테스트종큰형을 확인했다. 테스트종은 별도로 나타났다.", 2),
+])
+def test_prefix_names_are_counted_independently_per_source(text, short_count):
+    short = SpeciesItem(ktsn="SHORT", name="테스트종", grade="I")
+    long = SpeciesItem(ktsn="LONG", name="테스트종큰형", grade="II")
+    same_name = SpeciesItem(ktsn="OTHER", name=unicodedata.normalize("NFD", short.name), grade="II")
+    found = find_mentions(
+        [("p.1", text), ("p.2", "테스트종은 두번째 페이지에 있다.")],
+        [short, long, same_name, short],
+    )
+    assert [(m.ktsn, m.page, m.count) for m in found] == [
+        ("LONG", "p.1", 1), ("SHORT", "p.1", short_count), ("OTHER", "p.1", short_count),
+        ("SHORT", "p.2", 1), ("OTHER", "p.2", 1),
+    ]
 
 
 @pytest.mark.parametrize("coordinate", [
@@ -149,6 +168,18 @@ def test_docx_vertical_merge_counts_the_cell_once_in_each_row(client, tmp_path):
     data = post(client, "merged.docx").json()
     assert data["units"] == 2
     assert [(m["ktsn"], m["page"], m["count"]) for m in data["mentions"]] == [("K1", "단락 1-2", 2)]
+
+
+def test_distinct_catalog_ids_count_toward_the_mention_limit(client, tmp_path):
+    docx(tmp_path / "limit.docx", """
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:p><w:r><w:t>수달</w:t></w:r></w:p></w:body>
+        </w:document>""")
+    catalog = [SpeciesItem(ktsn=f"K{i}", name="수달", grade="I") for i in range(2001)]
+    accepted = post(client, "limit.docx", catalog[:2000])
+    assert accepted.status_code == 200 and len(accepted.json()["mentions"]) == 2000
+    refused = post(client, "limit.docx", catalog)
+    assert refused.status_code == 413 and refused.json()["detail"] == "DOCUMENT_LIMIT"
 
 
 def test_empty_text_is_distinct_from_no_species_and_invalid_document(client, tmp_path):

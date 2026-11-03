@@ -192,6 +192,22 @@ class CandidateApiIntegrationTest {
         assertThat(savedDocuments()).isEqualTo(before);
     }
 
+    @Test void 본문_없음과_후보_없음은_응답을_구분하고_첨부를_정리한다() throws Exception {
+        long before = savedDocuments();
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(
+                new Result("PDF", 1, DocumentSpeciesScreener.EXTRACTOR, List.of(), List.of("NO_TEXT")),
+                new Result("PDF", 1, DocumentSpeciesScreener.EXTRACTOR, List.of(), List.of()));
+        byte[] pdf = "%PDF-1.7".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var blank = uploadDocument(STAFF, 10, "blank.pdf", pdf, 201);
+        assertThat(blank.path("warnings").get(0).asString()).isEqualTo("NO_TEXT");
+        assertThat(blank.path("created").asInt()).isZero();
+        var noMatch = uploadDocument(STAFF, 10, "report.pdf", pdf, 201);
+        assertThat(noMatch.path("warnings").isEmpty()).isTrue();
+        assertThat(noMatch.path("created").asInt()).isZero();
+        assertThat(count("species_candidate")).isEqualTo(4);
+        assertThat(savedDocuments()).isEqualTo(before);
+    }
+
     @Test void 위치_코드는_문서명과_인용문에서_제외하고_DOCX_단일_출처를_저장한다() throws Exception {
         db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
         String code = "wydmdbbhhd";
