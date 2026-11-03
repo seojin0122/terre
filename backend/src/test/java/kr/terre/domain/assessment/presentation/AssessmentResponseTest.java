@@ -2,14 +2,11 @@ package kr.terre.domain.assessment.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Instant;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
-import kr.terre.domain.reference.model.ActiveTableVersion;
 import kr.terre.domain.setting.application.IssueAccessService;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -40,8 +37,8 @@ class AssessmentResponseTest {
         var industry = row("code", "35112", "name", "섬유제품 제조업", "isicCodes", "1311,1312", "multiIsic", true,
                 "multiActivity", false, "energySource", null);
         var summary = Map.<String, Object>of("industry", industry);
-        var pressures = List.of(row("code", "CLIMATE", "name", "기후", "level", "H4", "levelLabel", "높음",
-                "source", "INDUSTRY"));
+        var pressures = List.of(row("code", "CLIMATE", "name", "기후", "driver", "기후 변화", "level", "H4",
+                "levelLabel", "높음", "source", "INDUSTRY"));
         var issues = List.of(row("code", "ISSUE1", "name", "이슈1", "group", "FIRST", "pressureLevel", "H4",
                 "noLocation", false));
         AssessmentView view = view(input, summary, pressures, issues);
@@ -51,9 +48,9 @@ class AssessmentResponseTest {
         var selection = new IssueAccessService.Selection(context, List.of("ISSUE1"));
 
         // 실행(When)
-        var response = AssessmentResponse.from(view, selection, Map.of("CLIMATE", "기후 변화"), List.of());
+        var response = AssessmentResponse.from(view, selection);
 
-        // 검증(Then): id·stale·input·summary.industry·pressures(driver 포함)·issues(open 포함)·issueLimit 이 모두 옮겨져야 한다.
+        // 검증(Then): id·stale·input·summary.industry·pressures(저장된 driver 포함)·issues(locked 포함)·issueLimit 이 모두 옮겨져야 한다.
         assertThat(response.id()).isEqualTo(100L);
         assertThat(response.stale()).isFalse();
         assertThat(response.input().industryCode()).isEqualTo("35112");
@@ -83,7 +80,7 @@ class AssessmentResponseTest {
         var selection = new IssueAccessService.Selection(context, List.of("ISSUE_FIRST"));
 
         // 실행(When)
-        var response = AssessmentResponse.from(view, selection, Map.of(), List.of());
+        var response = AssessmentResponse.from(view, selection);
 
         // 검증(Then): ISSUE_FIRST 만 열리고(locked=false), ISSUE_CHECK 는 잠겨야(locked=true, 코드도 비움) 하고,
         // issueLimit 은 1이어야 한다.
@@ -107,13 +104,11 @@ class AssessmentResponseTest {
                 Map.of(), Map.of(), Map.of(), resultSnapshot);
         var selection = new IssueAccessService.Selection(
                 new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of());
-        // 준비(Given): 그 뒤 관리자가 버전 B 를 활성화했고, 압력 동인 기준정보도 바뀌었다(지금 값).
-        var nowDrivers = Map.of("CLIMATE", "지금 동인");
-        var nowVersions = List.of(new ActiveTableVersion(20L, "INDUSTRY_PRESSURE", "업종-압력 v2",
-                Instant.parse("2026-11-03T00:00:00Z"), "2026.2", LocalDate.parse("2026-11-02")));
+        // 준비(Given): 그 뒤 관리자가 버전 B 를 활성화했고 압력 동인 기준정보도 바뀌었다 — 응답 변환은 지금
+        // 기준정보·활성 버전을 아예 받지 않으므로(저장된 스냅샷만 읽는다) B 의 값이 끼어들 길이 없다.
 
         // 실행(When): 재진단 없이 같은 진단을 다시 응답으로 바꾼다.
-        var response = AssessmentResponse.from(view, selection, nowDrivers, nowVersions);
+        var response = AssessmentResponse.from(view, selection);
 
         // 검증(Then): 압력·이슈 결과와 같은 시점(버전 A)의 동인·버전 라벨이어야 하고, 지금 값(B)이 섞이면 안 된다.
         assertThat(response.pressures().get(0).driver()).isEqualTo("그때 동인");
@@ -128,11 +123,9 @@ class AssessmentResponseTest {
         AssessmentView view = view(Map.of(), Map.of(), pressures, List.of());
         var selection = new IssueAccessService.Selection(
                 new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of());
-        var nowVersions = List.of(new ActiveTableVersion(20L, "INDUSTRY_PRESSURE", "업종-압력 v2",
-                Instant.parse("2026-11-03T00:00:00Z"), "2026.2", LocalDate.parse("2026-11-02")));
 
         // 실행(When)
-        var response = AssessmentResponse.from(view, selection, Map.of("CLIMATE", "지금 동인"), nowVersions);
+        var response = AssessmentResponse.from(view, selection);
 
         // 검증(Then): 모르는 과거 값은 비워 두고(동인 null, 버전 목록 빈 배열), 지금 기준정보로 소급해 채우지 않는다.
         assertThat(response.pressures().get(0).driver()).isNull();
@@ -152,7 +145,7 @@ class AssessmentResponseTest {
         var selection = new IssueAccessService.Selection(context, List.of("ISSUE_FIRST"));
 
         // 실행(When): 응답으로 바꾼 뒤, 실제로 내려가는 JSON 본문으로 직렬화한다(화면 잠금이 아니라 본문 자체를 본다).
-        var response = AssessmentResponse.from(view, selection, Map.of(), List.of());
+        var response = AssessmentResponse.from(view, selection);
         JsonNode body = new ObjectMapper().readTree(new ObjectMapper().writeValueAsString(response));
         JsonNode opened = body.path("issues").get(0);
         JsonNode locked = body.path("issues").get(1);

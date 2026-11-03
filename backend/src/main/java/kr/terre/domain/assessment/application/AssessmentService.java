@@ -21,6 +21,7 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryClassificationView;
 import kr.terre.domain.reference.application.IndustryQueryService;
+import kr.terre.domain.reference.application.PressureTypeQueryService;
 import kr.terre.domain.setting.application.Settings;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.species.application.NearbySpeciesService;
@@ -51,6 +52,8 @@ public class AssessmentService {
     private final IndustryQueryService industries;
     // 지금 활성인 대조표 버전 전체 조회. reference 도메인 공개 서비스.
     private final CurrentReferenceVersions tableVersions;
+    // 압력 종류의 자연 변화 동인(driver) 조회. 결과 스냅샷에 그때 값으로 고정한다. reference 도메인 공개 서비스.
+    private final PressureTypeQueryService pressureTypes;
     // 진단 전용 분석 반경(analysis.*) 설정값을 읽는 포트. setting 도메인 공개 서비스.
     private final Settings appSettings;
     // 사업장 주변 보호종 양성 기록 집계. species 도메인 공개 서비스.
@@ -160,6 +163,18 @@ public class AssessmentService {
 
         // 5) 지금 활성인 대조표 버전 전체(종류별 id)를 읽는다.
         Map<String, Object> tableVersionsSnapshot = new HashMap<>(tableVersions.active());
+        // 5-1) 조회 화면에 보여 줄 대조표 버전 표시값(종류·번호·라벨 등)도 지금 값으로 함께 고정한다 — 나중에
+        // 관리자가 다른 버전을 활성화해도 이 진단은 그때 쓴 버전 라벨을 보여 줘야 한다. 같은 트랜잭션이라
+        // 위 종류별 id 와 같은 시점의 값이다. (table_versions 칼럼은 다른 곳이 종류→id 모양으로 읽어서 바꾸지 않는다.)
+        List<Map<String, Object>> tableVersionLabels = tableVersions.allActive().stream().map(v -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("kind", v.kind());
+            row.put("id", v.id());
+            row.put("label", v.label());
+            row.put("dataVersion", v.dataVersion());
+            row.put("refDate", v.refDate() == null ? null : v.refDate().toString());
+            return row;
+        }).toList();
 
         // 6) 위치 민감도(공간 요약에 담을 값)를 다시 구한다.
         LocationContext ctx = locationContext(actor, siteId);
@@ -167,10 +182,15 @@ public class AssessmentService {
         // 7) 압력 결과를 이름·수준표시(levelLabel)·출처까지 채워 결과 스냅샷을 만든다(핵사곤 지도가 읽는 모양과 같다).
         Map<String, String> pressureNames = repository.pressureNames();
         Map<String, String> levelLabels = repository.pressureLevelLabels();
+        // 압력 종류별 자연 변화 동인(driver)도 지금 값으로 고정한다. driver 가 빈(NULL) 종류가 있어도 실패하지
+        // 않도록 Collectors.toMap(값 null 이면 예외) 대신 HashMap 에 그대로 넣는다.
+        Map<String, String> driverByCode = new HashMap<>();
+        pressureTypes.all().forEach(type -> driverByCode.put(type.code(), type.driver()));
         List<Map<String, Object>> pressureSnapshot = pressureResults.stream().map(p -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("code", p.pressureCode());
             row.put("name", pressureNames.get(p.pressureCode()));
+            row.put("driver", driverByCode.get(p.pressureCode()));
             row.put("level", p.level());
             row.put("levelLabel", levelLabels.get(p.level()));
             row.put("score", p.score());
@@ -189,6 +209,7 @@ public class AssessmentService {
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
         resultSnapshot.put("pressures", pressureSnapshot);
         resultSnapshot.put("issues", issueSnapshot);
+        resultSnapshot.put("tableVersions", tableVersionLabels);
 
         // 8) 확인 우선 그룹별 이슈 수와, 우선 확인(FIRST) 이슈 코드 목록을 모은다.
         int first = 0, check = 0, ref = 0;

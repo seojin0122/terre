@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
-import kr.terre.domain.reference.model.ActiveTableVersion;
 import kr.terre.domain.setting.application.IssueAccessService;
 
 /**
@@ -27,7 +26,7 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
     public record SummaryView(IndustryView industry) {}
 
-    /** 압력 하나(결과 스냅샷 값 그대로, driver 는 압력 종류 기준정보에서 다시 찾는다). */
+    /** 압력 하나(결과 스냅샷 값 그대로, driver 도 저장 때 고정한 값이다). */
     public record PressureView(String code, String name, String driver, String level, String levelLabel,
             String source) {}
 
@@ -55,16 +54,15 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
     public record TableVersionView(String label) {}
 
     /**
-     * 진단 조회·저장 결과(view)를, 이슈 열람 제한(selection)·압력 기준정보(driverByCode)·대조표 버전
-     * 표시(activeVersions)를 반영한 응답으로 바꾼다.
+     * 진단 조회·저장 결과(view)를, 이슈 열람 제한(selection)을 반영한 응답으로 바꾼다.
      *
-     * <p>대조표 버전 표시는 진단 당시 쓴 버전이 아니라 지금 활성인 버전 목록이다 — 저장된 스냅샷은 종류별
-     * 버전 번호(id)만 담고 있어 라벨을 바로 복원할 수 없고, 번호로 과거 버전을 다시 찾는 조회는 아직 없다.
+     * <p>압력 동인(driver)과 대조표 버전 표시(tableVersions)는 저장 때 결과 스냅샷에 고정한 값만 쓴다 — 지금
+     * 기준정보·활성 버전을 다시 읽어 붙이면, 관리자가 다른 버전을 활성화한 뒤 과거 진단에 지금 라벨이 섞인다.
+     * 고정값이 없는 예전 진단은 지금 값으로 소급해 채우지 않고 비워 둔다(driver=null, tableVersions=[]).
      *
      * @param selection 이번 조회자에게 지금 열어 줄 이슈 번호 목록(무료/유료 제한 반영, setting 도메인 공개 경계)
      */
-    public static AssessmentResponse from(AssessmentView view, IssueAccessService.Selection selection,
-            Map<String, String> driverByCode, List<ActiveTableVersion> activeVersions) {
+    public static AssessmentResponse from(AssessmentView view, IssueAccessService.Selection selection) {
         Map<String, Object> input = view.input();
         Map<String, Object> summary = view.summary();
         @SuppressWarnings("unchecked")
@@ -80,7 +78,7 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
         List<Map<String, Object>> pressureRows =
                 (List<Map<String, Object>>) view.resultSnapshot().getOrDefault("pressures", List.of());
         List<PressureView> pressures = pressureRows.stream().map(row -> new PressureView(
-                string(row, "code"), string(row, "name"), driverByCode.get(row.get("code")),
+                string(row, "code"), string(row, "name"), string(row, "driver"),
                 string(row, "level"), string(row, "levelLabel"), string(row, "source"))).toList();
 
         @SuppressWarnings("unchecked")
@@ -101,8 +99,12 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
         }
         Integer issueLimit = selection.context().limited() ? selection.context().freeIssueLimit() : null;
 
-        List<TableVersionView> tableVersions = activeVersions.stream()
-                .map(v -> new TableVersionView(v.label())).toList();
+        // 저장 때 고정한 대조표 버전 표시값(라벨)만 옮긴다. 없으면(예전 진단) 빈 목록이다.
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> versionRows =
+                (List<Map<String, Object>>) view.resultSnapshot().getOrDefault("tableVersions", List.of());
+        List<TableVersionView> tableVersions = versionRows.stream()
+                .map(v -> new TableVersionView(string(v, "label"))).toList();
 
         return new AssessmentResponse(view.id(), view.createdAt(), view.stale(), view.staleReason(), inputView,
                 new SummaryView(industryView), pressures, issues, issueLimit, tableVersions);

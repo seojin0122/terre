@@ -1,11 +1,7 @@
 package kr.terre.domain.assessment.presentation;
 
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 import kr.terre.domain.assessment.application.AssessmentService;
-import kr.terre.domain.reference.application.PressureTypeQueryService;
-import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.CurrentActor;
@@ -27,10 +23,6 @@ public class AssessmentController {
     private final AssessmentService service;
     // 결과·추천·보고서가 같은 이슈를 열도록 쓰는 공개 경계(무료/유료 이슈 상세 열람 제한). setting 도메인.
     private final IssueAccessService issueAccess;
-    // 압력 종류의 자연 변화 동인(driver) 표시용 조회. reference 도메인 공개 서비스.
-    private final PressureTypeQueryService pressureTypes;
-    // 대조표 버전 표시(라벨)용 조회. reference 도메인 공개 서비스.
-    private final CurrentReferenceVersions tableVersions;
 
     /** 최신 진단 조회. 진단한 적 있으면 200, 없으면 204(본문 없음). */
     @GetMapping("/latest")
@@ -47,11 +39,13 @@ public class AssessmentController {
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(actor, view));
     }
 
+    /**
+     * 이번 조회자에게 열어 줄 이슈를 고른 뒤 응답으로 바꾼다. 압력 동인·대조표 버전 표시는 저장 때 고정한
+     * 값만 쓰므로 여기서 지금 기준정보를 다시 읽지 않는다.
+     */
     private AssessmentResponse toResponse(Actor actor, AssessmentService.AssessmentView view) {
         List<IssueAccessService.Issue> issueRows = AssessmentResponse.issueAccessRows(view);
         IssueAccessService.Selection selection = issueAccess.select(actor, issueRows);
-        Map<String, String> driverByCode = pressureTypes.all().stream()
-                .collect(Collectors.toMap(p -> p.code(), p -> p.driver()));
-        return AssessmentResponse.from(view, selection, driverByCode, tableVersions.allActive());
+        return AssessmentResponse.from(view, selection);
     }
 }
