@@ -417,9 +417,11 @@ const snapshotOf = (s: SiteDetail) => JSON.stringify([
 /** 응답 모양으로(비교용 값은 빼고, 지금 사업장 정보와 다르면 stale). 무료 열람 범위는 조회할 때만 적용하고 저장된 진단은 바꾸지 않는다 */
 function toAssessment(a: MockAssessment, site: SiteDetail, me: Me): Assessment {
   const stale = !!a.invalidated || a.snapshot !== snapshotOf(site);
+  // 제한 여부 · 정책은 한 번만 읽어 이슈와 issueLimit 을 같은 값으로 만든다
+  const access = freeIssueAccess(a.issues, me, site.orgId);
   return structuredClone({
     id: a.id, createdAt: a.createdAt, input: a.input, summary: a.summary, pressures: a.pressures,
-    issues: visibleIssues(a.issues, freeOpenIssues(a.issues, me, site.orgId)), tableVersions: a.tableVersions,
+    issues: visibleIssues(a.issues, access), issueLimit: access?.limit ?? null, tableVersions: a.tableVersions,
     stale, staleReason: stale ? '진단한 뒤 사업장 정보가 바뀌었습니다.' : null,
     site: { id: site.id, orgId: site.orgId, name: site.name }, actionSnapshotAvailable: a.actionPlan != null,
   });
@@ -436,28 +438,39 @@ function orgPlan(orgId: number | null | undefined): 'FREE' | 'PRO' {
 }
 
 /**
- * [가짜 API] 무료로 내용을 여는 이슈(저장 순서 = 순위의 위치). null 이면 제한 없이 전부 연다.
+ * [가짜 API] 무료 열람 제한. null 이면 제한 없이 전부 연다(PRO 기업 · 컨설턴트 · 관리자 · 제한 꺼짐).
+ * open 은 내용을 여는 이슈(저장 순서 = 순위의 위치), limit 은 응답의 issueLimit(0 이어도 제한 상태다).
  * 팀 97 IssueAccessService.select 와 같은 규칙: 제한을 켠 FREE 기업 담당자만 해당 없음을 빼고 고른 그룹에서 순위 순으로 건수만큼 연다.
- * PRO 기업 · 컨설턴트 · 관리자 · 제한 꺼짐은 전부 연다. 손상된 정책은 FREE 기업에 아무것도 열지 않는다
+ * 손상된 정책은 FREE 기업에 아무것도 열지 않는다
  */
-function freeOpenIssues(issues: unknown, me: Me, orgId: number | null | undefined): Set<number> | null {
+function freeIssueAccess(issues: unknown, me: Me, orgId: number | null | undefined): { open: Set<number>; limit: number } | null {
   if (me.role !== 'CORP' || orgPlan(orgId) !== 'FREE') return null;
   const { settings, valid } = loadServiceSettings();
   if (valid && !settings.paywallEnabled) return null;
-  if (!valid || !Array.isArray(issues)) return new Set();
+  if (!valid || !Array.isArray(issues)) return { open: new Set(), limit: 0 };
   const groups: string[] = settings.freeIssueGroups;
   const open = issues.flatMap((row, index) => {
     const group = (row as { group?: unknown } | null)?.group;
     return typeof group === 'string' && group !== 'NOT_RELEVANT' && (groups.includes('ALL') || groups.includes(group)) ? [index] : [];
   });
-  return new Set(open.slice(0, settings.freeIssueLimit));
+  return { open: new Set(open.slice(0, settings.freeIssueLimit)), limit: settings.freeIssueLimit };
 }
 
-/** 잠긴 이슈는 순위 · 그룹만 보낸다(완성본 Issue.Locked). 이름 · 근거 같은 내용은 응답에 넣지 않는다 */
-function visibleIssues(issues: unknown, open: Set<number> | null): unknown {
-  if (open == null || !Array.isArray(issues)) return issues;
-  return issues.map((row, index) => (open.has(index) ? row
-    : { rank: index + 1, locked: true, group: (row as { group?: unknown } | null)?.group ?? null }));
+/** 유료에서만 보내는 이슈 상세(기능명세 D17 근거 원자료 · 신뢰도 세부). 완성본 AssessmentResultService.view 와 같다 */
+const PAID_ISSUE_DETAIL = ['product', 'locationNote', 'evidence'];
+
+/**
+ * 잠긴 이슈는 순위 · 그룹만 보낸다(완성본 Issue.Locked). 무료로 연 이슈도 이름 · 그룹 · 압력 수준 · 신뢰도 같은 미리보기만 두고
+ * 유료 상세(PAID_ISSUE_DETAIL)는 뺀다. 제한이 없으면 저장된 그대로 보낸다
+ */
+function visibleIssues(issues: unknown, access: { open: Set<number> } | null): unknown {
+  if (access == null || !Array.isArray(issues)) return issues;
+  return issues.map((row, index) => {
+    if (!access.open.has(index)) return { rank: index + 1, locked: true, group: (row as { group?: unknown } | null)?.group ?? null };
+    const preview = { ...(row as Record<string, unknown>) };
+    for (const key of PAID_ISSUE_DETAIL) delete preview[key];
+    return preview;
+  });
 }
 
 function runAssessment(site: SiteDetail): MockAssessment | string {
@@ -1285,7 +1298,7 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const plan = assessment.actionPlan ?? { sort, groups: [], source: '이전 진단은 활동 상세를 보존하지 않았습니다.', lockedGroups: null, lockedIssues: null };
     // 무료 열람 범위: 진단 결과와 같은 공개 이슈의 활동만 보내고, 가린 그룹 · 이슈 수만 알린다(완성본 AssessmentResultService.actions)
     const site = visible.find(s => s.id === assessment.siteId);
-    const open = freeOpenIssues(assessment.issues, me, site?.orgId);
+    const open = freeIssueAccess(assessment.issues, me, site?.orgId)?.open;
     if (open == null) return ok(sortMockActions(plan, sort));
     const issues = Array.isArray(assessment.issues) ? assessment.issues as { code?: unknown }[] : [];
     const openCodes = new Set(issues.filter((_, index) => open.has(index)).map(i => i?.code));

@@ -44,7 +44,16 @@ let site;
 const latestAs = async email => { await login(email); return api.get(`/sites/${site.id}/assessments/latest`); };
 const lockedOf = a => a.issues.map(i => i.locked === true);
 const openNames = a => a.issues.filter(i => !i.locked).map(i => i.name);
-const render = issues => renderToStaticMarkup(createElement(DiagnosisIssues, { issues }));
+// 실제 Diagnosis.tsx 와 같은 연결: detailLocked={a.issueLimit != null}
+const render = a => renderToStaticMarkup(createElement(DiagnosisIssues, { issues: a.issues, detailLocked: a.issueLimit != null }));
+const RESTRICTED = '이슈의 근거와 신뢰도 세부는 무료 열람 범위에 포함되지 않습니다.';
+const PAID = ['product', 'locationNote', 'evidence'];
+/** 제한 없는 응답: 상세가 저장된 그대로 오고 issueLimit 이 없다 */
+const assertFullDetail = (a, label) => {
+  assert.equal(a.issueLimit ?? null, null, `${label}: issueLimit 없음`);
+  assert.ok(a.issues[0].evidence.length > 0 && a.issues[0].locationNote, `${label}: 상세 유지`);
+  assert.ok(!render(a).includes(RESTRICTED), `${label}: 제한 안내 없음`);
+};
 const lockCards = html => html.split('dg-issue-locked').length - 1;
 const storedIssues = () => JSON.parse(storage.get('terre.mock.assessments'))[0].issues;
 
@@ -59,7 +68,8 @@ beforeEach(async () => {
 test('기본(전체 무료): 무료 기업 담당자에게도 모든 이슈가 열리고 잠금 카드가 없다', async () => {
   const a = await latestAs('corp@terre.dev');
   assert.deepEqual(lockedOf(a), [false, false, false, false, false]);
-  assert.equal(lockCards(render(a.issues)), 0);
+  assert.equal(lockCards(render(a)), 0);
+  assertFullDetail(a, '전체 무료');
 });
 
 test('제한 켜고 0건: 이슈가 모두 잠기고 순위 · 그룹만 온다(이름 · 근거 없음). 화면은 잠금 카드 4개(해당 없음 제외)', async () => {
@@ -68,7 +78,8 @@ test('제한 켜고 0건: 이슈가 모두 잠기고 순위 · 그룹만 온다(
   assert.deepEqual(lockedOf(a), [true, true, true, true, true]);
   assert.deepEqual(a.issues[0], { rank: 1, locked: true, group: 'FIRST' });
   assert.ok(a.issues.every(i => !('name' in i) && !('evidence' in i)));
-  const html = render(a.issues);
+  assert.equal(a.issueLimit, 0, '0건도 제한 상태라 issueLimit 은 null 이 아닌 0');
+  const html = render(a);
   assert.equal(lockCards(html), 4);
   assert.ok(html.includes('세부 내용 잠김'));
   assert.ok(!html.includes('합성 예시'), '잠긴 이슈 이름이 화면에 없다');
@@ -78,7 +89,15 @@ test('그룹 · 건수를 바꾸면 다음 조회부터 바뀐다: FIRST 1건 �
   await policy(true, ['FIRST'], 1);
   let a = await latestAs('corp@terre.dev');
   assert.deepEqual(openNames(a), ['합성 예시 · 물 이용']);
-  assert.ok(a.issues[0].evidence.length > 0, '연 이슈의 근거는 그대로 온다');
+  assert.equal(a.issueLimit, 1);
+  for (const key of PAID) assert.ok(!(key in a.issues[0]), `무료로 연 이슈도 유료 상세 ${key} 는 응답에 없다`);
+  assert.equal(a.issues[0].group, 'FIRST', '미리보기(이름 · 그룹 · 압력 수준)는 남는다');
+  assert.equal(a.issues[0].pressureLevel, 'H');
+  let html = render(a);
+  assert.ok(html.includes('합성 예시 · 물 이용'));
+  assert.ok(!html.includes('물 이용 압력: 높음(합성 자료).'), '근거 문장이 화면에 없다');
+  assert.ok(!html.includes('합성 위치 판정 자료입니다.'), '위치 설명이 화면에 없다');
+  assert.ok(html.includes(RESTRICTED), '실제 컴포넌트가 상세 제한을 안내한다');
 
   await policy(true, ['CHECK', 'REFERENCE'], 1);
   a = await latestAs('corp@terre.dev');
@@ -87,13 +106,15 @@ test('그룹 · 건수를 바꾸면 다음 조회부터 바뀐다: FIRST 1건 �
   await policy(true, ['ALL'], 2);
   a = await latestAs('corp@terre.dev');
   assert.deepEqual(openNames(a), ['합성 예시 · 물 이용', '합성 예시 · 토지 이용']);
-  const html = render(a.issues);
+  assert.equal(a.issueLimit, 2);
+  html = render(a);
   assert.equal(lockCards(html), 2);
   assert.ok(html.includes('합성 예시 · 물 이용'));
 
   await policy(false, ['ALL'], 0);
   a = await latestAs('corp@terre.dev');
   assert.deepEqual(lockedOf(a), [false, false, false, false, false], '제한을 끄면 그룹 · 건수와 상관없이 전체 무료');
+  assertFullDetail(a, '제한 꺼짐');
 });
 
 test('해당 없음은 ALL 이어도 무료로 열리지 않는다', async () => {
@@ -105,16 +126,20 @@ test('해당 없음은 ALL 이어도 무료로 열리지 않는다', async () =>
 test('PRO 기업 담당자 · 컨설턴트 · 관리자는 제한과 상관없이 전부 연다', async () => {
   await policy(true, ['ALL'], 0);
   storage.set('terre.mock.orgPlans', JSON.stringify({ [site.orgId]: 'PRO' }));
-  assert.deepEqual(lockedOf(await latestAs('corp@terre.dev')), [false, false, false, false, false], 'PRO');
-  storage.delete('terre.mock.orgPlans');
-  assert.deepEqual(lockedOf(await latestAs('consultant@terre.dev')), [false, false, false, false, false], '컨설턴트');
-  assert.deepEqual(lockedOf(await latestAs('admin@terre.dev')), [false, false, false, false, false], '관리자');
+  for (const [email, label] of [['corp@terre.dev', 'PRO'], ['consultant@terre.dev', '컨설턴트'], ['admin@terre.dev', '관리자']]) {
+    if (label === '컨설턴트') storage.delete('terre.mock.orgPlans');
+    const a = await latestAs(email);
+    assert.deepEqual(lockedOf(a), [false, false, false, false, false], label);
+    assertFullDetail(a, label);
+  }
   assert.ok(lockedOf(await latestAs('corp@terre.dev')).every(Boolean), '같은 진단도 FREE 기업 담당자에게는 잠긴다');
 });
 
 test('정책이 손상되면 FREE 기업 담당자에게 아무것도 열지 않는다(닫힘)', async () => {
   storage.set('terre.mock.serviceSettings', '{손상');
-  assert.ok(lockedOf(await latestAs('corp@terre.dev')).every(Boolean));
+  const a = await latestAs('corp@terre.dev');
+  assert.ok(lockedOf(a).every(Boolean));
+  assert.equal(a.issueLimit, 0);
   assert.deepEqual(lockedOf(await latestAs('consultant@terre.dev')), [false, false, false, false, false]);
 });
 
@@ -137,6 +162,9 @@ test('조회할 때만 투영한다: 제한을 바꿔 다시 받아도 저장된
   await latestAs('corp@terre.dev');
   assert.deepEqual(storedIssues(), before);
   assert.ok(storedIssues().every(i => i.locked === false && typeof i.name === 'string'));
+  await policy(true, ['FIRST'], 1);
+  await latestAs('corp@terre.dev');
+  assert.deepEqual(storedIssues(), before, '상세를 뺀 응답을 만들어도 저장된 근거는 그대로다');
   await policy(false);
   assert.deepEqual(openNames(await latestAs('corp@terre.dev')), before.map(i => i.name));
 });
