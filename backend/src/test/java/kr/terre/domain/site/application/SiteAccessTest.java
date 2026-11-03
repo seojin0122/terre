@@ -269,5 +269,21 @@ class SiteAccessTest {
                 new SiteAccess.SiteRef(7L,"B공장"));
     }
 
+    @Test void 기업번호조회는_그사업장이_속한_기업번호를_돌려주고_다른기업담당자는404다() {
+        // 준비(Given): 9번 사업장은 3번 기업 것이다.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9L)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)+검증(Then): 자기 기업(3) 담당자 · 소속 기업 없는 직원 모두 3번 기업 번호를 받는다.
+        assertThat(access.orgIdOf(new Actor(1,MemberRole.CORP,3L),9L)).isEqualTo(3L);
+        assertThat(access.orgIdOf(new Actor(1,MemberRole.CONSULTANT,null),9L)).isEqualTo(3L);
+
+        // 검증(Then): 다른 기업(4) 담당자는 404 다.
+        assertThatThrownBy(()->access.orgIdOf(new Actor(1,MemberRole.CORP,4L),9L))
+                .isInstanceOfSatisfying(CustomException.class,e->assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
+    }
+
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
 }

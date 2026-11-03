@@ -156,6 +156,19 @@ public class SiteAccess {
     }
 
     /**
+     * 사업장의 기업 번호만 좁게 읽는다. 소유권 확인은 readPoint 와 같다. 컨설턴트 · 관리자는 자기 기업과 무관한
+     * 사업장도 다룰 수 있어(findOwned 가 CORP 만 소유권을 본다), 그 사업장이 실제로 속한 기업을 알아야 할 때 쓴다
+     * (예: 진단 저장 때 자동 근거를 그 사업장의 기업 몫으로 쓰려면 actor.orgId() 대신 이 값이 필요하다).
+     *
+     * @param actor 지금 요청한 사람(역할·소속 기업)
+     * @param id    사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @return 사업장이 속한 기업 번호
+     */
+    public long orgIdOf(Actor actor, long id) {
+        return findOwned(actor, id).orgId();
+    }
+
+    /**
      * 한 기업(orgId)의 사업장 번호·이름만 좁게 돌려준다. belongsToOrg 와 같은 성격이라 Actor 를 받지 않는다 —
      * 호출자(report 도메인의 조회 서비스 등)가 이미 Actor 로 orgId 를 정했다고 보고, 여기서는 소유권(다른
      * 기업인지)을 다시 확인하지 않는다.
