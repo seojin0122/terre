@@ -1,10 +1,18 @@
 package kr.terre.domain.assessment;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +25,7 @@ import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService.P
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService.View;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
+import kr.terre.domain.species.model.DocumentSpeciesScreener;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
@@ -34,6 +43,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -69,6 +79,7 @@ class AssessmentSpeciesEvidenceIntegrationTest {
     @Autowired SyntheticDiagnosis runner;
     @Autowired PlatformTransactionManager transactions;
     @MockitoBean TokenStore tokenStore;
+    @MockitoBean DocumentSpeciesScreener documentScreener;
 
     @DynamicPropertySource static void isolate(DynamicPropertyRegistry p) {
         String url=System.getenv("SPRING_DATASOURCE_URL");
@@ -81,6 +92,7 @@ class AssessmentSpeciesEvidenceIntegrationTest {
         p.add("spring.jpa.properties.hibernate.default_schema",()->SCHEMA);
         p.add("terre.company-dir",()->Path.of("build",SCHEMA,"empty-company").toAbsolutePath().toString());
         p.add("terre.company-mapping-file",()->""); p.add("terre.admin-password",()->"");
+        p.add("terre.upload-dir",()->Path.of("build",SCHEMA,"uploads").toAbsolutePath().toString());
     }
 
     @BeforeEach void fixtures() {
@@ -126,6 +138,57 @@ class AssessmentSpeciesEvidenceIntegrationTest {
     }
     @AfterAll void cleanup() { db.execute("DROP SCHEMA "+SCHEMA+" CASCADE"); }
     @AfterEach void clearSecurity() { SecurityContextHolder.clearContext(); }
+
+    @Test void 업로드한_문서_후보의_검토가_다음_진단에만_반영된다() throws Exception {
+        db.execute("ALTER TABLE species_candidate ALTER COLUMN id RESTART WITH 5001");
+        when(documentScreener.extract(any(), anyString(), anyList())).thenReturn(new DocumentSpeciesScreener.Result(
+                "PDF", 1, DocumentSpeciesScreener.EXTRACTOR, List.of(
+                        new DocumentSpeciesScreener.Mention("T100", "합성 I급", "I", "p.1", 1, null),
+                        new DocumentSpeciesScreener.Mention("T300", "후보만 있는 종", "I", "p.1", 1, null)), List.of()));
+        var file = new MockMultipartFile("file", "review.pdf", "application/pdf",
+                "%PDF-1.7\nsynthetic candidate fixture".getBytes(StandardCharsets.UTF_8));
+        var uploaded = mvc.perform(multipart("/api/v1/projects/10/candidates/document").file(file)
+                        .with(authentication(token(STAFF))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray();
+        assertThat(json.readTree(uploaded).path("created").asInt()).isEqualTo(2);
+        var observed = uploadedCandidate("T100");
+        var documentOnly = uploadedCandidate("T300");
+        var listed = mvc.perform(get("/api/v1/candidates?projectId=10&sourceKind=DOCUMENT")
+                        .with(authentication(token(STAFF))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertThat(json.readTree(listed)).hasSize(2).allSatisfy(row -> {
+            assertThat(row.path("status").asString()).isEqualTo("UNREVIEWED");
+            assertThat(row.path("sourceRef").asString()).isEqualTo("p.1");
+        });
+        mvc.perform(get("/api/v1/candidates/{id}/file", observed).with(authentication(token(STAFF))))
+                .andExpect(status().isOk()).andExpect(content().bytes(file.getBytes()));
+
+        long unreviewed = runner.run(1, p->{}, id->{});
+        assertThat(species(read(STAFF, unreviewed), "T100").verification()).isEqualTo("PREDICTED");
+        long observationCount = count("species_observation");
+        review(observed, "KEEP", null);
+        review(documentOnly, "KEEP", null);
+        long approved = runner.run(1, p->{}, id->{});
+        var verified = read(STAFF, approved);
+        assertThat(verified.summary().endangeredVerified()).isOne();
+        assertThat(species(verified, "T100").verification()).isEqualTo("VERIFIED");
+        assertThat(verified.species()).noneMatch(row -> row.ktsn().equals("T300"));
+        assertThat(count("species_observation")).isEqualTo(observationCount);
+        assertThat(species(read(CORP, approved), "T100").nearestM()).isNull();
+        assertThat(species(read(STAFF, unreviewed), "T100").verification()).isEqualTo("PREDICTED");
+
+        String approvedSnapshot = digest(approved);
+        review(observed, "NEED_MORE", "원문 재확인");
+        long withdrawn = runner.run(1, p->{}, id->{});
+        assertThat(read(STAFF, withdrawn).summary().endangeredVerified()).isZero();
+        assertThat(species(read(STAFF, withdrawn), "T100").verification()).isEqualTo("PREDICTED");
+        assertThat(digest(approved)).isEqualTo(approvedSnapshot);
+    }
+
+    private long uploadedCandidate(String ktsn) {
+        return db.queryForObject("SELECT id FROM species_candidate WHERE project_id=10 AND source_kind='DOCUMENT' AND ktsn=?",
+                Long.class, ktsn);
+    }
 
     @Test void 후보_승인_후_새_진단의_신뢰도와_출처가_저장되고_재조회된다() throws Exception {
         long first=runner.run(1,p->{},id->{});
