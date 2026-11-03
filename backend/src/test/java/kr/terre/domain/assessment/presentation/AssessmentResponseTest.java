@@ -61,12 +61,12 @@ class AssessmentResponseTest {
         assertThat(response.pressures().get(0).code()).isEqualTo("CLIMATE");
         assertThat(response.pressures().get(0).driver()).isEqualTo("기후 변화");
         assertThat(response.issues()).hasSize(1);
-        assertThat(response.issues().get(0).open()).isTrue();
+        assertThat(response.issues().get(0).locked()).isFalse();
         assertThat(response.issueLimit()).isNull();
     }
 
     @Test
-    void 유료전환벽에_막힌_이슈는_open이_false이고_issueLimit이_나온다() {
+    void 유료전환벽에_막힌_이슈는_locked가_true이고_issueLimit이_나온다() {
         // 준비(Given): 이슈 둘(FIRST, CHECK). 무료 열람은 FIRST 하나만 허용된다(openIssueIds 에 ISSUE_FIRST 만 있음).
         var input = Map.<String, Object>of("industryCode", "35112");
         var summary = Map.<String, Object>of("industry", row("code", "35112", "name", "섬유제품 제조업"));
@@ -82,11 +82,12 @@ class AssessmentResponseTest {
         // 실행(When)
         var response = AssessmentResponse.from(view, selection, Map.of(), List.of());
 
-        // 검증(Then): ISSUE_FIRST 만 open=true, ISSUE_CHECK 는 open=false 여야 하고, issueLimit 은 1이어야 한다.
-        assertThat(response.issues()).extracting(AssessmentResponse.IssueView::code, AssessmentResponse.IssueView::open)
+        // 검증(Then): ISSUE_FIRST 만 열리고(locked=false), ISSUE_CHECK 는 잠겨야(locked=true, 코드도 비움) 하고,
+        // issueLimit 은 1이어야 한다.
+        assertThat(response.issues()).extracting(AssessmentResponse.IssueView::code, AssessmentResponse.IssueView::locked)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", true),
-                        org.assertj.core.groups.Tuple.tuple("ISSUE_CHECK", false));
+                        org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", false),
+                        org.assertj.core.groups.Tuple.tuple(null, true));
         assertThat(response.issueLimit()).isEqualTo(1);
     }
 

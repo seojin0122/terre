@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.presentation;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,9 +31,26 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
     public record PressureView(String code, String name, String driver, String level, String levelLabel,
             String source) {}
 
-    /** 이슈 하나. open=false 면 유료 전환벽에 막혀 상세(압력수준·근거)를 안 보여줘야 하는 이슈다. */
-    public record IssueView(String code, String name, String group, String pressureLevel, boolean noLocation,
-            boolean open) {}
+    /**
+     * 이슈 하나. locked=true 면 무료 열람 제한에 막힌 이슈라, 서버가 순위·그룹·잠금표시만 내려 보내고
+     * 코드·이름·압력수준·위치유무는 값 자체를 비워(null) 응답 본문에서 뺀다(화면 잠금만으로는 우회 열람이 된다).
+     * 프런트 표시 어댑터(diagnosisIssues.ts)가 읽는 잠금 필드 이름이 locked 다.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IssueView(int rank, String code, String name, String group, String pressureLevel,
+            Boolean noLocation, boolean locked) {
+
+        /** 열린 이슈: 미리보기(코드·이름·그룹·압력수준·위치유무)를 그대로 담는다. */
+        static IssueView opened(int rank, String code, String name, String group, String pressureLevel,
+                boolean noLocation) {
+            return new IssueView(rank, code, name, group, pressureLevel, noLocation, false);
+        }
+
+        /** 잠긴 이슈: 순위·그룹만 남기고 상세는 담지 않는다(null 이라 JSON 에서 빠진다). */
+        static IssueView lockedRow(int rank, String group) {
+            return new IssueView(rank, null, null, group, null, null, true);
+        }
+    }
 
     public record TableVersionView(String label) {}
 
@@ -70,10 +88,16 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
                 (List<Map<String, Object>>) view.resultSnapshot().getOrDefault("issues", List.of());
         List<String> openIssueIds = selection.openIssueIds();
         List<IssueView> issues = new ArrayList<>();
-        for (Map<String, Object> row : issueRows) {
+        for (int i = 0; i < issueRows.size(); i++) {
+            Map<String, Object> row = issueRows.get(i);
             String code = string(row, "code");
-            issues.add(new IssueView(code, string(row, "name"), string(row, "group"),
-                    string(row, "pressureLevel"), bool(row, "noLocation"), openIssueIds.contains(code)));
+            // 순위는 저장된 순서(1부터)다 — issueAccessRows 가 열람 제한에 넘긴 순위와 같다.
+            int rank = i + 1;
+            // 열람 제한(selection)이 연 이슈만 상세를 담고, 나머지는 순위·그룹만 담아 상세를 응답에서 뺀다.
+            issues.add(openIssueIds.contains(code)
+                    ? IssueView.opened(rank, code, string(row, "name"), string(row, "group"),
+                            string(row, "pressureLevel"), bool(row, "noLocation"))
+                    : IssueView.lockedRow(rank, string(row, "group")));
         }
         Integer issueLimit = selection.context().limited() ? selection.context().freeIssueLimit() : null;
 
