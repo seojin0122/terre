@@ -181,7 +181,7 @@ class RegionApiIntegrationTest {
         assertThat(JsonPath.<List<String>>read(merged, "$.codes")).containsExactly(A, B);
         assertThat(number(merged, "$.areaKm2")).isGreaterThan(number(body(CORP, "/api/v1/regions/" + A), "$.areaKm2"));
         assertThat(number(merged, "$.elevation.meanM")).isEqualTo(15);
-        assertThat(number(merged, "$.species.endangeredCount")).isEqualTo(7);
+        assertThat(number(merged, "$.species.endangeredCount")).isEqualTo(8);
         String overlap = body(CORP, "/api/v1/regions/summary?codes=" + A + "," + C);
         assertThat(JsonPath.<Object>read(overlap, "$.elevation")).isNull();
         assertThat(JsonPath.<String>read(overlap, "$.dataStatus.elevation")).isEqualTo("PARTIAL");
@@ -328,11 +328,11 @@ class RegionApiIntegrationTest {
     @Test
     void 보호종은_실제관측만_고유종으로_세고_등급순_다섯장만_반환한다() throws Exception {
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.species.endangeredCount").value(7)).andExpect(jsonPath("$.species.grade1").value(3))
+                .andExpect(jsonPath("$.species.endangeredCount").value(8)).andExpect(jsonPath("$.species.grade1").value(4))
                 .andExpect(jsonPath("$.species.grade2").value(4));
         String cards = body(CORP, "/api/v1/regions/species?codes=" + A);
-        assertThat(JsonPath.<List<String>>read(cards, "$[*].ktsn")).containsExactly("101", "102", "103", "104", "105");
-        assertThat(cards).doesNotContain("888", "999", "geom", "coordinates", "distance", "observationCount", "127.005");
+        assertThat(JsonPath.<List<String>>read(cards, "$[*].ktsn")).containsExactly("101", "102", "103", "999", "104");
+        assertThat(cards).doesNotContain("888", "geom", "coordinates", "distance", "observationCount", "127.005");
         mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A + "," + A))
                 .andExpect(status().isOk()).andExpect(content().json(cards))
                 .andExpect(header().string("Cache-Control", "no-store"));
@@ -340,7 +340,7 @@ class RegionApiIntegrationTest {
 
     @Test
     void 미매칭_관측만_있으면_자료없음이며_영종이나_최근연도로_반영하지_않는다() throws Exception {
-        jdbc.update("delete from species_observation where project_id=100");
+        jdbc.update("delete from species_observation");
         unmatchedObservation(2025, 127.005);
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.species.status").value("NO_RECORDS"))
@@ -355,13 +355,13 @@ class RegionApiIntegrationTest {
 
     @Test
     void 최근_미매칭_관측은_정상_매칭된_종의_최근연도를_바꾸지_않는다() throws Exception {
-        jdbc.update("update species_observation set observed_on='2024-01-01' where project_id=100");
+        jdbc.update("update species_observation set observed_on='2024-01-01'");
         unmatchedObservation(2026, 127.005);
         for (String path : List.of("/api/v1/regions/" + A, "/api/v1/regions/summary?codes=" + A + "," + B)) {
             mvc.perform(as(CORP, path)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.species.status").value("AVAILABLE"))
-                    .andExpect(jsonPath("$.species.endangeredCount").value(7))
-                    .andExpect(jsonPath("$.species.grade1").value(3)).andExpect(jsonPath("$.species.grade2").value(4))
+                    .andExpect(jsonPath("$.species.endangeredCount").value(8))
+                    .andExpect(jsonPath("$.species.grade1").value(4)).andExpect(jsonPath("$.species.grade2").value(4))
                     .andExpect(jsonPath("$.species.lastObservedYear").value(2024));
         }
     }
@@ -381,13 +381,43 @@ class RegionApiIntegrationTest {
     }
 
     @Test
-    void 기업과_담당자_범위를_분리하고_관리자만_전체를_본다() throws Exception {
-        mvc.perform(as(OTHER, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].ktsn").value("999"));
-        assertThat(number(body(CONSULTANT, "/api/v1/regions/" + A), "$.species.endangeredCount")).isEqualTo(7);
-        assertThat(number(body(ADMIN, "/api/v1/regions/" + A), "$.species.endangeredCount")).isEqualTo(8);
+    void 지역_집계는_기업과_생성자에_관계없이_공통이고_소속검증은_유지한다() throws Exception {
+        String expected = body(CORP, "/api/v1/regions/species?codes=" + A);
+        for (Actor actor : List.of(CORP, OTHER, CONSULTANT, new Actor(400, MemberRole.CONSULTANT, null), ADMIN)) {
+            mvc.perform(as(actor, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
+                    .andExpect(content().json(expected)).andExpect(header().string("Cache-Control", "no-store"));
+            mvc.perform(as(actor, "/api/v1/regions/" + A)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.species.endangeredCount").value(8))
+                    .andExpect(jsonPath("$.species.note").value("등록된 관측 기록 기준입니다. 서식 부재나 안전함을 뜻하지 않습니다."));
+        }
         mvc.perform(as(new Actor(100, MemberRole.CORP, null), "/api/v1/regions/" + A))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 자기_관측이_없어도_다른기업_관측을_집계하되_프로젝트와_정밀정보는_반환하지_않는다() throws Exception {
+        jdbc.update("delete from species_observation where project_id=100");
+        String detail = body(CORP, "/api/v1/regions/" + A);
+        assertThat(number(detail, "$.species.endangeredCount")).isEqualTo(1);
+        assertThat(JsonPath.<String>read(detail, "$.species.status")).isEqualTo("AVAILABLE");
+        String cards = body(CORP, "/api/v1/regions/species?codes=" + A);
+        assertThat(JsonPath.<List<String>>read(cards, "$[*].ktsn")).containsExactly("999");
+        assertThat(JsonPath.read(detail, "$.species").toString() + cards)
+                .doesNotContain("projectId", "orgId", "createdBy", "observedOn", "species_name", "127.005", "37.005");
+        mvc.perform(as(CORP, "/api/v1/projects/200")).andExpect(status().isForbidden());
+        mvc.perform(as(CORP, "/api/v1/projects/200/observations/points")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 같은종의_다른기업_관측과_겹친지역은_중복집계하지_않고_최근연도는_공통자료를_반영한다() throws Exception {
+        observation(200, 101, 127.005, 37.005);
+        jdbc.update("update species_observation set observed_on='2024-01-01' where project_id=100");
+        String merged = body(OTHER, "/api/v1/regions/summary?codes=" + A + "," + C + "," + A);
+        assertThat(number(merged, "$.species.endangeredCount")).isEqualTo(8);
+        assertThat(number(merged, "$.species.grade1")).isEqualTo(4);
+        assertThat(number(merged, "$.species.lastObservedYear")).isEqualTo(2026);
+        assertThat(JsonPath.<List<String>>read(body(OTHER, "/api/v1/regions/species?codes=" + A + "," + C), "$[*].ktsn"))
+                .containsExactly("101", "102", "103", "999", "104");
     }
 
     @Test
@@ -479,10 +509,10 @@ class RegionApiIntegrationTest {
         setting("plan.free.issue_limit", "0");
         mvc.perform(as(CORP, "/api/v1/regions/" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.species.status").value("AVAILABLE"))
-                .andExpect(jsonPath("$.species.endangeredCount").value(7)).andExpect(jsonPath("$.species.lastObservedYear").value(2026));
+                .andExpect(jsonPath("$.species.endangeredCount").value(8)).andExpect(jsonPath("$.species.lastObservedYear").value(2026));
         mvc.perform(as(CORP, "/api/v1/regions/species?codes=" + A)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(5)).andExpect(header().string("X-Terre-Observation-Status", "AVAILABLE"));
-        assertThat(JsonPath.<List<?>>read(body(OTHER, "/api/v1/regions/species?codes=" + A), "$")).hasSize(1);
+        assertThat(JsonPath.<List<?>>read(body(OTHER, "/api/v1/regions/species?codes=" + A), "$")).hasSize(5);
     }
 
     @Test

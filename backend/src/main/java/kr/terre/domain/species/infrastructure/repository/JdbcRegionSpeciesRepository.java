@@ -20,9 +20,8 @@ public class JdbcRegionSpeciesRepository implements RegionSpeciesRepository {
     private static final String OBSERVATIONS = """
             WITH region AS (SELECT ST_UnaryUnion(ST_Collect(geom)) geom FROM admin_region
                             WHERE code=ANY(string_to_array(?,','))),
-            scoped AS NOT MATERIALIZED (SELECT o.* FROM species_observation o JOIN customer_project p ON p.id=o.project_id
-                       WHERE (? OR p.org_id=? OR p.created_by=?)),
-            matching AS (SELECT o.* FROM scoped o JOIN species s ON s.ktsn=o.ktsn CROSS JOIN region r
+            observations AS NOT MATERIALIZED (SELECT ktsn,geom,grade,observed_on FROM species_observation),
+            matching AS (SELECT o.* FROM observations o JOIN species s ON s.ktsn=o.ktsn CROSS JOIN region r
                          WHERE o.geom && r.geom AND ST_Covers(r.geom,o.geom)),
             species_rows AS (
                 SELECT s.ktsn,s.korean_name,s.scientific_name,s.taxon_group,s.photo_url,s.photo_credit,s.photo_page,s.source,s.source_fields,
@@ -32,10 +31,10 @@ public class JdbcRegionSpeciesRepository implements RegionSpeciesRepository {
                 GROUP BY s.ktsn
             )
             """;
-    @Override public RegionSpecies.Observations find(List<String> codes, RegionSpecies.Scope scope) {
-        Object[] args = {String.join(",",codes),scope.administrator(),scope.orgId(),scope.creatorId()};
+    @Override public RegionSpecies.Observations find(List<String> codes) {
+        Object[] args = {String.join(",",codes)};
         var summary = db.queryForObject(OBSERVATIONS + """
-                SELECT EXISTS(SELECT 1 FROM scoped) dataset,EXISTS(SELECT 1 FROM matching) matching,
+                SELECT EXISTS(SELECT 1 FROM observations) dataset,EXISTS(SELECT 1 FROM matching) matching,
                        count(*) total,count(*) FILTER(WHERE grade='I') grade1,count(*) FILTER(WHERE grade='II') grade2,
                        (SELECT extract(year from max(observed_on))::integer FROM matching) last_year,
                        string_agg(DISTINCT source,' · ' ORDER BY source) source FROM species_rows

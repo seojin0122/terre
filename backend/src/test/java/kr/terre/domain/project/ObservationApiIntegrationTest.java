@@ -215,10 +215,15 @@ class ObservationApiIntegrationTest {
         assertThat(region.path("species").path("endangeredCount").asInt()).isEqualTo(2);
         assertThat(getAs(STAFF,"/api/v1/projects/10/observations/points",200).path("withCoordinates").asInt()).isEqualTo(3);
     }
-    @Test void 다른_기업의_지역관측은_공개하지_않되_반경은_기존_전체집계_계약이다() throws Exception {
+    @Test void 다른기업_관측은_지역과_반경의_공통집계로_제공하지만_원본은_기업에_공개하지_않는다() throws Exception {
         upload(ADMIN,20,"a.csv",HEADER+"합성보호종,35,127,2024",201);
-        assertThat(getAs(CORP,"/api/v1/regions/1101000100",200).path("species").path("status").asString()).isEqualTo("NO_DATA");
+        var region = getAs(CORP,"/api/v1/regions/1101000100",200);
+        assertThat(region.path("species").path("status").asString()).isEqualTo("AVAILABLE");
+        assertThat(region.path("species").path("endangeredCount").asInt()).isOne();
+        assertThat(region.path("species").toString()).doesNotContain("projectId", "orgId", "nearestM", "observationCount", "35.0", "127.0");
         assertThat(nearby.summarize(35,127,List.of(5000)).counts().get(0).total()).isOne();
+        getAs(CORP,"/api/v1/projects/20",403);
+        getAs(CORP,"/api/v1/projects/20/observations/points",403);
     }
     @Test void 오만행_경계와_정밀좌표_응답상한을_실제로_저장해_검사한다() throws Exception {
         upload(STAFF,10,"a.csv",HEADER+"합성보호종,35,127,2024\n".repeat(50_000),201);

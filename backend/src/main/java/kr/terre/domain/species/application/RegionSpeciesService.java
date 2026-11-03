@@ -33,15 +33,13 @@ public class RegionSpeciesService {
                 || codes.stream().anyMatch(code -> code == null || !code.matches("[0-9]{2,20}"))) {
             throw new CustomException(ErrorCode.INVALID_REQUEST);
         }
-        RegionSpecies.Scope scope = switch (actor.role()) {
-            case ADMIN -> new RegionSpecies.Scope(true, null, null);
+        // 지역별 종 집계는 모든 고객이 함께 쓰지만, 소속 검증과 원본 프로젝트 권한은 유지한다.
+        switch (actor.role()) {
             case CORP -> {
                 if (actor.orgId() == null || actor.orgId() <= 0) throw new CustomException(ErrorCode.FORBIDDEN);
-                yield new RegionSpecies.Scope(false, actor.orgId(), null);
             }
-            // shortcut: 담당자 연결표가 없어 생성자만 허용하며, 103번 배정 기능 연결 시 범위를 확장한다.
-            case CONSULTANT -> new RegionSpecies.Scope(false, null, actor.memberId());
-        };
+            case CONSULTANT, ADMIN -> { }
+        }
         String legacyFields = settings.get("species.card_fields." + actor.role().name());
         // 이슈 그룹별 무료 범위는 결과 열람 정책이며 종 목록 전체 숨김과 연결하지 않는다.
         SpeciesCardPolicy policy = SpeciesCardPolicy.read(legacyFields,null);
@@ -49,11 +47,11 @@ public class RegionSpeciesService {
         var settingsStatus = selection.valid() ? policy.status() : SpeciesCardPolicy.Status.INVALID;
         if (settingsStatus != SpeciesCardPolicy.Status.INVALID && settings.get(SpeciesDisplaySettings.key(actor.role().name())) != null)
             settingsStatus = SpeciesCardPolicy.Status.CONFIGURED;
-        var data = repository.find(codes, scope);
+        var data = repository.find(codes);
         Status status = !data.datasetPresent() ? Status.NO_DATA
                 : !data.matchingRecords() ? Status.NO_RECORDS : Status.AVAILABLE;
         boolean available = status == Status.AVAILABLE;
-        String note = available ? "접근 가능한 프로젝트의 관측 기록 기준입니다. 서식 부재나 안전함을 뜻하지 않습니다."
+        String note = available ? "등록된 관측 기록 기준입니다. 서식 부재나 안전함을 뜻하지 않습니다."
                 : "이 지역에서 확인할 수 있는 관측 자료가 없습니다. 조사 여부와 서식 부재를 판단할 수 없습니다.";
         boolean includeDisplayFields = legacyFields == null || settings.get(SpeciesDisplaySettings.key(actor.role().name())) != null;
         var cards = data.cards().stream().map(card -> selection.project(card,policy.display(card),includeDisplayFields))
