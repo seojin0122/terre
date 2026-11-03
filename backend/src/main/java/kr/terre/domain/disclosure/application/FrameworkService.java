@@ -28,6 +28,12 @@ public class FrameworkService {
 		return frameworkRepository.findAll().stream().map(Framework::code).collect(Collectors.toSet());
 	}
 
+	/** 그 코드의 공시 기준이 기준표에 있는지. 다른 도메인(보고서)이 없는 기준을 404 로 거를 때 쓴다. 예: "TNFD" → true */
+	public boolean exists(String code) {
+		// 1) 저장소에 그 코드가 있는지만 묻는다(대소문자 · 공백을 바꾸지 않고 저장된 코드 그대로 비교한다)
+		return frameworkRepository.existsByCode(code);
+	}
+
 	/**
 	 * 코드 비교용 키(공백 · 밑줄 · 가운뎃점 제거, 대문자). 엑셀 지표 검사가 등록 검사와 같은 규칙으로 코드를 맞추도록
 	 * 다른 도메인에는 이 공개 메서드로 내보낸다(규칙 원본은 model 의 Framework.normalizeCode).

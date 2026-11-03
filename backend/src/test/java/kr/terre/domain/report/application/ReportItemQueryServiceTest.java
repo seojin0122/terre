@@ -2,11 +2,14 @@ package kr.terre.domain.report.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
@@ -20,6 +23,7 @@ import kr.terre.domain.site.application.SiteAccess.SiteRef;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -33,7 +37,14 @@ class ReportItemQueryServiceTest {
 	@Mock IndicatorInputService indicatorInputService;
 	@Mock EvidenceReportQueryService evidenceReportQueryService;
 	@Mock SiteAccess siteAccess;
+	@Mock FrameworkService frameworkService;
 	@InjectMocks ReportItemQueryService service;
+
+	@BeforeEach
+	void 시험에_쓰는_공시_기준은_있다() {
+		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
+		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
+	}
 
 	private static final OffsetDateTime NOW = OffsetDateTime.now();
 	private static final Actor CORP = new Actor(1L, MemberRole.CORP, 3L);
@@ -87,6 +98,30 @@ class ReportItemQueryServiceTest {
 		assertThatThrownBy(() -> service.items(CORP, "TNFD", null, 99L, null))
 				.isInstanceOf(CustomException.class)
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.SITE_NOT_FOUND);
+	}
+
+	@Test
+	void 없는_공시_기준이면_404이고_근거를_읽지_않는다() {
+		// 준비(Given): 기준표에 없는 코드
+		when(frameworkService.exists("UNKNOWN114")).thenReturn(false);
+
+		// 실행(When)+검증(Then): 빈 목록(200 [])이 아니라 404 FRAMEWORK_NOT_FOUND 다
+		assertThatThrownBy(() -> service.items(CORP, "UNKNOWN114", null, null, null))
+				.isInstanceOf(CustomException.class)
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FRAMEWORK_NOT_FOUND);
+		verifyNoInteractions(evidenceReportQueryService);
+	}
+
+	@Test
+	void 있는_공시_기준에_근거항목이_하나도_없으면_빈_목록이다() {
+		// 준비(Given): 있는 기준(TNFD)인데 지금 쓰는 근거항목이 없다
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		// 실행(When)+검증(Then): 404 가 아니라 빈 목록(200 [])이다
+		assertThat(service.items(CORP, "TNFD", null, null, null)).isEmpty();
 	}
 
 	@Test
