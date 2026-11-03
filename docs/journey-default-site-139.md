@@ -62,3 +62,5 @@ npm.cmd test
 root의 실제 Chrome 실행 결과: 일반 지도 처음 미선택, 진단·액션·보고서의 기본 site=1/org=10와 framework 유지, 지도 마커·반경·패널 일치를 확인했다. 명시 site=2/org=10은 두 번째 사업장으로 유지됐고, site=999999는 대체되지 않았으며, org=20 진단은 미선택이었다. 보고서 기업 전체 2곳·내보내기 범위도 유지됐다. 이는 합성 mock App 확인이며 실제 배포 API 검증이 아니다. 증거는 결과 폴더139의 `diagnosis.png`, `explicit-second.png`, `action.ax.txt`, `report.ax.txt`, `invalid-site.ax.txt`다.
 
 로컬 Node 24.18.0/npm 11.16.0 결과를 팀 CI의 Node 22 성공으로 간주하지 않는다. 실제 API·DB·운영 자료·권한 왕복·배포와 CI는 이 작업의 로컬 검증에 포함하지 않았다. 검사 수와 실행 로그는 지정 결과 폴더의 결과보고에 기록한다.
+
+실행 결과: npm ci·typecheck·lint·build·npm test 성공. 전체357건(신규15건 포함), 실패·취소·skip0이다. 액션의 선택 대기 문구를 정리한 뒤 최종 typecheck·lint·build도 다시 통과했다. 기존 큰 번들 경고만 남았으며 잠금 파일은 변경하지 않았다. 결과 폴더의 `checks.log`, `final-static.log`, `test-summary.json`에 기록했다.
