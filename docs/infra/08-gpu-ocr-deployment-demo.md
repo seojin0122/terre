@@ -7,25 +7,49 @@
 | Terre 배포 서버 접근 | 확인 | 2026-11-03 17:17~17:18 KST에 SSH 접속 성공. Web·Backend·Screening 배포 이미지 태그는 `6cdb19b6`이다. |
 | Screening 경계 | 확인 | Screening 내부 헬스체크 HTTP 200. 외부에 게시된 Screening 포트가 없으며 Backend가 Compose 내부 주소 `http://screening:8000`으로 호출한다. |
 | 136번 OCR 실행 계약 | 구현 진행 중 | 현재 배포된 Screening에 등록된 경로는 `/health`, `/review`, `/screen`, `/screen/page`, `/species`이다. |
-| Device1·CUDA·추론 권한 | 배정 확인, 실측 대기 | SSAFY 안내에서 C107의 Device1 배정을 확인했다. 팀 Jupyter에 접속해 CUDA와 실행 권한을 검증해야 한다. |
+| Device1·CUDA·추론 권한 | 합성 입력 추론 확인 | 2026-11-03 21:52 KST에 팀 Jupyter에서 NVIDIA H200 NVL Device1로 PP-OCRv5 추론을 실행했다. OCR PID의 UUID와 Device1 UUID가 일치했다. |
 | Jupyter 세션·실행 제한 | 운영 안내 확인 | VPN 접속 후 HTTP Jupyter를 사용한다. 터미널은 Jupyter Hub에서 제공하며 직접 SSH와 sudo는 제공하지 않는다. 세션 제한은 24시간이고 세션 만료 시 `nohup`·`tmux`로 실행한 프로세스도 종료된다. 팀 패키지는 Conda 환경을 사용한다. |
-| PC·Terre→Jupyter 기본 연결 | 직접 접속 시간 초과 | 2026-11-03 17:20 KST 전후, 두 출발점에서 안내받은 Jupyter HTTP 주소의 80번 포트에 각 1회 HEAD 연결을 시도했다. 모두 5초 연결 제한 내 TCP 연결을 맺지 못했다. |
+| PC→Jupyter 기본 연결 | VPN으로 접속 확인 | 2026-11-03 17:20 KST 전후 VPN 연결 전 직접 접속은 5초 이내에 연결되지 않았다. 같은 날 21:43 KST 이후 SSAFY VPN을 통해 로그인 화면을 열고 팀 계정으로 JupyterLab에 접속했다. |
+| Terre→Jupyter 기본 연결 | 직접 접속 시간 초과 | 2026-11-03 17:20 KST 전후 Terre 서버에서 Jupyter HTTP 주소의 80번 포트에 1회 HEAD 연결을 시도했으나 5초 이내에 연결되지 않았다. |
 | Terre↔GPU 인증 요청·응답 | 미검증 | 승인된 서비스 간 통신 방향, 목적지 및 인증 방식은 별도 확인 대상이다. Jupyter 기본 주소의 접속 결과만으로 OCR 서비스 경로의 허용 여부를 판정할 수 없다. |
-| 대표 페이지 배포 시연 | 미검증 | 승인된 스캔 PDF와 136번 배포 버전이 필요하다. 합성 PNG 두 장은 연결 시험용으로 준비했다. |
+| 대표 페이지 배포 시연 | 미검증 | 승인된 스캔 PDF와 136번 배포 버전이 필요하다. 합성 PNG 두 장으로 GPU 단독 추론을 검증했다. |
 
 운영 근거는 SSAFY Help의 자율PJT GPU 사용 안내와 팀의 배포 문서다. [SSAFY GPU 운영 안내](https://project.ssafy.com/manual/view/BD20261022032743549752278704?rowNum=1), [인프라 요구사항](01-service-flow-analysis.md), [배포 흐름](../05-deploy-flow.md)
 
 ## 2. 배정 GPU 추론 검증
 
-1. SSAFY VPN 연결 후 팀 계정으로 Jupyter Hub에 접속해 터미널을 연다. `nvidia-smi -i 1 --query-gpu=index,uuid,name,driver_version --format=csv`로 운영 안내에 배정된 Device1을 확인한다. 공유 호스트 인덱스가 안내와 일치하면 새 프로세스에서 `CUDA_DEVICE_ORDER=PCI_BUS_ID`와 `CUDA_VISIBLE_DEVICES=1`로 배정 장치만 노출한다. 이미 Device1만 노출하는 세션이라면 세션 설정과 UUID를 대조해 사용한다. 배정 장치 한 장이 프로세스에 노출되면 Paddle에서는 `gpu:0`으로 지정한다.
+2026-11-03 21:52 KST에 팀 계정으로 PP-OCRv5의 `PP-OCRv5_server_det`과 `korean_PP-OCRv5_mobile_rec` 모델을 실행했다. PaddlePaddle GPU `3.2.1`(CUDA 12.6), PaddleOCR `3.3.1`, PaddleX `3.3.13`, NVIDIA 드라이버 `570.211.01`을 사용했다. `nvidia-smi`에서 OCR PID `3873539`의 GPU UUID `GPU-89dd9164-7185-2e43-2228-459e2f13b5c3`과 메모리 `1,796 MiB`를 확인했다. Device1만 노출했으므로 프로그램의 논리 장치명은 `gpu:0`이다.
+
+| 합성 입력 | 추론 시간 | 텍스트 일치 | 좌표 대조 |
+|---|---:|---:|---:|
+| 이식수목 집계 `tree-summary.png` | 631 ms | 5/5줄 | 5/5줄 |
+| 수질 요약 `water-summary.png` | 66 ms | 5/5줄 | 5/5줄 |
+
+초기 모델 준비에는 8,338 ms가 걸렸다. 같은 프로세스에서 위 순서대로 한 번씩 측정했다. 텍스트는 공백을 제외하고 비교했고, 좌표는 이미지 경계와 원본 텍스트의 줄 위치를 대조했다. 실행 로그 `ocr-run.log`, 텍스트·좌표 JSON과 오버레이는 팀 Jupyter의 `~/ocr137-smoke`와 그 아래 `ocr137-output`에 있다.
+
+1. SSAFY VPN 연결 후 팀 계정으로 JupyterHub에 접속해 터미널을 연다. `nvidia-smi -i 1 --query-gpu=index,uuid,name,driver_version --format=csv`로 운영 안내에 배정된 Device1을 확인한다. 새 프로세스의 `CUDA_VISIBLE_DEVICES`를 확인한 GPU UUID로 설정해 배정 장치 한 장만 노출한다. 세션에서 이미 장치를 제한하는 경우 세션 설정과 UUID를 대조한다. Paddle에서는 노출된 한 장을 `gpu:0`으로 지정한다.
 2. 배정된 GPU 한 장만 보이는 환경에서 Python, PaddlePaddle GPU 빌드, PaddleOCR 버전을 기록한다. 설치가 필요하면 사용 정책과 드라이버에 맞는 GPU 패키지를 승인된 팀 환경에 설치한다. [PaddleOCR 공식 설치 안내](https://www.paddleocr.ai/v3.3.1/en/quick_start.html)
-3. 팀 환경에서 배정 장치가 한 장만 노출된 새 커널을 열거나 아래 코드를 파일로 저장해 새 프로세스에서 실행한다. `tree-summary.png`는 같은 작업 디렉터리에 둔다. 이 코드는 인프라 확인용이며 연동에는 136번이 정의한 모델과 실행 계약을 사용한다.
+3. 아래 코드를 `gpu_probe137.py`로 저장하고 합성 PNG 두 장을 같은 작업 디렉터리에 둔다. 이 코드는 인프라 확인용이며 연동에는 136번이 정의한 모델과 실행 계약을 사용한다.
+
+실측에는 팀 홈의 `~/ocr137-smoke`에서 Python 3.12.6 기반 검증용 가상 환경을 만들었다. PaddlePaddle GPU `3.2.1`은 CUDA 12.6용 공식 인덱스에서, PaddleOCR `3.3.1`은 PyPI에서 설치했다. 기존 Jupyter 기본 환경과 분리했다.
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install paddlepaddle-gpu==3.2.1 \
+  -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+.venv/bin/python -m pip install paddleocr==3.3.1 -i https://pypi.org/simple
+.venv/bin/python -m pip check
+gpu_uuid=$(nvidia-smi -i 1 --query-gpu=uuid --format=csv,noheader)
+test -n "$gpu_uuid" && CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$gpu_uuid" \
+  .venv/bin/python -u gpu_probe137.py
+```
 
 ```python
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 import os
+import subprocess
 
 import paddle
 from paddleocr import PaddleOCR
@@ -36,8 +60,8 @@ paddle.set_device("gpu:0")
 print("PID", os.getpid(), "device", paddle.device.get_device())
 print("PaddlePaddle", paddle.__version__, "PaddleOCR", version("paddleocr"))
 
-image = Path("tree-summary.png")
-assert image.is_file()
+images = [Path("tree-summary.png"), Path("water-summary.png")]
+assert all(image.is_file() for image in images)
 output = Path("ocr137-output")
 output.mkdir(exist_ok=True)
 
@@ -52,14 +76,29 @@ ocr = PaddleOCR(
 )
 print("init_ms", round((perf_counter() - started) * 1000))
 
-started = perf_counter()
-results = list(ocr.predict(str(image)))
-paddle.device.cuda.synchronize()
-print("inference_ms", round((perf_counter() - started) * 1000))
-assert results and any(result["rec_texts"] for result in results)
-for result in results:
-    result.save_to_json(str(output))
-    result.save_to_img(str(output))
+for image in images:
+    started = perf_counter()
+    results = list(ocr.predict(str(image)))
+    paddle.device.cuda.synchronize()
+    elapsed_ms = round((perf_counter() - started) * 1000)
+    print(image.name, "inference_ms", elapsed_ms)
+    assert results and any(result["rec_texts"] for result in results)
+    for result in results:
+        texts, polygons = result["rec_texts"], result["rec_polys"]
+        assert len(texts) == len(polygons)
+        for text, polygon in zip(texts, polygons, strict=True):
+            print(text, polygon.tolist())
+        result.save_to_json(str(output))
+        result.save_to_img(str(output))
+
+processes = subprocess.check_output(
+    ["nvidia-smi", "--query-compute-apps=pid,gpu_uuid,used_gpu_memory", "--format=csv,noheader"],
+    text=True,
+)
+own_gpu_rows = [row for row in processes.splitlines() if row.split(",", 1)[0].strip() == str(os.getpid())]
+assert own_gpu_rows, "nvidia-smi did not report the OCR process."
+for row in own_gpu_rows:
+    print("OCR GPU process", row)
 ```
 
 같은 커널이 실행 중일 때 배정 GPU의 계산 프로세스를 확인한다. `nvidia-smi`의 계산 프로세스 조회에서 배정 GPU UUID, 실행 PID와 사용 메모리를 대조해 자신의 행만 기록한다. 컨테이너 PID와 호스트 PID가 다르면 운영 환경이 제공하는 매핑이나 GPU 모니터의 실행 기록을 근거로 남긴다. `rec_texts`, `rec_polys` 및 이미지 오버레이를 합성 원본과 대조한다. [PP-OCRv5 모델과 결과 필드](https://www.paddleocr.ai/v3.3.1/en/version3.x/pipeline_usage/OCR.html)
