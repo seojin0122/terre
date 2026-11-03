@@ -27,4 +27,16 @@ public interface SiteRepository {
 	 * 정보로 한 진단인지" 비교할 수 있다. 사업장이 없으면 빈 Optional.
 	 */
 	Optional<Long> inputRevisionOf(long siteId);
+
+	/**
+	 * 최근 진단 기준 위치 민감도·확인 우선 그룹별 이슈 수(목록 정렬·표시용 캐시)를 갱신한다. 이 네 칸을
+	 * 바꾸는 것만으로는 사업장 입력이 바뀐 게 아니므로 input_revision 트리거를 다시 건드리지 않는다.
+	 *
+	 * @param siteId        사업장 번호
+	 * @param locationLevel 위치 민감도(HIGH/MID/ND)
+	 * @param priorityFirst 우선 확인(FIRST) 이슈 수
+	 * @param priorityCheck 확인(CHECK) 이슈 수
+	 * @param priorityRef   참고(REFERENCE) 이슈 수
+	 */
+	void updateDiagnosisSummary(long siteId, String locationLevel, int priorityFirst, int priorityCheck, int priorityRef);
 }

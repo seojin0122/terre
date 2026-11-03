@@ -204,5 +204,8 @@ class AssessmentServiceTest {
         assertThat(issueRows.get(0).priorityGroup()).isEqualTo("FIRST");
         assertThat(issueRows.get(0).pressureLevel()).isEqualTo("H4");
         assertThat(issueRows.get(0).evidence()).isNotEmpty();
+
+        // 검증(Then): 사업장 목록 정렬용 캐시도 갱신해야 한다 — 위치민감도 HIGH, ISSUE1 하나가 FIRST 이므로 first=1·check=0·ref=0.
+        verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
     }
 }

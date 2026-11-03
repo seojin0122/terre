@@ -135,5 +135,24 @@ class SiteAccessTest {
         assertThat(facts.protectedLayerAvailable()).isFalse();
     }
 
+    @Test void 진단요약_갱신은_소유권_확인_후_저장소에_그대로_넘긴다() {
+        // 준비(Given): 9번 사업장은 기업 3 소속이다.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.id()).thenReturn(9L);when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When): 자기 기업(3) 담당자가 진단 요약을 갱신한다.
+        access.recordDiagnosisSummary(new Actor(1,MemberRole.CORP,3L),9,"HIGH",2,1,0);
+
+        // 검증(Then): 저장소에 받은 값 그대로 넘겨야 한다.
+        verify(sites).updateDiagnosisSummary(9,"HIGH",2,1,0);
+
+        // 검증(Then): 다른 기업(4) 담당자면 404 로 막혀야 하고, 이때 저장소에는 갱신 요청이 가면 안 된다.
+        assertThatThrownBy(()->access.recordDiagnosisSummary(new Actor(1,MemberRole.CORP,4L),9,"MID",1,0,0))
+                .isInstanceOf(CustomException.class);
+        verify(sites, never()).updateDiagnosisSummary(9,"MID",1,0,0);
+    }
+
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
 }

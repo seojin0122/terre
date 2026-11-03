@@ -92,6 +92,12 @@ class SiteRepositoryAdapter implements SiteRepository {
 		return jpa.findById(siteId).map(SiteEntity::getInputRevision);
 	}
 
+	@Override
+	public void updateDiagnosisSummary(long siteId, String locationLevel, int priorityFirst, int priorityCheck,
+			int priorityRef) {
+		jpa.updateDiagnosisSummary(siteId, locationLevel, priorityFirst, priorityCheck, priorityRef);
+	}
+
 	// 엔티티를 도메인 사업장으로 바꾼다. 점은 위도(y) · 경도(x)로, 영역은 없으면 null
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),

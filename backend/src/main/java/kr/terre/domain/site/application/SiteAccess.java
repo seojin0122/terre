@@ -69,6 +69,23 @@ public class SiteAccess {
         return new LocationFacts(nearest, summary.sensitiveLayer());
     }
 
+    /**
+     * 최근 진단 기준 위치 민감도·확인 우선 그룹별 이슈 수(사업장 목록 정렬·표시용 캐시)를 갱신한다.
+     * 소유권 확인은 readPoint 와 같다. 사업장 입력 자체가 바뀐 게 아니므로 input_revision 은 안 올라간다.
+     *
+     * @param actor         지금 요청한 사람(역할·소속 기업)
+     * @param id            사업장 번호. 다른 기업 사업장이거나 없으면 404.
+     * @param locationLevel 위치 민감도(HIGH/MID/ND)
+     * @param priorityFirst 우선 확인(FIRST) 이슈 수
+     * @param priorityCheck 확인(CHECK) 이슈 수
+     * @param priorityRef   참고(REFERENCE) 이슈 수
+     */
+    public void recordDiagnosisSummary(Actor actor, long id, String locationLevel, int priorityFirst,
+            int priorityCheck, int priorityRef) {
+        findOwned(actor, id);
+        sites.updateDiagnosisSummary(id, locationLevel, priorityFirst, priorityCheck, priorityRef);
+    }
+
     /** 사업장을 읽고 소유권(다른 기업 데이터면 404)까지 확인한 뒤 돌려준다. readPoint·industryProfile 이 같이 쓴다. */
     private Site findOwned(Actor actor, long id) {
         var site = sites.findById(id).orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));

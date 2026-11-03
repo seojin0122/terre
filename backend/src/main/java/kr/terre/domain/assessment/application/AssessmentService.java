@@ -204,6 +204,19 @@ public class AssessmentService {
         }
         repository.saveIssueResults(assessmentId, issueRows);
 
+        // 11) 사업장 목록 정렬·표시용 캐시(위치 민감도, 그룹별 이슈 수)를 갱신한다.
+        int first = 0, check = 0, ref = 0;
+        for (IssuePriorityRules.IssueResult r : issueResults) {
+            if (r.priority() == null) continue;
+            switch (r.priority().group()) {
+                case FIRST -> first++;
+                case CHECK -> check++;
+                case REFERENCE -> ref++;
+                default -> { }
+            }
+        }
+        siteAccess.recordDiagnosisSummary(actor, siteId, location.name(), first, check, ref);
+
         return assessmentId;
     }
 
