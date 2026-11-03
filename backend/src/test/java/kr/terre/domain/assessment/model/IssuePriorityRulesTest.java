@@ -108,6 +108,68 @@ class IssuePriorityRulesTest {
     }
 
     @Test
+    void 연결압력이_없으면_NA로_판정한다() {
+        // 준비(Given): 이슈에 걸린 압력이 하나도 없다(빈 목록).
+        var location = HexMapRules.Location.HIGH;
+        int locationScore = 3;
+        Map<String, Map<String, String>> matrix = Map.of();
+        var settings = settings();
+
+        // 실행(When): 빈 연결 압력 목록으로 확인 우선 그룹을 구한다.
+        var result = IssuePriorityRules.classify(List.of(), location, locationScore, matrix, settings);
+
+        // 검증(Then): priority 가 null 이 아니라 NA(NOT_RELEVANT) 로 판정돼야 한다.
+        assertThat(result).isNotNull();
+        assertThat(result.group()).isEqualTo(HexMapRules.Group.NOT_RELEVANT);
+        assertThat(result.pressureLevel()).isEqualTo("NA");
+    }
+
+    @Test
+    void 같은_그룹으로_묶이면_점수가_더_높은_압력을_대표로_남긴다() {
+        // 준비(Given): 대조표(priority_matrix)가 H·VH 둘 다 위치 HIGH 에서 같은 그룹(FIRST)으로 직접 지정한다.
+        // 대조표 순서상 H(점수4) 가 VH(점수5) 보다 먼저 나오지만, 실제 수준이 더 높은 쪽은 VH 다.
+        var pressures = List.of(
+                new IssuePriorityRules.PressureInput("P1", "H", 4),
+                new IssuePriorityRules.PressureInput("P2", "VH", 5));
+        var location = HexMapRules.Location.HIGH;
+        int locationScore = 3;
+        Map<String, Map<String, String>> matrix = Map.of(
+                "H", Map.of("HIGH", "FIRST"), "VH", Map.of("HIGH", "FIRST"));
+        var settings = settings();
+
+        // 실행(When)
+        var result = IssuePriorityRules.classify(pressures, location, locationScore, matrix, settings);
+
+        // 검증(Then): 그룹은 둘 다 FIRST 로 동점이지만, 대표 압력은 순서가 아니라 점수가 더 높은 VH 가 돼야 하고
+        // product 도 VH 기준(5*3=15)으로 남아야 한다(H 기준 12 가 아니다).
+        assertThat(result.group()).isEqualTo(HexMapRules.Group.FIRST);
+        assertThat(result.pressureLevel()).isEqualTo("VH");
+        assertThat(result.product()).isEqualTo(15);
+    }
+
+    @Test
+    void 연결은_됐지만_계산결과가_없는_압력코드는_조용히_빼지_않고_데이터없음으로_본다() {
+        // 준비(Given): 이슈가 "UNKNOWN" 압력 코드 하나에만 걸려 있는데, 그 압력의 계산 결과가 아예 없다
+        // (있어선 안 되지만 — 예: 이슈-압력 연결표와 압력 기준표가 어긋난 경우).
+        var issues = List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("UNKNOWN")));
+        var pressureResults = List.<PressureResult>of();
+        Map<String, Integer> pressureLevelScores = Map.of();
+        var location = HexMapRules.Location.HIGH;
+        int locationScore = 3;
+        Map<String, Map<String, String>> matrix = Map.of();
+        var settings = settings();
+
+        // 실행(When)
+        var results = IssuePriorityRules.classifyAll(
+                issues, pressureResults, pressureLevelScores, location, locationScore, matrix, settings);
+
+        // 검증(Then): 연결 압력을 조용히 빼서 "연결 압력 없음"(NA) 으로 보지 않고, 데이터없음(ND, INCALCULABLE)으로 봐야 한다.
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).priority().group()).isEqualTo(HexMapRules.Group.INCALCULABLE);
+        assertThat(results.get(0).priority().pressureLevel()).isEqualTo("ND");
+    }
+
+    @Test
     void 이슈종류_전체를_압력결과와_위치로_한번에_판정한다() {
         // 준비(Given): 이슈 종류는 두 개. ISSUE1 은 압력 P1 하나에, ISSUE2 는 압력 P1·P2 둘 다에 걸려 있다.
         var issues = List.of(
