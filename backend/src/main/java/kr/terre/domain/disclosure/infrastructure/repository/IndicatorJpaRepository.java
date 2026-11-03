@@ -13,4 +13,7 @@ interface IndicatorJpaRepository extends JpaRepository<IndicatorEntity, Long> {
 
 	/** 공시 기준 코드 하나에 속한, 지금 쓰는(active) 지표 전체를 대조표 순서(정렬 번호·번호 순)로 돌려준다. */
 	List<IndicatorEntity> findByFrameworkCodeAndActiveTrueOrderBySortAscIdAsc(String frameworkCode);
+
+	/** 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는(active) 지표 전체를 번호 순으로 돌려준다. */
+	List<IndicatorEntity> findByEvidenceRuleAndActiveTrueOrderByIdAsc(String evidenceRule);
 }

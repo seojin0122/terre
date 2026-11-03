@@ -13,4 +13,7 @@ public interface IndicatorRepository {
 
 	/** 공시 기준 하나에 속한, 지금 쓰는(active) 지표 전체(대조표 순서). report 도메인의 보고서 화면이 쓴다. */
 	List<IndicatorSummary> findAllActiveByFramework(String frameworkCode);
+
+	/** 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는(active) 지표 전체(번호 순). 예: "diag" → 진단으로 채우는 지표. */
+	List<IndicatorRuleRow> findAllActiveByRule(String evidenceRule);
 }

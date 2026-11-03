@@ -5,6 +5,7 @@ import java.util.Optional;
 import kr.terre.domain.disclosure.infrastructure.entity.IndicatorEntity;
 import kr.terre.domain.disclosure.model.IndicatorInput;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.IndicatorRuleRow;
 import kr.terre.domain.disclosure.model.IndicatorSummary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -40,6 +41,15 @@ class IndicatorRepositoryAdapter implements IndicatorRepository {
 		// 2) 보고서 화면이 읽는 모양(IndicatorSummary)으로 한 줄씩 바꾼다
 		return indicatorJpaRepository.findByFrameworkCodeAndActiveTrueOrderBySortAscIdAsc(frameworkCode).stream()
 				.map(this::toSummary)
+				.toList();
+	}
+
+	@Override
+	public List<IndicatorRuleRow> findAllActiveByRule(String evidenceRule) {
+		// 1) 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는 지표만 번호 순으로 찾는다
+		// 2) 자동 근거 쓰기에 필요한 칸(번호 · 근거 분류)만 도메인 값으로 옮긴다
+		return indicatorJpaRepository.findByEvidenceRuleAndActiveTrueOrderByIdAsc(evidenceRule).stream()
+				.map(e -> new IndicatorRuleRow(e.getId(), e.getEvidenceClass()))
 				.toList();
 	}
 

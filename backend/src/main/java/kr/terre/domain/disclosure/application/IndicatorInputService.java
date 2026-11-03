@@ -58,4 +58,18 @@ public class IndicatorInputService {
 						i.leapStage(), i.inputType(), i.siteScoped()))
 				.toList();
 	}
+
+	/** 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는 지표 한 줄의 공개 값. 자동 근거를 쓸 때 근거 분류를 그대로 가져다 쓴다. */
+	public record ActiveIndicatorByRule(long id, String evidenceClass) {
+	}
+
+	/**
+	 * 그 채우는 방법에 속한 지금 쓰는 지표 전체(번호 순). 예: evidenceRule="diag" → 진단으로 채우는 지표.
+	 * 진단 저장이 그 지표마다 자동 근거를 쓸 때 쓴다(공시 기준과 무관하게 전체 기준에서 찾는다).
+	 */
+	public List<ActiveIndicatorByRule> listActiveByRule(String evidenceRule) {
+		return indicatorRepository.findAllActiveByRule(evidenceRule).stream()
+				.map(i -> new ActiveIndicatorByRule(i.id(), i.evidenceClass()))
+				.toList();
+	}
 }

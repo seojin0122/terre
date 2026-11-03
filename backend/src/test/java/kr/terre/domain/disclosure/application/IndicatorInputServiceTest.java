@@ -5,7 +5,9 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
+import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicatorByRule;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.IndicatorRuleRow;
 import kr.terre.domain.disclosure.model.IndicatorSummary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,5 +43,21 @@ class IndicatorInputServiceTest {
 						"이사회가 자연 관련 위험을 감독하는 절차를 설명하라", "GOV-1", "이사회 감독", null, "text", false),
 				new ActiveIndicator(2L, "TNFD", "STR-1", "전략 통합", "전략", "diag", "OBTAINABLE",
 						"전략에 자연 관련 위험을 통합한 방식을 설명하라", "STR-1", "전략 통합", "A", null, true));
+	}
+
+	@Test
+	void 채우는_방법으로_지금_쓰는_지표_전체를_저장소가_준_순서_그대로_공개_값으로_돌려준다() {
+		// 준비(Given): "diag" 로 채우는, 지금 쓰는 지표 두 건
+		List<IndicatorRuleRow> rows = List.of(new IndicatorRuleRow(5L, "OBTAINABLE"),
+				new IndicatorRuleRow(8L, "SECURED"));
+		when(indicatorRepository.findAllActiveByRule("diag")).thenReturn(rows);
+		IndicatorInputService service = new IndicatorInputService(indicatorRepository);
+
+		// 실행(When): "diag" 로 채우는 지금 쓰는 지표 전체를 조회한다
+		List<ActiveIndicatorByRule> result = service.listActiveByRule("diag");
+
+		// 검증(Then): 저장소가 준 값을 그대로(순서까지) 공개 값으로 옮겨 돌려줘야 한다
+		assertThat(result).containsExactly(new ActiveIndicatorByRule(5L, "OBTAINABLE"),
+				new ActiveIndicatorByRule(8L, "SECURED"));
 	}
 }
