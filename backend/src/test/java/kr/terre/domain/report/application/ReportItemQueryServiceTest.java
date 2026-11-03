@@ -55,6 +55,8 @@ class ReportItemQueryServiceTest {
 	// 사업장별 근거항목
 	private static final ActiveIndicator SITE_SCOPED = new ActiveIndicator(2L, "TNFD", "STR-1", "전략 통합", "전략", "corp",
 			"CORP_INPUT", "전략 통합 방식", "STR-1", "전략 통합", "A", "text", true);
+	private static final ActiveIndicator DIAG = new ActiveIndicator(3L, "TNFD", "DIAG-1", "진단 결과", "전략", "diag",
+			"SECURED", "사업장 진단", "DIAG-1", "진단 결과", null, "auto", false);
 
 	@Test
 	void 기업_담당자는_org_파라미터와_무관하게_자기_기업_것만_본다() {
@@ -271,5 +273,21 @@ class ReportItemQueryServiceTest {
 
 		assertThat(fulfilledOnly).extracting(Item::indicatorId).containsExactly(1L);
 		assertThat(openOnly).extracting(Item::indicatorId).containsExactly(2L);
+	}
+
+	@Test
+	void 사업장별_자동_지표는_siteScoped가_false여도_다른_사업장_진단을_빌리지_않는다() {
+		// 준비: 지표 정의의 siteScoped는 기업 직접 입력 범위이고, A만 진단했다.
+		EvidenceItem siteA = new EvidenceItem(3L, 10L, "DIAG", "A공장", "SECURED", "PREDICTED",
+				"진단 결과", null, null, null, null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteA));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+
+		// 기업 전체와 B 사업장 모두 A의 근거로 충족하면 안 된다.
+		assertThat(service.items(CORP, "TNFD", null, null, null).get(0).status()).isEqualTo(Status.OPEN);
+		assertThat(service.items(CORP, "TNFD", null, 20L, null).get(0).status()).isEqualTo(Status.OPEN);
 	}
 }
