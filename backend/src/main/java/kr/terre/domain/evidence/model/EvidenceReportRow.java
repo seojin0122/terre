@@ -22,8 +22,4 @@ public record EvidenceReportRow(long indicatorId, Long siteId, String sourceKind
 				|| (assessmentSiteInputRevision != null && assessmentSiteInputRevision.equals(siteCurrentInputRevision));
 	}
 
-	/** 충족 판정에 쓸 근거인지: 현재 근거이고, 근거 분류가 기업입력 미충족(CORP_INPUT)이 아니어야 한다. */
-	public boolean qualifies() {
-		return isCurrent() && !CorpEvidence.CLASS_OPEN.equals(evidenceClass);
-	}
 }

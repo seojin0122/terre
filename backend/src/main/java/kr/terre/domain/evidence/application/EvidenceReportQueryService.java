@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * report 도메인(보고서)이 쓰는 근거 조회 창구. 기업의 한 공시 기준에 속한 근거 전부와, 근거항목별 설명 완료 사유를 공개 값으로 읽어 돌려준다.
- * 충족 판정에 쓸 근거인지(current · qualifies)는 이미 계산해서 내보낸다 — 판정 자체(충족 · 설명 완료 · 미충족)는 report 도메인이 맡는다.
+ * 현재 입력과 일치하는지(current)를 공개한다. 충족 여부는 report 도메인이 지표의 현재 정의와 출처를 함께 보고 판정한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -26,11 +26,19 @@ public class EvidenceReportQueryService {
 	 * 보고서가 읽는 근거 한 줄의 공개 값. model.EvidenceReportRow 대신 이 값만 다른 도메인에 보인다.
 	 *
 	 * @param current   진단 자동 근거가 지금 사업장 입력과 일치하는지(기업 입력은 항상 true)
-	 * @param qualifies 충족 판정에 쓸 근거인지(current 이고 근거 분류가 CORP_INPUT 이 아님)
+	 * @param originKey 만든 곳. report 도메인이 현재 지표의 채우는 방법과 대조한다.
 	 */
 	public record EvidenceItem(long indicatorId, Long siteId, String sourceKind, String sourceLabel,
 			String evidenceClass, String verification, String valueText, BigDecimal valueNum, String unit,
-			Long uploadId, String fileName, boolean current, boolean qualifies, OffsetDateTime updatedAt) {
+			Long uploadId, String fileName, boolean current, OffsetDateTime updatedAt, String originKey) {
+		/** 기존 조회 단위 테스트가 쓰는 생성자. 실제 DB 조회는 원본 출처 키를 명시해 전달한다. */
+		public EvidenceItem(long indicatorId, Long siteId, String sourceKind, String sourceLabel,
+				String evidenceClass, String verification, String valueText, BigDecimal valueNum, String unit,
+				Long uploadId, String fileName, boolean current, boolean qualifies, OffsetDateTime updatedAt) {
+			this(indicatorId, siteId, sourceKind, sourceLabel, evidenceClass, verification, valueText, valueNum, unit,
+					uploadId, fileName, current, updatedAt,
+					"MANUAL".equals(sourceKind) ? "manual" : "assessment");
+		}
 	}
 
 	/** 저장된 못 채운 이유(설명 완료) 한 줄의 공개 값. kind 는 model.ExplanationKind 대신 이름(name())만 내보낸다. */
@@ -55,7 +63,7 @@ public class EvidenceReportQueryService {
 	private static EvidenceItem toItem(EvidenceReportRow row) {
 		return new EvidenceItem(row.indicatorId(), row.siteId(), row.sourceKind(), row.sourceLabel(),
 				row.evidenceClass(), row.verification(), row.valueText(), row.valueNum(), row.unit(),
-				row.uploadId(), row.fileName(), row.isCurrent(), row.qualifies(), row.updatedAt());
+				row.uploadId(), row.fileName(), row.isCurrent(), row.updatedAt(), row.originKey());
 	}
 
 	private static Explanation toExplanation(SavedExplanation explanation) {

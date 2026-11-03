@@ -63,39 +63,4 @@ class EvidenceReportRowTest {
 		assertThat(current).isFalse();
 	}
 
-	@Test
-	void 현재_근거이고_기업입력_미충족이_아니면_충족_판정에_쓴다() {
-		// 준비(Given): manual 이라 항상 현재이고, 근거 분류는 SECURED(기업입력 미충족이 아님)
-		EvidenceReportRow row = rowOf("manual", "SECURED", null, null);
-
-		// 실행(When): 충족 판정에 쓸 근거인지 판단한다
-		boolean qualifies = row.qualifies();
-
-		// 검증(Then): 현재 근거이고 CORP_INPUT 이 아니므로 충족 판정에 쓴다
-		assertThat(qualifies).isTrue();
-	}
-
-	@Test
-	void 현재_근거여도_기업입력_미충족_분류면_충족_판정에_쓰지_않는다() {
-		// 준비(Given): manual 이라 항상 현재이지만, 근거 분류가 기업입력 미충족(CORP_INPUT)이다
-		EvidenceReportRow row = rowOf("manual", "CORP_INPUT", null, null);
-
-		// 실행(When): 충족 판정에 쓸 근거인지 판단한다
-		boolean qualifies = row.qualifies();
-
-		// 검증(Then): 분류가 CORP_INPUT 이면 근거 분류와 무관하게 미충족 취급이라 쓰지 않는다
-		assertThat(qualifies).isFalse();
-	}
-
-	@Test
-	void 현재_근거가_아니면_근거_분류와_무관하게_충족_판정에_쓰지_않는다() {
-		// 준비(Given): assessment 이고 사업장 입력 번호가 달라 현재가 아니다. 근거 분류는 SECURED(원래라면 충족)
-		EvidenceReportRow row = rowOf("assessment", "SECURED", 3L, 4L);
-
-		// 실행(When): 충족 판정에 쓸 근거인지 판단한다
-		boolean qualifies = row.qualifies();
-
-		// 검증(Then): 현재 근거가 아니므로(과거 자료) 근거 분류가 좋아도 판정에 쓰지 않는다
-		assertThat(qualifies).isFalse();
-	}
 }

@@ -13,6 +13,7 @@ import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceI
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.Explanation;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.report.model.IndicatorFulfillment;
+import kr.terre.domain.report.model.EvidenceQualification;
 import kr.terre.domain.report.model.IndicatorFulfillment.SiteState;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import kr.terre.domain.site.application.SiteAccess;
@@ -110,7 +111,8 @@ public class ReportItemQueryService {
 
 	/** 기업 공통(또는 지도 · 진단처럼 사업장 구분 없이 정의된) 근거항목: singleScope 로 판정한다. 사업장 필터는 보지 않는다(기업 전체에 하나뿐). */
 	private static Item commonItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex) {
-		EvidenceItem qualifying = rows.stream().filter(EvidenceItem::qualifies).findFirst().orElse(null);
+		EvidenceItem qualifying = rows.stream().filter(r -> r.siteId() == null && qualifies(indicator, r))
+				.findFirst().orElse(null);
 		Explanation explanation = ex.get(ORG_SCOPE);
 		Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
 		return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
@@ -120,19 +122,25 @@ public class ReportItemQueryService {
 	private static Item siteScopedItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
 			List<SiteRef> sites, Long siteId) {
 		if (siteId != null) {
-			EvidenceItem qualifying = rows.stream().filter(r -> siteId.equals(r.siteId()) && r.qualifies())
+			EvidenceItem qualifying = rows.stream().filter(r -> siteId.equals(r.siteId()) && qualifies(indicator, r))
 					.findFirst().orElse(null);
 			Explanation explanation = ex.get(siteId);
 			Status status = IndicatorFulfillment.singleScope(qualifying != null, explanation != null);
 			return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null);
 		}
 		List<SiteState> states = sites.stream()
-				.map(s -> new SiteState(s.id(), rows.stream().anyMatch(r -> r.siteId() != null && r.siteId() == s.id() && r.qualifies()),
+				.map(s -> new SiteState(s.id(), rows.stream().anyMatch(r -> r.siteId() != null && r.siteId() == s.id() && qualifies(indicator, r)),
 						ex.get(s.id()) != null))
 				.toList();
 		Status status = IndicatorFulfillment.acrossSites(states);
 		// 기업 전체 보기에서는 어느 사업장 값을 대표로 보여줄 수 없어 근거 · 설명은 비운다(사업장을 좁혀야 그 사업장 값이 나온다)
 		return build(indicator, status, null, null);
+	}
+
+	private static boolean qualifies(ActiveIndicator indicator, EvidenceItem row) {
+		// 저장 당시의 class 대신 현재 지표의 방법·입력 유형과 근거의 실제 출처/내용으로 판단한다.
+		return EvidenceQualification.qualifies(indicator.evidenceRule(), indicator.inputType(), row.originKey(),
+				row.current(), row.valueText(), row.valueNum(), row.uploadId());
 	}
 
 	private static Item build(ActiveIndicator indicator, Status status, EvidenceItem evidence, Explanation explanation) {
