@@ -57,6 +57,8 @@ class ReportItemQueryServiceTest {
 			"CORP_INPUT", "전략 통합 방식", "STR-1", "전략 통합", "A", "text", true);
 	private static final ActiveIndicator DIAG = new ActiveIndicator(3L, "TNFD", "DIAG-1", "진단 결과", "전략", "diag",
 			"SECURED", "사업장 진단", "DIAG-1", "진단 결과", null, "auto", false);
+	private static final ActiveIndicator FILE = new ActiveIndicator(4L, "TNFD", "FILE-1", "근거 파일", "거버넌스", "corp",
+			"CORP_INPUT", "근거 파일", "FILE-1", "근거 파일", null, "file", false);
 
 	@Test
 	void 기업_담당자는_org_파라미터와_무관하게_자기_기업_것만_본다() {
@@ -289,5 +291,18 @@ class ReportItemQueryServiceTest {
 		// 기업 전체와 B 사업장 모두 A의 근거로 충족하면 안 된다.
 		assertThat(service.items(CORP, "TNFD", null, null, null).get(0).status()).isEqualTo(Status.OPEN);
 		assertThat(service.items(CORP, "TNFD", null, 20L, null).get(0).status()).isEqualTo(Status.OPEN);
+	}
+
+	@Test
+	void 지표가_파일_입력으로_바뀌면_과거_글_근거만으로는_충족하지_않는다() {
+		// 준비: 과거 text 입력으로 SECURED가 된 행이지만 현재 지표는 file을 요구한다.
+		EvidenceItem oldText = new EvidenceItem(4L, null, "MANUAL", "기업 입력", "SECURED", "PREDICTED",
+				"과거 글", null, null, null, null, true, true, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(FILE));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(oldText));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		assertThat(service.items(CORP, "TNFD", null, null, null).get(0).status()).isEqualTo(Status.OPEN);
 	}
 }
