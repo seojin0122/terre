@@ -1,5 +1,7 @@
 package kr.terre.domain.reference.application;
 
+import java.util.List;
+import kr.terre.domain.reference.model.EnergySource;
 import kr.terre.domain.reference.model.EnergySourceRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -16,5 +18,10 @@ public class EnergySourceQueryService {
 	public boolean exists(String code) {
 		// 저장소에 그대로 물어보고 결과를 돌려준다
 		return energySources.existsByCode(code);
+	}
+
+	/** 발전원을 정렬 순서대로 전부 돌려준다. 진단 입력 기준(GET /reference/diagnosis) 등에 쓴다. */
+	public List<EnergySource> all() {
+		return energySources.findAll();
 	}
 }

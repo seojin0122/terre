@@ -103,6 +103,11 @@ class IndustryRepositoryAdapter implements IndustryRepository {
     }
 
     @Override
+    public Optional<String> findEnergySourceByCode(String code) {
+        return jpa.findById(code).map(IndustryEntity::getEnergySource);
+    }
+
+    @Override
     public List<IndustryMatch> search(String keyword, int limit) {
         String escaped = escapeLike(keyword);
         String lower = escaped.toLowerCase(Locale.ROOT);

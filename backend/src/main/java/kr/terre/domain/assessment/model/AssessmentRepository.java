@@ -1,0 +1,33 @@
+package kr.terre.domain.assessment.model;
+
+import java.util.List;
+
+/**
+ * 압력 계산에 필요한 대조표(업종-압력, 발전원-압력)를 읽는 포트다. 실제 DB 조회는 infrastructure 의
+ * 어댑터가 구현한다. 이 인터페이스는 순수 Java 라 Spring · JPA 를 모른다.
+ */
+public interface AssessmentRepository {
+
+    /**
+     * 압력 기준 코드 전체를 정렬된 순서로 읽는다(보통 13개). 압력 계산 결과가 이 개수·순서를 그대로 따른다.
+     *
+     * @return 압력 기준 코드 전체(정렬 순서대로)
+     */
+    List<String> pressureCodesInOrder();
+
+    /**
+     * 주어진 업종(KSIC) 코드의 업종-압력 대조표 행을 모두 읽는다(활성 대조표 버전 기준).
+     *
+     * @param industryCode 조회할 업종 코드(KSIC)
+     * @return 그 업종에 해당하는 업종-압력 대조표 행(압력 코드별로 최대 1개씩)
+     */
+    List<PressureAssessmentRules.IndustryPressureRow> industryPressureRows(String industryCode);
+
+    /**
+     * 주어진 발전원 코드의 발전원-압력 대조표 행을 모두 읽는다. energySourceCode 가 null 이면 호출하지 않아도 된다.
+     *
+     * @param energySourceCode 조회할 발전원 코드
+     * @return 그 발전원에 해당하는 발전원-압력 대조표 행
+     */
+    List<PressureAssessmentRules.EnergySourceRow> energySourceRows(String energySourceCode);
+}

@@ -32,6 +32,11 @@ class ReferenceIndustryCatalog implements IndustryCatalog {
 	}
 
 	@Override
+	public Optional<String> energySourceOf(String code) {
+		return industries.energySourceOf(code);
+	}
+
+	@Override
 	public Optional<IndustryClassification> classificationOf(String code) {
 		return industries.classificationOf(code).map(classification -> {
 			var mapping = classification.industryMapping();

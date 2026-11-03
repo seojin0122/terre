@@ -39,6 +39,11 @@ public class IndustryQueryService {
 		return industries.findEnergyModeByCode(code);
 	}
 
+	/** 업종의 기본(자동) 발전원 코드. 처리 방식이 auto일 때 쓰는 값이다. 없으면 빈 Optional. */
+	public Optional<String> energySourceOf(String code) {
+		return industries.findEnergySourceByCode(code);
+	}
+
 	/** 검색어에 맞는 업종을 찾는다(최대 30개). 검색어가 비어 있으면 찾지 않고 빈 목록을 돌려준다. */
 	public List<IndustryMatch> search(String keyword) {
 		// 1) 검색어가 없거나 공백뿐이면 저장소에 묻지 않고 빈 목록

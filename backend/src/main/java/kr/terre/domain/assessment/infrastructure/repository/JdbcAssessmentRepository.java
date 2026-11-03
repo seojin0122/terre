@@ -1,0 +1,71 @@
+package kr.terre.domain.assessment.infrastructure.repository;
+
+import java.util.List;
+import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
+import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 업종-압력(industry_pressure)·발전원-압력(energy_source_pressure) 대조표를 읽는 어댑터.
+ * 두 표 모두 kind='INDUSTRY_PRESSURE'인 활성 대조표 버전(table_version) 기준으로 읽는다.
+ * energy_source_pressure 에는 점수 칼럼이 없어서, pressure_level 에 level 로 조인해 점수를 채운다.
+ */
+@Repository
+@RequiredArgsConstructor
+class JdbcAssessmentRepository implements AssessmentRepository {
+
+	// 대조표 버전 종류: 업종-압력·발전원-압력이 같은 종류(대조표 1)로 묶여 있다.
+	private static final String INDUSTRY_PRESSURE_KIND = "INDUSTRY_PRESSURE";
+	// 압력 계산에 쓰는 압력 기준 분류 체계. pressure_type 에는 다른 체계(BASIC 등)도 섞여 있을 수 있어 걸러야 한다.
+	private static final String ENCORE_SCHEME = "ENCORE";
+
+	private final JdbcTemplate jdbc;
+
+	@Override
+	public List<String> pressureCodesInOrder() {
+		return jdbc.queryForList(
+				"SELECT code FROM pressure_type WHERE scheme = ? ORDER BY sort", String.class, ENCORE_SCHEME);
+	}
+
+	@Override
+	public List<IndustryPressureRow> industryPressureRows(String industryCode) {
+		// 1) 지금 활성화된 INDUSTRY_PRESSURE 대조표 버전에서, 이 업종 코드의 행만 읽는다.
+		// 2) pressure_type 의 정렬 순서(sort)대로 내려서, 같은 입력이면 항상 같은 순서(대조표 순서)로 결과가 나오게 한다.
+		return jdbc.query("""
+				SELECT ip.industry_code, ip.pressure_code, ip.level, ip.score
+				FROM industry_pressure ip
+				JOIN pressure_type pt ON pt.code = ip.pressure_code
+				WHERE ip.industry_code = ?
+				  AND ip.version_id = (SELECT id FROM table_version
+				                       WHERE kind = ? AND active
+				                       ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				ORDER BY pt.sort, pt.code
+				""", (rs, rowNum) -> new IndustryPressureRow(
+						rs.getString("pressure_code"), rs.getString("level"), rs.getBigDecimal("score")),
+				industryCode, INDUSTRY_PRESSURE_KIND);
+	}
+
+	@Override
+	public List<EnergySourceRow> energySourceRows(String energySourceCode) {
+		// 1) 지금 활성화된 INDUSTRY_PRESSURE 대조표 버전에서, 이 발전원 코드의 행만 읽는다.
+		// 2) energy_source_pressure 에는 점수가 없어서 pressure_level 에 level 로 조인해 점수를 가져온다.
+		// 3) "데이터없음"(ND)은 업종 쪽과 똑같이 점수를 null 로 둔다. pressure_level.score 를 그대로 읽으면
+		//    ND 에도 숫자(지금은 0)가 들어가서, 데이터없음이 "가장 낮은 값"처럼 비교될 위험이 있다.
+		return jdbc.query("""
+				SELECT esp.source_code, esp.pressure_code, esp.level,
+				       CASE WHEN esp.level = 'ND' THEN NULL ELSE pl.score END AS score
+				FROM energy_source_pressure esp
+				JOIN pressure_level pl ON pl.code = esp.level
+				WHERE esp.source_code = ?
+				  AND esp.version_id = (SELECT id FROM table_version
+				                        WHERE kind = ? AND active
+				                        ORDER BY uploaded_at DESC, id DESC LIMIT 1)
+				""", (rs, rowNum) -> new EnergySourceRow(
+						rs.getString("source_code"), rs.getString("pressure_code"),
+						rs.getString("level"), rs.getBigDecimal("score")),
+				energySourceCode, INDUSTRY_PRESSURE_KIND);
+	}
+}
