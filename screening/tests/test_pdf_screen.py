@@ -8,7 +8,7 @@ from pypdf import PdfWriter
 
 from app.config import Settings
 from app.main import app
-from app.pdf_models import Candidate, Extraction, ScreenRequest
+from app.pdf_models import Candidate, Extraction, ScreenRequest, Measurement
 from app import pdf_screen as engine
 
 FIXTURES = Path(__file__).parent / "fixtures" / "disclosure"
@@ -190,20 +190,20 @@ class FakeResponse:
     status_code = 200
     def __init__(self, envelope):
         self.envelope = envelope
-    def __enter__(self): return self
-    def __exit__(self, *args): pass
-    def iter_bytes(self): yield json.dumps(self.envelope).encode()
+    async def __aenter__(self): return self
+    async def __aexit__(self, *args): pass
+    async def aiter_bytes(self): yield json.dumps(self.envelope).encode()
 
 
 def fake_client(monkeypatch, response, capture):
     class Client:
         def __init__(self, **kwargs): capture["options"] = kwargs
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
         def stream(self, method, url, **kwargs):
             capture.update(method=method, url=url, **kwargs)
             return response
-    monkeypatch.setattr(engine.httpx2, "Client", Client)
+    monkeypatch.setattr(engine.httpx2, "AsyncClient", Client)
 
 
 def envelope(text='{"candidates":[]}'):
@@ -326,6 +326,53 @@ def test_ambiguous_source_anchor_is_rejected():
         engine.source_span(quote, original)
 
 
+@pytest.mark.parametrize("quote,page",[(" \t\n","A real page"),("text"," \t\r\n"),("","")])
+def test_empty_normalized_source_span_is_rejected(quote,page):
+    with pytest.raises(engine.AnalysisError,match="UNGROUNDED_CANDIDATE"):
+        engine.source_span(quote,page)
+
+
+@pytest.mark.parametrize("quote",[" ","\t\r\n","\u00a0\u2003"])
+def test_whitespace_candidate_cannot_become_whole_page(screen_request,settings,monkeypatch,quote):
+    # 실제 PDF 읽기부터 원문 검증까지 제품 경로로 확인한다.
+    monkeypatch.setattr(engine,"responses_extract",lambda *args: Extraction(candidates=[candidate(quote=quote)]))
+    result=engine.screen_pdf(screen_request,settings)
+    assert result.status=="FAILED" and result.candidates==[] and result.errorCode=="UNGROUNDED_CANDIDATE"
+
+
+@pytest.mark.parametrize("quote",[" ","\t\r\n"])
+def test_whitespace_measurement_quote_with_null_value_is_rejected(screen_request,settings,monkeypatch,quote):
+    page=engine.read_pages(screen_request,settings.upload_dir)[0]
+    c=candidate(quote=page)
+    c.measurements=[Measurement(**measurement(quote=quote,value=None,unit=None,kind="UNKNOWN"))]
+    monkeypatch.setattr(engine,"responses_extract",lambda *args: Extraction(candidates=[c]))
+    result=engine.screen_pdf(screen_request,settings)
+    assert result.status=="FAILED" and result.errorCode=="UNGROUNDED_MEASUREMENT" and result.candidates==[]
+
+
+@pytest.mark.parametrize("source,value,unit",[
+    ("COD 18 mg/L","18","mg"),("Water 82,000 m³","82000","m"),
+    ("Area 8 m²","8","m"),("Rate 1.5 m³/s","1.5","m³"),
+    ("COD 18 mg / L","18","mg"),("Rate 10 mg/L/day","10","mg/L"),
+])
+def test_unit_prefix_is_not_the_source_unit(screen_request,source,value,unit):
+    c=candidate(quote=source);c.measurements=[Measurement(**measurement(quote=source,value=value,unit=unit))]
+    with pytest.raises(engine.AnalysisError,match="UNGROUNDED_MEASUREMENT"):
+        engine.validate_candidates([c],screen_request,[source])
+
+
+@pytest.mark.parametrize("source,value,unit",[
+    ("Water 82,000.5 m³","82000.5","m³"),("COD 18.0 mg/L","18","mg/L"),
+    ("Temperature -2.5 °C","-2.5","°C"),("Area 8 m²","8","m²"),
+    ("Rate 1.5 m³/s","1.5","m³/s"),("COD 18\n mg /\n L","18","mg/L"),
+    ("방류량 5\n m³로 측정했다.","5","m³"),("COD 18 mg/L이며 기준 이하다.","18","mg/L"),
+])
+def test_complete_unit_preserves_decimal_comma_linebreak_and_korean_suffix(screen_request,source,value,unit):
+    c=candidate(quote=source);c.measurements=[Measurement(**measurement(quote=source,value=value,unit=unit))]
+    result=engine.validate_candidates([c],screen_request,[source])
+    assert result[0].measurements[0].unit==unit
+
+
 def test_redirect_or_upstream_rejection_is_not_followed(settings, screen_request, monkeypatch):
     response = FakeResponse({})
     response.status_code = 302
@@ -339,9 +386,29 @@ def test_redirect_or_upstream_rejection_is_not_followed(settings, screen_request
 def test_timeout_does_not_leak_the_key_or_document(settings, screen_request, monkeypatch):
     class FailingClient:
         def __init__(self, **kwargs): pass
-        def __enter__(self): raise engine.httpx2.TimeoutException("fixture-key: secret document")
-        def __exit__(self, *args): pass
-    monkeypatch.setattr(engine.httpx2, "Client", FailingClient)
+        async def __aenter__(self): raise engine.httpx2.TimeoutException("fixture-key: secret document")
+        async def __aexit__(self, *args): pass
+    monkeypatch.setattr(engine.httpx2, "AsyncClient", FailingClient)
     with pytest.raises(engine.AnalysisError, match="ANALYSIS_TIMEOUT") as caught:
         engine.responses_extract(screen_request, ["private PDF"], settings)
     assert "secret" not in str(caught.value) and "fixture-key" not in str(caught.value)
+
+
+@pytest.mark.parametrize("trickle",[False,True])
+def test_gms_whole_response_deadline_closes_stream(settings,monkeypatch,trickle):
+    import asyncio,time
+    closed=[]
+    class SlowResponse(FakeResponse):
+        async def __aexit__(self,*args): closed.append(True)
+        async def aiter_bytes(self):
+            yield b'{'
+            if trickle:
+                for _ in range(100):
+                    await asyncio.sleep(.01)
+                    yield b' '
+            else: await asyncio.sleep(2)
+    fake_client(monkeypatch,SlowResponse({}),{})
+    start=time.monotonic()
+    with pytest.raises(engine.AnalysisError,match="ANALYSIS_TIMEOUT"):
+        engine.response_json({},replace(settings,analysis_timeout=.06))
+    assert time.monotonic()-start<1 and closed==[True]

@@ -15,20 +15,25 @@ public record PdfAnalysisResponse(long id, long uploadId, String status, String 
             String kind, String aggregation) {}
     public record CandidateResponse(int ordinal, long indicatorId, int page, String quote, String valueText,
             String statementKind, String period, String scope, List<MeasurementResponse> measurements,
-            String verification, boolean requiresInputReview) {}
+            String verification, boolean requiresInputReview, String evidenceType, List<VisualResponse> visualEvidence) {}
+    public record VisualResponse(int page,String observation,String transcribedText,String previewUrl,String verification) {}
 
     public static PdfAnalysisResponse from(PdfAnalysis a) {
-        var candidates = java.util.stream.IntStream.range(0, a.candidates().size()).mapToObj(index -> {
-            var c = a.candidates().get(index);
-            return new CandidateResponse(index, c.indicatorId(), c.page(), c.quote(), c.valueText(),
+        var candidates = java.util.stream.IntStream.range(0, a.candidates().size())
+                .mapToObj(index -> candidate(a.candidates().get(index),index,p -> "/api/v1/uploads/"+a.uploadId()+"/pages/"+p)).toList();
+        return new PdfAnalysisResponse(a.id(), a.uploadId(), a.status().name(), a.extractor(), a.pageCount(),
+                a.errorCode(), a.warnings(), candidates, a.indicators().stream().map(PdfAnalysisResponse::definition).toList(),
+                a.fileSha256(), a.attempts(), a.createdAt(), a.updatedAt());
+    }
+    public static DefinitionResponse definition(PdfAnalysis.Definition d) {
+        return new DefinitionResponse(d.id(),d.framework(),d.code(),d.name(),d.requirements(),d.inputType(),d.siteScoped());
+    }
+    public static CandidateResponse candidate(PdfAnalysis.Candidate c,int index,java.util.function.IntFunction<String> preview) {
+        return new CandidateResponse(index, c.indicatorId(), c.page(), c.quote(), c.valueText(),
                     c.statementKind().name(), c.period(), c.scope(), c.measurements().stream().map(m ->
                     new MeasurementResponse(m.sourceQuote(), m.metric(), m.value(), m.unit(), m.period(), m.scope(),
-                            m.kind().name(), m.aggregation())).toList(), "PREDICTED", true);
-        }).toList();
-        return new PdfAnalysisResponse(a.id(), a.uploadId(), a.status().name(), a.extractor(), a.pageCount(),
-                a.errorCode(), a.warnings(), candidates, a.indicators().stream().map(d ->
-                new DefinitionResponse(d.id(), d.framework(), d.code(), d.name(), d.requirements(),
-                        d.inputType(), d.siteScoped())).toList(),
-                a.fileSha256(), a.attempts(), a.createdAt(), a.updatedAt());
+                            m.kind().name(), m.aggregation())).toList(), "PREDICTED", true,c.evidenceType().name(),
+                    c.visualEvidence().stream().map(v -> new VisualResponse(v.page(),v.observation(),v.transcribedText(),
+                            preview.apply(v.page()),"VISUAL_UNVERIFIED")).toList());
     }
 }

@@ -51,7 +51,7 @@ class PdfAnalysisIntegrationTest {
     private long org, member, otherOrg, otherMember, upload, item, otherItem;
     private Path file;
     private ActorAuthenticationToken owner, outsider;
-    private final String version = "gms-responses:gpt-6-luna:pdf-evidence-v1";
+    private final String version = "gms-responses:gpt-6-luna:pdf-evidence-v2";
 
     @BeforeEach void prepare() throws Exception {
         org = organization(); otherOrg = organization();
@@ -160,6 +160,21 @@ class PdfAnalysisIntegrationTest {
             assertThat(analyze(owner,upload,item).get("status").asString()).isEqualTo(state.name());
         }
         assertThat(repository.findByUpload(upload)).hasSize(4);
+    }
+
+    @Test void 시간초과는_실패로_저장하고_재시도해도_기존_근거와_이전_결과는_유지한다() throws Exception {
+        saveEvidence("12","m³");
+        var original=analyze(owner,upload,item);
+        Files.writeString(file,"%PDF-1.7 changed for timeout");
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(result(PdfAnalysis.Status.FAILED,"ANALYSIS_TIMEOUT"),success());
+        var failed=analyze(owner,upload,item);
+        assertThat(failed.get("errorCode").asString()).isEqualTo("ANALYSIS_TIMEOUT");
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        var retry=analyze(owner,upload,item);
+        assertThat(retry.get("id").asLong()).isEqualTo(failed.get("id").asLong());
+        assertThat(retry.get("attempts").asInt()).isEqualTo(2);
+        assertThat(repository.find(original.get("id").asLong()).orElseThrow().candidates()).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT value_num::text FROM evidence WHERE org_id=?",String.class,org)).startsWith("12");
     }
 
     @Test void 정의를_바꾸면_새_실행이고_이전_정의는_보존된다() throws Exception {

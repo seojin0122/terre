@@ -34,15 +34,23 @@ class Measurement(StrictModel):
     aggregation: str | None = Field(max_length=300)
 
 
+class VisualEvidence(StrictModel):
+    page: int = Field(gt=0)
+    observation: str = Field(min_length=1, max_length=3000)
+    transcribedText: str | None = Field(max_length=3000)
+
+
 class Candidate(StrictModel):
     indicatorId: int = Field(gt=0)
     page: int = Field(gt=0)
-    quote: str = Field(min_length=1, max_length=6000)
+    quote: str = Field(max_length=6000)
     valueText: str = Field(min_length=1, max_length=6000)
     statementKind: Literal["DOCUMENTED", "NEGATIVE", "PLANNED", "NOT_MEASURED", "UNCLEAR"]
     period: str | None = Field(max_length=200)
     scope: str | None = Field(max_length=300)
     measurements: list[Measurement] = Field(max_length=50)
+    evidenceType: Literal["TEXT", "IMAGE", "MIXED"] = "TEXT"
+    visualEvidence: list[VisualEvidence] = Field(default_factory=list, max_length=20)
 
 
 class Extraction(StrictModel):
@@ -56,3 +64,9 @@ class ScreenResponse(StrictModel):
     candidates: list[Candidate]
     warnings: list[str]
     errorCode: str | None
+
+
+class PageRequest(StrictModel):
+    filePath: str = Field(min_length=1, max_length=1000)
+    fileName: str = Field(min_length=1, max_length=300)
+    page: int = Field(gt=0, le=100)

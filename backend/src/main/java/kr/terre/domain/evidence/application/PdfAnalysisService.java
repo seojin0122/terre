@@ -88,6 +88,19 @@ public class PdfAnalysisService {
         return analyses.findByUpload(uploadId);
     }
 
+    public byte[] page(Actor actor,long uploadId,int page) {
+        var file=uploads.download(actor,uploadId);
+        if(page<1 || page>100) throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 페이지는 1~100 사이로 골라 주세요.");
+        try {
+            return screener.renderPage(file.path(),file.fileName(),page)
+                    .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
+        } catch(CustomException e) {
+            throw e;
+        } catch(RuntimeException e) {
+            throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
+    }
+
     private static void append(StringBuilder b, String value) {
         if (value == null) b.append("-1:"); else b.append(value.length()).append(':').append(value);
     }
