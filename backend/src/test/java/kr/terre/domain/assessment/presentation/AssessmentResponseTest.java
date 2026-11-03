@@ -73,7 +73,8 @@ class AssessmentResponseTest {
         var summary = Map.<String, Object>of("industry", row("code", "35112", "name", "섬유제품 제조업"));
         var pressures = List.<Map<String, Object>>of();
         var issues = List.of(
-                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false),
+                row("code", "ISSUE_FIRST", "name", "우선", "group", "FIRST", "pressureLevel", "H4", "noLocation", false,
+                        "evidence", List.of("H4 수준 압력")),
                 row("code", "ISSUE_CHECK", "name", "확인", "group", "CHECK", "pressureLevel", "M", "noLocation", false));
         AssessmentView view = view(input, summary, pressures, issues);
 
@@ -90,6 +91,9 @@ class AssessmentResponseTest {
                         org.assertj.core.groups.Tuple.tuple("ISSUE_FIRST", false),
                         org.assertj.core.groups.Tuple.tuple(null, true));
         assertThat(response.issueLimit()).isEqualTo(1);
+        // 검증(Then): 전환벽에 막힌 기업이면, 무료 할당 안에 들어 열린(locked=false) 이슈도 "미리보기"일
+        // 뿐이라 근거(evidence)는 내려가면 안 된다 — 목록 공개 여부(locked)만으로는 상세 열람 제한이 안 걸린다.
+        assertThat(response.issues().get(0).evidence()).isNull();
     }
 
     @Test
@@ -160,10 +164,12 @@ class AssessmentResponseTest {
         for (String hidden : List.of("code", "name", "pressureLevel", "noLocation", "evidence")) {
             assertThat(locked.has(hidden)).as("잠긴 이슈에 %s 가 없어야 한다", hidden).isFalse();
         }
-        // 검증(Then): 연 이슈는 locked=false 이고 미리보기(이름·그룹·압력수준)·근거는 그대로 있다.
+        // 검증(Then): 연 이슈는 locked=false 이고 미리보기(이름·그룹·압력수준)는 그대로 있다. 다만 이 조회는
+        // 전환벽에 막힌(limited=true) 기업이라, 무료 할당 안에 든 "미리보기"일 뿐이므로 근거(evidence)는
+        // 본문에 없어야 한다 — 목록 공개 여부(locked)만으로는 상세 열람 제한이 안 걸린다.
         assertThat(opened.path("locked").asBoolean()).isFalse();
         assertThat(opened.path("name").asString()).isEqualTo("우선");
         assertThat(opened.path("pressureLevel").asString()).isEqualTo("H4");
-        assertThat(opened.path("evidence").get(0).asString()).isEqualTo("H4 수준 압력");
+        assertThat(opened.has("evidence")).as("전환벽에 막힌 조회의 열린 이슈에 근거가 없어야 한다").isFalse();
     }
 }

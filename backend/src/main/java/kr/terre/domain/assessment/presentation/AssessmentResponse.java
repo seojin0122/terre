@@ -34,12 +34,18 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
      * 이슈 하나. locked=true 면 무료 열람 제한에 막힌 이슈라, 서버가 순위·그룹·잠금표시만 내려 보내고
      * 코드·이름·압력수준·위치유무·근거는 값 자체를 비워(null) 응답 본문에서 뺀다(화면 잠금만으로는 우회 열람이 된다).
      * 프런트 표시 어댑터(diagnosisIssues.ts)가 읽는 잠금 필드 이름이 locked 다.
+     *
+     * <p>locked=false 라도 근거(evidence)는 전환벽에 막힌 기업(limited=true)이면 null 이다 — 무료 할당
+     * 안에 든 이슈도 "미리보기"일 뿐이라 이름·그룹·압력수준까지만 보여주고 근거는 유료 상세로 본다.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IssueView(int rank, String code, String name, String group, String pressureLevel,
             Boolean noLocation, List<String> evidence, boolean locked) {
 
-        /** 열린 이슈: 미리보기(코드·이름·그룹·압력수준·위치유무)와 저장 당시 판정 근거를 그대로 담는다. */
+        /**
+         * 열린 이슈: 미리보기(코드·이름·그룹·압력수준·위치유무)를 담는다. evidence 는 전환벽에 막히지 않은
+         * 조회(ADMIN/CONSULTANT/PRO·전환벽 꺼진 전체무료)에서만 채워 넘긴다(limited=true 면 호출하는 쪽이 null 을 넘긴다).
+         */
         static IssueView opened(int rank, String code, String name, String group, String pressureLevel,
                 boolean noLocation, List<String> evidence) {
             return new IssueView(rank, code, name, group, pressureLevel, noLocation, evidence, false);
@@ -85,6 +91,9 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
         List<Map<String, Object>> issueRows =
                 (List<Map<String, Object>>) view.resultSnapshot().getOrDefault("issues", List.of());
         List<String> openIssueIds = selection.openIssueIds();
+        // limited=true 면 무료 전환벽에 막힌 기업이다 — 무료 할당 안에 든(openIssueIds) 이슈도 "미리보기"일
+        // 뿐이라 근거(evidence)까지는 보여주지 않는다. ADMIN/CONSULTANT/PRO·전환벽이 꺼진 전체무료만 근거를 본다.
+        boolean limited = selection.context().limited();
         List<IssueView> issues = new ArrayList<>();
         for (int i = 0; i < issueRows.size(); i++) {
             Map<String, Object> row = issueRows.get(i);
@@ -94,7 +103,7 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
             // 열람 제한(selection)이 연 이슈만 상세를 담고, 나머지는 순위·그룹만 담아 상세를 응답에서 뺀다.
             issues.add(openIssueIds.contains(code)
                     ? IssueView.opened(rank, code, string(row, "name"), string(row, "group"),
-                            string(row, "pressureLevel"), bool(row, "noLocation"), evidence(row))
+                            string(row, "pressureLevel"), bool(row, "noLocation"), limited ? null : evidence(row))
                     : IssueView.lockedRow(rank, string(row, "group")));
         }
         Integer issueLimit = selection.context().limited() ? selection.context().freeIssueLimit() : null;
