@@ -290,6 +290,44 @@ export const adminFrameworkApi = {
     api.put<AdminFramework>(`/admin/frameworks/${encodeURIComponent(code)}`, body),
 };
 
+// 관리자 서비스 설정(#98, API #97): 무료 열람 범위 · 역할별 종 정보 표시 항목. 기준: ServiceSettingsController · FreeIssuePolicy ·
+// SpeciesDisplaySettings. 관리자만 쓴다(다른 역할 403, 로그인 전 401). 입력이 틀리면 400 INVALID_REQUEST(검증 문구)
+// PUT 은 네 항목을 한 묶음으로 저장한다(무료 제한을 꺼도 그룹 · 건수를 함께 보내야 하고, 서버가 그 값도 검사한다)
+
+/** 무료 열람 건수 상한(FreeIssuePolicy: 0 ~ 1,000 정수, 0 이면 무료로 여는 이슈가 없다) */
+export const FREE_ISSUE_LIMIT_MAX = 1000;
+/** 무료로 열 수 있는 이슈 그룹. 'ALL' 은 혼자만 고를 수 있고, 해당 없음(NOT_RELEVANT)은 고를 수 없다 */
+export type FreeIssueGroup = 'ALL' | 'FIRST' | 'CHECK' | 'REFERENCE' | 'INCALCULABLE';
+/** 종 정보 표시 항목을 따로 정하는 역할(SpeciesDisplaySettings.ROLES). 세 역할 모두 보내야 한다 */
+export const SPECIES_FIELD_ROLES = ['CORP', 'CONSULTANT', 'ADMIN'] as const satisfies readonly Role[];
+/** 기본 표시 항목(SpeciesDisplaySelection.DEFAULT): 종 번호 · 국명 · 학명 · 분류군 */
+export const DEFAULT_SPECIES_FIELDS = ['ktsn', 'koreanName', 'scientificName', 'taxonGroup'];
+
+/** PUT /admin/service-settings 의 요청 */
+export interface ServiceSettingsRequest {
+  /** 무료 기업 열람 제한을 쓰는지. false(기본)면 전체 무료 */
+  paywallEnabled: boolean;
+  freeIssueGroups: FreeIssueGroup[];
+  freeIssueLimit: number;
+  /** 역할 → 표시할 항목 키(보낸 순서대로 카드에 보인다). 빈 배열은 카드의 분류 정보를 숨긴다 */
+  speciesFieldsByRole: Record<(typeof SPECIES_FIELD_ROLES)[number], string[]>;
+}
+
+/** GET · PUT /admin/service-settings 의 응답 */
+export interface ServiceSettings extends ServiceSettingsRequest {
+  /** 고를 수 있는 항목: 기본 4개 + 적재된 국가생물종목록에서 표시를 허용한 원본 열(source.<hex>) */
+  availableSpeciesFields: { key: string; label: string }[];
+  /** INVALID 면 저장된 값이 손상됐거나 이제 허용되지 않는 열이라, 서버가 종 카드를 숨기고 무료 기업 이슈를 닫은 상태다 */
+  status: 'AVAILABLE' | 'INVALID';
+}
+
+export const adminServiceSettingsApi = {
+  /** GET /admin/service-settings → ServiceSettings. 설정이 없으면 기본값(전체 무료 · 기본 4개) */
+  get: () => api.get<ServiceSettings>('/admin/service-settings'),
+  /** PUT /admin/service-settings → 200 ServiceSettings(저장된 값) */
+  update: (body: ServiceSettingsRequest) => api.put<ServiceSettings>('/admin/service-settings', body),
+};
+
 /** 종 관측 기록 업로드에서 가정한 계약(#62). 정해지면 이 묶음과 아래 타입만 바꾼다 */
 // TODO(API 협의): 경로 · 필드 이름 · 행 수 상한 · 틀린 행 응답 모양(#62 Jira 에 없음. 완성본 ProjectController 를 따름)
 //   POST /projects/{projectId}/observations (multipart, 필드 이름 file)
@@ -899,10 +937,18 @@ export interface RegionDetail {
   species: { endangeredCount: number; grade1: number; grade2: number; lastObservedYear: number | null; source: string | null; note: string };
 }
 
-/** GET /regions/{code}/species?codes= 의 결과 한 줄: 보호종 사진 카드(멸종위기 등급 순 5종). 좌표는 오지 않는다 */
+/**
+ * GET /regions/species?codes= 의 결과 한 줄: 보호종 사진 카드(멸종위기 등급 순 5종). 좌표는 오지 않는다.
+ * 관리자 표시 설정(#97)에서 뺀 항목은 서버가 키째 빼고 보낸다. 설정이 손상되면 카드가 빈 객체로 온다.
+ * 화면은 받은 키만 그리고, 숨긴 값을 화면에서 따로 가리지 않는다
+ */
 export interface SpeciesCard {
-  ktsn: string;
-  koreanName: string;
+  ktsn?: string;
+  koreanName?: string;
+  scientificName?: string;
+  taxonGroup?: string;
+  /** 관리자가 고른 표시 항목(고른 순서). 원본에 값이 비어 있으면 value 가 null */
+  displayFields?: { key: string; label: string; value: string | null }[];
   /** 멸종위기 야생생물 등급: I · II */
   grade: string | null;
   photoUrl: string | null;
