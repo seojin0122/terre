@@ -7,6 +7,7 @@ from hashlib import file_digest
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
+from unicodedata import normalize
 
 import pypdfium2 as pdfium
 from fastapi import HTTPException
@@ -30,7 +31,10 @@ _SPECIES_LIST = re.compile(
 )
 _SEPARATOR = r"[,，·ㆍ/／、]"
 _COMPANION_SPECIES = ("수달", "담비")
-_LIST_END = re.compile(rf"[;；]|(?:^|(?<=\s)|{_SEPARATOR})\s*[\w-]{{1,24}}\s*[:：]")
+_LIST_END = re.compile(
+    rf"[;；]|(?:^|(?<=\s)|{_SEPARATOR})\s*[\w-]{{1,24}}"
+    r"(?:\s*[（(][^()（）:：;；]{1,24}[)）])?\s*[:：]"
+)
 _LISTED_LIFE = re.compile(rf"(^|{_SEPARATOR}\s*)삶(?=\s*(?:{_SEPARATOR}|[.!?。]?\s*$))")
 _PROTECTED_SPECIES_COUNT = re.compile(
     r"((?<!\w)법정\s*보호종(?:인|은|으로는)?(?:\s*[:：]\s*|\s+)"
@@ -104,7 +108,7 @@ def suggest_species_text(text: str) -> str | None:
         items = values[:end]
         names = {item.strip().rstrip(".!?。").rstrip() for item in re.split(_SEPARATOR, items)}
         peers = names - {"", "삶", "삵"}
-        if label["label"] != "포유류" or (peers and peers.issubset(_COMPANION_SPECIES)):
+        if not label["label"].endswith("포유류") or (peers and peers.issubset(_COMPANION_SPECIES)):
             suggested = label[0] + _LISTED_LIFE.sub(r"\g<1>삵", items) + values[end:]
     suggested = _PROTECTED_SPECIES_COUNT.sub(r"\g<1>삵", suggested)
     return suggested if suggested != text else None
@@ -146,28 +150,58 @@ def intersect(first, second):
     return (left, top, right, bottom) if left < right and top < bottom else None
 
 
-def has_raster(page, bounds) -> bool:
+def box_area(box) -> float:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def needs_raster_ocr(page, bounds) -> bool:
+    small_image = False
     for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM],
                                 max_depth=OBJECT_DEPTH):
-        if obj.type == raw.FPDF_PAGEOBJ_IMAGE or obj.level == OBJECT_DEPTH - 1:
+        is_image = obj.type == raw.FPDF_PAGEOBJ_IMAGE
+        if is_image or obj.level == OBJECT_DEPTH - 1:
             # Nested objects may use their form's coordinate system.
             while obj.container is not None:
                 obj = obj.container
-            if intersect(bounds, obj.get_bounds()):
+            image = obj.get_bounds()
+            if not intersect(bounds, image):
+                continue
+            # shortcut: one small image on a text page counts as a logo until image content can be classified.
+            if (small_image or not is_image
+                    or max(image[2] - image[0], image[3] - image[1]) > 72
+                    or box_area(image) > 0.02 * box_area(bounds)):
                 return True
+            small_image = True
     return False
 
 
-def native_rects(textpage, convert, crop):
+def comparison_text(text: str) -> str:
+    return " ".join(normalize("NFC", text).split())
+
+
+def native_text_regions(textpage, convert, bounds, size):
+    width, height = size
     for index in range(textpage.count_rects()):
-        left, bottom, right, top = textpage.get_rect(index)
+        rect = intersect(bounds, textpage.get_rect(index))
+        if rect is None:
+            continue
+        text = comparison_text(textpage.get_text_bounded(*rect))
+        if not text:
+            continue
+        left, bottom, right, top = rect
         x1, y1 = convert.to_bitmap(left, bottom)
         x2, y2 = convert.to_bitmap(right, top)
-        # Pixel rounding and antialiasing can leave parts of a glyph outside its box.
-        bounds = intersect(crop, (min(x1, x2) - 2, min(y1, y2) - 2,
-                                  max(x1, x2) + 2, max(y1, y2) + 2))
-        if bounds is not None:
-            yield bounds
+        yield text, (min(x1, x2) / width, min(y1, y2) / height,
+                     max(x1, x2) / width, max(y1, y2) / height)
+
+
+def duplicates_native(block: TextBlock, native_regions) -> bool:
+    text = comparison_text(block.text)
+    for region in native_regions.get(text, ()):
+        overlap = intersect(block.region, region)
+        if overlap and box_area(overlap) >= 0.5 * max(box_area(block.region), box_area(region)):
+            return True
+    return False
 
 
 def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
@@ -202,22 +236,20 @@ def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
                 textpage = page.get_textpage()
                 native_text = textpage.get_text_bounded(*bounds).strip()
                 native_block = None
-                native_boxes = []
+                native_regions = {}
                 if native_text:
                     native_block = TextBlock(text=native_text, region=req.region, confidence=None)
-                    if not has_raster(page, bounds):
+                    if not needs_raster_ocr(page, bounds):
                         return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
                                            blocks=[native_block])
-                    native_boxes = list(native_rects(textpage, convert, crop))
+                    for text, region in native_text_regions(textpage, convert, bounds, (width, height)):
+                        native_regions.setdefault(text, []).append(region)
                 with bitmap.to_pil().convert("RGB") as rendered:
                     image = rendered.crop(crop)
         with image:
-            # Read the scan without running OCR a second time on extracted PDF text.
-            for left, top, right, bottom in native_boxes:
-                image.paste("white", (left - crop[0], top - crop[1],
-                                      right - crop[0], bottom - crop[1]))
             blocks = recognize(image, crop, (width, height))
         if native_block is not None:
+            blocks = [block for block in blocks if not duplicates_native(block, native_regions)]
             return OcrResponse(fileSha256=fingerprint, page=req.page,
                                source="MIXED" if blocks else "PDF_TEXT",
                                blocks=[native_block, *blocks])

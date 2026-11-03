@@ -59,9 +59,13 @@ def test_species_suggestions_keep_ocr_text_and_only_use_clear_line_context(sampl
         ("포유류:삶／담비。", "포유류:삵／담비。"),
         ("포유류: 담비· 삶,", "포유류: 담비· 삵,"),
         ("포유류:삶,죽음", None),
+        ("확인된 포유류: 삶, 죽음", None),
+        ("관찰된포유류: 삶, 죽음", None),
         ("포유류: 수달, 삶, 죽음", None),
         ("종명: 수달, 설명: 사육 동물의 행동, 삶, 죽음을 조사함", None),
         ("종명: 수달 설명: 행동, 삶, 죽음을 조사함", None),
+        ("종명: 수달, 비고(참고): 행동, 삶, 죽음", None),
+        ("종명: 삶, 설명（추가 참고）: 행동, 삶, 죽음", "종명: 삵, 설명（추가 참고）: 행동, 삶, 죽음"),
         ("종명: 삶, 설명: 행동, 삶, 죽음", "종명: 삵, 설명: 행동, 삶, 죽음"),
         ("주민의 삶의 질과 수달의 서식 여건", None),
         ("삶은 조사 시기에 따라 달랐다", None),
@@ -87,9 +91,9 @@ def test_species_suggestions_keep_ocr_text_and_only_use_clear_line_context(sampl
     assert [(block["text"], block.get("suggestedText")) for block in data["blocks"]] == cases
 
 
-def text_pdf(path, redact=False, scan=False):
-    writer = PdfWriter(clone_from=path) if scan else PdfWriter()
-    page = writer.pages[0] if scan else writer.add_blank_page(600, 400)
+def text_pdf(path, redact=False, raster_transform=None, hidden=False, wrap_raster=False):
+    writer = PdfWriter(clone_from=path) if raster_transform else PdfWriter()
+    page = writer.pages[0] if raster_transform else writer.add_blank_page(600, 400)
     name = NameObject
     resources = page["/Resources"]
     resources[name("/Font")] = DictionaryObject({
@@ -97,10 +101,20 @@ def text_pdf(path, redact=False, scan=False):
                                        name("/BaseFont"): name("/Helvetica")}),
     })
     contents = DecodedStreamObject()
-    upper = b"BT /F1 20 Tf 40 300 Td (UPPER TEXT) Tj"
-    if scan:
+    upper = b"BT /F1 20 Tf " + (b"3 Tr " if hidden else b"") + b"40 300 Td (UPPER TEXT) Tj"
+    if raster_transform:
         image = page.get_contents().get_data()
-        contents.set_data(b"q 1 0 0 .65 0 0 cm\n" + image + b"\nQ\n" + upper + b" ET")
+        if wrap_raster:
+            form = DecodedStreamObject()
+            form.set_data(image)
+            form.update({
+                name("/Type"): name("/XObject"), name("/Subtype"): name("/Form"),
+                name("/BBox"): ArrayObject(NumberObject(n) for n in (0, 0, 600, 400)),
+                name("/Resources"): DictionaryObject({name("/XObject"): resources["/XObject"]}),
+            })
+            resources[name("/XObject")] = DictionaryObject({name("/LogoForm"): writer._add_object(form)})
+            image = b"/LogoForm Do"
+        contents.set_data(b"q " + raster_transform + b" cm\n" + image + b"\nQ\n" + upper + b" ET")
     else:
         contents.set_data(upper + b" 0 -220 Td (LOWER TEXT) Tj ET")
     page.replace_contents(contents)
@@ -131,14 +145,19 @@ def test_native_region_bypasses_paddle_and_existing_species_still_reads_text(sam
 
 
 def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch):
-    text_pdf(sample, scan=True)
+    text_pdf(sample, raster_transform=b"1 0 0 .65 0 0")
     calls = []
 
     def lines(image):
         calls.append(image.size)
         with image.crop((200, 380, 1000, 510)) as header:
-            assert header.getextrema() == ((255, 255), (255, 255), (255, 255))
-        return [("종명: 삶.", [(150, 900), (750, 900), (750, 950), (150, 950)], 0.97)]
+            assert header.getextrema()[0][0] < 255
+        header_box = [(200, 415), (840, 415), (840, 511), (200, 511)]
+        return [
+            ("UPPER   TEXT", header_box, 0.97),
+            ("UPPER TEXT", [(150, 800), (750, 800), (750, 850), (150, 850)], 0.97),
+            ("종명: 삶.", [(150, 900), (750, 900), (750, 950), (150, 950)], 0.97),
+        ]
 
     monkeypatch.setattr(pdf_ocr, "predict_lines", lines)
     with TestClient(app) as client:
@@ -150,6 +169,7 @@ def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch
     assert whole.json()["source"] == "MIXED"
     assert whole.json()["blocks"] == [
         {"text": "UPPER TEXT", "region": [0, 0, 1, 1], "confidence": None},
+        {"text": "UPPER TEXT", "region": [0.05, 0.4, 0.25, 0.425], "confidence": 0.97},
         {"text": "종명: 삶.", "region": [0.05, 0.45, 0.25, 0.475], "confidence": 0.97,
          "suggestedText": "종명: 삵."},
     ]
@@ -157,6 +177,39 @@ def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch
     assert header.json()["blocks"] == [
         {"text": "UPPER TEXT", "region": [0, 0, 1, 0.3], "confidence": None},
     ]
+
+
+def test_conflicting_hidden_text_leaves_scanned_content_visible(sample, monkeypatch):
+    with Image.new("RGB", (600, 400), "white") as image:
+        image.paste("black", (50, 90, 120, 99))
+        image.save(sample, "PDF", resolution=72)
+    text_pdf(sample, raster_transform=b"1 0 0 1 0 0", hidden=True)
+
+    def lines(image):
+        assert image.getpixel((300, 470)) == (0, 0, 0)
+        return [("SCAN 1234", [(208, 428), (826, 428), (826, 501), (208, 501)], 0.97)]
+
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lines)
+    with TestClient(app) as client:
+        response = client.post("/ocr", json=request(sample))
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "MIXED"
+    assert [block["text"] for block in response.json()["blocks"]] == ["UPPER TEXT", "SCAN 1234"]
+
+
+@pytest.mark.parametrize("wrap_raster", [False, True])
+def test_native_text_with_one_small_logo_does_not_need_ocr(sample, monkeypatch, wrap_raster):
+    with Image.new("RGB", (600, 400), "navy") as image:
+        image.save(sample, "PDF", resolution=72)
+    text_pdf(sample, raster_transform=b".0667 0 0 .1 0 0", wrap_raster=wrap_raster)
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: pytest.fail("Small logo invoked OCR"))
+    with TestClient(app) as client:
+        response = client.post("/ocr", json=request(sample))
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "PDF_TEXT"
+    assert [block["text"] for block in response.json()["blocks"]] == ["UPPER TEXT"]
 
 
 @pytest.mark.parametrize(("fields", "status", "code"), [
