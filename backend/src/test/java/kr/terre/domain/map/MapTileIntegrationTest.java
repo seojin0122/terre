@@ -495,12 +495,34 @@ class MapTileIntegrationTest {
     }
 
     @Test
+    void 행정경계_DB_변경은_옛_ETag와_자료버전_요청에도_새_MVT를_보낸다() throws Exception {
+        for (String layer : List.of("sgg", "emd")) {
+            MvcResult first = tileResponse(layer);
+            String etag = first.getResponse().getHeader(HttpHeaders.ETAG);
+            assertThat(etag).isNotBlank();
+            mvc.perform(get(TILE.formatted(layer)).header(HttpHeaders.IF_NONE_MATCH, etag))
+                    .andExpect(status().isNotModified())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, public"));
+
+            jdbc.update("update admin_region set name = ? where code = ?", "새 경계 이름", "IT_" + layer.toUpperCase(java.util.Locale.ROOT));
+            MvcResult changed = mvc.perform(get(TILE.formatted(layer)).queryParam("v", "old-version")
+                            .header(HttpHeaders.IF_NONE_MATCH, etag))
+                    .andExpect(status().isOk()).andReturn();
+            assertThat(changed.getResponse().getHeader(HttpHeaders.ETAG)).isNotEqualTo(etag);
+            assertThat(decodeTile(changed.getResponse().getContentAsByteArray()).get(0).features())
+                    .extracting(feature -> feature.properties().get("name")).containsExactly("새 경계 이름");
+        }
+    }
+
+    @Test
     void 없는_레이어와_잘못된_좌표는_404를_보낸다() throws Exception {
         for (String path : List.of("unknown/10/873/398", "protected/-1/0/0", "protected/19/0/0",
                 "protected/10/-1/0", "protected/10/1024/0", "protected/10/0/-1", "protected/10/0/1024",
                 "protected/not-a-number/0/0", "protected/10/2147483648/0", "protected/99999999999999999999/0/0")) {
             mvc.perform(get("/api/v1/tiles/" + path + ".mvt"))
                     .andExpect(status().isNotFound())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, max-age=0, must-revalidate"))
+                    .andExpect(header().doesNotExist(HttpHeaders.ETAG))
                     .andExpect(jsonPath("$.code").value("MAP_TILE_NOT_FOUND"));
         }
     }
@@ -516,7 +538,9 @@ class MapTileIntegrationTest {
         verifyNoInteractions(tokenStore);
         for (String value : List.of("not-a-jwt", expiredToken())) {
             mvc.perform(get("/api/v1/me").cookie(new Cookie(SecurityConfig.TOKEN_COOKIE, value)))
-                    .andExpect(status().isUnauthorized());
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, max-age=0, must-revalidate"))
+                    .andExpect(header().doesNotExist(HttpHeaders.ETAG));
         }
         mvc.perform(post(TILE.formatted("protected"))).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/v1/layers")).andExpect(status().isUnauthorized());
@@ -611,7 +635,7 @@ class MapTileIntegrationTest {
     }
 
     private static String cachePolicy(String layer) {
-        return layer.equals("protected") ? "no-store" : "max-age=3600, public";
+        return layer.equals("protected") ? "no-store" : "no-cache, public";
     }
 
     private String expiredToken() {

@@ -42,11 +42,12 @@ class TileApiTest {
 				.andExpect(status().isOk())
 				.andExpect(content().contentType("application/vnd.mapbox-vector-tile"))
 				.andExpect(content().bytes(data))
-				.andExpect(header().string("Cache-Control", "no-store"));
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(header().doesNotExist("ETag"));
 	}
 
 	@Test
-	void 행정경계_타일은_한_시간_공개_저장을_허용한다() throws Exception {
+	void 행정경계_타일은_재검증할_수_있는_공개_저장을_허용한다() throws Exception {
 		byte[] data = { 10, 4, 5 };
 		given(tiles.mvt(TileLayer.SGG, new TileCoords(9, 436, 198))).willReturn(data);
 
@@ -54,7 +55,50 @@ class TileApiTest {
 				.andExpect(status().isOk())
 				.andExpect(content().contentType("application/vnd.mapbox-vector-tile"))
 				.andExpect(content().bytes(data))
-				.andExpect(header().string("Cache-Control", "max-age=3600, public"));
+				.andExpect(header().string("Cache-Control", "no-cache, public"))
+				.andExpect(header().exists("ETag"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "sgg", "emd" })
+	void 같은_타일은_304로_재사용하고_같은_주소의_새_자료는_즉시_200으로_보낸다(String layer) throws Exception {
+		String path = "/api/v1/tiles/" + layer + "/9/436/198.mvt";
+		given(tiles.mvt(TileLayer.fromId(layer), new TileCoords(9, 436, 198)))
+				.willReturn(new byte[] { 10, 2, 3 });
+		String etag = mvc.perform(get(path)).andReturn().getResponse().getHeader("ETag");
+
+		mvc.perform(get(path).header("If-None-Match", etag))
+				.andExpect(status().isNotModified())
+				.andExpect(content().bytes(new byte[0]))
+				.andExpect(header().string("Cache-Control", "no-cache, public"))
+				.andExpect(header().string("ETag", etag));
+		// Nginx gzip 응답의 약한 ETag도 같은 표현으로 재검증할 수 있어야 한다.
+		mvc.perform(get(path).header("If-None-Match", "W/" + etag))
+				.andExpect(status().isNotModified());
+
+		byte[] changed = { 10, 5, 6 };
+		given(tiles.mvt(TileLayer.fromId(layer), new TileCoords(9, 436, 198))).willReturn(changed);
+		mvc.perform(get(path).queryParam("v", "old-version").header("If-None-Match", etag))
+				.andExpect(status().isOk()).andExpect(content().bytes(changed))
+				.andExpect(header().string("ETag", org.hamcrest.Matchers.not(etag)));
+	}
+
+	@Test
+	void 빈_행정경계_타일에_자료가_생기면_기존_ETag로_304를_보내지_않는다() throws Exception {
+		String path = "/api/v1/tiles/sgg/9/436/198.mvt";
+		String etag = mvc.perform(get(path)).andReturn().getResponse().getHeader("ETag");
+		given(tiles.mvt(TileLayer.SGG, new TileCoords(9, 436, 198))).willReturn(new byte[] { 10, 3 });
+		mvc.perform(get(path).header("If-None-Match", etag))
+				.andExpect(status().isOk()).andExpect(content().bytes(new byte[] { 10, 3 }));
+	}
+
+	@Test
+	void 보호지역은_조건부_요청에도_현재_본문을_보내고_저장하지_않는다() throws Exception {
+		given(tiles.mvt(TileLayer.PROTECTED, new TileCoords(9, 436, 198))).willReturn(new byte[] { 10, 3 });
+		mvc.perform(get("/api/v1/tiles/protected/9/436/198.mvt").header("If-None-Match", "*"))
+				.andExpect(status().isOk()).andExpect(content().bytes(new byte[] { 10, 3 }))
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(header().doesNotExist("ETag"));
 	}
 
 	@Test

@@ -1,11 +1,11 @@
 package kr.terre.domain.map.presentation;
 
-import java.time.Duration;
 import kr.terre.domain.map.application.TileService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.DigestUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,8 +23,10 @@ public class TileController {
 			@PathVariable String x, @PathVariable String y) {
 		TileService.VectorTile tile = service.vectorTile(layer, z, x, y);
 		CacheControl cache = tile.cacheable()
-				? CacheControl.maxAge(Duration.ofHours(1)).cachePublic()
+				? CacheControl.noCache().cachePublic()
 				: CacheControl.noStore();
-		return ResponseEntity.ok().contentType(MVT).cacheControl(cache).body(tile.data());
+		// 같은 주소에 자료가 교체돼도 현재 바이트를 확인한 뒤에만 304로 재사용한다.
+		return ResponseEntity.ok().contentType(MVT).cacheControl(cache)
+				.eTag(tile.cacheable() ? DigestUtils.md5DigestAsHex(tile.data()) : null).body(tile.data());
 	}
 }

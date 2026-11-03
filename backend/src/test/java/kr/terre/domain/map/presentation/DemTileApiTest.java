@@ -36,7 +36,7 @@ class DemTileApiTest {
 	}
 
 	@Test
-	void 실제_고도_타일은_PNG_바이트와_한_시간_공개_캐시를_준다() throws Exception {
+	void 실제_고도_타일은_PNG_바이트와_재검증_캐시를_준다() throws Exception {
 		byte[] data = { 1, 2, 3 };
 		given(elevations.tile(new TileCoords(12, 4095, 4095))).willReturn(new DemTile(data, true));
 
@@ -44,7 +44,8 @@ class DemTileApiTest {
 				.andExpect(status().isOk())
 				.andExpect(content().contentType("image/png"))
 				.andExpect(content().bytes(data))
-				.andExpect(header().string("Cache-Control", "max-age=3600, public"))
+				.andExpect(header().string("Cache-Control", "no-cache, public"))
+				.andExpect(header().exists("ETag"))
 				.andExpect(header().string("X-Terre-DEM", "data"));
 	}
 
@@ -58,7 +59,43 @@ class DemTileApiTest {
 				.andExpect(content().contentType("image/png"))
 				.andExpect(content().bytes(data))
 				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(header().doesNotExist("ETag"))
 				.andExpect(header().string("X-Terre-DEM", "missing"));
+	}
+
+	@Test
+	void 같은_PNG는_304이고_파일_교체나_삭제_후에는_현재_응답을_보낸다() throws Exception {
+		String path = "/api/v1/tiles/dem/0/0/0.png";
+		given(elevations.tile(new TileCoords(0, 0, 0))).willReturn(new DemTile(new byte[] { 1, 2, 3 }, true));
+		String etag = mvc.perform(get(path)).andReturn().getResponse().getHeader("ETag");
+		mvc.perform(get(path).header("If-None-Match", etag))
+				.andExpect(status().isNotModified()).andExpect(content().bytes(new byte[0]))
+				.andExpect(header().string("Cache-Control", "no-cache, public"))
+				.andExpect(header().string("X-Terre-DEM", "data"));
+
+		given(elevations.tile(new TileCoords(0, 0, 0))).willReturn(new DemTile(new byte[] { 4, 5, 6 }, true));
+		mvc.perform(get(path).header("If-None-Match", etag))
+				.andExpect(status().isOk()).andExpect(content().bytes(new byte[] { 4, 5, 6 }))
+				.andExpect(header().string("ETag", org.hamcrest.Matchers.not(etag)));
+
+		given(elevations.tile(new TileCoords(0, 0, 0))).willReturn(new DemTile(new byte[] { 0 }, false));
+		mvc.perform(get(path).header("If-None-Match", etag))
+				.andExpect(status().isOk()).andExpect(content().bytes(new byte[] { 0 }))
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(header().doesNotExist("ETag"))
+				.andExpect(header().string("X-Terre-DEM", "missing"));
+	}
+
+	@Test
+	void 누락_타일에_파일이_공급되면_조건부_요청에도_실제_자료를_보낸다() throws Exception {
+		String path = "/api/v1/tiles/dem/0/0/0.png";
+		given(elevations.tile(new TileCoords(0, 0, 0))).willReturn(new DemTile(new byte[] { 0 }, false));
+		mvc.perform(get(path).header("If-None-Match", "*"))
+				.andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
+		given(elevations.tile(new TileCoords(0, 0, 0))).willReturn(new DemTile(new byte[] { 1, 2, 3 }, true));
+		mvc.perform(get(path))
+				.andExpect(status().isOk()).andExpect(content().bytes(new byte[] { 1, 2, 3 }))
+				.andExpect(header().string("X-Terre-DEM", "data"));
 	}
 
 	@ParameterizedTest

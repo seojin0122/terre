@@ -18,7 +18,8 @@ const DEFAULT_COLOR = '#1f9d61';
 export const colorOf = (pairs: [string, string][]) =>
   (pairs.length ? ['match', ['get', 'kind'], ...pairs.flat(), DEFAULT_COLOR] : DEFAULT_COLOR) as unknown as string;
 
-const tileUrl = (layer: string) => `${location.origin}/api/v1/tiles/${layer}/{z}/{x}/{y}.mvt`;
+// 이전 max-age=3600 응답을 건너뛰고 서버 재검증 정책으로 전환한다.
+const tileUrl = (layer: string) => `${location.origin}/api/v1/tiles/${layer}/{z}/{x}/{y}.mvt?cache=revalidate-v1`;
 
 /**
  * 바탕 지도와 벡터 타일 출처. withTiles 가 false 면(가짜 API 로 개발할 때) 서버 타일을 부르지 않는다
@@ -76,7 +77,7 @@ export function addTileLayers(m: MlMap) {
 /** 고도 타일(서버가 내보내는 Copernicus DEM, 약 30 m). 음영기복으로만 쓰고, 12단계보다 가까이 보면 12단계 타일을 늘려 쓴다 */
 export function demSource(): RasterDEMSourceSpecification {
   return {
-    type: 'raster-dem', tiles: [`${location.origin}/api/v1/tiles/dem/{z}/{x}/{y}.png`], tileSize: 256, encoding: 'terrarium', minzoom: 5, maxzoom: 12,
+    type: 'raster-dem', tiles: [`${location.origin}/api/v1/tiles/dem/{z}/{x}/{y}.png?cache=revalidate-v1`], tileSize: 256, encoding: 'terrarium', minzoom: 5, maxzoom: 12,
     attribution: '고도: Copernicus DEM GLO-30 © DLR e.V. 2010-2014, © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the EU and ESA',
   };
 }

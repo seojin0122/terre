@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { createServer } from 'vite';
-import { addTileLayers, colorOf } from '../src/lib/map/style.ts';
+import { addTileLayers, baseStyle, colorOf, demSource } from '../src/lib/map/style.ts';
 
 const server = await createServer({
   configFile: false, envDir: false, server: { middlewareMode: true, watch: null, hmr: false, ws: false },
@@ -9,6 +9,23 @@ const server = await createServer({
 });
 after(() => server.close());
 const { MapCtl } = await server.ssrLoadModule('/src/lib/map/MapCtl.ts');
+
+test('행정경계와 고도는 이전 1시간 캐시 주소를 피하고 외부 지도는 그대로 둔다', () => {
+  const previous = globalThis.location;
+  globalThis.location = { origin: 'http://cache78.test' };
+  try {
+    const { sources } = baseStyle(true);
+    for (const layer of ['sgg', 'emd']) {
+      assert.equal(sources[layer].tiles[0], `http://cache78.test/api/v1/tiles/${layer}/{z}/{x}/{y}.mvt?cache=revalidate-v1`);
+    }
+    assert.equal(demSource().tiles[0], 'http://cache78.test/api/v1/tiles/dem/{z}/{x}/{y}.png?cache=revalidate-v1');
+    assert.deepEqual(sources.osm.tiles, ['https://tile.openstreetmap.org/{z}/{x}/{y}.png']);
+    assert.equal(baseStyle(false).sources.sgg, undefined);
+  } finally {
+    if (previous === undefined) delete globalThis.location;
+    else globalThis.location = previous;
+  }
+});
 
 test('3km 참고 범위는 면 없이 별도 점선으로 그리며 구버전보다 대비가 높다', () => {
   const layers = [];

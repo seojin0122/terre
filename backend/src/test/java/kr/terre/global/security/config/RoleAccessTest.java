@@ -3,6 +3,7 @@ package kr.terre.global.security.config;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import kr.terre.TerreProperties;
@@ -83,5 +84,17 @@ class RoleAccessTest {
 		mvc.perform(get("/api/v1/admin/ping")).andExpect(status().isUnauthorized());
 		// 실행(When) + 검증(Then): CORP 도 역할 제한 없는 공통 경로는 통과한다(규칙이 과하게 막지 않는지 확인)
 		mvc.perform(get("/api/v1/ping").with(as("CORP"))).andExpect(status().isOk());
+	}
+
+	@Test
+	void 인증_API의_성공과_401과_403은_저장하거나_타일_ETag로_재사용하지_않는다() throws Exception {
+		for (var request : java.util.List.of(
+				get("/api/v1/ping").with(as("CORP")),
+				get("/api/v1/admin/ping"),
+				get("/api/v1/admin/ping").with(as("CORP")))) {
+			mvc.perform(request.header("If-None-Match", "*"))
+					.andExpect(header().string("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate"))
+					.andExpect(header().doesNotExist("ETag"));
+		}
 	}
 }
