@@ -510,7 +510,7 @@
   white-space: nowrap;
 }
 
-/* 보호종 사진 카드: 종명 · 등급 · 사진만 */
+/* 보호종 사진 카드: 종명 · 등급 · 사진과 관리자가 고른 분류 정보(#98) */
 .spc {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -576,6 +576,28 @@
 .sp .tx span {
   color: var(--ink-3);
   font-size: 11px;
+}
+.sp-info {
+  display: grid;
+  gap: 2px;
+  margin: 5px 0 0;
+  font-size: 11px;
+}
+.sp-info div {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.sp-info dt {
+  flex: none;
+  color: var(--ink-3);
+}
+.sp-info dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .credit {
   margin-top: 7px;

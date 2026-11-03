@@ -939,7 +939,7 @@ export interface RegionDetail {
 
 /**
  * GET /regions/species?codes= 의 결과 한 줄: 보호종 사진 카드(멸종위기 등급 순 5종). 좌표는 오지 않는다.
- * 관리자 표시 설정(#97)에서 뺀 항목은 서버가 키째 빼고 보낸다. 설정이 손상되면 카드가 빈 객체로 온다.
+ * 관리자 표시 설정(#97)에서 뺀 항목은 서버가 키째 빼고 보낸다. 설정이 손상되면(INVALID) 카드가 빈 객체 {} 로 온다.
  * 화면은 받은 키만 그리고, 숨긴 값을 화면에서 따로 가리지 않는다
  */
 export interface SpeciesCard {
@@ -949,13 +949,13 @@ export interface SpeciesCard {
   taxonGroup?: string;
   /** 관리자가 고른 표시 항목(고른 순서). 원본에 값이 비어 있으면 value 가 null */
   displayFields?: { key: string; label: string; value: string | null }[];
-  /** 멸종위기 야생생물 등급: I · II */
-  grade: string | null;
-  photoUrl: string | null;
+  /** 멸종위기 야생생물 등급: I · II. 카드 정책(species.card_fields)이 숨기면 키가 없다 */
+  grade?: string | null;
+  photoUrl?: string | null;
   /** 사진 저작자 · 라이선스 */
-  photoCredit: string | null;
+  photoCredit?: string | null;
   /** 사진 원본 페이지 */
-  photoPage: string | null;
+  photoPage?: string | null;
 }
 
 /** 사업장 주변 보호지역 한 건(지정 한 건씩) */

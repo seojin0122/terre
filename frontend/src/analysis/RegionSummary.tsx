@@ -1,5 +1,5 @@
 // 고른 지역의 자연 현황 요약(기능명세 8행: 면적 · 고도 · 겹치는 보호지역 · 보호종 기록)과
-// 보호종 사진 카드(11행: 종명 · 등급 · 사진만. 위치는 보여 주지 않는다). 자료가 없으면 0 이 아니라 '데이터 없음'으로 보인다.
+// 보호종 사진 카드(11행: 종명 · 등급 · 사진과 관리자가 고른 분류 정보(#98). 위치는 보여 주지 않는다). 자료가 없으면 0 이 아니라 '데이터 없음'으로 보인다.
 
 import type { RegionDetail, SpeciesCard } from '../lib/api';
 import { useMapView } from './scene';
@@ -11,7 +11,7 @@ const km2 = (v: number) => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math
 const km2Row = (v: number) => (v < 0.01 ? '0.01 km² 미만' : `${km2(v)} km²`);
 const pct = (share: number) => (share < 0.001 ? '0.1% 미만' : `${(share * 100).toFixed(1)}%`);
 const m = (v: number | null) => (v == null ? '데이터 없음' : `${Math.round(v).toLocaleString('ko-KR')} m`);
-const gradeLabel = (g: string | null) => (g === 'I' ? 'Ⅰ급' : g === 'II' ? 'Ⅱ급' : '');
+const gradeLabel = (g: string | null | undefined) => (g === 'I' ? 'Ⅰ급' : g === 'II' ? 'Ⅱ급' : '');
 /** 출처 이름에 붙은 자료 코드(예: "(LT_C_WKMSTRM)")는 빼고 보여 준다 */
 const sourceName = (s: string | null | undefined) => (s ?? '').replace(/\s*\(LT_[A-Z0-9_]+\)/g, '');
 
@@ -112,44 +112,64 @@ function Protected({ d }: { d: RegionDetail }) {
   );
 }
 
-/** 보호종 사진 카드: 멸종위기 등급 순 5종. 종명 · 등급 · 사진만 보여 주고 관측 위치는 보여 주지 않는다 */
-function Species({ d, cards, error }: { d: RegionDetail | null; cards: SpeciesCard[]; error: string | null }) {
-  const withPhoto = cards.filter(c => c.photoUrl);
+/** 국명을 숨긴 설정(#97)이면 이름 대신 쓰는 표제 */
+const NO_NAME = '보호종';
+/** 표시 설정이 손상되면(INVALID) 서버는 카드를 빈 객체로 보낸다. 선택 0개인 정상 카드는 등급 · 사진 · displayFields 키가 남는다 */
+const isHiddenCard = (c: SpeciesCard) => Object.keys(c).length === 0;
+
+/**
+ * 보호종 사진 카드: 멸종위기 등급 순 5종. 관측 위치는 보여 주지 않는다.
+ * 분류 정보는 관리자가 역할별로 고른 displayFields 를 받은 순서대로 그린다(#98). 서버가 뺀 키는 다른 값으로 채우지 않는다
+ */
+export function Species({ d, cards, error }: { d: RegionDetail | null; cards: SpeciesCard[]; error: string | null }) {
+  const shown = cards.filter(c => !isHiddenCard(c));
+  const hidden = cards.length - shown.length;
+  const withPhoto = shown.filter(c => c.photoUrl);
   return (
     <section>
-      <div className="lbl">보호종 <small>{cards.length ? '멸종위기 등급 순 · 상위 5종' : ''}</small></div>
+      <div className="lbl">보호종 <small>{shown.length ? '멸종위기 등급 순 · 상위 5종' : ''}</small></div>
       {error ? (
         <p className="form-error" role="alert">보호종 카드를 받지 못했습니다. {error}</p>
-      ) : cards.length ? (
+      ) : shown.length ? (
         <>
           <div className="spc">
-            {cards.map(c => (
-              <div key={c.ktsn} className="sp">
+            {shown.map((c, i) => (
+              <div key={c.ktsn ?? `card-${i}`} className="sp">
                 <span className={`ph${c.photoUrl ? '' : ' noimg'}`}>
-                  {c.photoUrl ? <img src={c.photoUrl} alt={`${c.koreanName} 사진`} loading="lazy" /> : <span className="none">사진 없음</span>}
+                  {c.photoUrl ? <img src={c.photoUrl} alt={`${c.koreanName ?? NO_NAME} 사진`} loading="lazy" /> : <span className="none">사진 없음</span>}
                   {c.grade && <span className={`gr${c.grade === 'I' ? ' g1' : ''}`}>{gradeLabel(c.grade)}</span>}
                 </span>
-                <span className="tx">
-                  <b title={c.koreanName}>{c.koreanName}</b>
-                  <span>멸종위기 {gradeLabel(c.grade)}</span>
-                </span>
+                <div className="tx">
+                  <b title={c.koreanName ?? NO_NAME}>{c.koreanName ?? NO_NAME}</b>
+                  {c.grade && <span>멸종위기 {gradeLabel(c.grade)}</span>}
+                  {!!c.displayFields?.length && (
+                    <dl className="sp-info">
+                      {c.displayFields.map(f => (
+                        <div key={f.key}><dt>{f.label}</dt><dd>{f.value?.trim() ? f.value : '데이터 없음'}</dd></div>
+                      ))}
+                    </dl>
+                  )}
+                </div>
               </div>
             ))}
           </div>
+          {hidden > 0 && <p className="note">표시 설정을 확인하지 못한 카드 {hidden}개는 보이지 않습니다.</p>}
           {d && <p className="note">{d.species.note}</p>}
           {withPhoto.length > 0 && (
             <details className="credit">
               <summary>사진 출처</summary>
               <ul>
-                {withPhoto.map(c => (
-                  <li key={c.ktsn}>
-                    {c.koreanName}: {c.photoPage ? <a href={c.photoPage} target="_blank" rel="noreferrer">{c.photoCredit ?? '원본'}</a> : c.photoCredit}
+                {withPhoto.map((c, i) => (
+                  <li key={c.ktsn ?? `credit-${i}`}>
+                    {c.koreanName ?? `${NO_NAME} 사진`}: {c.photoPage ? <a href={c.photoPage} target="_blank" rel="noreferrer">{c.photoCredit ?? '원본'}</a> : c.photoCredit}
                   </li>
                 ))}
               </ul>
             </details>
           )}
         </>
+      ) : hidden > 0 ? (
+        <div className="empty-note" role="status">종 정보 표시 설정을 확인하지 못해 보호종 카드를 보여 드릴 수 없습니다. 관리자에게 문의해 주세요.</div>
       ) : (
         <div className="empty-note">{d?.species.note ?? '확인된 관측 기록이 없습니다.'}</div>
       )}
