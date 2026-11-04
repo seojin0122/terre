@@ -94,7 +94,7 @@ class AssessmentEvidenceIntegrationTest {
         assertThat(db.queryForObject("SELECT verification FROM pressure_result WHERE assessment_id=? LIMIT 1",String.class,id)).isEqualTo("PREDICTED");
     }
 
-    @Test void automatic_evidence_keeps_real_content_and_replaces_old_content_on_rediagnosis() {
+    @Test void automatic_evidence_keeps_real_content_and_replaces_old_content_on_rediagnosis() throws Exception {
         db.update("INSERT INTO framework(code,name,sort) VALUES('REV114','Review 114',991) ON CONFLICT(code) DO NOTHING");
         db.update("INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped) VALUES "
                 + "(9101,'REV114','MAP-1','위치 분석','map',1,true,false),"
@@ -112,6 +112,22 @@ class AssessmentEvidenceIntegrationTest {
                 .contains("2.5 ha");
         assertThat(db.queryForObject("SELECT class FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", String.class))
                 .isEqualTo("SECURED");
+
+        db.update("INSERT INTO site(id,org_id,name,industry_code,geom) VALUES(2,100,'Second site','35111',ST_SetSRID(ST_MakePoint(127.1,35.1),4326))");
+        var listResponse = mvc.perform(get("/api/v1/report/items").param("framework", "REV114")
+                .param("org", "100").with(authentication(token()))).andReturn().getResponse();
+        assertThat(listResponse.getStatus()).isEqualTo(200);
+        var mapItem = json.readTree(listResponse.getContentAsString()).get(0);
+        assertThat(mapItem.at("/id").asLong()).isEqualTo(9101);
+        assertThat(mapItem.at("/evidenceClass").asString()).isEqualTo("SECURED");
+        assertThat(mapItem.at("/status").asString()).isEqualTo("unmet");
+        assertThat(mapItem.at("/evidence").isNull()).isTrue();
+        assertThat(mapItem.at("/sites/0/siteId").asLong()).isEqualTo(1);
+        assertThat(mapItem.at("/sites/0/status").asString()).isEqualTo("met");
+        assertThat(mapItem.at("/sites/0/evidence/valueText").asString()).contains("위치 민감도");
+        assertThat(mapItem.at("/sites/1/siteId").asLong()).isEqualTo(2);
+        assertThat(mapItem.at("/sites/1/status").asString()).isEqualTo("unmet");
+        SecurityContextHolder.getContext().setAuthentication(token());
 
         // 기존 자동 행에 과거 문장과 출처가 있어도 재진단은 모든 생성 칸을 새 값으로 바꾼다.
         db.update("UPDATE evidence SET value_text='OLD DIAGNOSIS TEXT',source_label='OLD SOURCE' "

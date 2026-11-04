@@ -2,6 +2,7 @@ package kr.terre.domain.evidence.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -127,6 +128,32 @@ class ReportItemInputIntegrationTest {
 	}
 
 	// ── 근거 입력 ─────────────────────────────────────────────
+
+	@Test
+	void 저장된_기업_입력은_과거_분류와_무관하게_목록에서_충족이다() throws Exception {
+		evidence(corpA, textItem, "{\"valueText\":\"정책 확인\",\"uploadId\":null}")
+				.andExpect(status().isOk());
+		evidence(corpA, numberItem, "{\"valueNum\":0,\"unit\":\"m3\",\"uploadId\":null}")
+				.andExpect(status().isOk());
+		jdbc.update("update evidence set class='CORP_INPUT' where org_id=? and indicator_id in (?,?)",
+				orgA, textItem, numberItem);
+
+		var response = mvc.perform(get("/api/v1/report/items").param("framework", "TNFD")
+				.with(authentication(corpA))).andExpect(status().isOk()).andReturn().getResponse();
+		JsonNode items = mapper.readTree(response.getContentAsString());
+		JsonNode text = null;
+		JsonNode number = null;
+		for (JsonNode item : items) {
+			if (item.path("id").asLong() == textItem) text = item;
+			if (item.path("id").asLong() == numberItem) number = item;
+		}
+		assertThat(text).isNotNull();
+		assertThat(number).isNotNull();
+		assertThat(text.path("status").asString()).isEqualTo("met");
+		assertThat(text.at("/evidence/valueText").asString()).isEqualTo("정책 확인");
+		assertThat(number.path("status").asString()).isEqualTo("met");
+		assertThat(number.at("/evidence/valueNum").asDouble()).isZero();
+	}
 
 	@Test
 	void 글_근거를_저장하면_검증_전_충족_근거로_한_줄_남고_다시_저장하면_그_줄을_고친다() throws Exception {

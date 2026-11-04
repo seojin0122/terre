@@ -193,7 +193,7 @@ public class ReportItemQueryService {
 				: commonItem(indicator, rows, ex);
 	}
 
-	/** 기업 공통(또는 지도 · 진단처럼 사업장 구분 없이 정의된) 근거항목: singleScope 로 판정한다. 사업장 필터는 보지 않는다(기업 전체에 하나뿐). */
+	/** 기업 공통 근거항목은 singleScope 로 판정한다. 사업장 필터는 보지 않는다(기업 전체에 하나뿐). */
 	private static Item commonItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex) {
 		EvidenceItem qualifying = rows.stream().filter(r -> r.siteId() == null && qualifies(indicator, r))
 				.findFirst().orElse(null);
