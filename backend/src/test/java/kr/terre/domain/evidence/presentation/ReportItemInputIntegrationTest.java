@@ -117,6 +117,8 @@ class ReportItemInputIntegrationTest {
 			jdbc.update("delete from indicator where id = ?", id);
 		}
 		for (Long id : siteIds) {
+			// 자동 근거 시험이 만든 진단 행을 사업장보다 먼저 지운다(근거는 위에서 기업 단위로 지웠다)
+			jdbc.update("delete from assessment where site_id = ?", id);
 			jdbc.update("delete from site where id = ?", id);
 		}
 		for (Long id : memberIds) {
@@ -376,6 +378,98 @@ class ReportItemInputIntegrationTest {
 		evidence(corpA, textItem, siteA, body)
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.message").value("이 근거항목은 사업장 구분 없이 기업 공통으로 적습니다."));
+	}
+
+	// ── 자동 지표(map · diag · site)의 기업 공통 못 채운 이유 ─────────────
+
+	private static final String NOT_MATERIAL = "{\"kind\":\"NOT_MATERIAL\",\"reason\":\"합성 공통 사유\"}";
+	private static final String NOT_MEASURABLE = "{\"kind\":\"NOT_MEASURABLE\",\"reason\":\"측정 장비 없음\",\"plan\":\"내년 도입\"}";
+	private static final String ESTIMATE =
+			"{\"kind\":\"ESTIMATE\",\"estimateValue\":\"약 3 ha\",\"method\":\"위성 판독\",\"assumption\":\"변화 없음\"}";
+
+	@Test
+	void 자동_지표에_적은_기업_공통_사유는_회사_전체와_단일_사업장_목록에서_설명완료다() throws Exception {
+		// 준비(Given): 기업 A 에 사업장 둘, 자동 3규칙 지표 셋, 자동 근거는 아직 없다
+		long siteA2 = 새_사업장(orgA);
+		long mapItem = 새_근거항목("map", "auto", false, true);
+		long siteAutoItem = 새_근거항목("site", "auto", false, true);
+		Map<Long, String> kinds = Map.of(mapItem, "NOT_MATERIAL", diagItem, "NOT_MEASURABLE", siteAutoItem, "ESTIMATE");
+
+		// 실행(When)+검증(Then): 사업장 없이 저장하면 200 이고 기업 공통(site_id=NULL) 한 줄, 사업장을 주면 400
+		explanation(corpA, mapItem, NOT_MATERIAL).andExpect(status().isOk());
+		explanation(corpA, diagItem, NOT_MEASURABLE).andExpect(status().isOk());
+		explanation(corpA, siteAutoItem, ESTIMATE).andExpect(status().isOk());
+		for (long item : kinds.keySet()) {
+			assertThat(설명_수(orgA, item)).isEqualTo(1);
+			assertThat(설명_사업장(orgA, item)).isNull();
+			mvc.perform(put("/api/v1/report/items/{id}/explanation", item).param("site", String.valueOf(siteA))
+					.with(authentication(corpA)).contentType(MediaType.APPLICATION_JSON).content(NOT_MATERIAL))
+					.andExpect(status().isBadRequest());
+		}
+
+		// 검증(Then): 회사 전체 · 사업장 A · 사업장 A2 목록 모두 설명 완료이고 그 공통 사유를 담는다
+		for (Long site : new Long[] {null, siteA, siteA2}) {
+			Map<Long, JsonNode> items = 목록(corpA, site, null);
+			for (var entry : kinds.entrySet()) {
+				JsonNode item = items.get(entry.getKey());
+				assertThat(item.path("status").asString()).as("site=%s item=%s", site, entry.getKey())
+						.isEqualTo("explained");
+				assertThat(item.at("/explanation/kind").asString()).isEqualTo(entry.getValue());
+			}
+		}
+		// 검증(Then): 회사 전체의 사업장별 정보에도 공통 사유가 보이고, 종류별 칸이 살아 있다
+		Map<Long, JsonNode> all = 목록(corpA, null, null);
+		assertThat(all.get(mapItem).at("/sites/0/status").asString()).isEqualTo("explained");
+		assertThat(all.get(mapItem).at("/sites/1/explanation/reason").asString()).isEqualTo("합성 공통 사유");
+		assertThat(all.get(diagItem).at("/explanation/plan").asString()).isEqualTo("내년 도입");
+		assertThat(all.get(siteAutoItem).at("/explanation/estimateValue").asString()).isEqualTo("약 3 ha");
+		// 검증(Then): 설명 완료 필터에 세 지표가 모두 들어간다
+		assertThat(목록(corpA, null, "explained")).containsKeys(mapItem, diagItem, siteAutoItem);
+	}
+
+	@Test
+	void 자동_지표는_사업장이_하나도_없어도_기업_공통_사유가_있으면_설명완료다() throws Exception {
+		// 준비(Given): 사업장을 등록하지 않은 기업 C
+		long orgC = 새_기업();
+		ActorAuthenticationToken corpC = token(MemberRole.CORP, 새_회원(orgC, "CORP"), orgC);
+
+		// 실행(When): 진단 지표에 공통 사유를 저장한다
+		explanation(corpC, diagItem, NOT_MATERIAL).andExpect(status().isOk());
+
+		// 검증(Then): 사업장 0개여도 설명 완료이고, 사유가 없는 다른 자동 지표는 미충족이다
+		long mapItem = 새_근거항목("map", "auto", false, true);
+		Map<Long, JsonNode> items = 목록(corpC, null, null);
+		assertThat(items.get(diagItem).path("status").asString()).isEqualTo("explained");
+		assertThat(items.get(diagItem).at("/explanation/reason").asString()).isEqualTo("합성 공통 사유");
+		assertThat(items.get(mapItem).path("status").asString()).isEqualTo("unmet");
+		assertThat(items.get(mapItem).path("explanation").isNull()).isTrue();
+	}
+
+	@Test
+	void 자동_지표는_유효한_자동_근거로_충족한_범위에서_공통_사유보다_충족이_먼저다() throws Exception {
+		// 준비(Given): 사업장 A · A2 중 A 만 진단했고, 공통 사유(측정 불가)도 저장돼 있다
+		long siteA2 = 새_사업장(orgA);
+		자동_근거(orgA, siteA, diagItem);
+		explanation(corpA, diagItem, NOT_MEASURABLE).andExpect(status().isOk());
+
+		// 검증(Then): 일부만 진단 — 회사 전체와 A2 는 설명 완료, A 는 충족(설명은 비운다)
+		JsonNode whole = 목록(corpA, null, null).get(diagItem);
+		assertThat(whole.path("status").asString()).isEqualTo("explained");
+		assertThat(whole.at("/explanation/kind").asString()).isEqualTo("NOT_MEASURABLE");
+		assertThat(whole.at("/sites/0/status").asString()).isEqualTo("met");
+		assertThat(whole.at("/sites/0/explanation").isNull()).isTrue();
+		assertThat(whole.at("/sites/1/status").asString()).isEqualTo("explained");
+		JsonNode onlyA = 목록(corpA, siteA, null).get(diagItem);
+		assertThat(onlyA.path("status").asString()).isEqualTo("met");
+		assertThat(onlyA.path("explanation").isNull()).isTrue();
+		assertThat(목록(corpA, siteA2, null).get(diagItem).path("status").asString()).isEqualTo("explained");
+
+		// 실행(When)+검증(Then): 전부 진단하면 회사 전체도 충족이고 공통 사유는 내보내지 않는다
+		자동_근거(orgA, siteA2, diagItem);
+		JsonNode allDone = 목록(corpA, null, null).get(diagItem);
+		assertThat(allDone.path("status").asString()).isEqualTo("met");
+		assertThat(allDone.path("explanation").isNull()).isTrue();
+		assertThat(목록(corpA, null, "explained")).doesNotContainKey(diagItem);
 	}
 
 	// ── 저장 실패 시 보존 ─────────────────────────────────────
@@ -654,6 +748,45 @@ class ReportItemInputIntegrationTest {
 		return jdbc.queryForMap("""
 				select kind, reason, plan, estimate_value, method, assumption, updated_by, updated_at
 				from indicator_explanation where org_id = ? and indicator_id = ?""", org, item);
+	}
+
+	/** 저장된 못 채운 이유의 사업장 번호(기업 공통이면 null) */
+	private Long 설명_사업장(long org, long item) {
+		return jdbc.queryForObject("select site_id from indicator_explanation where org_id = ? and indicator_id = ?",
+				Long.class, org, item);
+	}
+
+	/** GET /report/items(TNFD) 를 불러 근거항목 번호 → 응답 한 줄로 돌려준다. site · status 는 주면 거른다 */
+	private Map<Long, JsonNode> 목록(ActorAuthenticationToken who, Long site, String status) throws Exception {
+		var request = get("/api/v1/report/items").param("framework", "TNFD").with(authentication(who));
+		if (site != null) {
+			request.param("site", String.valueOf(site));
+		}
+		if (status != null) {
+			request.param("status", status);
+		}
+		String body = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+		Map<Long, JsonNode> result = new java.util.HashMap<>();
+		for (JsonNode item : mapper.readTree(body)) {
+			result.put(item.path("id").asLong(), item);
+		}
+		return result;
+	}
+
+	/** 진단 저장이 남기는 것과 같은 현재 자동 근거 한 줄(지금 사업장 입력 번호로 한 진단 + assessment 출처)을 넣는다 */
+	private void 자동_근거(long org, long site, long item) {
+		// 1) 지금 사업장 입력 번호로 한 진단 한 건(그래야 보고서가 "현재 근거"로 본다)
+		Long assessment = jdbc.queryForObject("""
+				insert into assessment (site_id, table_versions, radius_m, summary, input, spatial, site_input_revision,
+				                        result_snapshot)
+				select id, '{}'::jsonb, '{1000}', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, input_revision, '{}'::jsonb
+				from site where id = ? returning id""", Long.class, site);
+		// 2) 그 진단이 만든 자동 근거 문장
+		jdbc.update("""
+				insert into evidence (org_id, site_id, indicator_id, value_text, source_kind, source_label, confidence,
+				                      verification, class, updated_at, assessment_id, origin_key)
+				values (?, ?, ?, '합성 진단 문장', 'DIAG', '사업장 진단', 'MEDIUM', 'PREDICTED', 'SECURED', now(), ?,
+				        'assessment')""", org, site, item, assessment);
 	}
 
 	private int 설명_수(long org, long item) {

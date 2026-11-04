@@ -68,6 +68,11 @@ class ReportItemQueryServiceTest {
 			"SECURED", "사업장 진단", "DIAG-1", "진단 결과", null, "auto", false);
 	private static final ActiveIndicator FILE = new ActiveIndicator(4L, "TNFD", "FILE-1", "근거 파일", "거버넌스", "corp",
 			"CORP_INPUT", "근거 파일", "FILE-1", "근거 파일", null, "file", false);
+	// 지도 · 사업장 정보로 채우는 자동 근거항목(진단 DIAG 와 함께 자동 3규칙)
+	private static final ActiveIndicator MAP = new ActiveIndicator(5L, "TNFD", "MAP-1", "위치 분석", "전략", "map",
+			"SECURED", "위치 분석", "MAP-1", "위치 분석", null, "auto", false);
+	private static final ActiveIndicator SITE_AUTO = new ActiveIndicator(6L, "TNFD", "SITE-1", "사업장 정보", "전략", "site",
+			"SECURED", "사업장 정보", "SITE-1", "사업장 정보", null, "auto", false);
 
 	@Test
 	void 기업_담당자는_org_파라미터와_무관하게_자기_기업_것만_본다() {
@@ -364,5 +369,80 @@ class ReportItemQueryServiceTest {
 		assertThat(item.sites().get(0).evidence().valueText()).doesNotContain("Secret Issue A");
 		assertThat(item.sites().get(0).evidence().valueText()).contains("Public Issue");
 		assertThat(generated.valueText()).contains("Secret Issue A");
+	}
+
+	@Test
+	void 자동_지표의_기업_공통_설명은_회사_전체와_미충족_사업장에서_설명완료이고_충족한_사업장은_충족이다() {
+		// 준비: 자동 3규칙 지표마다 A 사업장만 자동 근거가 있고, 못 채운 이유는 기업 공통(0L)으로만 저장돼 있다(쓰기 계약)
+		Explanation common = new Explanation("NOT_MATERIAL", "공통 사유", null, null, null, null, NOW);
+		List<ActiveIndicator> autos = List.of(MAP, DIAG, SITE_AUTO);
+		List<EvidenceItem> siteAOnly = autos.stream().map(a -> new EvidenceItem(a.id(), 10L, "DIAG", "A공장",
+				"SECURED", "PREDICTED", "자동 문장", null, null, null, null, true, true, NOW)).toList();
+		when(indicatorInputService.listActive("TNFD")).thenReturn(autos);
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(siteAOnly);
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(5L, Map.of(0L, common),
+				3L, Map.of(0L, common), 6L, Map.of(0L, common)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+		lenient().when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+		lenient().when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+
+		// 회사 전체: B 가 못 채웠지만 공통 사유가 있어 설명 완료이고, 그 공통 사유를 대표 설명으로 담는다
+		for (Item item : service.items(CORP, "TNFD", null, null, null)) {
+			assertThat(item.status()).as(item.code()).isEqualTo(Status.EXPLAINED);
+			assertThat(item.explanation().reason()).as(item.code()).isEqualTo("공통 사유");
+			assertThat(item.sites()).extracting(ReportItemQueryService.SiteView::status)
+					.containsExactly(Status.FULFILLED, Status.EXPLAINED);
+			assertThat(item.sites().get(1).explanation().reason()).isEqualTo("공통 사유");
+		}
+		// B 사업장으로 좁히면 공통 사유로 설명 완료다
+		for (Item item : service.items(CORP, "TNFD", null, 20L, null)) {
+			assertThat(item.status()).as(item.code()).isEqualTo(Status.EXPLAINED);
+			assertThat(item.explanation().kind()).as(item.code()).isEqualTo("NOT_MATERIAL");
+		}
+		// A 사업장으로 좁히면 유효 근거가 있어 설명보다 충족이 먼저다
+		for (Item item : service.items(CORP, "TNFD", null, 10L, null)) {
+			assertThat(item.status()).as(item.code()).isEqualTo(Status.FULFILLED);
+			assertThat(item.explanation()).as(item.code()).isNull();
+		}
+		// 설명 완료 필터에 세 지표가 모두 들어간다
+		assertThat(service.items(CORP, "TNFD", null, null, Status.EXPLAINED)).hasSize(3);
+	}
+
+	@Test
+	void 자동_지표는_등록한_사업장이_없어도_기업_공통_설명이_있으면_설명완료다() {
+		// 준비: 사업장 0개, DIAG 만 공통 사유가 있다(MAP 은 사유도 없다)
+		Explanation estimate = new Explanation("ESTIMATE", null, null, "약 10 ha", "위성 판독", "변화 없음", NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG, MAP));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(3L, Map.of(0L, estimate)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		List<Item> result = service.items(CORP, "TNFD", null, null, null);
+
+		// 검증: 사유가 있는 DIAG 는 설명 완료(추정값 그대로), 사유가 없는 MAP 은 미충족
+		assertThat(result.get(0).status()).isEqualTo(Status.EXPLAINED);
+		assertThat(result.get(0).explanation().estimateValue()).isEqualTo("약 10 ha");
+		assertThat(result.get(1).status()).isEqualTo(Status.OPEN);
+		assertThat(result.get(1).explanation()).isNull();
+	}
+
+	@Test
+	void 자동_지표는_등록한_사업장이_모두_충족하면_공통_설명이_있어도_충족이다() {
+		// 준비: A · B 모두 자동 근거가 있고 공통 사유도 남아 있다
+		Explanation common = new Explanation("NOT_MEASURABLE", "공통 사유", "다음 해", null, null, null, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(
+				new EvidenceItem(3L, 10L, "DIAG", "A공장", "SECURED", "PREDICTED", "A 문장", null, null, null, null, true,
+						true, NOW),
+				new EvidenceItem(3L, 20L, "DIAG", "B공장", "SECURED", "PREDICTED", "B 문장", null, null, null, null, true,
+						true, NOW)));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(3L, Map.of(0L, common)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+
+		Item item = service.items(CORP, "TNFD", null, null, null).get(0);
+
+		// 검증: 충족이 설명보다 먼저이고, 설명은 내보내지 않는다
+		assertThat(item.status()).isEqualTo(Status.FULFILLED);
+		assertThat(item.explanation()).isNull();
 	}
 }
