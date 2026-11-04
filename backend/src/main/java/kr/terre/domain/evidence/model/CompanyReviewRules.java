@@ -15,11 +15,12 @@ public final class CompanyReviewRules {
     public static List<Source> sources(Snapshot snapshot,List<DocumentResult> documents) {
         List<Source> sources=new ArrayList<>(snapshot.sources());
         for(var d:documents) for(int n=0;n<d.candidates().size();n++) {
+            if (PdfAnalysis.sourceError(d.errorCode())) continue;
             var c=d.candidates().get(n);
             String content="문서="+d.ref()+", 페이지="+c.page()+", 원문="+c.quote()+", 후보="+c.valueText()
                     +", 기간="+c.period()+", 범위="+c.scope()+", 수치="+c.measurements()+", 사진="+c.visualEvidence();
             sources.add(new Source("pdf:"+d.ref()+":"+n,"PDF_CANDIDATE",content,true,
-                    c.evidenceType()==PdfAnalysis.EvidenceType.TEXT?"PREDICTED":"VISUAL_UNVERIFIED",
+                    (c.evidenceType()==PdfAnalysis.EvidenceType.TEXT || c.evidenceType()==PdfAnalysis.EvidenceType.OCR)?"PREDICTED":"VISUAL_UNVERIFIED",
                     null,c.statementKind().name(),c.indicatorId(),true));
         }
         return List.copyOf(sources);

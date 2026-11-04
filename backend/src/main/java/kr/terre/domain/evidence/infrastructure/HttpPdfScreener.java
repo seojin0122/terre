@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Component
 public class HttpPdfScreener implements PdfScreener {
@@ -28,12 +29,12 @@ public class HttpPdfScreener implements PdfScreener {
     @Autowired
     public HttpPdfScreener(ObjectMapper json, @Value("${terre.screening-url}") String base,
             @Value("${LLM_MODEL:gpt-6-luna}") String model) {
-        this(json,base,model,Duration.ofSeconds(150));
+        this(json,base,model,Duration.ofSeconds(900));
     }
     HttpPdfScreener(ObjectMapper json,String base,String model,Duration timeout) {
         this.json = json;
         this.url = URI.create(base.replaceAll("/+$", "") + "/screen");
-        this.version = "gms-responses:" + model + ":pdf-evidence-v3";
+        this.version = "gms-responses:" + model + ":pdf-evidence-v8";
         this.timeout=timeout;
     }
 
@@ -41,11 +42,30 @@ public class HttpPdfScreener implements PdfScreener {
 
     @Override
     public PdfAnalysis.Result analyze(Path file, String fileName, List<PdfAnalysis.Definition> indicators) {
+        return analyze(file, fileName, indicators, null);
+    }
+
+    @Override
+    public PdfAnalysis.Result analyze(Path file, String fileName, List<PdfAnalysis.Definition> indicators, PdfAnalysis.Resume resume) {
         try {
+            Map<String,Object> payload = new HashMap<>(Map.of("filePath", file.toAbsolutePath().toString(),
+                    "fileName", fileName, "indicators", indicators));
+            if (resume != null) {
+                var resumed = json.valueToTree(resume);
+                for (int c = 0; c < resume.candidates().size(); c++) {
+                    var ranges = resume.candidates().get(c).visualRanges();
+                    for (int r = 0; r < ranges.size(); r++) {
+                        var range = (ObjectNode) resumed.get("candidates").get(c).get("visualRanges").get(r);
+                        // Python JSON의 float 변환을 거치지 않고 Decimal로 읽게 한다.
+                        range.put("lowerBound", ranges.get(r).lowerBound().toPlainString());
+                        range.put("upperBound", ranges.get(r).upperBound().toPlainString());
+                    }
+                }
+                payload.put("resume", resumed);
+            }
             var request = HttpRequest.newBuilder(url).timeout(timeout)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of(
-                            "filePath", file.toAbsolutePath().toString(), "fileName", fileName, "indicators", indicators))))
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)))
                     .build();
             return BoundedHttpExchange.send(http,request,timeout,2*1024*1024,response -> {
                 if (response.statusCode() != 200) {
@@ -53,7 +73,9 @@ public class HttpPdfScreener implements PdfScreener {
                 }
                 PdfAnalysis.Result result = json.readValue(response.body(), PdfAnalysis.Result.class);
                 if (!version.equals(result.extractor())
-                        || result.candidates().stream().anyMatch(c -> indicators.stream().noneMatch(i -> i.id() == c.indicatorId()))) {
+                        || result.candidates().stream().anyMatch(c -> indicators.stream().noneMatch(i -> i.id() == c.indicatorId()))
+                        || result.units().stream().flatMap(u -> u.indicatorIds().stream())
+                            .anyMatch(id -> indicators.stream().noneMatch(i -> i.id() == id))) {
                     return failure("INVALID_ANALYZER_OUTPUT");
                 }
                 return result;

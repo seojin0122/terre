@@ -68,7 +68,7 @@ class UploadServiceTest {
 		assertThatThrownBy(() -> service.upload(corp, "a.pdf", 0, content(new byte[0])))
 				.isInstanceOf(CustomException.class).hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST)
 				.hasMessage("빈 파일은 올릴 수 없습니다.");
-		assertThatThrownBy(() -> service.upload(corp, "a.pdf", UploadFileType.MAX_BYTES + 1, content(pdf)))
+		assertThatThrownBy(() -> service.upload(corp, "a.pdf", UploadFileType.PDF_MAX_BYTES + 1, content(pdf)))
 				.isInstanceOf(CustomException.class).hasFieldOrPropertyWithValue("errorCode", ErrorCode.UPLOAD_TOO_LARGE);
 		verifyNoInteractions(fileStore, uploadRepository);
 	}

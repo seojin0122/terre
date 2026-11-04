@@ -113,7 +113,7 @@ def test_long_pdf_keeps_mentions_from_the_pages_actually_read(client, tmp_path, 
 def test_pdf_text_budget_keeps_complete_pages_and_reports_the_read_range(client, tmp_path, monkeypatch):
     source = Path(__file__).parent / "fixtures" / "disclosure" / "synthetic-report.pdf"
     page = PdfReader(source).pages[0]
-    monkeypatch.setattr("app.pdf_screen.MAX_CHARS", len(page.extract_text()))
+    monkeypatch.setattr("app.pdf_screen.MAX_DOCUMENT_CHARS", len(page.extract_text()))
     writer = PdfWriter()
     writer.add_page(page)
     writer.add_page(page)

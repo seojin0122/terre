@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
 import kr.terre.domain.evidence.model.PdfScreener;
@@ -21,6 +22,8 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,6 +50,8 @@ class PdfAnalysisIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired PdfAnalysisRepository repository;
+    @Autowired EvidenceReportQueryService reportEvidence;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
     @MockitoBean PdfScreener screener;
     private long org, member, otherOrg, otherMember, upload, item, otherItem;
     private Path file;
@@ -131,6 +136,54 @@ class PdfAnalysisIntegrationTest {
         mvc.perform(get(secondUrl).with(authentication(owner))).andExpect(status().isNotFound());
     }
 
+    @Test void 대조한_범위만_검토자가_등록하고_기존_숫자_근거를_유지한다() throws Exception {
+        var matched = new PdfAnalysis.VisualRange("BOD", new java.math.BigDecimal("1.20"),
+                new java.math.BigDecimal("4.50"), "mg/L", "2024년 1분기 ~ 2025년 2분기", 1,
+                List.of(0.1, 0.2, 0.3, 0.4), PdfAnalysis.RangeStatus.OCR_MATCHED);
+        var unmatched = new PdfAnalysis.VisualRange("SS", new java.math.BigDecimal("2"), new java.math.BigDecimal("6"),
+                "mg/L", null, 1, null, PdfAnalysis.RangeStatus.REVIEW_REQUIRED);
+        var candidate = new PdfAnalysis.Candidate(item, 1, "", "range table", PdfAnalysis.StatementKind.UNCLEAR,
+                null, null, List.of(), PdfAnalysis.EvidenceType.IMAGE,
+                List.of(new PdfAnalysis.VisualEvidence(1, "visible table", "BOD 1.20~4.50 mg/L")), List.of(matched, unmatched));
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(candidate),List.of(),null));
+        var result = analyze(owner, upload, item);
+        assertThat(result.at("/candidates/0/visualRanges").size()).isEqualTo(2);
+        assertThat(result.at("/candidates/0/visualRanges/0/lowerBound").decimalValue()).isEqualByComparingTo("1.20");
+        String url = "/api/v1/screenings/" + result.get("id").asLong() + "/candidates/0/range-evidence";
+        var consultant = new ActorAuthenticationToken(
+                Jwt.withTokenValue("test-reviewer").header("alg","none").subject(Long.toString(otherMember)).build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")),
+                new Actor(otherMember, MemberRole.CONSULTANT, null));
+        String selected = "{\"rangeOrdinals\":[0]}";
+        mvc.perform(post(url).with(authentication(owner)).contentType(MediaType.APPLICATION_JSON).content(selected))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0,1]}")).andExpect(status().isBadRequest());
+        mvc.perform(get(url).with(authentication(consultant))).andExpect(status().isNotFound());
+        saveEvidence("2", "mg/L");
+        String first = mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON).content(selected))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.details.reviewedBy").value(otherMember))
+                .andExpect(jsonPath("$.details.ranges[0].lowerBound").value(1.2))
+                .andReturn().getResponse().getContentAsString();
+        long analysisId = result.get("id").asLong();
+        jdbc.update("UPDATE pdf_analysis SET status='PROCESSING' WHERE id=?", analysisId);
+        mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(first));
+        mvc.perform(get(url).with(authentication(consultant))).andExpect(status().isOk()).andExpect(content().json(first));
+        mvc.perform(get(url).with(authentication(outsider))).andExpect(status().isNotFound());
+        mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON).content(selected))
+                .andExpect(status().isNotFound());
+        jdbc.update("UPDATE pdf_analysis SET status='SUCCEEDED' WHERE id=?", analysisId);
+        mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON).content(selected))
+                .andExpect(status().isOk()).andExpect(content().json(first));
+        mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(first));
+        mvc.perform(get(url).with(authentication(outsider))).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=? AND pdf_range_details IS NOT NULL AND value_num IS NULL",
+                Long.class, org)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT value_num FROM evidence WHERE org_id=? AND origin_key='manual'",
+                java.math.BigDecimal.class, org)).isEqualByComparingTo("2");
+    }
+
     @Test void 같은_요청과_항목_순서_변경은_같은_실행이다() throws Exception {
         var a=analyze(owner,upload,item,otherItem);
         var b=analyze(owner,upload,otherItem,item);
@@ -187,6 +240,39 @@ class PdfAnalysisIntegrationTest {
         assertThat(b.get("status").asString()).isEqualTo("SUCCEEDED");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 전부_실패한_재시도는_실패_상태와_단위를_보존한다(boolean transportFailure) throws Exception {
+        var failed = new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.FAILED,"UPSTREAM_REJECTED");
+        var failure = new PdfAnalysis.Result(PdfAnalysis.Status.FAILED,version,1,List.of(),List.of(),
+                "UPSTREAM_REJECTED",List.of(failed));
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(failure);
+        var first = analyze(owner,upload,item);
+        if (transportFailure) {
+            when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class)))
+                    .thenThrow(new IllegalStateException("synthetic transport failure"));
+        } else {
+            when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenReturn(failure);
+        }
+        var second = analyze(owner,upload,item);
+        assertThat(second.get("id").asLong()).isEqualTo(first.get("id").asLong());
+        assertThat(second.get("status").asString()).isEqualTo("FAILED");
+        assertThat(second.get("attempts").asInt()).isEqualTo(2);
+        assertThat(second.get("candidates").size()).isZero();
+        assertThat(second.get("errorCode").asString()).isEqualTo(transportFailure ? "PROCESSING_FAILED" : "UPSTREAM_REJECTED");
+        assertThat(repository.find(first.get("id").asLong()).orElseThrow().units()).containsExactly(failed);
+        verify(screener).analyze(any(),anyString(),anyList(),argThat(resume ->
+                resume.candidates().isEmpty() && resume.units().equals(List.of(failed))));
+
+        var completed = new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.SUCCEEDED,null);
+        doReturn(new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,success().candidates(),List.of(),null,
+                List.of(completed))).when(screener).analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class));
+        var third = analyze(owner,upload,item);
+        assertThat(third.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(third.get("attempts").asInt()).isEqualTo(3);
+        assertThat(repository.find(first.get("id").asLong()).orElseThrow().units()).containsExactly(completed);
+    }
+
     @Test void 본문없음_미지원_손상_근거없음을_구분해_저장한다() throws Exception {
         for (var state : List.of(PdfAnalysis.Status.NO_TEXT,PdfAnalysis.Status.NO_EVIDENCE,
                 PdfAnalysis.Status.UNSUPPORTED,PdfAnalysis.Status.INVALID_FILE)) {
@@ -219,6 +305,110 @@ class PdfAnalysisIntegrationTest {
         assertThat(a).isNotEqualTo(b);
         assertThat(repository.find(a).orElseThrow().indicators().get(0).name()).isEqualTo("synthetic item");
         assertThat(repository.find(b).orElseThrow().indicators().get(0).requirements()).contains("new requirements");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"name", "required_data", "input_type", "site_scoped"})
+    void 분석후_정의가_바뀌면_새_승인은_409이고_이전_승인과_분석은_조회된다(String field) throws Exception {
+        matchedRanges();
+        var first=analyze(owner,upload,item);
+        long id=first.get("id").asLong();
+        String url="/api/v1/screenings/"+id+"/candidates/0/range-evidence";
+        String approval=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        Object value=field.equals("site_scoped")?true:field.equals("input_type")?"text":"changed requirements";
+        jdbc.update("UPDATE indicator SET "+field+"=? WHERE id=?",value,item);
+        mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PDF_ANALYSIS_DEFINITION_CHANGED"));
+        mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(approval));
+        assertThat(repository.find(id).orElseThrow().indicators().get(0).name()).isEqualTo("synthetic item");
+        jdbc.update("UPDATE indicator SET active=false WHERE id=?",item);
+        mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isNotFound());
+        mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(approval));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isEqualTo(1);
+    }
+
+    @Test void 등록_트랜잭션이_끝날때까지_지표_갱신을_막고_변경뒤_옛후보_등록은_거부한다() throws Exception {
+        matchedRanges();
+        long id=analyze(owner,upload,item).get("id").asLong();
+        var analysis=repository.find(id).orElseThrow();
+        var candidate=analysis.candidates().get(0);
+        var registered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        var started=new java.util.concurrent.CountDownLatch(1);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var approved=pool.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx -> {
+                var saved=repository.registerRanges(analysis,candidate,null,"reviewed range",
+                        new PdfAnalysis.RangeDetails(id,0,otherMember,candidate.visualRanges()));
+                registered.countDown();
+                try { if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("test release timed out"); }
+                catch(InterruptedException e) { Thread.currentThread().interrupt();throw new IllegalStateException(e); }
+                return saved;
+            }));
+            assertThat(registered.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var updated=pool.submit(() -> { started.countDown();return jdbc.update("UPDATE indicator SET required_data='new definition' WHERE id=?",item); });
+            assertThat(started.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> updated.get(150,java.util.concurrent.TimeUnit.MILLISECONDS)).isInstanceOf(java.util.concurrent.TimeoutException.class);
+            release.countDown();
+            assertThat(approved.get(5,java.util.concurrent.TimeUnit.SECONDS)).isNotNull();
+            assertThat(updated.get(5,java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1);
+            assertThatThrownBy(() -> repository.registerRanges(analysis,candidate,null,"old range",
+                    new PdfAnalysis.RangeDetails(id,0,otherMember,candidate.visualRanges())))
+                    .isInstanceOf(kr.terre.global.exception.CustomException.class)
+                    .extracting("errorCode").isEqualTo(kr.terre.global.exception.ErrorCode.PDF_ANALYSIS_DEFINITION_CHANGED);
+        } finally { release.countDown();pool.shutdownNow(); }
+    }
+
+    @Test void 분석기_버전이_바뀌면_새_실행을_만들고_이전_분석은_그대로다() throws Exception {
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v7");
+        when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> new PdfAnalysis.Result(
+                PdfAnalysis.Status.SUCCEEDED,screener.version(),1,success().candidates(),List.of(),null));
+        var old=analyze(owner,upload,item);
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v8");
+        var latest=analyze(owner,upload,item);
+        assertThat(latest.get("id").asLong()).isNotEqualTo(old.get("id").asLong());
+        assertThat(repository.find(old.get("id").asLong()).orElseThrow().extractor()).endsWith("v7");
+        assertThat(repository.find(latest.get("id").asLong()).orElseThrow().extractor()).endsWith("v8");
+        assertThat(repository.find(old.get("id").asLong()).orElseThrow().candidates()).isEqualTo(repository.find(latest.get("id").asLong()).orElseThrow().candidates());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans={false,true})
+    void 이전_분석기의_새_승인은_거부하되_기존_동일_승인은_그대로_반환한다(boolean alreadyApproved) throws Exception {
+        String oldVersion="gms-responses:gpt-6-luna:pdf-evidence-v7";
+        when(screener.version()).thenReturn(oldVersion);
+        var cut=new PdfAnalysis.VisualRange("BOD",new java.math.BigDecimal("1.20"),new java.math.BigDecimal("4.50"),
+                "mg/L","2024년 1분기 ~ 2025년 2분기",1,List.of(0.1,0.2,0.3,0.4),PdfAnalysis.RangeStatus.OCR_MATCHED);
+        var other=new PdfAnalysis.VisualRange("SS",new java.math.BigDecimal("2"),new java.math.BigDecimal("6"),
+                "mg/L","2024년 1분기 ~ 2025년 2분기",1,List.of(0.2,0.3,0.4,0.5),PdfAnalysis.RangeStatus.OCR_MATCHED);
+        var candidate=new PdfAnalysis.Candidate(item,1,"BOD 91.20~94.50 mg/L","BOD 91.20~94.50 mg/L",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of(),PdfAnalysis.EvidenceType.OCR,List.of(),List.of(cut,other),
+                List.of(List.of(0.1,0.2,0.3,0.4)));
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,
+                oldVersion,1,List.of(candidate),List.of(),null));
+        var stored=analyze(owner,upload,item);
+        String url="/api/v1/screenings/"+stored.get("id").asLong()+"/candidates/0/range-evidence";
+        String approval=null;
+        if(alreadyApproved) approval=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v8");
+        var repeat=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}"));
+        if(alreadyApproved) {
+            repeat.andExpect(status().isOk()).andExpect(content().json(approval));
+            mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(approval));
+            mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rangeOrdinals\":[1]}")).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("PDF_RANGE_ALREADY_REGISTERED"));
+        } else {
+            repeat.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PDF_ANALYSIS_VERSION_CHANGED"));
+            mvc.perform(get(url).with(authentication(owner))).andExpect(status().isNotFound());
+        }
+        assertThat(repository.find(stored.get("id").asLong()).orElseThrow().candidates()).containsExactly(candidate);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isEqualTo(alreadyApproved?1:0);
     }
 
     @Test void 기존_근거는_유지하고_명시적으로_고른_수치만_기존_API로_저장한다() throws Exception {
@@ -267,9 +457,229 @@ class PdfAnalysisIntegrationTest {
         assertThat(current.candidates()).isEmpty();
     }
 
+    @Test void 부분_완료는_명시적_재시도에서만_정상_후보_뒤에_추가한다() throws Exception {
+        var candidate = success().candidates().get(0);
+        var failed = new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.FAILED,"UNGROUNDED_CANDIDATE");
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.PARTIAL,version,1,List.of(candidate),List.of(),null,List.of(failed)));
+        var first = analyze(owner,upload,item);
+        long id = first.get("id").asLong();
+        assertThat(first.get("status").asString()).isEqualTo("PARTIAL");
+        assertThat(first.at("/units/0/status").asString()).isEqualTo("FAILED");
+        assertThat(analyze(owner,upload,item).get("attempts").asInt()).isEqualTo(1);
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+        var additional = new PdfAnalysis.Candidate(item,1,"another source","another source",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of());
+        var completed = new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.SUCCEEDED,null);
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(candidate,additional),List.of(),null,List.of(completed)));
+        var retry = mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(java.util.Map.of("indicatorIds",List.of(item),"retry",true))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.attempts").value(2)).andExpect(jsonPath("$.candidates[0].ordinal").value(0))
+                .andExpect(jsonPath("$.candidates[0].quote").value(candidate.quote()))
+                .andExpect(jsonPath("$.candidates[1].ordinal").value(1)).andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(retry).get("id").asLong()).isEqualTo(id);
+        verify(screener).analyze(any(),anyString(),anyList(),argThat(resume ->
+                resume.candidates().equals(List.of(candidate)) && resume.units().equals(List.of(failed))));
+        assertThat(repository.find(id).orElseThrow().candidates()).containsExactly(candidate,additional);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNAPPLIED_REDACTION", "VISUAL_PAGE_COUNT_MISMATCH"})
+    void 재시도_원본_오류와_기존_후보_교체는_이전_스냅샷을_보존한다(String sourceCode) throws Exception {
+        var candidate = success().candidates().get(0);
+        var failed = new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.FAILED,"UNGROUNDED_CANDIDATE");
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.PARTIAL,version,1,List.of(candidate),List.of(),null,List.of(failed)));
+        var first = analyze(owner,upload,item);
+        long id = first.get("id").asLong();
+        String request=json.writeValueAsString(java.util.Map.of("indicatorIds",List.of(item),"retry",true));
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class)))
+                .thenReturn(result(PdfAnalysis.Status.INVALID_FILE,sourceCode));
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.errorCode").value(sourceCode))
+                .andExpect(jsonPath("$.candidates[0].quote").value(candidate.quote()));
+        var consultant = new ActorAuthenticationToken(
+                Jwt.withTokenValue("test-reviewer").header("alg","none").subject(Long.toString(otherMember)).build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")),
+                new Actor(otherMember, MemberRole.CONSULTANT, null));
+        mvc.perform(post("/api/v1/screenings/"+id+"/candidates/0/range-evidence").with(authentication(consultant))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rangeOrdinals\":[0]}"))
+                .andExpect(status().isNotFound());
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class)))
+                .thenReturn(result(PdfAnalysis.Status.FAILED,"ANALYZER_UNAVAILABLE"));
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.errorCode").value(sourceCode));
+        var changed = new PdfAnalysis.Candidate(item,1,"different source","different source",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of());
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(changed),List.of(),null,
+                    List.of(new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.SUCCEEDED,null))));
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ANALYZER_OUTPUT"));
+        assertThat(repository.find(id).orElseThrow().candidates()).containsExactly(candidate);
+    }
+
+    @Test void 범위_표현만_다른_재시도는_후보와_기존_승인을_유지하고_수치_변경은_거부한다() throws Exception {
+        String quote="BOD 1.20 ~ 4.50 mg/L, 2024년";
+        var range=new PdfAnalysis.VisualRange("BOD",new java.math.BigDecimal("1.20"),new java.math.BigDecimal("4.50"),
+                "mg/L","2024년",1,List.of(0.1,0.2,0.3,0.4),PdfAnalysis.RangeStatus.OCR_MATCHED);
+        var candidate=new PdfAnalysis.Candidate(item,1,quote,quote,PdfAnalysis.StatementKind.DOCUMENTED,
+                "2024년",null,List.of(),PdfAnalysis.EvidenceType.OCR,List.of(),List.of(range),
+                List.of(List.of(0.1,0.2,0.3,0.4)));
+        var failed=new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.FAILED,"UNGROUNDED_CANDIDATE");
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.PARTIAL,version,1,List.of(candidate),List.of(),null,List.of(failed)));
+        var first=analyze(owner,upload,item);
+        long id=first.get("id").asLong();
+        String url="/api/v1/screenings/"+id+"/candidates/0/range-evidence";
+        var consultant=new ActorAuthenticationToken(
+                Jwt.withTokenValue("test-reviewer").header("alg","none").subject(Long.toString(otherMember)).build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")),
+                new Actor(otherMember,MemberRole.CONSULTANT,null));
+        String approval=mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String request=json.writeValueAsString(java.util.Map.of("indicatorIds",List.of(item),"retry",true));
+        var completed=new PdfAnalysis.AnalysisUnit(1,1,List.of(item),PdfAnalysis.UnitStatus.SUCCEEDED,null);
+        String serialized=json.writeValueAsString(candidate);
+        var altered=json.readValue(serialized.replace("\"lowerBound\":1.2","\"lowerBound\":1.3"),PdfAnalysis.Candidate.class);
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(altered),List.of(),null,List.of(completed)));
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PARTIAL"))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_ANALYZER_OUTPUT"));
+        assertThat(repository.find(id).orElseThrow().candidates()).containsExactly(candidate);
+
+        var echoed=json.readValue(serialized.replace("\"lowerBound\":1.2","\"lowerBound\":\"1.2000\"")
+                .replace("\"upperBound\":4.5","\"upperBound\":\"4.5000\""),PdfAnalysis.Candidate.class);
+        var additional=success().candidates().get(0);
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenReturn(
+                new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(echoed,additional),List.of(),null,List.of(completed)));
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.candidates[0].ordinal").value(0))
+                .andExpect(jsonPath("$.candidates[0].quote").value(quote))
+                .andExpect(jsonPath("$.candidates[1].ordinal").value(1));
+        assertThat(repository.find(id).orElseThrow().candidates()).containsExactly(candidate,additional);
+        mvc.perform(post(url).with(authentication(consultant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk()).andExpect(content().json(approval));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=? AND pdf_range_details IS NOT NULL",
+                Long.class,org)).isEqualTo(1);
+    }
+
+    @Test void 본문_범위_제안은_저장하지만_OCR_대조_없이_승인할_수_없다() throws Exception {
+        var range=new PdfAnalysis.VisualRange("BOD",new java.math.BigDecimal("1.20"),new java.math.BigDecimal("4.50"),
+                "mg/L",null,1,null,PdfAnalysis.RangeStatus.REVIEW_REQUIRED);
+        var candidate=new PdfAnalysis.Candidate(item,1,"BOD 1.20~4.50 mg/L","BOD 1.20~4.50 mg/L",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of(),PdfAnalysis.EvidenceType.TEXT,List.of(),List.of(range));
+        var decoded=json.readValue(json.writeValueAsString(new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,
+                List.of(candidate),List.of(),null)),PdfAnalysis.Result.class);
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(decoded);
+        var response=analyze(owner,upload,item);
+        long id=response.get("id").asLong();
+        assertThat(response.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(response.at("/candidates/0/evidenceType").asString()).isEqualTo("TEXT");
+        assertThat(response.at("/candidates/0/visualRanges/0/status").asString()).isEqualTo("REVIEW_REQUIRED");
+        assertThat(repository.find(id).orElseThrow().candidates()).containsExactly(candidate);
+        var consultant=new ActorAuthenticationToken(
+                Jwt.withTokenValue("test-reviewer").header("alg","none").subject(Long.toString(otherMember)).build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")),
+                new Actor(otherMember,MemberRole.CONSULTANT,null));
+        mvc.perform(post("/api/v1/screenings/"+id+"/candidates/0/range-evidence").with(authentication(consultant))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rangeOrdinals\":[0]}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans={false,true})
+    void 범위_승인은_별도_보존하고_보고서_대표값과_충족은_기존_기업_입력으로_판정한다(boolean hasManual) throws Exception {
+        if(hasManual) saveEvidence("0","mg/L");
+        matchedRanges();
+        long id=analyze(owner,upload,item).get("id").asLong();
+        String url="/api/v1/screenings/"+id+"/candidates/0/range-evidence";
+        String approval=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        var approved=json.readTree(approval);
+        long evidenceId=approved.get("id").asLong();
+        assertThat(approved.get("uploadId").asLong()).isEqualTo(upload);
+        assertThat(approved.at("/details/analysisId").asLong()).isEqualTo(id);
+        assertThat(approved.at("/details/ordinal").asInt()).isZero();
+        assertThat(approved.at("/details/reviewedBy").asLong()).isEqualTo(otherMember);
+        assertThat(approved.at("/details/ranges/0/metric").asString()).isEqualTo("BOD");
+        mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk()).andExpect(content().json(approval));
+        mvc.perform(get(url).with(authentication(owner))).andExpect(status().isOk()).andExpect(content().json(approval));
+
+        var rows=reportEvidence.evidenceOf(org,"TNFD");
+        assertThat(rows).hasSize(hasManual?2:1);
+        var range=rows.stream().filter(e -> e.originKey().equals("pdf-range:"+id+":0")).findFirst().orElseThrow();
+        assertThat(range.valueNum()).isNull();
+        assertThat(range.unit()).isNull();
+        assertThat(range.valueText()).contains("BOD 1.2 ~ 4.5 mg/L");
+        assertThat(range.verification()).isEqualTo("VERIFIED");
+        assertThat(range.uploadId()).isEqualTo(upload);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=? AND pdf_range_details IS NOT NULL",
+                Long.class,org)).isEqualTo(1);
+        assertThat(repository.findRangeEvidence(org,id,0,null).orElseThrow().id()).isEqualTo(evidenceId);
+
+        var response=json.readTree(mvc.perform(get("/api/v1/report/items").param("framework","TNFD")
+                .with(authentication(owner))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode reported=null;
+        for(int n=0;n<response.size();n++) if(response.get(n).get("id").asLong()==item) reported=response.get(n);
+        assertThat(reported).isNotNull();
+        assertThat(reported.get("status").asString()).isEqualTo(hasManual?"met":"unmet");
+        if(hasManual) {
+            assertThat(reported.at("/evidence/valueNum").decimalValue()).isEqualByComparingTo(java.math.BigDecimal.ZERO);
+            assertThat(reported.at("/evidence/valueText").asString()).isEqualTo("0 mg/L");
+            assertThat(reported.at("/evidence/unit").asString()).isEqualTo("mg/L");
+            assertThat(reported.at("/evidence/sourceLabel").asString()).isEqualTo("기업 입력");
+            assertThat(reported.at("/evidence/verification").asString()).isEqualTo("POTENTIAL");
+            assertThat(rows.stream().filter(e -> e.originKey().equals("manual")).findFirst().orElseThrow().valueNum())
+                    .isEqualByComparingTo(java.math.BigDecimal.ZERO);
+        } else assertThat(reported.get("evidence").isNull()).isTrue();
+    }
+
+    @Test void 분석_중_원본이_바뀌면_후보를_저장하지_않는다() throws Exception {
+        when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> {
+            Files.writeString(file,"%PDF-1.7 changed during extraction");
+            return success();
+        });
+        var response=analyze(owner,upload,item);
+        assertThat(response.get("status").asString()).isEqualTo("INVALID_FILE");
+        assertThat(response.get("errorCode").asString()).isEqualTo("FILE_UNAVAILABLE");
+        assertThat(response.get("candidates").size()).isZero();
+        assertThat(repository.find(response.get("id").asLong()).orElseThrow().candidates()).isEmpty();
+    }
+
     private PdfAnalysisRepository.Claim claim(String hash) {
         return repository.claim(upload,org,member,hash,"fixture-sha",version,
                 List.of(new PdfAnalysis.Definition(item,"TNFD","TEST","synthetic item","requirements","number",false)));
+    }
+    private void matchedRanges() {
+        var range=new PdfAnalysis.VisualRange("BOD",new java.math.BigDecimal("1.20"),new java.math.BigDecimal("4.50"),
+                "mg/L","2024년 1분기 ~ 2025년 2분기",1,List.of(0.1,0.2,0.3,0.4),PdfAnalysis.RangeStatus.OCR_MATCHED);
+        var candidate=new PdfAnalysis.Candidate(item,1,"BOD 1.20~4.50 mg/L","BOD 1.20~4.50 mg/L",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of(),PdfAnalysis.EvidenceType.OCR,List.of(),List.of(range),
+                List.of(List.of(0.1,0.2,0.3,0.4)));
+        when(screener.analyze(any(),anyString(),anyList())).thenReturn(new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,
+                version,1,List.of(candidate),List.of(),null));
+    }
+    private ActorAuthenticationToken consultant() {
+        return new ActorAuthenticationToken(Jwt.withTokenValue("reviewer").header("alg","none").subject(Long.toString(otherMember)).build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")),
+                new Actor(otherMember,MemberRole.CONSULTANT,null));
     }
     private PdfAnalysis.Result success() {
         var measurements=List.of(new PdfAnalysis.Measurement("65600 m³","wastewater","65600","m³","2026 Jan-Sep","Site X",PdfAnalysis.MeasurementKind.ACTUAL,"sum"),

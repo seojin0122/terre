@@ -11,8 +11,9 @@ import java.util.Optional;
  */
 public final class UploadFileType {
 
-	/** 올릴 수 있는 가장 큰 크기(30 MB). 서버의 multipart 상한(application.yml)과 같다 */
+	/** 기본 파일 상한은 30MiB이며, 공시 근거 PDF는 별도 상한을 사용한다. */
 	public static final long MAX_BYTES = 30L * 1024 * 1024;
+	public static final long PDF_MAX_BYTES = 500L * 1024 * 1024;
 
 	// 받을 수 있는 확장자와 저장할 형식
 	private static final Map<String, String> TYPES = Map.of(

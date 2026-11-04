@@ -1,4 +1,5 @@
 import hashlib
+import io
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from threading import Barrier
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from pypdfium2 import raw
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, TextStringObject
 
 from app import pdf_ocr
 from app.main import app
@@ -144,16 +145,24 @@ def text_pdf_with_annotation(path, subtype, flags=0):
         name("/BBox"): ArrayObject(NumberObject(n) for n in (0, 0, 230, 40)),
         name("/Resources"): page["/Resources"],
     })
-    writer.add_annotation(0, DictionaryObject({
+    annotation = DictionaryObject({
         name("/Type"): name("/Annot"), name("/Subtype"): name(subtype),
         name("/Rect"): ArrayObject(NumberObject(n) for n in (60, 155, 290, 195)),
         name("/F"): NumberObject(flags),
         name("/AP"): DictionaryObject({name("/N"): writer._add_object(appearance)}),
-    }))
+    })
+    if subtype == "/Widget":
+        annotation.update({name("/FT"): name("/Tx"), name("/T"): TextStringObject("measured"),
+                           name("/V"): TextStringObject("MEASURED 1234 mg/L")})
+    writer.add_annotation(0, annotation)
+    if subtype == "/Widget":
+        writer._root_object[name("/AcroForm")] = DictionaryObject({
+            name("/Fields"): ArrayObject([page["/Annots"][-1]]), name("/DR"): page["/Resources"],
+        })
     writer.write(path)
 
 
-@pytest.mark.parametrize("subtype", ["/Stamp", "/FreeText", "/Watermark"])
+@pytest.mark.parametrize("subtype", ["/Stamp", "/FreeText", "/Watermark", "/Widget"])
 def test_visible_annotation_includes_raster_and_native_text(sample, monkeypatch, subtype):
     text_pdf_with_annotation(sample, subtype)
     calls = []
@@ -188,9 +197,13 @@ def test_visible_annotation_includes_raster_and_native_text(sample, monkeypatch,
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("flags", [raw.FPDF_ANNOT_FLAG_HIDDEN, raw.FPDF_ANNOT_FLAG_NOVIEW])
-def test_hidden_annotation_stays_out_of_ocr(sample, monkeypatch, flags):
-    text_pdf_with_annotation(sample, "/Stamp", flags)
+@pytest.mark.parametrize(("subtype", "flags"), [
+    ("/Stamp", raw.FPDF_ANNOT_FLAG_HIDDEN), ("/Stamp", raw.FPDF_ANNOT_FLAG_NOVIEW),
+    ("/Widget", raw.FPDF_ANNOT_FLAG_HIDDEN), ("/Widget", raw.FPDF_ANNOT_FLAG_NOVIEW),
+    ("/Widget", raw.FPDF_ANNOT_FLAG_INVISIBLE),
+])
+def test_hidden_annotation_stays_out_of_ocr(sample, monkeypatch, flags, subtype):
+    text_pdf_with_annotation(sample, subtype, flags)
     calls = []
 
     def lines(image):
@@ -208,6 +221,109 @@ def test_hidden_annotation_stays_out_of_ocr(sample, monkeypatch, flags):
     assert whole.json()["blocks"][0]["text"].splitlines() == ["UPPER TEXT", "LOWER TEXT"]
     assert selected.json()["source"] == "OCR" and selected.json()["blocks"] == []
     assert len(calls) == 1
+
+
+def test_widget_value_reaches_analysis_ocr_and_page_preview(sample, monkeypatch):
+    from app import pdf_screen
+    from app.config import Settings
+    from app.pdf_models import Candidate, Extraction
+
+    text_pdf_with_annotation(sample, "/Widget")
+    writer = PdfWriter(clone_from=sample)
+    page = writer.pages[0]
+    contents = DecodedStreamObject()
+    detail = b"BT /F1 8 Tf 320 380 Td " + b" 0 -12 Td ".join(
+        b"(A visible native environmental survey header.) Tj" for _ in range(6)) + b" ET"
+    contents.set_data(page.get_contents().get_data() + b"\n" + detail)
+    page.replace_contents(contents)
+    writer.write(sample)
+    settings = Settings("api", sample.parent, "https://example.test/v1", "synthetic", "test")
+    monkeypatch.setattr("app.main.load_settings", lambda: settings)
+
+    def widget_ink(image):
+        width, height = image.size
+        with image.crop((width / 10, height * 0.5125, width * 29 / 60, height * 0.6125)) as widget:
+            assert widget.getextrema()[0][0] < 200
+
+    calls = []
+    def extract(req, pages, settings, images, **kwargs):
+        assert len(pdf_screen.compact(pages[0])) >= 200
+        assert "1234" not in pages[0] and list(images) == [1]
+        with Image.open(io.BytesIO(images[1])) as image:
+            widget_ink(image)
+        calls.append("analysis")
+        return Extraction(candidates=[Candidate(indicatorId=1, page=1, quote="", valueText="Visible measurement",
+            statementKind="UNCLEAR", period=None, scope=None, measurements=[], evidenceType="IMAGE",
+            visualEvidence=[dict(page=1, observation="A filled measurement field is visible.",
+                                 transcribedText="MEASURED 1234 mg/L")])])
+
+    monkeypatch.setattr(pdf_screen, "responses_extract", extract)
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: pytest.fail("Sufficient native text invoked OCR"))
+    body = request(sample)
+    body.pop("page")
+    body["indicators"] = [dict(id=1, framework="TEST", code="WATER", name="Water survey",
+                               requirements="measured water", inputType="file", siteScoped=False)]
+    with TestClient(app) as client:
+        analysis = client.post("/screen", json=body)
+        preview = client.post("/screen/page", json=request(sample))
+        monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: [
+            ("MEASURED 1234 mg/L", [(350, 1070), (1200, 1070), (1200, 1170), (350, 1170)], 0.97)])
+        ocr = client.post("/ocr", json=request(sample))
+
+    assert analysis.status_code == 200 and analysis.json()["status"] == "SUCCEEDED"
+    assert calls == ["analysis"]
+    assert analysis.json()["candidates"][0]["visualEvidence"][0]["transcribedText"] == "MEASURED 1234 mg/L"
+    assert preview.status_code == 200
+    with Image.open(io.BytesIO(preview.content)) as image:
+        widget_ink(image)
+    assert ocr.status_code == 200 and ocr.json()["source"] == "MIXED"
+    assert ocr.json()["blocks"][-1]["text"] == "MEASURED 1234 mg/L"
+
+
+@pytest.mark.parametrize("route", ["/ocr", "/screen/page"])
+@pytest.mark.parametrize("failure", [None, "initialize", "convert"])
+def test_form_environment_closes_inside_shared_lock_and_retry_succeeds(sample, monkeypatch, route, failure):
+    text_pdf_with_annotation(sample, "/Widget")
+    initialize = pdfium.PdfDocument.init_forms
+    close = raw.FPDFDOC_ExitFormFillEnvironment
+    events = []
+
+    def initialized(document):
+        assert PDFIUM_LOCK.locked()
+        result = initialize(document)
+        assert document.formenv is not None
+        events.append("initialize")
+        return result
+
+    def closed(handle):
+        assert PDFIUM_LOCK.locked()
+        events.append("close")
+        close(handle)
+
+    def lines(image):
+        assert events[-1] == "close" and not PDFIUM_LOCK.locked()
+        return ocr_line(image)
+
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lines)
+    monkeypatch.setattr(pdfium.PdfDocument, "init_forms", initialized)
+    monkeypatch.setattr(raw, "FPDFDOC_ExitFormFillEnvironment", closed)
+    with TestClient(app) as client:
+        with monkeypatch.context() as changes:
+            def fail(document):
+                if failure == "initialize":
+                    initialized(document)
+                raise pdfium.PdfiumError("synthetic form failure")
+            if failure == "initialize":
+                changes.setattr(pdfium.PdfDocument, "init_forms", fail)
+            elif failure == "convert":
+                changes.setattr(pdfium.PdfBitmap, "to_pil", fail)
+            first = client.post(route, json=request(sample))
+        assert first.status_code == (422 if failure else 200)
+        assert events == ["initialize", "close"] and not PDFIUM_LOCK.locked()
+        retry = client.post(route, json=request(sample))
+
+    assert retry.status_code == 200
+    assert events == ["initialize", "close", "initialize", "close"] and not PDFIUM_LOCK.locked()
 
 
 @pytest.fixture

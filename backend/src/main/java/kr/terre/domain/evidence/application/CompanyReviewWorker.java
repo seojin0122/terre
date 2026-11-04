@@ -20,6 +20,7 @@ public class CompanyReviewWorker {
     private final PdfScreener screener;
     private final FileStore files;
     private final CompanyEvidenceAnalyzer analyzer;
+    private final CompanyReviewSourceChunks sourceChunks;
 
     public void run(Actor actor,long id,String token) {
         var review=reviews.find(id).orElseThrow();
@@ -41,7 +42,7 @@ public class CompanyReviewWorker {
                     if(previous.isPresent() && complete(previous.get().status())) continue;
                     if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
                     documents.removeIf(d -> d.ref().equals(ref));
-                    DocumentResult result=analyze(actor,review.orgId(),doc,ref,batch);
+                    DocumentResult result=analyze(actor,review.orgId(),doc,ref,batch,previous.isPresent());
                     documents.add(result);
                     if(!save(id,token,Phase.DOCUMENTS,documents,findings,issues)) return;
                 }
@@ -67,6 +68,12 @@ public class CompanyReviewWorker {
                     pending.addFirst(batch.subList(0,mid));
                     continue;
                 }
+                if(result!=null && "REVIEW_CONTEXT_LIMIT".equals(result.errorCode()) && batch.size()==1) {
+                    var chunked=sourceChunks.review(request,() -> save(id,token,Phase.REVIEW,documents,findings,issues));
+                    if(chunked==null) return;
+                    result=chunked.result();
+                    issues.addAll(chunked.issues());
+                }
                 try { findings.addAll(CompanyReviewRules.validate(request,result)); }
                 catch(IllegalArgumentException e) {
                     issues.add("REVIEW_BATCH:"+batchIndex+":"+(result==null || result.errorCode()==null?"INVALID_REVIEW_OUTPUT":result.errorCode()));
@@ -91,7 +98,7 @@ public class CompanyReviewWorker {
         } catch(CompanyEvidenceSources.InputTooLarge e) { return true; }
     }
 
-    private DocumentResult analyze(Actor actor,long org,Document doc,String ref,List<PdfAnalysis.Definition> definitions) {
+    private DocumentResult analyze(Actor actor,long org,Document doc,String ref,List<PdfAnalysis.Definition> definitions,boolean retry) {
         if(!doc.fileName().toLowerCase(Locale.ROOT).endsWith(".pdf"))
             return new DocumentResult(ref,"UNSUPPORTED",null,List.of(),definitions,"MANUAL_REVIEW_REQUIRED");
         try {
@@ -99,7 +106,8 @@ public class CompanyReviewWorker {
             if(path.isEmpty() || !files.fingerprint(path.get()).equals(doc.fingerprint()))
                 return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
             if(doc.kind()==DocumentKind.UPLOAD) {
-                var pdf=pdfs.analyze(actor,doc.id(),definitions.stream().map(PdfAnalysis.Definition::id).toList());
+                var ids=definitions.stream().map(PdfAnalysis.Definition::id).toList();
+                var pdf=retry?pdfs.analyze(actor,doc.id(),ids,true):pdfs.analyze(actor,doc.id(),ids);
                 if(!pdf.fileSha256().equals(doc.fingerprint()))
                     return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
                 if(!pdf.indicators().equals(definitions))

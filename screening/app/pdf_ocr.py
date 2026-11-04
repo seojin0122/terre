@@ -291,9 +291,13 @@ def remove_native_duplicates(blocks: list[TextBlock], native_regions) -> list[Te
 def open_pdf(stream, page_number):
     with PDFIUM_LOCK:
         document = pdfium.PdfDocument(stream)
-        if page_number > len(document):
+        try:
+            document.init_forms()
+            if page_number > len(document):
+                raise AnalysisError("PAGE_NOT_FOUND")
+        except Exception:
             document.close()
-            raise AnalysisError("PAGE_NOT_FOUND")
+            raise
     try:
         yield document
     finally:

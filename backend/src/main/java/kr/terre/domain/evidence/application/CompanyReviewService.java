@@ -73,7 +73,7 @@ public class CompanyReviewService {
         var review=authorizedReview(actor,id);
         var document=review.snapshot().documents().stream().filter(d -> d.kind()==kind && d.id()==documentId)
                 .findFirst().orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
-        if(page<1 || page>100) throw new CustomException(ErrorCode.INVALID_REQUEST);
+        if(page<1 || page>PdfAnalysis.MAX_PAGE_COUNT) throw new CustomException(ErrorCode.INVALID_REQUEST);
         var path=sources.open(review.orgId(),document)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
         try {

@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.domain.evidence.model.UploadFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -36,7 +37,7 @@ class LocalFileStore implements FileStore {
             int read;
             while ((read = in.read(block)) != -1) {
                 size += read;
-                if (size > 30L * 1024 * 1024) throw new IOException("파일 크기 제한 초과");
+                if (size > UploadFileType.PDF_MAX_BYTES) throw new IOException("파일 크기 제한 초과");
                 digest.update(block, 0, read);
             }
         }

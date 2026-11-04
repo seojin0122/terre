@@ -200,6 +200,27 @@ class CompanyReviewIntegrationTest {
         Files.writeString(file,"%PDF-1.7 later file");
         mvc.perform(get(path).with(authentication(owner))).andExpect(status().isNotFound());
     }
+    @Test void 회사_종합_재시도는_부분_완료_PDF의_실패_단위를_다시_실행한다() throws Exception {
+        doAnswer(inv -> {
+            List<PdfAnalysis.Definition> definitions=inv.getArgument(2);
+            var candidate=new PdfAnalysis.Candidate(definitions.get(0).id(),1,"source","source",
+                    PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of());
+            return new PdfAnalysis.Result(PdfAnalysis.Status.PARTIAL,screener.version(),1,List.of(candidate),List.of(),null,
+                    List.of(new PdfAnalysis.AnalysisUnit(1,1,definitions.stream().map(PdfAnalysis.Definition::id).toList(),
+                        PdfAnalysis.UnitStatus.FAILED,"UNGROUNDED_CANDIDATE")));
+        }).when(screener).analyze(any(),anyString(),anyList());
+        assertThat(start(false).get("status").asString()).isEqualTo("PARTIAL");
+        when(screener.analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class))).thenAnswer(inv -> {
+            PdfAnalysis.Resume resume=inv.getArgument(3);
+            return new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,screener.version(),1,resume.candidates(),List.of(),null,
+                    resume.units().stream().map(u -> new PdfAnalysis.AnalysisUnit(u.firstPage(),u.lastPage(),u.indicatorIds(),
+                        PdfAnalysis.UnitStatus.SUCCEEDED,null)).toList());
+        });
+        assertThat(start(true).get("status").asString()).isEqualTo("SUCCEEDED");
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+        verify(screener,times(1)).analyze(any(),anyString(),anyList(),any(PdfAnalysis.Resume.class));
+    }
+
     @Test void 재시도_생략과_null은_기본값_false로_받는다() throws Exception {
         String omitted="{\"periodStart\":\"2026-01-01\",\"periodEnd\":\"2026-12-31\"}";
         mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(omitted)).andExpect(status().isOk());
@@ -257,6 +278,65 @@ class CompanyReviewIntegrationTest {
         assertThat(result.get("findings").size()).isEqualTo(20);
         assertThat(result.get("status").asString()).isEqualTo("SUCCEEDED");
         assertThat(result.get("issues").size()).isZero();
+    }
+
+    @Test void 출처_595개도_조각별_대조와_종합후_원래_출처로_조회하고_기존_근거는_보존한다() throws Exception {
+        sourceRows(595);
+        var seen=new java.util.HashSet<String>();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        chunkAnalyzer(seen,calls,new java.util.concurrent.atomic.AtomicBoolean(false));
+        var result=start(false);
+        assertThat(result.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(calls.get()).isGreaterThan(2);
+        assertThat(seen.stream().filter(s -> s.startsWith("evidence:")).count()).isEqualTo(595);
+        assertThat(result.at("/findings/0/sourceRefs").size()).isPositive();
+        var catalog=new java.util.HashSet<String>();
+        result.get("sources").forEach(s -> catalog.add(s.get("ref").asString()));
+        result.get("findings").forEach(f -> f.get("sourceRefs").forEach(ref -> assertThat(catalog).contains(ref.asString())));
+        assertThat(result.get("sources").toString()).doesNotContain("DERIVED_REVIEW");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isEqualTo(595);
+    }
+
+    @Test void 출처_조각_실패는_자료요청을_확정하지_않고_같은_실행을_재시도한다() throws Exception {
+        sourceRows(595);
+        var seen=new java.util.HashSet<String>();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var fail=new java.util.concurrent.atomic.AtomicBoolean(true);
+        chunkAnalyzer(seen,calls,fail);
+        var first=start(false);
+        assertThat(first.get("status").asString()).isEqualTo("PARTIAL");
+        assertThat(first.at("/findings/0/task/kind").asString()).isEqualTo("UPDATE_ANALYSIS");
+        assertThat(first.at("/findings/0/assessment").asString()).isIn("PARTIAL","UNCLEAR");
+        fail.set(false);
+        var retry=start(true);
+        assertThat(retry.get("id").asLong()).isEqualTo(first.get("id").asLong());
+        assertThat(retry.get("attempts").asInt()).isEqualTo(2);
+        assertThat(retry.get("status").asString()).isEqualTo("SUCCEEDED");
+        verify(screener,times(1)).analyze(any(),anyString(),anyList());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evidence WHERE org_id=?",Long.class,org)).isEqualTo(595);
+    }
+
+    private void sourceRows(int count) {
+        jdbc.batchUpdate("""
+                INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,confidence,verification,class,updated_at,origin_key)
+                VALUES(?,?,?,'MANUAL','HIGH','PREDICTED','CORP_INPUT',now(),?)
+                """,java.util.stream.IntStream.range(0,count).mapToObj(n -> new Object[]{org,item,"registered source "+n,"synthetic:"+n}).toList());
+    }
+
+    private void chunkAnalyzer(java.util.Set<String> seen,java.util.concurrent.atomic.AtomicInteger calls,
+            java.util.concurrent.atomic.AtomicBoolean fail) {
+        doAnswer(inv -> {
+            Request req=inv.getArgument(0);
+            calls.incrementAndGet();
+            var target=req.items().get(0);
+            boolean derived=target.sources().get(0).kind().equals("DERIVED_REVIEW");
+            if(!derived && fail.getAndSet(false)) return new Result(List.of(),"REVIEW_TIMEOUT");
+            if(!derived) target.sources().forEach(s -> seen.add(s.ref()));
+            var refs=derived?target.sources().stream().map(Source::ref).distinct().toList():List.of(target.sources().get(0).ref());
+            return new Result(List.of(new Finding(target.indicator().id(),target.siteId(),derived?Assessment.SUPPORT_FOUND:Assessment.PARTIAL,
+                    "원문 대조 자료 발견",List.of(),refs,derived?null:new SuggestedTask(TaskKind.VERIFY_EVIDENCE,
+                    "기존 자료 확인","원문을 확인해 주세요.",Priority.MEDIUM))),null);
+        }).when(analyzer).review(any());
     }
 
     @Test void 진행_조회는_신규_자료를_재수집하지_않는다() throws Exception {
