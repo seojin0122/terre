@@ -487,6 +487,15 @@
   flex-direction: column;
   gap: 14px;
 }
+.report-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
 .report-form-item {
   margin: 0;
   font-size: 14px;
