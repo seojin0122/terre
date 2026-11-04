@@ -9,6 +9,7 @@ import { MapPanel } from './MapPanel';
 import { RegionSearch } from './RegionSearch';
 import { NARROW } from './layout';
 import { journeySearch } from '../lib/journey';
+import { useAuth } from '../lib/auth';
 import { MapProvider, useMapView } from './scene';
 import '../styles/map.css';
 
@@ -21,6 +22,7 @@ const STEPS = [
 ];
 
 export function AnalysisPage() {
+  const { me } = useAuth();
   const { pathname } = useLocation();
   const step = Math.max(0, STEPS.findIndex(x => x.to === pathname));
   // 다른 메뉴에서 돌아왔을 때 브라우저 탭 제목이 그 메뉴 이름으로 남지 않게
@@ -40,7 +42,7 @@ export function AnalysisPage() {
     <div className="scene">
       <div ref={host} className="scene-map" />
       {map && (
-        <MapProvider map={map}>
+        <MapProvider key={`${me?.id}:${me?.role}:${me?.org?.id ?? ''}`} map={map}>
           <div className="subbar">
             <RegionSearch />
           </div>
@@ -81,7 +83,7 @@ function Legend() {
   const s = useMapView();
   const kinds = s.mapLayers.filter(l => s.kindOn(l.code));
   // 사업장 반경은 고른 사업장의 집계가 왔을 때만(원이 그려졌을 때)
-  const rings = s.layers.rings && !!s.sites.nearby.data?.radiiM.length;
+  const rings = s.layers.rings && !!s.sites.radiiM?.length;
   if (!s.hexLegend && !s.layers.admin && !s.layers.relief && !kinds.length && !rings) return null;
   const layers = <>
       {s.layers.admin && <div><i style={{ border: '1.5px dashed #6b7280' }} />행정경계</div>}
@@ -92,7 +94,7 @@ function Legend() {
         </div>
       ))}
       {s.layers.relief && <div><i style={{ background: 'linear-gradient(135deg,#8b929c,#e3e6eb)' }} />고도(음영기복)</div>}
-      {rings && <div><i style={{ border: '1.5px dashed #1e80fd', borderRadius: '50%' }} />사업장 반경 {s.sites.nearby.data?.radiiM.map(r => r / 1000).join(' · ')} km</div>}
+      {rings && <div><i style={{ border: '1.5px dashed #1e80fd', borderRadius: '50%' }} />사업장 반경 {s.sites.radiiM?.map(r => r / 1000).join(' · ')} km</div>}
   </>;
   return <div className="legend" aria-label="범례">
     {s.hexLegend ? <>

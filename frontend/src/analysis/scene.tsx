@@ -71,9 +71,13 @@ function useMapState(map: MapCtl) {
   const [notice, setNotice] = useState<string | null>(null);
   // 지역을 빠르게 바꿀 때 늦게 도착한 예전 요약은 버린다
   const seq = useRef(0);
+  const autoRegion = useRef(false);
+  const lastSite = useRef<string | null>(null);
+  useEffect(() => () => { ++seq.current; lastSite.current = null; }, []);
 
   /** 고른 지역을 바꾸고 지도에 알린 뒤, 요약 · 보호종 카드를 받는다. fit 이 아니면(지도에서 더하기 · 빼기) 지도를 옮기지 않는다 */
-  const apply = useCallback((list: PickedRegion[], fit = true) => {
+  const apply = useCallback((list: PickedRegion[], fit = true, fromSite = false) => {
+    setNotice(null);
     setPicked(list);
     const c = combined(list);
     map.showRegion(fit || !c ? c : { ...c, bbox: undefined }, pad());
@@ -92,6 +96,13 @@ function useMapState(map: MapCtl) {
     ]).then(([d, sp]) => {
       if (my !== seq.current) return;
       const detail = d.status === 'fulfilled' ? d.value : null;
+      if (fromSite && c && detail) {
+        // 사업장 중심은 그대로 두고 지역의 정식 명칭·이름표 위치만 보완한다.
+        const region: PickedRegion = { code: detail.code, name: detail.name, fullName: detail.fullName,
+          level: detail.level, at: detail.center };
+        setPicked([region]);
+        map.showRegion(region, pad());
+      }
       // 여러 곳: 이름표를 합친 구역 안의 한 점으로 옮기고, 검색으로 더했으면 합친 범위로 지도를 맞춘다
       if (c && list.length > 1 && detail) map.showRegion({ ...c, at: detail.center, bbox: fit ? detail.bbox : undefined }, pad());
       setInfo({
@@ -109,6 +120,7 @@ function useMapState(map: MapCtl) {
    * 시군구를 고르거나 add 가 아니면 그곳 하나만. null 이면 모두 지운다
    */
   const selectRegion = useCallback((r: PickedRegion | null, add = false) => {
+    autoRegion.current = false;
     setNotice(null);
     if (!r) return apply([]);
     const emdOnly = picked.length > 0 && picked.every(x => x.level === 'EMD');
@@ -132,6 +144,28 @@ function useMapState(map: MapCtl) {
   const { me } = useAuth();
   const sites = useSiteState(map, me?.role === 'CORP');
   const { chooseSite } = sites;
+  const selectedId = sites.site?.id;
+  const siteLng = sites.site?.lng;
+  const siteLat = sites.site?.lat;
+  const siteRegionCode = sites.site?.regionCode;
+  const siteRegionName = sites.site?.regionName;
+  // 외부 URL·서버 사업장 선택을 지도와 맞춘다. 원시 선택값이 바뀔 때만 실행해 재렌더 반복을 막는다.
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    const key = JSON.stringify([selectedId, siteLng, siteLat, siteRegionCode]);
+    if (lastSite.current === key) return;
+    lastSite.current = key;
+    // 같은 사업장의 단순 재조회·단계 이동은 사용자가 고른 지역을 덮지 않는다.
+    if (selectedId != null && siteRegionCode && siteLng != null && siteLat != null) {
+      autoRegion.current = true;
+      apply([{ code: siteRegionCode, name: siteRegionName ?? '지역 정보 불러오는 중',
+        fullName: siteRegionName ?? '지역 정보 불러오는 중', level: 'EMD', at: [siteLng, siteLat] }], false, true);
+    } else if (autoRegion.current) {
+      autoRegion.current = false;
+      apply([]);
+    }
+  }, [apply, selectedId, siteLng, siteLat, siteRegionCode, siteRegionName]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     map.setHandlers({ onRegionClick: (r, shift) => selectRegion(r, multi || shift), onSiteClick: chooseSite });

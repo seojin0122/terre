@@ -1,7 +1,7 @@
 // 내 사업장 상태: 목록, 고른 사업장(주소의 ?site= 라서 단계를 옮겨도 이어진다), 고른 사업장의 영역과 주변 집계(기능명세 8 · 10행).
 // 지도에는 사업장 점 · 고른 사업장의 영역 · 분석 반경 원을 알린다.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, ApiError, type Site, type SiteDetail, type SiteNearby } from '../../lib/api';
 import type { LngLat, MapCtl } from '../../lib/map';
@@ -40,12 +40,8 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
   const nearby = useLoad(`nearby:${key}`, () => (site ? api.get<SiteNearby>(`/sites/${site.id}/nearby`) : Promise.resolve(null)),
     '알 수 없는 오류가 났습니다.');
 
-  // 고른 사업장으로 지도를 옮길지. 들어올 때 주소에 사업장이 있으면 그리로 간다
-  const flyTo = useRef<number | null>(siteId);
-
-  /** 사업장 고르기(null 이면 고르지 않음). 지도는 주변 집계가 오면 가장 큰 반경이 다 보이게 옮긴다 */
+  /** 사업장 고르기(null 이면 고르지 않음). 주소 변경 뒤 선택 좌표로 바로 이동한다. */
   const chooseSite = useCallback((id: number | null, saved?: Pick<Site, 'id' | 'orgId'>) => {
-    flyTo.current = id;
     setSp(prev => {
       const next = new URLSearchParams(prev);
       // 새 등록 응답은 목록 재조회보다 먼저 도착한다. 그 응답의 소속을 사용해 바로 선택한다.
@@ -60,17 +56,24 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
     map.setSites(sites ?? [], site?.id ?? null);
   }, [map, sites, site?.id]);
 
+  // 위치 수정 뒤 목록·상세가 서로 다른 순서로 도착해도 옛 중심에 새 도형/반경을 그리지 않는다.
+  const geometryCurrent = !!site && detail.data?.id === site.id
+    && detail.data.lat === site.lat && detail.data.lng === site.lng && detail.data.regionCode === site.regionCode;
+  const radiiM = geometryCurrent ? nearby.data?.radiiM : undefined;
   useEffect(() => {
     const center: LngLat | null = site ? [site.lng, site.lat] : null;
-    map.showSiteArea(center, detail.data?.boundary ?? null, nearby.data?.radiiM ?? []);
-  }, [map, site, detail.data, nearby.data]);
+    map.showSiteArea(center, geometryCurrent ? detail.data?.boundary ?? null : null, radiiM ?? []);
+  }, [map, site, detail.data, geometryCurrent, radiiM]);
 
+  const selectedId = site?.id;
+  const lat = site?.lat;
+  const lng = site?.lng;
   useEffect(() => {
-    if (!site || flyTo.current !== site.id || nearby.loading) return;
-    flyTo.current = null;
-    // 주변 집계를 못 받았으면 사업장 둘레 2 km 가 보이게
-    map.flyToSite([site.lng, site.lat], nearby.data ? Math.max(...nearby.data.radiiM) : 2000, pad());
-  }, [map, site, nearby.loading, nearby.data]);
+    if (selectedId == null || lat == null || lng == null) return;
+    // 기존 2km 카메라 맞춤을 즉시 사용한다. 실제 진단 반경은 서버 집계 그대로다.
+    // 집계가 늦게 와도 사용자가 옮긴 지도나 3D 시점을 다시 초기화하지 않는다.
+    map.flyToSite([lng, lat], 2000, pad());
+  }, [map, selectedId, lat, lng]);
 
   // 왼쪽 메뉴의 '열린 프로젝트'에 고른 사업장 이름
   const { setOpenProject } = useOpenProject();
@@ -86,6 +89,8 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
     site,
     detail,
     nearby,
+    /** 실제 지도에 그린 반경. 목록과 상세 위치가 일치한 뒤에만 공개한다. */
+    radiiM,
     chooseSite,
     reload,
   };
