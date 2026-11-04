@@ -57,6 +57,8 @@
 
 `sources.ref`는 사업장 등록 `site:7`, 등록 근거 `evidence:1`, 설명 `explanation:2`, 진단 `assessment:3`, 모니터링 `monitoring:4`, 과거 보고서 `report:5`, 프로젝트 집계 `project:6`, 문서 후보 `pdf:UPLOAD:8#0:0` 형식이다. `content`는 검토 당시 구조화 자료의 JSON 또는 문서 후보의 출처·인용·사진 관찰 텍스트다. `current=false` 자료는 과거/이전 입력 시점이다. `findings.sourceRefs`는 반환된 `sources.ref`로 모두 해석할 수 있다. 다른 회사 출처나 없는 출처는 거절한다.
 
+승인한 PDF 범위도 `REGISTERED_EVIDENCE`로 읽되 `state`는 원문의 `statementKind`를 보존한다. `content.evidence.pdf_range_details`에는 범위와 원문 인용·기간·대상을 함께 전달한다. `verification=VERIFIED`는 원문 확인을 뜻하며 계획·미측정·미실시를 실제 측정 완료로 바꾸지 않는다. 과거 상세에 원문 상태가 없으면 `UNCLEAR`로 전달하고 기존 행은 수정하지 않는다.
+
 `SITE_REGISTRATION`은 `siteId`가 가리키는 활성 사업장의 `USER_RECORDED` 등록 사실이다. `content`에는 당시 사업장 이름, 업종 코드·이름, 지역 코드·이름, 위도·경도, 면적(ha), 경계 유무, 공정·규모·원료·활동 메모·발전원 코드가 들어간다. 미등록 값은 null이다. 사업장별 항목에는 해당 사업장 등록값만 전달하며, 삭제·타기업 사업장은 제외한다. 이 출처만으로 지도·진단·관측 결과 또는 공식 근거 충족 여부를 확인할 수 없다.
 
 `findings` 예시:

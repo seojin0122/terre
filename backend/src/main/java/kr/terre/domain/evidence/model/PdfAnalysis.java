@@ -29,15 +29,6 @@ public record PdfAnalysis(long id, long uploadId, long orgId, Status status, Str
         public AnalysisUnit(int firstPage, int lastPage, List<Long> indicatorIds, UnitStatus status, String errorCode) {
             this(firstPage, lastPage, indicatorIds, status, errorCode, 0);
         }
-        @com.fasterxml.jackson.annotation.JsonCreator
-        public static AnalysisUnit fromJson(@com.fasterxml.jackson.annotation.JsonProperty("firstPage") int firstPage,
-                @com.fasterxml.jackson.annotation.JsonProperty("lastPage") int lastPage,
-                @com.fasterxml.jackson.annotation.JsonProperty("indicatorIds") List<Long> indicatorIds,
-                @com.fasterxml.jackson.annotation.JsonProperty("status") UnitStatus status,
-                @com.fasterxml.jackson.annotation.JsonProperty("errorCode") String errorCode,
-                @com.fasterxml.jackson.annotation.JsonProperty("attempts") Integer attempts) {
-            return new AnalysisUnit(firstPage, lastPage, indicatorIds, status, errorCode, attempts == null ? 0 : attempts);
-        }
         public AnalysisUnit {
             indicatorIds = List.copyOf(indicatorIds);
             if (firstPage < 1 || lastPage < firstPage || lastPage > MAX_PAGE_COUNT
@@ -82,7 +73,15 @@ public record PdfAnalysis(long id, long uploadId, long orgId, Status status, Str
         }
     }
 
-    public record RangeDetails(long analysisId, int ordinal, long reviewedBy, List<VisualRange> ranges) {}
+    public record RangeDetails(long analysisId, int ordinal, long reviewedBy, List<VisualRange> ranges,
+            StatementKind statementKind, String quote, String period, String scope) {
+        public RangeDetails(long analysisId, int ordinal, long reviewedBy, List<VisualRange> ranges) {
+            this(analysisId, ordinal, reviewedBy, ranges, StatementKind.UNCLEAR, null, null, null);
+        }
+        public RangeDetails {
+            statementKind = statementKind == null ? StatementKind.UNCLEAR : statementKind;
+        }
+    }
     public record RangeEvidence(long id, long uploadId, long indicatorId, Long siteId, String valueText,
             OffsetDateTime reviewedAt, RangeDetails details) {}
 

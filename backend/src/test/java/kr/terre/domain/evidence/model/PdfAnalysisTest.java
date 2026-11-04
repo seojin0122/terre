@@ -6,14 +6,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PdfAnalysisTest {
-    @Test void 처리단위_시도수는_이전_JSON과_생성자를_0으로_읽고_음수는_거부한다() {
-        var json = new tools.jackson.databind.ObjectMapper();
-        var legacy = json.readValue("{\"firstPage\":1,\"lastPage\":1,\"indicatorIds\":[1],\"status\":\"FAILED\",\"errorCode\":\"ANALYSIS_TIMEOUT\"}",
-                PdfAnalysis.AnalysisUnit.class);
-        assertThat(legacy.attempts()).isZero();
-        assertThat(legacy).isEqualTo(new PdfAnalysis.AnalysisUnit(1,1,List.of(1L),PdfAnalysis.UnitStatus.FAILED,"ANALYSIS_TIMEOUT"));
-        var attempted = new PdfAnalysis.AnalysisUnit(1,1,List.of(1L),PdfAnalysis.UnitStatus.FAILED,"ANALYSIS_TIMEOUT",3);
-        assertThat(json.readValue(json.writeValueAsString(attempted),PdfAnalysis.AnalysisUnit.class)).isEqualTo(attempted);
+    @Test void 처리단위_생성자의_기본_시도수는_0이고_음수는_거부한다() {
+        assertThat(new PdfAnalysis.AnalysisUnit(1,1,List.of(1L),PdfAnalysis.UnitStatus.FAILED,"ANALYSIS_TIMEOUT").attempts()).isZero();
         assertThatThrownBy(() -> new PdfAnalysis.AnalysisUnit(1,1,List.of(1L),PdfAnalysis.UnitStatus.FAILED,"ANALYSIS_TIMEOUT",-1))
                 .isInstanceOf(IllegalArgumentException.class);
     }

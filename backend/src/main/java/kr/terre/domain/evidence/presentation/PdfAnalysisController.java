@@ -8,7 +8,6 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import kr.terre.domain.evidence.application.PdfAnalysisService;
-import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.CurrentActor;
 import lombok.RequiredArgsConstructor;
@@ -49,17 +48,17 @@ public class PdfAnalysisController {
             @NotEmpty @Size(max = 50) List<@NotNull @PositiveOrZero Integer> rangeOrdinals) {}
 
     @PostMapping("/api/v1/screenings/{id}/candidates/{ordinal}/range-evidence")
-    public ResponseEntity<PdfAnalysis.RangeEvidence> registerRanges(@CurrentActor Actor actor, @PathVariable long id,
+    public ResponseEntity<RangeEvidenceResponse> registerRanges(@CurrentActor Actor actor, @PathVariable long id,
             @PathVariable int ordinal, @Valid @RequestBody RangeRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(analyses.registerRanges(actor, id, ordinal, request.siteId(), request.rangeOrdinals()));
+                .body(RangeEvidenceResponse.from(analyses.registerRanges(actor, id, ordinal, request.siteId(), request.rangeOrdinals())));
     }
 
     @GetMapping("/api/v1/screenings/{id}/candidates/{ordinal}/range-evidence")
-    public ResponseEntity<PdfAnalysis.RangeEvidence> readRanges(@CurrentActor Actor actor, @PathVariable long id,
+    public ResponseEntity<RangeEvidenceResponse> readRanges(@CurrentActor Actor actor, @PathVariable long id,
             @PathVariable int ordinal, @RequestParam(required = false) Long siteId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(analyses.readRangeEvidence(actor, id, ordinal, siteId));
+                .body(RangeEvidenceResponse.from(analyses.readRangeEvidence(actor, id, ordinal, siteId)));
     }
 
     @GetMapping("/api/v1/uploads/{id}/screenings")

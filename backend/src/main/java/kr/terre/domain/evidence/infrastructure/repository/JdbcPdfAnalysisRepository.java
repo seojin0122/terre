@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
+import kr.terre.domain.evidence.infrastructure.PdfAnalysisUnitJson;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -42,6 +43,7 @@ public class JdbcPdfAnalysisRepository implements PdfAnalysisRepository {
             String extractor, List<PdfAnalysis.Definition> indicators, boolean retry) {
         String token = UUID.randomUUID().toString();
         // 응답 상한 900초보다 긴 임대다. 중단된 실행만 재확보하고 이전 실행의 늦은 저장은 token으로 막는다.
+        // 원문 오류는 재확보 중에도 남겨 검증된 완료 결과 전까지 승인 차단을 유지한다.
         List<Long> acquired = jdbc.query("""
                 INSERT INTO pdf_analysis(upload_id,org_id,requested_by,request_hash,file_sha256,extractor,
                     indicators,status,lease_token,lease_until)
@@ -49,7 +51,6 @@ public class JdbcPdfAnalysisRepository implements PdfAnalysisRepository {
                 ON CONFLICT(upload_id,request_hash) DO UPDATE SET
                     status='PROCESSING',lease_token=excluded.lease_token,lease_until=excluded.lease_until,
                     attempts=pdf_analysis.attempts+1,
-                    error_code=CASE WHEN pdf_analysis.status='PARTIAL' THEN pdf_analysis.error_code ELSE NULL END,
                     updated_at=clock_timestamp()
                 WHERE pdf_analysis.status='FAILED' OR (pdf_analysis.status='PARTIAL' AND ?::boolean) OR
                     (pdf_analysis.status='PROCESSING' AND pdf_analysis.lease_until<clock_timestamp())
@@ -84,7 +85,8 @@ public class JdbcPdfAnalysisRepository implements PdfAnalysisRepository {
                     lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
                 WHERE id=? AND lease_token=?::uuid AND status='PROCESSING'
                 """, result.status().name(), result.pageCount(), result.errorCode(),
-                json.writeValueAsString(result.warnings()), json.writeValueAsString(result.units()), id, token);
+                json.writeValueAsString(result.warnings()),
+                json.writeValueAsString(result.units().stream().map(PdfAnalysisUnitJson::from).toList()), id, token);
         if (changed == 0) return false;
         jdbc.update("DELETE FROM pdf_evidence_candidate WHERE analysis_id=?", id);
         for (int i = 0; i < result.candidates().size(); i++) {
@@ -104,6 +106,18 @@ public class JdbcPdfAnalysisRepository implements PdfAnalysisRepository {
         // 정의 확인과 근거 등록 사이에 관리자 갱신이 끼어들지 않도록 짧게 한 행만 잠근다.
         if (jdbc.query("SELECT id FROM indicator WHERE id=? FOR SHARE", (rs, n) -> rs.getLong(1),
                 candidate.indicatorId()).isEmpty()) throw new CustomException(ErrorCode.INDICATOR_NOT_FOUND);
+        // 지표 다음에 실행 행을 잠가 재확보·완료와 신규 승인을 같은 실행 기준으로 직렬화한다.
+        if (jdbc.query("SELECT id FROM pdf_analysis WHERE id=? AND org_id=? FOR UPDATE", (rs, n) -> rs.getLong(1),
+                analysis.id(), analysis.orgId()).isEmpty()) throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
+        var latest = find(analysis.id()).orElseThrow();
+        if (latest.status() != PdfAnalysis.Status.SUCCEEDED && latest.status() != PdfAnalysis.Status.PARTIAL)
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
+        if (PdfAnalysis.sourceError(latest.errorCode())) throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+        if (details.analysisId() != latest.id() || details.ordinal() < 0 || details.ordinal() >= latest.candidates().size()
+                || !latest.candidates().get(details.ordinal()).equals(candidate)
+                || !latest.fileSha256().equals(analysis.fileSha256()) || !latest.extractor().equals(analysis.extractor())
+                || !latest.indicators().equals(analysis.indicators()))
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
         var input = indicators.activeDefinition(candidate.indicatorId())
                 .orElseThrow(() -> new CustomException(ErrorCode.INDICATOR_NOT_FOUND));
         var current = indicators.screeningDefinitions(List.of(candidate.indicatorId())).stream().map(d ->
@@ -158,11 +172,13 @@ public class JdbcPdfAnalysisRepository implements PdfAnalysisRepository {
                 json.getTypeFactory().constructCollectionType(List.class, PdfAnalysis.Definition.class));
         List<String> warnings = json.readValue(rs.getString("warnings"),
                 json.getTypeFactory().constructCollectionType(List.class, String.class));
+        List<PdfAnalysisUnitJson> units = json.readValue(rs.getString("units"),
+                json.getTypeFactory().constructCollectionType(List.class, PdfAnalysisUnitJson.class));
         return new PdfAnalysis(id, rs.getLong("upload_id"), rs.getLong("org_id"),
                 PdfAnalysis.Status.valueOf(rs.getString("status")), rs.getString("extractor"), rs.getInt("page_count"),
                 rs.getString("error_code"), warnings, candidates, definitions, rs.getString("file_sha256"),
                 rs.getInt("attempts"), rs.getObject("created_at", OffsetDateTime.class),
                 rs.getObject("updated_at", OffsetDateTime.class),
-                json.readValue(rs.getString("units"), json.getTypeFactory().constructCollectionType(List.class, PdfAnalysis.AnalysisUnit.class)));
+                units == null ? List.of() : units.stream().map(PdfAnalysisUnitJson::toModel).toList());
     }
 }

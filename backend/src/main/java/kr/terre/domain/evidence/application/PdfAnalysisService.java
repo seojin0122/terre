@@ -102,15 +102,24 @@ public class PdfAnalysisService {
                         .anyMatch(u -> !completedUnits.contains(u));
                 if (unsafeSource || result.status() == PdfAnalysis.Status.FAILED || changedPrefix || lostUnits) {
                     String errorCode = result.errorCode();
+                    if ((result.status() == PdfAnalysis.Status.INVALID_FILE || result.status() == PdfAnalysis.Status.UNSUPPORTED)
+                            && !PdfAnalysis.sourceError(errorCode)) {
+                        errorCode = result.status() == PdfAnalysis.Status.UNSUPPORTED ? "UNSUPPORTED_FILE" : "FILE_UNAVAILABLE";
+                    }
                     if ((changedPrefix || lostUnits) && !unsafeSource && result.status() != PdfAnalysis.Status.FAILED) {
                         errorCode = "INVALID_ANALYZER_OUTPUT";
                     }
-                    if (unsafeSource && result.status() == PdfAnalysis.Status.FAILED) errorCode = previous.errorCode();
+                    var warnings = new java.util.ArrayList<>(result.warnings());
+                    if (unsafeSource) warnings.add("재시도 원본을 확인하지 못했습니다.");
+                    if (PdfAnalysis.sourceError(previous.errorCode()) && !PdfAnalysis.sourceError(errorCode)) {
+                        if (errorCode != null) warnings.add(errorCode);
+                        errorCode = previous.errorCode();
+                    }
                     boolean hasProgress = !previous.candidates().isEmpty() || previous.units().stream()
                             .anyMatch(u -> u.status() != PdfAnalysis.UnitStatus.FAILED);
                     result = new PdfAnalysis.Result(hasProgress ? PdfAnalysis.Status.PARTIAL : result.status(),
                             screener.version(), previous.pageCount(),
-                            previous.candidates(), unsafeSource ? List.of("재시도 원본을 확인하지 못했습니다.") : result.warnings(),
+                            previous.candidates(), warnings.stream().distinct().toList(),
                             errorCode, previous.units());
                 }
             }
@@ -178,11 +187,16 @@ public class PdfAnalysisService {
         if (!analysis.extractor().equals(screener.version())) {
             throw new CustomException(ErrorCode.PDF_ANALYSIS_VERSION_CHANGED);
         }
-        String text = ranges.stream().map(range -> "%s %s ~ %s %s (%s, PDF %d쪽)".formatted(
+        String rangeText = ranges.stream().map(range -> "%s %s ~ %s %s (%s, PDF %d쪽)".formatted(
                 range.metric(), range.lowerBound().toPlainString(), range.upperBound().toPlainString(),
                 range.unit(), range.period(), range.page())).collect(Collectors.joining("\n"));
+        String text = "원문 상태: " + candidate.statementKind() + "\n원문: " + candidate.quote()
+                + (candidate.period() == null ? "" : "\n원문 기간: " + candidate.period())
+                + (candidate.scope() == null ? "" : "\n원문 대상: " + candidate.scope())
+                + "\n대조 범위:\n" + rangeText;
         var saved = analyses.registerRanges(analysis, candidate, siteId, text,
-                new PdfAnalysis.RangeDetails(id, ordinal, actor.memberId(), ranges));
+                new PdfAnalysis.RangeDetails(id, ordinal, actor.memberId(), ranges,
+                        candidate.statementKind(), candidate.quote(), candidate.period(), candidate.scope()));
         if (!saved.details().ranges().equals(ranges)) {
             throw new CustomException(ErrorCode.PDF_RANGE_ALREADY_REGISTERED);
         }

@@ -17,7 +17,7 @@ class HttpPdfScreenerTest {
     private HttpServer server;
     private HttpPdfScreener client;
     private final ObjectMapper json=new ObjectMapper();
-    private final String version="gms-responses:gpt-6-luna:pdf-evidence-v8";
+    private final String version="gms-responses:gpt-6-luna:pdf-evidence-v9";
     private int status=200;
     private String response;
     private final AtomicReference<String> protocol=new AtomicReference<>();
@@ -103,6 +103,37 @@ class HttpPdfScreenerTest {
         response=json.writeValueAsString(new PdfAnalysis.Result(PdfAnalysis.Status.PARTIAL,version,1,
                 List.of(),List.of(),null,List.of(new PdfAnalysis.AnalysisUnit(1,1,List.of(999L),
                     PdfAnalysis.UnitStatus.FAILED,"FAILED"))));
+        assertThat(call().errorCode()).isEqualTo("INVALID_ANALYZER_OUTPUT");
+    }
+
+    @Test void 이전_응답의_누락_후보필드와_단위_시도수는_복원하고_재시도에도_같다() {
+        var candidate = new PdfAnalysis.Candidate(31,1,"legacy text","legacy text",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of());
+        var unit = new PdfAnalysis.AnalysisUnit(1,1,List.of(31L),PdfAnalysis.UnitStatus.FAILED,"ANALYSIS_TIMEOUT");
+        var legacy = (tools.jackson.databind.node.ObjectNode) json.valueToTree(new PdfAnalysis.Result(
+                PdfAnalysis.Status.PARTIAL,version,1,List.of(candidate),List.of(),null,List.of(unit)));
+        ((tools.jackson.databind.node.ObjectNode) legacy.at("/units/0")).remove("attempts");
+        ((tools.jackson.databind.node.ObjectNode) legacy.at("/candidates/0"))
+                .remove(List.of("evidenceType","visualEvidence","visualRanges","ocrRegions"));
+        response = json.writeValueAsString(legacy);
+
+        var first = call();
+        assertThat(first.status()).isEqualTo(PdfAnalysis.Status.PARTIAL);
+        assertThat(first.candidates()).containsExactly(candidate);
+        assertThat(first.units()).containsExactly(unit);
+        var retried = client.analyze(Path.of("synthetic.pdf"),"synthetic.pdf",
+                List.of(new PdfAnalysis.Definition(31,"TNFD","CODE","name","required","text",false)),
+                new PdfAnalysis.Resume(first.candidates(),first.units()));
+        assertThat(retried).isEqualTo(first);
+        assertThat(json.readTree(body.get()).at("/resume/units/0/attempts").asInt()).isZero();
+        assertThat(json.readTree(body.get()).at("/resume/candidates/0/evidenceType").asString()).isEqualTo("TEXT");
+        assertThat(json.readTree(body.get()).at("/resume/candidates/0/visualRanges").size()).isZero();
+    }
+
+    @Test void 잘못된_단위_JSON은_도메인_매핑에서_검증하고_정상_후보로_읽지_않는다() {
+        response = "{\"status\":\"PARTIAL\",\"extractor\":\"" + version + "\",\"pageCount\":1,"
+                + "\"candidates\":[],\"warnings\":[],\"errorCode\":null,\"units\":[{\"firstPage\":1,\"lastPage\":1,"
+                + "\"indicatorIds\":null,\"status\":\"FAILED\",\"errorCode\":\"ANALYSIS_TIMEOUT\"}]}";
         assertThat(call().errorCode()).isEqualTo("INVALID_ANALYZER_OUTPUT");
     }
 

@@ -34,7 +34,7 @@ public class HttpPdfScreener implements PdfScreener {
     HttpPdfScreener(ObjectMapper json,String base,String model,Duration timeout) {
         this.json = json;
         this.url = URI.create(base.replaceAll("/+$", "") + "/screen");
-        this.version = "gms-responses:" + model + ":pdf-evidence-v8";
+        this.version = "gms-responses:" + model + ":pdf-evidence-v9";
         this.timeout=timeout;
     }
 
@@ -51,7 +51,8 @@ public class HttpPdfScreener implements PdfScreener {
             Map<String,Object> payload = new HashMap<>(Map.of("filePath", file.toAbsolutePath().toString(),
                     "fileName", fileName, "indicators", indicators));
             if (resume != null) {
-                var resumed = json.valueToTree(resume);
+                var resumed = json.valueToTree(Map.of("candidates", resume.candidates(),
+                        "units", resume.units().stream().map(PdfAnalysisUnitJson::from).toList()));
                 for (int c = 0; c < resume.candidates().size(); c++) {
                     var ranges = resume.candidates().get(c).visualRanges();
                     for (int r = 0; r < ranges.size(); r++) {
@@ -71,7 +72,12 @@ public class HttpPdfScreener implements PdfScreener {
                 if (response.statusCode() != 200) {
                     return failure("ANALYZER_UNAVAILABLE");
                 }
-                PdfAnalysis.Result result = json.readValue(response.body(), PdfAnalysis.Result.class);
+                PdfAnalysis.Result result;
+                try {
+                    result = json.readValue(response.body(), AnalysisResponseJson.class).toModel();
+                } catch (RuntimeException error) {
+                    return failure("INVALID_ANALYZER_OUTPUT");
+                }
                 if (!version.equals(result.extractor())
                         || result.candidates().stream().anyMatch(c -> indicators.stream().noneMatch(i -> i.id() == c.indicatorId()))
                         || result.units().stream().flatMap(u -> u.indicatorIds().stream())
@@ -92,6 +98,15 @@ public class HttpPdfScreener implements PdfScreener {
                 return failure("INVALID_ANALYZER_OUTPUT");
             // 외부 예외에는 원문·요청 경로가 있을 수 있어 응답·로그에 싣지 않는다.
             return failure("ANALYZER_UNAVAILABLE");
+        }
+    }
+
+    private record AnalysisResponseJson(PdfAnalysis.Status status, String extractor, int pageCount,
+            List<PdfAnalysis.Candidate> candidates, List<String> warnings, String errorCode,
+            List<PdfAnalysisUnitJson> units) {
+        PdfAnalysis.Result toModel() {
+            return new PdfAnalysis.Result(status, extractor, pageCount, candidates, warnings, errorCode,
+                    units == null ? List.of() : units.stream().map(PdfAnalysisUnitJson::toModel).toList());
         }
     }
 
