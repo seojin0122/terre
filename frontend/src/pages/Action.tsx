@@ -51,7 +51,8 @@ function ActionFor({ site }: { site: Site }) {
   const groups = a && current && plan.data ? visibleActionGroups(a, plan.data) : [];
   const selected = a && current && plan.data ? resolveActionSelection(a, groups, sp, site.id, site.orgId) : null;
   const shown = selected?.issue ? groups.filter(g => g.issueCode === selected.issue!.code) : groups;
-  const [inquiry, setInquiry] = useState<{ groups: ActionGroup[]; group?: string; message: string } | null>(null);
+  const [inquiry, setInquiry] = useState<{ groups: ActionGroup[]; group?: string; message: string;
+    assessmentId?: number; issueCode?: string; activityCode?: string; messageForGroup?: (group?: ActionGroup) => string } | null>(null);
   const prep = useRef<HTMLElement>(null);
   const frameworks = useLoad(`action-frameworks:${me?.id}:${me?.frameworks?.join(',')}`, async () => {
     const all = await referenceApi.frameworks();
@@ -80,7 +81,13 @@ function ActionFor({ site }: { site: Site }) {
   const contextualInquiry = (group?: ActionGroup) => {
     if (!a || !current) { generalInquiry(); return; }
     const issue = group ? openActionIssues(a).find(i => i.code === group.issueCode) : selected?.issue;
+    const initialGroup = group?.code ?? selected?.group?.code;
+    const initialActivity = group ? null : activity;
     setInquiry({ groups: shown, group: group?.code ?? selected?.group?.code,
+      assessmentId: a.id, issueCode: issue?.code, activityCode: group ? undefined : activity?.code,
+      messageForGroup: candidate => inquiryMessage(site.name, a,
+        candidate ? openActionIssues(a).find(row => row.code === candidate.issueCode) : issue,
+        candidate?.code === initialGroup && candidate?.issueCode === issue?.code ? initialActivity : null),
       message: inquiryMessage(site.name, a, issue, group ? null : activity) });
   };
   let body;
@@ -125,6 +132,8 @@ function ActionFor({ site }: { site: Site }) {
     {corp && <button type="button" className="btn primary" onClick={current ? () => contextualInquiry() : generalInquiry}>{current ? '프로젝트 문의하기' : '일반 프로젝트 상담 문의'}</button>}
     {body}
     {inquiry && <ActionInquiry key={`${a?.id}:${current}`} siteId={site.id} groups={current ? inquiry.groups : []} group={current ? inquiry.group : undefined}
+      assessmentId={current ? inquiry.assessmentId : undefined} issueCode={current ? inquiry.issueCode : undefined} activityCode={current ? inquiry.activityCode : undefined}
+      messageForGroup={current ? inquiry.messageForGroup : undefined}
       initialMessage={current ? inquiry.message : inquiryMessage(site.name)} contactName={me?.name ?? ''} email={me?.email ?? ''} onClose={() => setInquiry(null)} />}
   </>;
 }

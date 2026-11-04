@@ -31,6 +31,7 @@ export interface ActionPreparation { framework: string; indicators: PreparationR
 export interface InquiryInput {
   type: 'PROJECT' | 'PLAN' | 'CONSULTING'; activityGroup: string | null; siteId: number | null;
   contactName: string; email: string; wishPeriod: string; message: string; agree: boolean;
+  assessmentId?: number; issueCode?: string; activityCode?: string;
 }
 export interface InquiryCreated { id: number; ticketNo: string; status: string }
 
