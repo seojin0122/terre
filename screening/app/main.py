@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 from hashlib import sha256
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from app.config import load_settings
+from app.pdf_ocr import OcrRequest, OcrResponse, extract_pdf_region
 from app.pdf_models import ScreenRequest, ScreenResponse, PageRequest
 from app.pdf_screen import screen_pdf
 from app.species_screen import SpeciesRequest, SpeciesResponse, screen_species
@@ -36,7 +37,6 @@ def species(req: SpeciesRequest) -> SpeciesResponse:
 @app.post("/screen/page")
 def page_image(req: PageRequest):
     from fastapi import HTTPException
-    from fastapi.responses import Response
     from app.pdf_screen import resolve_pdf, AnalysisError, MAX_BYTES
     from app.pdf_vision import images_for_pdf
     try:
@@ -62,3 +62,9 @@ from app.company_review import ReviewRequest, ReviewResponse, review_company
 @app.post("/review", response_model=ReviewResponse)
 def company_review(req: ReviewRequest) -> ReviewResponse:
     return review_company(req, app.state.settings)
+
+
+@app.post("/ocr", response_model=OcrResponse)
+def ocr(req: OcrRequest, response: Response) -> OcrResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return extract_pdf_region(req, app.state.settings.upload_dir)
