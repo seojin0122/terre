@@ -46,4 +46,19 @@ public final class IndicatorFulfillment {
 		boolean explained = !fulfilled && sites.stream().allMatch(s -> s.qualifies() || s.explained());
 		return statusOf(fulfilled, explained);
 	}
+
+	/**
+	 * 근거는 사업장마다 쌓이지만 못 채운 이유는 기업 공통 하나뿐인 근거항목(지도 · 진단 · 사업장 자동 근거)의 기업 전체 판정.
+	 * 등록한 사업장 모두가 충족해야 충족이고, 아니면 공통 사유가 있을 때 설명 완료다. 공통 사유는 사업장 등록과 무관하므로
+	 * 사업장이 없어도 사유가 있으면 설명 완료다.
+	 *
+	 * @param siteQualifies    등록한 사업장마다 충족 여부
+	 * @param commonExplained  기업 공통 못 채운 이유가 있는지
+	 */
+	public static Status acrossSitesWithCommonReason(List<Boolean> siteQualifies, boolean commonExplained) {
+		// 1) 사업장이 하나 이상이고 모두 충족했을 때만 충족(빈 목록의 allMatch=true 를 충족으로 치지 않는다)
+		boolean fulfilled = !siteQualifies.isEmpty() && siteQualifies.stream().allMatch(Boolean::booleanValue);
+		// 2) 충족이 먼저, 아니면 공통 사유 유무로 설명 완료 · 미충족
+		return statusOf(fulfilled, commonExplained);
+	}
 }

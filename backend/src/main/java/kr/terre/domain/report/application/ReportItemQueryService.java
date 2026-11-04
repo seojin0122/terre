@@ -184,13 +184,20 @@ public class ReportItemQueryService {
 
 	private static Item toItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
 			List<SiteRef> sites, Long siteId) {
-		// siteScoped는 기업 직접 입력의 범위다. 지도·진단·사업장 자동 근거는 항상 해당 사업장별로 판단한다.
-		boolean perSite = switch (indicator.evidenceRule()) {
+		// 1) 근거(충족)의 범위: 지도·진단·사업장 자동 근거는 사업장마다 만들어지므로 항상 사업장별로 본다.
+		//    siteScoped 는 기업 직접 입력의 범위라 자동 규칙에는 쓰지 않는다
+		boolean perSiteEvidence = switch (indicator.evidenceRule()) {
 			case "map", "diag", "site" -> true;
 			default -> indicator.siteScoped();
 		};
-		return perSite ? siteScopedItem(indicator, rows, ex, sites, siteId)
-				: commonItem(indicator, rows, ex);
+		if (!perSiteEvidence) {
+			return commonItem(indicator, rows, ex);
+		}
+		// 2) 못 채운 이유의 범위: 쓰기 계약(EvidenceInputService.checkSite)과 같이 사업장별로 표시된 기업 입력(corp)만
+		//    사업장마다 적고, 그 밖(자동 근거 포함)은 기업 공통(site_id=NULL) 하나만 적는다
+		boolean perSiteReason = "corp".equals(indicator.evidenceRule()) && indicator.siteScoped();
+		return perSiteReason ? siteScopedItem(indicator, rows, ex, sites, siteId)
+				: siteEvidenceCommonReasonItem(indicator, rows, ex.get(ORG_SCOPE), sites, siteId);
 	}
 
 	/** 기업 공통 근거항목은 singleScope 로 판정한다. 사업장 필터는 보지 않는다(기업 전체에 하나뿐). */
@@ -202,7 +209,7 @@ public class ReportItemQueryService {
 		return build(indicator, status, qualifying, status == Status.EXPLAINED ? explanation : null, List.of());
 	}
 
-	/** 사업장별 근거항목: site 로 좁히면 그 사업장만(singleScope), 아니면 등록한 사업장 전부를 모아(acrossSites) 판정한다. */
+	/** 사업장별 기업 입력 근거항목(근거와 못 채운 이유를 사업장마다 적는다): site 로 좁히면 그 사업장만(singleScope), 아니면 등록한 사업장 전부를 모아(acrossSites) 판정한다. */
 	private static Item siteScopedItem(ActiveIndicator indicator, List<EvidenceItem> rows, Map<Long, Explanation> ex,
 			List<SiteRef> sites, Long siteId) {
 		if (siteId != null) {
@@ -230,6 +237,43 @@ public class ReportItemQueryService {
 		Status status = IndicatorFulfillment.acrossSites(states);
 		// 기업 전체에는 임의 사업장의 근거를 대표라고 내세우지 않고, 각 사업장의 근거·설명을 함께 내보낸다.
 		return build(indicator, status, null, null, siteViews);
+	}
+
+	/**
+	 * 근거는 사업장별, 못 채운 이유는 기업 공통 하나인 근거항목(지도 · 진단 · 사업장 자동 근거). 충족은 고른 사업장 또는 등록한
+	 * 사업장 전부의 현재 근거로 보고, 충족하지 못한 범위에는 기업 공통 사유를 설명으로 쓴다(사업장 키의 사유는 저장될 수 없다).
+	 */
+	private static Item siteEvidenceCommonReasonItem(ActiveIndicator indicator, List<EvidenceItem> rows,
+			Explanation common, List<SiteRef> sites, Long siteId) {
+		boolean explained = common != null;
+		// 1) 사업장 하나로 좁히면 그 사업장의 근거로만 충족을 보고, 못 채웠으면 공통 사유로 설명 완료다
+		if (siteId != null) {
+			EvidenceItem qualifying = qualifyingAt(indicator, rows, siteId);
+			Status status = IndicatorFulfillment.singleScope(qualifying != null, explained);
+			Explanation shown = status == Status.EXPLAINED ? common : null;
+			String siteName = sites.stream().filter(s -> s.id() == siteId).map(SiteRef::name).findFirst().orElse(null);
+			SiteView selected = new SiteView(siteId, siteName, status, evidenceViewOf(qualifying),
+					explanationViewOf(shown));
+			return build(indicator, status, qualifying, shown, List.of(selected));
+		}
+		// 2) 기업 전체면 등록한 사업장마다 판정하고(못 채운 사업장은 공통 사유로 설명 완료), 각 사업장의 근거를 보존한다
+		List<SiteView> siteViews = sites.stream().map(s -> {
+			EvidenceItem qualifying = qualifyingAt(indicator, rows, s.id());
+			Status state = IndicatorFulfillment.singleScope(qualifying != null, explained);
+			return new SiteView(s.id(), s.name(), state, evidenceViewOf(qualifying),
+					explanationViewOf(state == Status.EXPLAINED ? common : null));
+		}).toList();
+		// 3) 모든 사업장이 충족해야 충족, 아니면 공통 사유 유무로 설명 완료 · 미충족(사업장 0개여도 사유가 있으면 설명 완료)
+		Status status = IndicatorFulfillment.acrossSitesWithCommonReason(
+				siteViews.stream().map(v -> v.status() == Status.FULFILLED).toList(), explained);
+		// 4) 대표 근거는 고르지 않고, 설명 완료면 공통 사유를 대표 설명으로 내보낸다
+		return build(indicator, status, null, status == Status.EXPLAINED ? common : null, siteViews);
+	}
+
+	/** 그 사업장의 충족하는 현재 근거 한 줄(없으면 null) */
+	private static EvidenceItem qualifyingAt(ActiveIndicator indicator, List<EvidenceItem> rows, long siteId) {
+		return rows.stream().filter(r -> r.siteId() != null && r.siteId() == siteId && qualifies(indicator, r))
+				.findFirst().orElse(null);
 	}
 
 	private static boolean qualifies(ActiveIndicator indicator, EvidenceItem row) {
