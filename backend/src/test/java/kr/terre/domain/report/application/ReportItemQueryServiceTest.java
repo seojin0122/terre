@@ -9,8 +9,11 @@ import static org.mockito.Mockito.when;
 import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
@@ -55,7 +58,7 @@ class ReportItemQueryServiceTest {
 		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
 		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
 		lenient().when(frameworkService.find("TNFD"))
-				.thenReturn(java.util.Optional.of(new FrameworkService.FrameworkInfo("TNFD", "TNFD 권고 공시", "2023")));
+				.thenReturn(Optional.of(new FrameworkService.FrameworkInfo("TNFD", "TNFD 권고 공시", "2023")));
 		lenient().when(issueAccessService.context(CORP))
 				.thenReturn(new IssueAccessService.Context(false, "PRO", false, "AVAILABLE", List.of(), 0));
 	}
@@ -479,21 +482,34 @@ class ReportItemQueryServiceTest {
 
 	@Test
 	void 대응률은_설명완료를_분자에서_빼고_분모에는_넣는다() {
-		// 준비(Given): COMMON 은 충족, SITE_SCOPED 는 등록 사업장 없어 미충족 → 전체 2, 충족 1, 설명완료 0, 미충족 1
-		EvidenceItem qualifying = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책 있음", null,
-				null, null, null, true, true, NOW);
-		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED));
-		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(qualifying));
-		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		// 준비(Given): 전체 10, 충족 4, 설명완료 2, 미충족 4 → 대응률 40%(설명완료가 분자에 안 들어가야 나오는 값)
+		List<ActiveIndicator> indicators = new ArrayList<>();
+		for (long id = 1; id <= 10; id++) {
+			indicators.add(new ActiveIndicator(id, "TNFD", "IND-" + id, "지표" + id, null, "corp", "CORP_INPUT", null,
+					null, null, null, "text", false));
+		}
+		List<EvidenceItem> fulfilled = new ArrayList<>();
+		for (long id = 1; id <= 4; id++) {
+			fulfilled.add(new EvidenceItem(id, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "값", null, null, null,
+					null, true, true, NOW));
+		}
+		Map<Long, Map<Long, Explanation>> explanations = new HashMap<>();
+		for (long id = 5; id <= 6; id++) {
+			explanations.put(id, Map.of(0L, new Explanation("NOT_MATERIAL", "해당 없음", null, null, null, null, NOW)));
+		}
+		when(indicatorInputService.listActive("TNFD")).thenReturn(indicators);
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(fulfilled);
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(explanations);
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
 
 		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, null);
 
-		assertThat(summary.totalItems()).isEqualTo(2L);
-		assertThat(summary.met()).isEqualTo(1L);
-		assertThat(summary.explained()).isEqualTo(0L);
-		assertThat(summary.unmet()).isEqualTo(1L);
-		assertThat(summary.responseRate()).isEqualTo(0.5);
+		assertThat(summary.totalItems()).isEqualTo(10L);
+		assertThat(summary.met()).isEqualTo(4L);
+		assertThat(summary.explained()).isEqualTo(2L);
+		assertThat(summary.unmet()).isEqualTo(4L);
+		assertThat(summary.met() + summary.explained() + summary.unmet()).isEqualTo(summary.totalItems());
+		assertThat(summary.responseRate()).isEqualTo(0.4);
 	}
 
 	@Test
@@ -525,22 +541,27 @@ class ReportItemQueryServiceTest {
 	}
 
 	@Test
-	void 마지막_근거_변경_시각은_사업장으로_좁혀도_기업공통_근거까지_포함해_가장_최근을_찾는다() {
+	void 마지막_근거_변경_시각은_사업장으로_좁히면_다른_사업장_근거를_빼고_기업공통_근거는_포함한다() {
+		OffsetDateTime oldest = NOW.minusDays(2);
 		OffsetDateTime older = NOW.minusDays(1);
-		OffsetDateTime newer = NOW;
-		// 10번 사업장 근거(older)와 기업 공통 근거(siteId null, newer)
-		EvidenceItem siteEvidence = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "PREDICTED", "값", null,
-				null, null, null, true, true, older);
-		EvidenceItem commonEvidence = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책", null,
-				null, null, null, true, true, newer);
+		OffsetDateTime newest = NOW;
+		// 10번 사업장 근거(older) · 20번 사업장 근거(newest, 더 최근이지만 다른 사업장이라 빠져야 한다) · 기업 공통 근거(oldest)
+		EvidenceItem site10 = new EvidenceItem(2L, 10L, "MANUAL", "A공장", "SECURED", "PREDICTED", "값", null, null,
+				null, null, true, true, older);
+		EvidenceItem site20 = new EvidenceItem(2L, 20L, "MANUAL", "B공장", "SECURED", "PREDICTED", "값", null, null,
+				null, null, true, true, newest);
+		EvidenceItem common = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책", null, null,
+				null, null, true, true, oldest);
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED));
-		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(siteEvidence, commonEvidence));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(site10, site20, common));
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
 		when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
 
 		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, 10L);
 
-		assertThat(summary.updatedAt()).isEqualTo(newer);
+		// 20번 사업장이 더 최근이어도 다른 사업장이라 빠지고, 10번(older)과 기업 공통(oldest) 중 더 최근인 older 가 나와야 한다
+		assertThat(summary.updatedAt()).isEqualTo(older);
 	}
 
 	@Test

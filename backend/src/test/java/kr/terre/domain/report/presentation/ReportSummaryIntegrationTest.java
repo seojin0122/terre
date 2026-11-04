@@ -138,6 +138,19 @@ class ReportSummaryIntegrationTest {
 	}
 
 	@Test
+	void 사업장으로_좁히면_그_사업장의_현재_자동_근거만으로_충족을_센다() throws Exception {
+		// 지금 사업장 입력 번호(0)와 같은 진단 기록을 남긴다(현재 근거)
+		현재_자동_근거(orgA, siteA, diagItem);
+
+		JsonNode wholeCompany = 요약(null);
+		JsonNode scopedToSite = 요약(siteA);
+
+		assertThat(wholeCompany.path("met").asInt()).isEqualTo(1);
+		assertThat(scopedToSite.path("met").asInt()).isEqualTo(1);
+		assertThat(scopedToSite.at("/framework/code").asString()).isEqualTo(framework);
+	}
+
+	@Test
 	void 없는_공시_기준은_404다() throws Exception {
 		mvc.perform(get("/api/v1/report/summary").param("framework", "IT84-NONE").with(authentication(corpA)))
 				.andExpect(status().isNotFound())
@@ -234,6 +247,20 @@ class ReportSummaryIntegrationTest {
 				insert into evidence (org_id, site_id, indicator_id, value_text, source_kind, source_label, confidence,
 				                      verification, class, updated_at, assessment_id, origin_key)
 				values (?, ?, ?, '과거 진단 문장', 'DIAG', '사업장 진단', 'MEDIUM', 'PREDICTED', 'SECURED', now(), ?,
+				        'assessment')""", org, site, item, assessment);
+	}
+
+	/** 지금 사업장 입력 번호로 한 진단이 남긴 자동 근거 한 줄(현재 근거). 보고서가 충족으로 세야 한다. */
+	private void 현재_자동_근거(long org, long site, long item) {
+		Long assessment = jdbc.queryForObject("""
+				insert into assessment (site_id, table_versions, radius_m, summary, input, spatial,
+				                        site_input_revision, result_snapshot)
+				select id, '{}'::jsonb, '{1000}', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, input_revision, '{}'::jsonb
+				from site where id = ? returning id""", Long.class, site);
+		jdbc.update("""
+				insert into evidence (org_id, site_id, indicator_id, value_text, source_kind, source_label, confidence,
+				                      verification, class, updated_at, assessment_id, origin_key)
+				values (?, ?, ?, '현재 진단 문장', 'DIAG', '사업장 진단', 'MEDIUM', 'PREDICTED', 'SECURED', now(), ?,
 				        'assessment')""", org, site, item, assessment);
 	}
 }
