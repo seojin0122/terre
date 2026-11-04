@@ -47,7 +47,7 @@ import { mockIndustryMapping } from './mockIndustryMapping';
 import {
   PASSWORD_MIN_LENGTH,
   UPLOAD_EXTENSIONS,
-  UPLOAD_MAX_BYTES,
+  uploadMaxBytes,
   ISIC5_MAPPING_MAX_BYTES,
   type Area,
   type Assessment,
@@ -1567,14 +1567,14 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
 
   // [가짜 API] POST /uploads (multipart, 필드 이름 file)
   // 실제 담당: #60 이성훈 · 상태: 미협의
-  // 가정: 201 UploadedFile. 파일이 없거나 형식이 틀리면 400, 30 MB 를 넘으면 413. 파일 내용은 읽지 않는다
+  // 가정: 201 UploadedFile. 파일이 없거나 형식이 틀리면 400, PDF 500 MiB·그 밖의 파일 30 MiB 초과는 413. 내용은 읽지 않는다
   if (route === 'POST /uploads') {
     if (me.role !== 'CORP') return fail(403, '기업 담당자만 근거를 올릴 수 있습니다.');
     const file = body instanceof FormData ? body.get('file') : null;
     if (!(file instanceof File)) return fail(400, '올릴 파일을 골라 주세요.');
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     if (!UPLOAD_EXTENSIONS.includes(ext)) return fail(400, 'CSV · XLSX · PDF · Word 파일만 올릴 수 있습니다.');
-    if (file.size > UPLOAD_MAX_BYTES) return fail(413, '30 MB 이하 파일만 올릴 수 있습니다.');
+    if (file.size > uploadMaxBytes(file.name)) return fail(413, 'PDF는 500 MiB 이하, 그 밖의 파일은 30 MiB 이하만 올릴 수 있습니다.');
     const uploads = loadJson<Record<string, UploadedFile>>(UPLOADS_KEY, {});
     const id = Math.max(0, ...Object.keys(uploads).map(Number)) + 1;
     const saved: UploadedFile = { id, fileName: file.name, sizeBytes: file.size };

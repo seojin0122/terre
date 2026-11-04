@@ -347,10 +347,12 @@ export const OBSERVATION_UPLOAD = {
   invalidRowsCode: 'INVALID_ROWS',
 };
 
-// TODO(API 협의): 허용 형식 · 크기 제한(화면명세 S-17: CSV · XLSX · PDF · Word, 30 MB 이하). 서버도 같은 값으로 거절한다
-/** 근거 파일로 올릴 수 있는 확장자와 최대 크기. 화면이 먼저 막는다 */
+/** 근거 파일의 허용 형식과 기본 최대 크기. PDF는 /uploads 계약에 따라 500 MiB까지 허용한다. */
 export const UPLOAD_EXTENSIONS = ['csv', 'xlsx', 'pdf', 'doc', 'docx'];
 export const UPLOAD_MAX_BYTES = 30 * 1024 * 1024;
+export function uploadMaxBytes(fileName: string): number {
+  return fileName.toLowerCase().endsWith('.pdf') ? 500 * 1024 * 1024 : UPLOAD_MAX_BYTES;
+}
 
 // ── 응답 모양 ───────────────────────────────────────────────
 
