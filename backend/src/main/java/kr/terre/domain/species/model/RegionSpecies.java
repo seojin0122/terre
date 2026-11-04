@@ -11,7 +11,6 @@ public record RegionSpecies(Summary summary, List<VisibleCard> cards, PhotoStatu
     public record Summary(Long endangeredCount, Long grade1, Long grade2, Integer lastObservedYear,
                           String source, String note, Status status) {}
     public record VisibleCard(Map<String,Object> fields) {}
-    public record Scope(boolean administrator, Long orgId, Long creatorId) {}
     public record Card(String ktsn, String koreanName, String scientificName, String taxonGroup, String grade,
                        String photoUrl, String photoCredit, String photoPage, Map<String,String> sourceFields) {
         public Card { sourceFields = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(sourceFields)); }
