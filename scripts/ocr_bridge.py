@@ -23,6 +23,11 @@ RESULT_LIMIT = 1024 * 1024
 LEASE_SECONDS = 300
 FULL_PAGE = [0, 0, 1, 1]
 JOB_ID = r"[0-9a-f]{32}"
+TRANSPORT_ERRORS = (OSError, http.client.HTTPException)
+
+
+def json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 class Queue:
@@ -109,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, value=None, *, headers=None):
-        body = value if isinstance(value, bytes) else (json.dumps(value).encode() if value is not None else b"")
+        body = value if isinstance(value, bytes) else (json_bytes(value) if value is not None else b"")
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -231,6 +236,26 @@ def serve(args):
         server.serve_forever()
 
 
+def bounded_result(response):
+    payload = json_bytes(response)
+    if len(payload) > RESULT_LIMIT:
+        response = {"status": "failed", "error": "OCR_RESULT_TOO_LARGE"}
+        payload = json_bytes(response)
+    return response, payload
+
+
+def send_result(call, job, lease, payload):
+    for attempt in range(3):
+        try:
+            status, _, _ = call("PUT", f"/worker/{job}", payload,
+                                **{"X-OCR-Lease": lease, "Content-Type": "application/json"})
+            return status
+        except TRANSPORT_ERRORS:
+            if attempt == 2:
+                raise
+            time.sleep(1)
+
+
 def worker(args):
     if not re.fullmatch(r"GPU-[0-9a-fA-F-]+", os.environ.get("CUDA_VISIBLE_DEVICES", "")):
         raise SystemExit("Set CUDA_VISIBLE_DEVICES to the assigned GPU UUID.")
@@ -274,14 +299,16 @@ def worker(args):
                     response = {"status": "completed", "result": result.model_dump(mode="json")}
                 except HTTPException as error:
                     response = {"status": "failed", "error": error.detail}
-            status, _, _ = call("PUT", f"/worker/{job}", json.dumps(response).encode(),
-                                **{"X-OCR-Lease": lease, "Content-Type": "application/json"})
+            response, payload = bounded_result(response)
+            status = send_result(call, job, lease, payload)
             print(f"OCR_JOB {job} {response['status']} HTTP={status}", flush=True)
-            if args.once:
-                return int(status != 200 or response["status"] != "completed")
             if status not in (200, 409):
                 raise SystemExit(f"Result returned HTTP {status}.")
-        except (OSError, http.client.HTTPException) as error:
+            if args.once:
+                if status == 409:
+                    raise SystemExit("Result rejected because the job lease is stale.")
+                return 0 if response["status"] == "completed" else 2
+        except TRANSPORT_ERRORS as error:
             if args.once:
                 raise SystemExit(f"Bridge connection failed: {type(error).__name__}") from None
             print(f"Bridge connection failed: {type(error).__name__}", file=sys.stderr, flush=True)

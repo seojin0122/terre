@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -8,6 +9,43 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import ocr_bridge
+import pytest
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_worker_result_limit_counts_serialized_utf8_bytes(offset):
+    response = {"status": "completed", "result": {"blocks": [{"text": "é한"}]}}
+    text = response["result"]["blocks"][0]
+    padding = ocr_bridge.RESULT_LIMIT + offset - len(ocr_bridge.json_bytes(response))
+    text["text"] += "a" * padding
+    assert len(ocr_bridge.json_bytes(response)) == ocr_bridge.RESULT_LIMIT + offset
+
+    result, payload = ocr_bridge.bounded_result(response)
+
+    assert json.loads(payload) == result
+    if offset > 0:
+        assert result == {"status": "failed", "error": "OCR_RESULT_TOO_LARGE"}
+    else:
+        assert result == response
+        assert "é한".encode() in payload
+        assert len(payload) == ocr_bridge.RESULT_LIMIT + offset
+
+
+@pytest.mark.parametrize("final_status", [200, 409])
+def test_result_retry_reuses_payload_and_lease_until_server_responds(monkeypatch, final_status):
+    calls = []
+    monkeypatch.setattr(ocr_bridge, "time", SimpleNamespace(sleep=lambda _: None))
+
+    def call(*args, **headers):
+        calls.append((args, headers))
+        if len(calls) == 1:
+            raise ConnectionResetError("response lost")
+        return final_status, {}, b""
+
+    payload = b'{"status":"failed","error":"OCR_RESULT_TOO_LARGE"}'
+    assert ocr_bridge.send_result(call, "job", "lease", payload) == final_status
+    expected = (("PUT", "/worker/job", payload), {"X-OCR-Lease": "lease", "Content-Type": "application/json"})
+    assert calls == [expected, expected]
 
 
 def test_expired_job_can_be_claimed_once_and_old_lease_cannot_finish(tmp_path, monkeypatch):
@@ -24,12 +62,14 @@ def test_expired_job_can_be_claimed_once_and_old_lease_cannot_finish(tmp_path, m
     with ThreadPoolExecutor(max_workers=2) as pool:
         claims = list(pool.map(lambda _: queue.claim(), range(2)))
     second, = [claim for claim in claims if claim is not None]
-    failure = {"status": "failed", "error": "OCR_UNAVAILABLE"}
+    failure = {"status": "failed", "error": "OCR_RESULT_TOO_LARGE"}
     assert queue.finish(job, first["lease"], failure) == 409
     assert queue.finish(job, second["lease"], failure) == 200
     assert queue.finish(job, second["lease"], failure) == 200
     assert queue.status(job) == failure
     assert queue.claim() is None
+    with closing(queue.connect()) as db:
+        assert db.execute("SELECT pdf FROM jobs WHERE id=?", (job,)).fetchone()["pdf"] is None
 
 
 def test_job_http_contract_keeps_client_and_worker_roles_separate(tmp_path):
@@ -58,8 +98,8 @@ def test_job_http_contract_keeps_client_and_worker_roles_separate(tmp_path):
             path = "/jobs/" + job
             pdf = b"%PDF-synthetic"
             pdf_headers = {"Content-Type": "application/pdf", "X-OCR-Page": "2"}
-            assert call("PUT", path, body=pdf, headers=pdf_headers)[0] == 401
-            assert call("PUT", path, "worker", pdf, pdf_headers)[0] == 401
+            assert call("PUT", path)[0] == 401
+            assert call("PUT", path, "worker")[0] == 401
             assert call("PUT", path, "client", pdf, pdf_headers)[0] == 202
             assert call("PUT", path, "client", pdf, pdf_headers)[0] == 202
             assert call("PUT", path, "client", pdf + b"changed", pdf_headers)[0] == 409
