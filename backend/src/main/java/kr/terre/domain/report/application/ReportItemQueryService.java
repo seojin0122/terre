@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
@@ -125,10 +126,8 @@ public class ReportItemQueryService {
 		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
 			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
 		}
-		// 4) 근거 · 사업장 목록을 한 번만 읽어 items 집계와 updatedAt 계산에 같이 쓴다(서로 다른 시점을 보지 않게 한다).
-		List<SiteRef> sites = siteAccess.sitesOf(orgId);
-		List<EvidenceItem> evidenceItems = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
-		List<Item> items = itemsOf(actor, orgId, frameworkCode, site, sites, evidenceItems);
+		// 4) items 와 같은 모집단으로 판정한다. updatedAt 도 이 판정 결과에서 계산해 목록과 어긋나지 않게 한다.
+		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
 		long total = items.size();
 		long met = items.stream().filter(i -> i.status() == Status.FULFILLED).count();
 		long explained = items.stream().filter(i -> i.status() == Status.EXPLAINED).count();
@@ -140,25 +139,41 @@ public class ReportItemQueryService {
 		Map<String, Long> evidenceClassCounts = items.stream()
 				.filter(i -> i.evidenceClass() != null)
 				.collect(Collectors.groupingBy(Item::evidenceClass, Collectors.counting()));
-		OffsetDateTime updatedAt = lastUpdatedAt(evidenceItems, sites, site);
+		OffsetDateTime updatedAt = lastUpdatedAt(items);
 		return new Summary(framework.code(), framework.name(), framework.version(), total, met, explained, unmet,
 				responseRate, evidenceClassCounts, updatedAt);
 	}
 
 	/**
-	 * 그 범위(사업장 하나 또는 기업 전체)에 보이는 근거 중 가장 최근에 바뀐 시각. 근거가 하나도 없으면 null.
-	 * 지금 등록된 사업장(sites)에 없는 근거(지운 사업장에 남은 줄)는 목록에도 안 보이므로 여기서도 보지 않는다.
+	 * 그 범위(사업장 하나 또는 기업 전체)의 목록에 실제로 보이는 근거 · 설명 사유 중 가장 최근에 바뀐 시각. 하나도 없으면 null.
+	 * 판정이 끝난 items 에서 읽으므로 만료된 진단 근거(current=false), 충족 때문에 숨은 사유, 고르지 않은 사업장 · 지운 사업장의
+	 * 줄, 지금 쓰지 않는 지표의 줄은 저절로 빠진다. 기업 전체 보기에서 대표 근거가 없는 항목(부분 충족)도 사업장 줄(sites[])의
+	 * 근거 · 사유 시각은 남긴다.
 	 */
-	private static OffsetDateTime lastUpdatedAt(List<EvidenceItem> evidenceItems, List<SiteRef> sites, Long siteId) {
-		Set<Long> activeSiteIds = sites.stream().map(SiteRef::id).collect(Collectors.toSet());
-		return evidenceItems.stream()
-				.filter(e -> e.siteId() == null || activeSiteIds.contains(e.siteId()))
-				// 사업장으로 좁혔으면 그 사업장 근거 + 기업 공통 근거(site_id 없음)만 본다. 안 좁혔으면(기업 전체) 전부 본다.
-				.filter(e -> siteId == null || e.siteId() == null || siteId.equals(e.siteId()))
-				.map(EvidenceItem::updatedAt)
+	private static OffsetDateTime lastUpdatedAt(List<Item> items) {
+		return items.stream()
+				// 1) 항목마다 대표 근거 · 대표 사유와 사업장 줄의 근거 · 사유 시각을 모으고
+				.flatMap(ReportItemQueryService::shownTimes)
+				// 2) 비어 있는 칸은 빼고 가장 최근 시각을 고른다
 				.filter(Objects::nonNull)
 				.max(OffsetDateTime::compareTo)
 				.orElse(null);
+	}
+
+	/** 항목 하나가 화면에 내보내는 근거 · 사유의 시각들(없는 칸은 null). */
+	private static Stream<OffsetDateTime> shownTimes(Item item) {
+		Stream<OffsetDateTime> own = Stream.of(timeOf(item.evidence()), timeOf(item.explanation()));
+		Stream<OffsetDateTime> perSite = item.sites().stream()
+				.flatMap(s -> Stream.of(timeOf(s.evidence()), timeOf(s.explanation())));
+		return Stream.concat(own, perSite);
+	}
+
+	private static OffsetDateTime timeOf(EvidenceView evidence) {
+		return evidence == null ? null : evidence.updatedAt();
+	}
+
+	private static OffsetDateTime timeOf(ExplanationView explanation) {
+		return explanation == null ? null : explanation.updatedAt();
 	}
 
 	/**
@@ -173,11 +188,6 @@ public class ReportItemQueryService {
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
 		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
-		return itemsOf(actor, orgId, frameworkCode, siteId, sites, evidence);
-	}
-
-	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId, List<SiteRef> sites,
-			List<EvidenceItem> evidence) {
 		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		Map<Long, List<EvidenceItem>> byIndicator = maskLockedIssueNames(actor, sites, evidence)
 				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
