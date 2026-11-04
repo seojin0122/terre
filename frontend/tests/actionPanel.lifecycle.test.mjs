@@ -85,11 +85,11 @@ function textOf(node) {
   if (node == null || typeof node === 'boolean') return '';
   return typeof node === 'object' ? textOf(node.props?.children) : String(node);
 }
-function harness(siteId = 7) {
+function harness(siteId = 7, overrides = {}) {
   const actionFrame = frame(), modalFrame = frame();
   let closed = 0;
   const props = { siteId, groups: [], initialMessage: `사업장 ${siteId} 상담`, contactName: '합성 담당자', email: 'qa@example.invalid',
-    onClose: () => { closed++; } };
+    onClose: () => { closed++; }, ...overrides };
   let tree;
   const render = () => {
     const modal = renderIn(actionFrame, ActionInquiry, props);
@@ -163,4 +163,41 @@ test('명시 동의 전에는 전송하지 않고 일반 양식은 ×와 Esc로 
   const h = harness(); await h.submit(); h.render();
   assert.equal(requests.length, 0); assert.match(h.text(), /개인정보 수집·이용에 동의/);
   h.clickX(); h.escape(); assert.equal(h.closed(), 2);
+});
+
+test('선택 맥락은 전송하고 다른 그룹을 고르면 활동과 자동 본문을 함께 바꾼다', async () => {
+  requests.length = 0;
+  const h = harness(7, { groups: [{ code: 'G1', name: '첫 그룹', issueCode: 'I1' }, { code: 'G2', name: '둘째 그룹', issueCode: 'I2' }],
+    group: 'G1', assessmentId: 11, issueCode: 'I1', activityCode: 'A1', initialMessage: '이슈 I1 / 활동 후보 A1',
+    messageForGroup: group => group?.code === 'G2' ? '이슈 I2 / 관심 그룹 G2' : '이슈 I1' });
+  h.change('관심 활동', 'G2');
+  assert.equal(h.labelField('문의 내용').props.value, '이슈 I2 / 관심 그룹 G2');
+  h.change('문의 처리를 위한 개인정보', true);
+  const pending = h.submit();
+  assert.equal(requests[0].body.assessmentId, 11); assert.equal(requests[0].body.issueCode, 'I2');
+  assert.equal(requests[0].body.activityGroup, 'G2'); assert.equal(requests[0].body.activityCode, undefined);
+  assert.doesNotMatch(requests[0].body.message, /A1/);
+  requests[0].resolve({ id: 3, ticketNo: 'SYN-3', status: 'NEW' }); await pending;
+});
+
+test('같은 그룹명이 여러 이슈에 있어도 원래 이슈를 유지하고 직접 쓴 본문은 덮지 않는다', async () => {
+  requests.length = 0;
+  const h = harness(7, { groups: [{ code: 'G1', name: '첫 그룹', issueCode: 'I1' }, { code: 'G1', name: '첫 그룹', issueCode: 'I2' }],
+    group: 'G1', assessmentId: 11, issueCode: 'I2', activityCode: 'A2', initialMessage: '이슈 I2 / 활동 후보 A2',
+    messageForGroup: () => '새 자동 본문' });
+  h.change('문의 내용', '제가 직접 쓴 상담 내용'); h.change('관심 활동', 'G1');
+  h.change('문의 처리를 위한 개인정보', true);
+  const pending = h.submit();
+  assert.equal(requests[0].body.issueCode, 'I2'); assert.equal(requests[0].body.activityCode, 'A2');
+  assert.equal(requests[0].body.message, '제가 직접 쓴 상담 내용');
+  requests[0].resolve({ id: 4, ticketNo: 'SYN-4', status: 'NEW' }); await pending;
+});
+
+test('일반 상담 전송은 과거 진단이나 이슈 활동 식별자를 자동 첨부하지 않는다', async () => {
+  requests.length = 0;
+  const h = harness(); h.change('문의 처리를 위한 개인정보', true);
+  const pending = h.submit();
+  for (const key of ['assessmentId', 'issueCode', 'activityCode']) assert.equal(Object.hasOwn(requests[0].body, key), false);
+  assert.equal(requests[0].body.activityGroup, null);
+  requests[0].resolve({ id: 5, ticketNo: 'SYN-5', status: 'NEW' }); await pending;
 });
