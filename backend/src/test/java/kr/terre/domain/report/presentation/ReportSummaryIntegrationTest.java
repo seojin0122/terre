@@ -151,6 +151,28 @@ class ReportSummaryIntegrationTest {
 	}
 
 	@Test
+	void 설명_사유만_저장해도_마지막_변경_시각이_나온다() throws Exception {
+		// 근거는 하나도 없고, 기업 입력 근거항목에 못 채운 이유만 저장한다(MR !123 리뷰 1번 재현 경로)
+		explanation(numberItem, "{\"kind\":\"NOT_MATERIAL\",\"reason\":\"해당 없음\"}").andExpect(status().isOk());
+
+		JsonNode summary = 요약(null);
+
+		// 설명 완료 1건이 세어지고, 그 사유를 저장한 시각이 마지막 변경 시각으로 나와야 한다(null 이면 안 된다)
+		assertThat(summary.path("explained").asInt()).isEqualTo(1);
+		assertThat(summary.path("updatedAt").isNull()).isFalse();
+	}
+
+	@Test
+	void 과거_진단의_자동_근거만_있으면_마지막_변경_시각은_null이다() throws Exception {
+		// 사업장 입력이 바뀌어 만료된 진단 근거만 남아 있다(MR !123 리뷰 2번 재현 경로)
+		과거_자동_근거(orgA, siteA, diagItem);
+
+		// 기업 전체 · 그 사업장으로 좁힌 요약 모두 보이는 근거 · 사유가 없으므로 null 이다
+		assertThat(요약(null).path("updatedAt").isNull()).isTrue();
+		assertThat(요약(siteA).path("updatedAt").isNull()).isTrue();
+	}
+
+	@Test
 	void 없는_공시_기준은_404다() throws Exception {
 		mvc.perform(get("/api/v1/report/summary").param("framework", "IT84-NONE").with(authentication(corpA)))
 				.andExpect(status().isNotFound())
