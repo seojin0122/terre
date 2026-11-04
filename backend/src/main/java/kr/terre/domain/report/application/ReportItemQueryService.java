@@ -33,6 +33,7 @@ import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -89,7 +90,7 @@ public class ReportItemQueryService {
 	 * @param site   사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체(사업장별 근거항목은 등록한 사업장을 모아 판정한다)
 	 * @param status 그 상태만 거를 때. null 이면 전체
 	 */
-	@Transactional(readOnly = true)
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public List<Item> items(Actor actor, String frameworkCode, Long org, Long site, Status status) {
 		long orgId = targetOrg(actor, org);
 		// 1) 기준표에 없는 공시 기준이면 404. 빈 목록(200 [])은 "있는 기준인데 근거항목이 아직 없다"는 뜻으로만 쓴다
@@ -113,34 +114,45 @@ public class ReportItemQueryService {
 	 * @param org   컨설턴트 · 관리자가 고를 기업(기업 담당자는 쓰지 않는다)
 	 * @param site  사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체
 	 */
-	@Transactional(readOnly = true)
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Summary summary(Actor actor, String frameworkCode, Long org, Long site) {
-		// 1) 없는 공시 기준 코드면 이름 · 판을 채울 수 없으므로 여기서 404 로 거절한다.
+		// 1) 기업을 먼저 정하고(items 와 같은 순서 — 권한 거절이 기준표 확인보다 먼저 나가야 한다)
+		long orgId = targetOrg(actor, org);
+		// 2) 없는 공시 기준 코드면 이름 · 판을 채울 수 없으므로 404 로 거절한다.
 		FrameworkInfo framework = frameworkService.find(frameworkCode)
 				.orElseThrow(() -> new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND));
-		long orgId = targetOrg(actor, org);
+		// 3) 다른 기업의 사업장이거나 없는 번호면 404
 		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
 			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
 		}
-		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
+		// 4) 근거 · 사업장 목록을 한 번만 읽어 items 집계와 updatedAt 계산에 같이 쓴다(서로 다른 시점을 보지 않게 한다).
+		List<SiteRef> sites = siteAccess.sitesOf(orgId);
+		List<EvidenceItem> evidenceItems = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
+		List<Item> items = itemsOf(actor, orgId, frameworkCode, site, sites, evidenceItems);
 		long total = items.size();
 		long met = items.stream().filter(i -> i.status() == Status.FULFILLED).count();
 		long explained = items.stream().filter(i -> i.status() == Status.EXPLAINED).count();
 		long unmet = total - met - explained;
 		// 근거항목이 0개면 대응률은 "0%"가 아니라 "데이터 없음"(null)이다.
 		Double responseRate = total == 0 ? null : (double) met / total;
-		// 분류가 없는(null) 지표는 3분류 어디에도 세지 않는다(groupingBy 는 null 키를 거절한다).
+		// EvidenceClassDefault 가 이미 rule 별 기본값을 채워서 지금은 null 이 나올 수 없지만, 혹시 모를 값(3분류가
+		// 아닌 값)까지 센 합이 totalItems 와 달라지지 않도록 3분류만 방어적으로 거른다.
 		Map<String, Long> evidenceClassCounts = items.stream()
 				.filter(i -> i.evidenceClass() != null)
 				.collect(Collectors.groupingBy(Item::evidenceClass, Collectors.counting()));
-		OffsetDateTime updatedAt = lastUpdatedAt(orgId, frameworkCode, site);
+		OffsetDateTime updatedAt = lastUpdatedAt(evidenceItems, sites, site);
 		return new Summary(framework.code(), framework.name(), framework.version(), total, met, explained, unmet,
 				responseRate, evidenceClassCounts, updatedAt);
 	}
 
-	/** 그 범위(사업장 하나 또는 기업 전체)에 보이는 근거 중 가장 최근에 바뀐 시각. 근거가 하나도 없으면 null. */
-	private OffsetDateTime lastUpdatedAt(long orgId, String frameworkCode, Long siteId) {
-		return evidenceReportQueryService.evidenceOf(orgId, frameworkCode).stream()
+	/**
+	 * 그 범위(사업장 하나 또는 기업 전체)에 보이는 근거 중 가장 최근에 바뀐 시각. 근거가 하나도 없으면 null.
+	 * 지금 등록된 사업장(sites)에 없는 근거(지운 사업장에 남은 줄)는 목록에도 안 보이므로 여기서도 보지 않는다.
+	 */
+	private static OffsetDateTime lastUpdatedAt(List<EvidenceItem> evidenceItems, List<SiteRef> sites, Long siteId) {
+		Set<Long> activeSiteIds = sites.stream().map(SiteRef::id).collect(Collectors.toSet());
+		return evidenceItems.stream()
+				.filter(e -> e.siteId() == null || activeSiteIds.contains(e.siteId()))
 				// 사업장으로 좁혔으면 그 사업장 근거 + 기업 공통 근거(site_id 없음)만 본다. 안 좁혔으면(기업 전체) 전부 본다.
 				.filter(e -> siteId == null || e.siteId() == null || siteId.equals(e.siteId()))
 				.map(EvidenceItem::updatedAt)
@@ -159,9 +171,14 @@ public class ReportItemQueryService {
 	}
 
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
-		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
+		return itemsOf(actor, orgId, frameworkCode, siteId, sites, evidence);
+	}
+
+	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId, List<SiteRef> sites,
+			List<EvidenceItem> evidence) {
+		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		Map<Long, List<EvidenceItem>> byIndicator = maskLockedIssueNames(actor, sites, evidence)
 				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
