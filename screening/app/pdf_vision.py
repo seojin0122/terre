@@ -3,6 +3,7 @@ import io
 import math
 import threading
 from pathlib import Path
+from typing import BinaryIO
 import pypdfium2 as pdfium
 from pypdfium2 import raw
 
@@ -29,7 +30,7 @@ def visible_annotations(page, bounds=None) -> bool:
             if subtype == raw.FPDF_ANNOT_REDACT:
                 # 가림 주석은 원문 삭제가 아니다. 적용되지 않은 파일을 모델로 보내지 않는다.
                 raise AnalysisError("UNAPPLIED_REDACTION")
-            if subtype in {raw.FPDF_ANNOT_STAMP, raw.FPDF_ANNOT_WATERMARK,
+            if subtype in {raw.FPDF_ANNOT_STAMP, raw.FPDF_ANNOT_WATERMARK, raw.FPDF_ANNOT_WIDGET,
                            raw.FPDF_ANNOT_INK, raw.FPDF_ANNOT_FREETEXT} and not raw.FPDFAnnot_GetFlags(annotation) & hidden:
                 if bounds is not None:
                     rect = raw.FS_RECTF()
@@ -44,23 +45,49 @@ def visible_annotations(page, bounds=None) -> bool:
     return visible
 
 
-def images_for_pdf(path: Path | bytes, only_page: int | None = None, *, page_text: list[str] | None = None) -> dict[int, bytes]:
+def check_document_annotations(path: Path, page_count: int) -> None:
+    from .pdf_screen import AnalysisError
+    with PDFIUM_LOCK:
+        try:
+            with pdfium.PdfDocument(path) as document:
+                if len(document) != page_count:
+                    raise AnalysisError("VISUAL_PAGE_COUNT_MISMATCH")
+                for index in range(page_count):
+                    page = document[index]
+                    try:
+                        visible_annotations(page)
+                    finally:
+                        page.close()
+        except AnalysisError:
+            raise
+        except Exception:
+            raise AnalysisError("VISUAL_RENDER_FAILED") from None
+
+
+def images_for_pdf(path: Path | bytes | BinaryIO, only_page: int | None = None, *,
+                   page_text: list[str] | None = None, first_page: int = 1) -> dict[int, bytes]:
     from .pdf_screen import AnalysisError
     result = {}
     with PDFIUM_LOCK:
         try:
             with pdfium.PdfDocument(path) as document:
-                if page_text is not None and len(page_text) != len(document):
+                document.init_forms()
+                if page_text is not None and not 1 <= first_page <= first_page + len(page_text) - 1 <= len(document):
                     raise AnalysisError("VISUAL_PAGE_COUNT_MISMATCH")
                 if only_page is not None and not 1 <= only_page <= len(document):
                     raise AnalysisError("PAGE_NOT_FOUND")
-                numbers = range(len(document)) if only_page is None else [only_page - 1]
+                if only_page is not None:
+                    numbers = [only_page - 1]
+                elif page_text is None:
+                    numbers = range(len(document))
+                else:
+                    numbers = range(first_page - 1, first_page - 1 + len(page_text))
                 for index in numbers:
                     page = document[index]
                     try:
                         annotated = visible_annotations(page)
                         if only_page is None and not annotated:
-                            textless = page_text is not None and not page_text[index].strip()
+                            textless = page_text is not None and not page_text[index - first_page + 1].strip()
                             # 깊은 폼 안쪽은 객체 탐색에서 잘릴 수 있어 경계 폼도 렌더링한다.
                             if not any(textless or obj.type == raw.FPDF_PAGEOBJ_IMAGE
                                        or (obj.type == raw.FPDF_PAGEOBJ_FORM and obj.level == OBJECT_DEPTH - 1)

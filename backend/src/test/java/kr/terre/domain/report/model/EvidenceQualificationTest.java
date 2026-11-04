@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class EvidenceQualificationTest {
 
@@ -32,5 +34,14 @@ class EvidenceQualificationTest {
 	void 내용이_없는_예전_자동_행은_재진단_전까지_충족하지_않는다() {
 		assertThat(EvidenceQualification.qualifies("diag", "auto", "assessment", true, null, null, null)).isFalse();
 		assertThat(EvidenceQualification.qualifies("map", "auto", "assessment", true, "위치 분석", null, null)).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings={"number", "text", "file"})
+	void 검토한_PDF_범위는_기업의_대표_입력이나_단일_숫자로_자동_충족하지_않는다(String inputType) {
+		assertThat(EvidenceQualification.qualifies("corp", inputType, "pdf-range:7:0", true,
+				"BOD 1.2 ~ 4.5 mg/L (2025년, PDF 1쪽)", null, 9L)).isFalse();
+		assertThat(EvidenceQualification.qualifies("corp", inputType, "pdf-range:7:0", true,
+				"1.2 mg/L", new BigDecimal("1.2"), 9L)).isFalse();
 	}
 }

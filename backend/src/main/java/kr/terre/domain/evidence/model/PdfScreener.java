@@ -7,5 +7,8 @@ import java.util.List;
 public interface PdfScreener {
     String version();
     PdfAnalysis.Result analyze(Path file, String fileName, List<PdfAnalysis.Definition> indicators);
+    default PdfAnalysis.Result analyze(Path file, String fileName, List<PdfAnalysis.Definition> indicators, PdfAnalysis.Resume resume) {
+        return analyze(file, fileName, indicators);
+    }
     java.util.Optional<byte[]> renderPage(Path file, String fileName, int page, String expectedSha256);
 }

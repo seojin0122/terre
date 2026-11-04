@@ -6,6 +6,8 @@ import java.security.MessageDigest;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.stream.Collectors;
+import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
@@ -28,8 +30,13 @@ public class PdfAnalysisService {
     private final IndicatorInputService indicators;
     private final PdfAnalysisRepository analyses;
     private final PdfScreener screener;
+    private final SiteAccess sites;
 
     public PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids) {
+        return analyze(actor, uploadId, ids, false);
+    }
+
+    public PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids, boolean retry) {
         var file = uploads.download(actor, uploadId);
         var upload = uploadRepository.find(uploadId)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
@@ -38,8 +45,7 @@ public class PdfAnalysisService {
             throw new CustomException(ErrorCode.INVALID_REQUEST, "중복 없는 활성 근거항목을 1~100개 골라 주세요.");
         }
         List<PdfAnalysis.Definition> definitions = indicators.screeningDefinitions(ids).stream()
-                .map(d -> new PdfAnalysis.Definition(d.id(), d.framework(), d.code(), d.name(), d.requirements(),
-                        d.inputType(), d.siteScoped())).sorted(Comparator.comparingLong(PdfAnalysis.Definition::id)).toList();
+                .map(PdfAnalysisService::analysisDefinition).sorted(Comparator.comparingLong(PdfAnalysis.Definition::id)).toList();
         if (definitions.size() != ids.size()) {
             throw new CustomException(ErrorCode.INDICATOR_NOT_FOUND);
         }
@@ -61,17 +67,63 @@ public class PdfAnalysisService {
             append(fingerprint, d.requirements()); append(fingerprint, d.inputType());
             append(fingerprint, Boolean.toString(d.siteScoped()));
         }
-        var claim = analyses.claim(uploadId, upload.orgId(), actor.memberId(), hash(fingerprint.toString()),
-                fileHash, screener.version(), definitions);
+        String requestHash = hash(fingerprint.toString());
+        var claim = retry
+                ? analyses.claim(uploadId, upload.orgId(), actor.memberId(), requestHash, fileHash, screener.version(), definitions, true)
+                : analyses.claim(uploadId, upload.orgId(), actor.memberId(), requestHash, fileHash, screener.version(), definitions);
         if (claim.acquired()) {
             PdfAnalysis.Result result;
             try {
-                result = screener.analyze(file.path(), file.fileName(), definitions);
+                result = claim.analysis().units().isEmpty()
+                        ? screener.analyze(file.path(), file.fileName(), definitions)
+                        : screener.analyze(file.path(), file.fileName(), definitions,
+                            new PdfAnalysis.Resume(claim.analysis().candidates(), claim.analysis().units()));
+                try {
+                    if (!fileHash.equals(files.fingerprint(file.path()))) {
+                        result = new PdfAnalysis.Result(PdfAnalysis.Status.INVALID_FILE, screener.version(), 0,
+                                List.of(), List.of(), "FILE_UNAVAILABLE");
+                    }
+                } catch (IOException e) {
+                    result = new PdfAnalysis.Result(PdfAnalysis.Status.INVALID_FILE, screener.version(), 0,
+                            List.of(), List.of(), "FILE_UNAVAILABLE");
+                }
             } catch (RuntimeException e) {
                 result = new PdfAnalysis.Result(PdfAnalysis.Status.FAILED, screener.version(), 0,
                         List.of(), List.of(), "PROCESSING_FAILED");
             }
-            analyses.complete(claim.analysis().id(), claim.token(), result);
+            var previous = claim.analysis();
+            if (!previous.units().isEmpty()) {
+                boolean unsafeSource = result.status() == PdfAnalysis.Status.INVALID_FILE || result.status() == PdfAnalysis.Status.UNSUPPORTED
+                        || result.status() == PdfAnalysis.Status.FAILED && PdfAnalysis.sourceError(previous.errorCode());
+                boolean changedPrefix = result.candidates().size() < previous.candidates().size()
+                        || !result.candidates().subList(0, previous.candidates().size()).equals(previous.candidates());
+                var completedUnits = result.units();
+                boolean lostUnits = previous.units().stream().filter(u -> u.status() != PdfAnalysis.UnitStatus.FAILED)
+                        .anyMatch(u -> !completedUnits.contains(u));
+                if (unsafeSource || result.status() == PdfAnalysis.Status.FAILED || changedPrefix || lostUnits) {
+                    String errorCode = result.errorCode();
+                    if ((result.status() == PdfAnalysis.Status.INVALID_FILE || result.status() == PdfAnalysis.Status.UNSUPPORTED)
+                            && !PdfAnalysis.sourceError(errorCode)) {
+                        errorCode = result.status() == PdfAnalysis.Status.UNSUPPORTED ? "UNSUPPORTED_FILE" : "FILE_UNAVAILABLE";
+                    }
+                    if ((changedPrefix || lostUnits) && !unsafeSource && result.status() != PdfAnalysis.Status.FAILED) {
+                        errorCode = "INVALID_ANALYZER_OUTPUT";
+                    }
+                    var warnings = new java.util.ArrayList<>(result.warnings());
+                    if (unsafeSource) warnings.add("재시도 원본을 확인하지 못했습니다.");
+                    if (PdfAnalysis.sourceError(previous.errorCode()) && !PdfAnalysis.sourceError(errorCode)) {
+                        if (errorCode != null) warnings.add(errorCode);
+                        errorCode = previous.errorCode();
+                    }
+                    boolean hasProgress = !previous.candidates().isEmpty() || previous.units().stream()
+                            .anyMatch(u -> u.status() != PdfAnalysis.UnitStatus.FAILED);
+                    result = new PdfAnalysis.Result(hasProgress ? PdfAnalysis.Status.PARTIAL : result.status(),
+                            screener.version(), previous.pageCount(),
+                            previous.candidates(), warnings.stream().distinct().toList(),
+                            errorCode, previous.units());
+                }
+            }
+            analyses.complete(previous.id(), claim.token(), result);
         }
         return read(actor, claim.analysis().id());
     }
@@ -82,6 +134,94 @@ public class PdfAnalysisService {
             throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
         }
         return analysis;
+    }
+
+    public PdfAnalysis.RangeEvidence registerRanges(Actor actor, long id, int ordinal, Long siteId,
+            List<Integer> rangeOrdinals) {
+        if (actor.role() != MemberRole.CONSULTANT && actor.role() != MemberRole.ADMIN) {
+            throw new CustomException(ErrorCode.FORBIDDEN, "컨설턴트와 관리자만 원문을 검토해 범위를 등록할 수 있습니다.");
+        }
+        var analysis = read(actor, id);
+        if (analysis.status() != PdfAnalysis.Status.SUCCEEDED && analysis.status() != PdfAnalysis.Status.PARTIAL) {
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
+        }
+        var candidate = rangeCandidate(analysis, ordinal);
+        if (PdfAnalysis.sourceError(analysis.errorCode())) {
+            throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+        }
+        var definition = indicators.activeDefinition(candidate.indicatorId())
+                .orElseThrow(() -> new CustomException(ErrorCode.INDICATOR_NOT_FOUND));
+        var current = indicators.screeningDefinitions(List.of(candidate.indicatorId())).stream()
+                .map(PdfAnalysisService::analysisDefinition).toList();
+        var captured = analysis.indicators().stream().filter(d -> d.id() == candidate.indicatorId()).findFirst();
+        if (current.size() != 1 || captured.isEmpty() || !current.get(0).equals(captured.get())) {
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_DEFINITION_CHANGED);
+        }
+        if (!"corp".equals(definition.evidenceRule()) || definition.siteScoped() != (siteId != null)) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "기업 입력 지표와 해당 사업장 범위를 확인해 주세요.");
+        }
+        checkSite(analysis, siteId);
+        if (rangeOrdinals == null || rangeOrdinals.isEmpty() || rangeOrdinals.size() > 50
+                || rangeOrdinals.stream().anyMatch(n -> n == null || n < 0 || n >= candidate.visualRanges().size())
+                || rangeOrdinals.stream().distinct().count() != rangeOrdinals.size()) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "원문과 대조한 측정 범위를 중복 없이 골라 주세요.");
+        }
+        var ranges = rangeOrdinals.stream().sorted().map(candidate.visualRanges()::get).toList();
+        if (ranges.stream().anyMatch(range -> range.status() != PdfAnalysis.RangeStatus.OCR_MATCHED)) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "OCR에서 대조된 측정 범위만 공시 근거로 등록할 수 있습니다.");
+        }
+        var file = uploads.download(actor, analysis.uploadId());
+        try {
+            if (!analysis.fileSha256().equals(files.fingerprint(file.path()))) {
+                throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+            }
+        } catch (IOException e) {
+            throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+        }
+        var existing = analyses.findRangeEvidence(analysis.orgId(), id, ordinal, siteId);
+        if (existing.isPresent()) {
+            if (!existing.get().details().ranges().equals(ranges))
+                throw new CustomException(ErrorCode.PDF_RANGE_ALREADY_REGISTERED);
+            return existing.get();
+        }
+        if (!analysis.extractor().equals(screener.version())) {
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_VERSION_CHANGED);
+        }
+        String rangeText = ranges.stream().map(range -> "%s %s ~ %s %s (%s, PDF %d쪽)".formatted(
+                range.metric(), range.lowerBound().toPlainString(), range.upperBound().toPlainString(),
+                range.unit(), range.period(), range.page())).collect(Collectors.joining("\n"));
+        String text = "원문 상태: " + candidate.statementKind() + "\n원문: " + candidate.quote()
+                + (candidate.period() == null ? "" : "\n원문 기간: " + candidate.period())
+                + (candidate.scope() == null ? "" : "\n원문 대상: " + candidate.scope())
+                + "\n대조 범위:\n" + rangeText;
+        var saved = analyses.registerRanges(analysis, candidate, siteId, text,
+                new PdfAnalysis.RangeDetails(id, ordinal, actor.memberId(), ranges,
+                        candidate.statementKind(), candidate.quote(), candidate.period(), candidate.scope()));
+        if (!saved.details().ranges().equals(ranges)) {
+            throw new CustomException(ErrorCode.PDF_RANGE_ALREADY_REGISTERED);
+        }
+        return saved;
+    }
+
+    public PdfAnalysis.RangeEvidence readRangeEvidence(Actor actor, long id, int ordinal, Long siteId) {
+        var analysis = read(actor, id);
+        rangeCandidate(analysis, ordinal);
+        checkSite(analysis, siteId);
+        return analyses.findRangeEvidence(analysis.orgId(), id, ordinal, siteId)
+                .orElseThrow(() -> new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND));
+    }
+
+    private static PdfAnalysis.Candidate rangeCandidate(PdfAnalysis analysis, int ordinal) {
+        if (ordinal < 0 || ordinal >= analysis.candidates().size()) {
+            throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
+        }
+        return analysis.candidates().get(ordinal);
+    }
+
+    private void checkSite(PdfAnalysis analysis, Long siteId) {
+        if (siteId != null && !sites.belongsToOrg(siteId, analysis.orgId())) {
+            throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+        }
     }
 
     public List<PdfAnalysis> list(Actor actor, long uploadId) {
@@ -99,7 +239,7 @@ public class PdfAnalysisService {
     }
 
     private byte[] render(UploadService.Download file,int page,String expectedHash) {
-        if(page<1 || page>100) throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 페이지는 1~100 사이로 골라 주세요.");
+        if(page<1 || page>PdfAnalysis.MAX_PAGE_COUNT) throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 페이지는 1~500 사이로 골라 주세요.");
         try {
             if(expectedHash!=null && !expectedHash.equals(files.fingerprint(file.path()))) {
                 throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
@@ -117,6 +257,11 @@ public class PdfAnalysisService {
 
     private static void append(StringBuilder b, String value) {
         if (value == null) b.append("-1:"); else b.append(value.length()).append(':').append(value);
+    }
+
+    private static PdfAnalysis.Definition analysisDefinition(IndicatorInputService.ScreeningDefinition d) {
+        return new PdfAnalysis.Definition(d.id(), d.framework(), d.code(), d.name(), d.requirements(),
+                d.inputType(), d.siteScoped());
     }
 
     private static String hash(String value) {

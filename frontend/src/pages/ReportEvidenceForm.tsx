@@ -10,7 +10,7 @@ import {
   reportApi,
   uploadApi,
   UPLOAD_EXTENSIONS,
-  UPLOAD_MAX_BYTES,
+  uploadMaxBytes,
   type ReportItem,
   type ReportScope,
   type UploadedFile,
@@ -68,7 +68,7 @@ function fileProblem(f: File): string | null {
   const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
   if (!UPLOAD_EXTENSIONS.includes(ext)) return T.fileType;
   if (f.size <= 0) return T.fileEmpty;
-  if (f.size > UPLOAD_MAX_BYTES) return T.fileSize;
+  if (f.size > uploadMaxBytes(f.name)) return T.fileSize;
   return null;
 }
 

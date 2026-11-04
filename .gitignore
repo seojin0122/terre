@@ -52,3 +52,4 @@ frontend/public/maplibre-gl-worker.mjs
 backups/
 *.pem
 *.key
+/.local-qa/

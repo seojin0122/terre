@@ -15,7 +15,7 @@ from app.pdf_vision import images_for_pdf
 
 
 @pytest.fixture
-def fixture(tmp_path):
+def fixture(tmp_path, monkeypatch):
     image=Image.new("RGB",(850,600),"white")
     draw=ImageDraw.Draw(image)
     draw.text((30,25),"SYNTHETIC ONLY - Wetland treatment proposal, date/site unverified",fill="black")
@@ -27,6 +27,9 @@ def fixture(tmp_path):
     path=tmp_path/"photo.pdf"
     image.save(path,"PDF",resolution=100)
     image.close()
+    from app.pdf_ocr import OcrResponse
+    monkeypatch.setattr("app.pdf_ocr.extract_pdf_region", lambda request, root:
+                        OcrResponse(fileSha256="0" * 64, page=request.page, source="OCR", blocks=[]))
     settings=Settings("api",tmp_path,"https://gms.ssafy.io/gmsapi/api.openai.com/v1","fixture-key","gpt-6-luna")
     indicator=Indicator(id=71,framework="TEST",code="A",name="Wetland treatment",requirements="implementation evidence",inputType="file",siteScoped=True)
     return settings,ScreenRequest(filePath="photo.pdf",fileName="photo.pdf",indicators=[indicator])
@@ -46,7 +49,7 @@ def test_image_only_pdf_is_rendered_and_analyzed(fixture,monkeypatch):
     assert list(images)==[1] and images[1].startswith(b"\xff\xd8")
     assert max(Image.open(io.BytesIO(images[1])).size)<=1600
     assert not any(engine.read_pages(req,settings.upload_dir))
-    monkeypatch.setattr(engine,"responses_extract",lambda req,pages,settings,images: Extraction(candidates=[visual()]))
+    monkeypatch.setattr(engine,"responses_extract",lambda req,pages,settings,images,**kwargs: Extraction(candidates=[visual()]))
     result=engine.screen_pdf(req,settings)
     assert result.status=="SUCCEEDED"
     c=result.candidates[0]
@@ -58,12 +61,14 @@ def test_actual_responses_payload_has_page_labels_and_jpeg(fixture,monkeypatch):
     settings,req=fixture
     images=images_for_pdf(settings.upload_dir/"photo.pdf")
     def reply(payload,settings):
+        if payload["text"]["format"]["name"] == "pdf_fact_links":
+            return '{"links":[{"factIndex":0,"indicatorId":71}]}'
         content=payload["input"][0]["content"]
         assert any(c["type"]=="input_text" and "1" in c["text"] for c in content)
         encoded=next(c for c in content if c["type"]=="input_image")["image_url"]
         assert base64.b64decode(encoded.split(",",1)[1])==images[1]
         assert payload["model"]=="gpt-6-luna" and payload["store"] is False
-        return Extraction(candidates=[visual()]).model_dump_json()
+        return json.dumps({"facts":[visual().model_dump(exclude={"indicatorId"})]})
     monkeypatch.setattr(engine,"response_json",reply)
     assert engine.responses_extract(req,[""],settings,images).candidates[0].evidenceType=="IMAGE"
 
@@ -82,15 +87,41 @@ def test_visual_cannot_become_literal_or_unsupported_measurement(fixture,candida
     assert error.value.code==code
 
 
-def test_visual_limit_fails_explicitly_without_silent_subset(fixture,monkeypatch):
-    settings,req=fixture
-    from pypdf import PdfReader,PdfWriter
-    writer=PdfWriter()
-    page=PdfReader(settings.upload_dir/"photo.pdf").pages[0]
-    for _ in range(21): writer.add_page(page)
-    with (settings.upload_dir/"many.pdf").open("wb") as target: writer.write(target)
-    result=engine.screen_pdf(req.model_copy(update={"filePath":"many.pdf","fileName":"many.pdf"}),settings)
-    assert result.errorCode=="VISUAL_DOCUMENT_LIMIT" and result.candidates==[]
+@pytest.mark.parametrize("fail_last", [False, True])
+def test_large_visual_pdf_batches_keep_original_pages(fixture, monkeypatch, fail_last):
+    settings, req = fixture
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    page = PdfReader(settings.upload_dir / "photo.pdf").pages[0]
+    for _ in range(21):
+        writer.add_page(page)
+    with (settings.upload_dir / "many.pdf").open("wb") as target:
+        writer.write(target)
+
+    windows = []
+    def model(payload, _settings):
+        if payload["text"]["format"]["name"] == "pdf_fact_links":
+            return '{"links":[{"factIndex":0,"indicatorId":71}]}'
+        content = payload["input"][0]["content"]
+        window = [p["page"] for p in json.loads(content[0]["text"])["pages"]]
+        windows.append(window)
+        assert sum(item["type"] == "input_image" for item in content) == len(window)
+        if fail_last and window == [21]:
+            raise engine.AnalysisError("ANALYSIS_TIMEOUT")
+        item = visual()
+        item.page = item.visualEvidence[0].page = window[-1]
+        return json.dumps({"facts":[item.model_dump(exclude={"indicatorId"})]})
+    monkeypatch.setattr(engine, "response_json", model)
+
+    result = engine.screen_pdf(req.model_copy(update={"filePath": "many.pdf", "fileName": "many.pdf"}), settings)
+    assert windows == [list(range(1, 11)), list(range(11, 21)), [21]]
+    assert result.pageCount == 21
+    if fail_last:
+        assert result.errorCode == "ANALYSIS_TIMEOUT" and result.status == "PARTIAL"
+        assert [item.visualEvidence[0].page for item in result.candidates] == [10, 20]
+    else:
+        assert result.status == "SUCCEEDED"
+        assert [item.visualEvidence[0].page for item in result.candidates] == [10, 20, 21]
 
 
 def test_page_preview_protocol_and_bounds(fixture,monkeypatch):
@@ -163,7 +194,7 @@ def test_photo_in_stamp_appears_in_the_model_input(fixture, monkeypatch):
     path = settings.upload_dir / "stamp.pdf"
     annotated_pdf(path, settings.upload_dir / "photo.pdf")
     req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
-    def extract(req, pages, settings, images):
+    def extract(req, pages, settings, images, **kwargs):
         assert not any(pages) and list(images) == [1]
         with Image.open(io.BytesIO(images[1])) as jpeg:
             assert jpeg.convert("RGB").getextrema() != ((255, 255),) * 3
@@ -180,7 +211,7 @@ def test_hidden_stamp_is_not_an_image_source(fixture, monkeypatch):
     path = settings.upload_dir / "hidden.pdf"
     annotated_pdf(path, settings.upload_dir / "photo.pdf", flags=raw.FPDF_ANNOT_FLAG_HIDDEN)
     req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
-    monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("숨긴 주석을 전송"))
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: pytest.fail("숨긴 주석을 전송"))
     assert engine.screen_pdf(req, settings).status == "NO_TEXT"
 
 
@@ -197,7 +228,7 @@ def test_textless_vector_page_is_distinct_from_empty_page(fixture, monkeypatch):
     vector[NameObject("/Contents")] = writer._add_object(stream)
     writer.write(path)
     req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
-    def extract(req, pages, settings, images):
+    def extract(req, pages, settings, images, **kwargs):
         assert list(images) == [2]
         return Extraction(candidates=[visual(page=2, visualEvidence=[dict(page=2, observation="Green area", transcribedText=None)])])
     monkeypatch.setattr(engine, "responses_extract", extract)
@@ -210,7 +241,7 @@ def test_unapplied_redaction_is_blocked_before_model_or_preview(fixture, monkeyp
     annotated_pdf(path, settings.upload_dir / "photo.pdf", subtype="/Redact")
     req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
     assert "SYNTHETIC REDACTION TEST" in engine.read_pages(req, settings.upload_dir)[0]
-    monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("미적용 가림 문서를 전송"))
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: pytest.fail("미적용 가림 문서를 전송"))
     result = engine.screen_pdf(req, settings)
     assert result.errorCode == "UNAPPLIED_REDACTION" and result.candidates == []
     with pytest.raises(engine.AnalysisError, match="UNAPPLIED_REDACTION"):
@@ -233,7 +264,7 @@ def test_mixed_page_keeps_literal_caption_separate_from_image_reading(fixture, m
     page[name("/Contents")] = writer._add_object(contents)
     writer.write(path)
     req = req.model_copy(update={"filePath": path.name, "fileName": path.name})
-    def extract(req, pages, settings, images):
+    def extract(req, pages, settings, images, **kwargs):
         assert "Pilot design under review." in pages[0] and list(images) == [1]
         return Extraction(candidates=[visual(evidenceType="MIXED", quote="Pilot design under review.",
             visualEvidence=[dict(page=1, observation="Diagram shows a tank and treatment bed.", transcribedText="proposal")])])

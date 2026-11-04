@@ -13,11 +13,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
+import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
@@ -596,9 +598,9 @@ class ReportItemInputIntegrationTest {
 		upload(corpA, "가짜.pdf", "PK\3\4zip".getBytes())
 				.andExpect(status().isUnsupportedMediaType())
 				.andExpect(jsonPath("$.message").value("파일 내용이 확장자와 맞지 않습니다."));
-		byte[] big = new byte[30 * 1024 * 1024 + 1];
-		big[0] = '%'; big[1] = 'P'; big[2] = 'D'; big[3] = 'F';
-		upload(corpA, "큰.pdf", big)
+		byte[] big = new byte[Math.toIntExact(UploadFileType.MAX_BYTES + 1)];
+		Arrays.fill(big, (byte) 'a');
+		upload(corpA, "큰.csv", big)
 				.andExpect(status().isPayloadTooLarge()).andExpect(jsonPath("$.code").value("UPLOAD_TOO_LARGE"));
 		mvc.perform(multipart("/api/v1/uploads").with(authentication(corpA)))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("올릴 파일을 골라 주세요."));

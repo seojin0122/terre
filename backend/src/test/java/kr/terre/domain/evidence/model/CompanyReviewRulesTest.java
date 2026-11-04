@@ -5,6 +5,8 @@ import java.time.LocalDate;
 import java.util.List;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CompanyReviewRulesTest {
     private PdfAnalysis.Definition def(boolean scoped) { return new PdfAnalysis.Definition(71,"TEST","A","합성 항목","연간 사업장 근거","file",scoped); }
@@ -73,6 +75,29 @@ class CompanyReviewRulesTest {
         assertThat(items.get(0).sources().get(0).verification()).isEqualTo("VISUAL_UNVERIFIED");
         assertThat(items.get(0).sources().get(0).ref()).isEqualTo("pdf:UPLOAD:2#0:0");
     }
+    @Test void 원문과_좌표를_대조한_OCR은_검토_전_텍스트_출처다() {
+        var candidate=new PdfAnalysis.Candidate(71,1,"OCR source","OCR source",PdfAnalysis.StatementKind.DOCUMENTED,
+                null,null,List.of(),PdfAnalysis.EvidenceType.OCR,List.of(),List.of(),List.of(List.of(0.1,0.2,0.3,0.4)));
+        var snap=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                List.of(new Target(def(false),"corp")),List.of(),List.of(),List.of(),"v");
+        var sources=CompanyReviewRules.sources(snap,List.of(new DocumentResult("UPLOAD:2#0","PARTIAL",3L,
+                List.of(candidate),List.of(def(false)),null)));
+        assertThat(sources.get(0).verification()).isEqualTo("PREDICTED");
+        assertThat(sources.get(0).content()).contains("OCR source");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNAPPLIED_REDACTION", "VISUAL_PAGE_COUNT_MISMATCH"})
+    void 원문_오류가_있는_이전_후보는_현재_종합_출처에서_제외한다(String sourceCode) {
+        var candidate=new PdfAnalysis.Candidate(71,1,"previous source","previous source",
+                PdfAnalysis.StatementKind.DOCUMENTED,null,null,List.of());
+        var snap=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                List.of(new Target(def(false),"corp")),List.of(),List.of(),List.of(),"v");
+        var sources=CompanyReviewRules.sources(snap,List.of(new DocumentResult("UPLOAD:2#0","PARTIAL",3L,
+                List.of(candidate),List.of(def(false)),sourceCode)));
+        assertThat(sources).isEmpty();
+    }
+
     @Test void 지도_진단_자동_근거도_사업장별로_대조한다() {
         for(String rule:List.of("map","diag","site")) {
             var snap=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),List.of(new Target(def(false),rule)),

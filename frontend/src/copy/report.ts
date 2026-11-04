@@ -96,7 +96,7 @@ export const REPORT_TEXT = {
   evidenceClearCancel: '삭제 취소',
   evidenceClearPending: '저장하면 기존 근거 내용과 첨부 연결을 지웁니다. 파일 원본은 삭제하지 않습니다.',
   evidenceClearRequired: '기존 근거를 지우려면 ‘기존 근거 지우기’를 선택해 주세요.',
-  fileHint: 'CSV · XLSX · PDF · Word, 30 MB 이하',
+  fileHint: 'PDF 500 MiB 이하 · CSV · XLSX · Word 30 MiB 이하',
   fileCurrent: '지금 첨부',
   fileRemove: '첨부 빼기',
   fileRemovePending: '저장하면 기존 첨부 연결을 뗍니다.',
@@ -109,7 +109,7 @@ export const REPORT_TEXT = {
   numberRange: '숫자는 정수 14자리·소수 4자리까지 적어 주세요.',
   numberPrecision: '입력한 숫자의 자릿수를 정확히 저장할 수 없습니다. 자릿수를 줄여 주세요.',
   fileType: 'CSV · XLSX · PDF · Word 파일만 첨부할 수 있습니다.',
-  fileSize: '30 MB 이하 파일만 첨부할 수 있습니다.',
+  fileSize: 'PDF는 500 MiB 이하, 그 밖의 파일은 30 MiB 이하만 첨부할 수 있습니다.',
   fileEmpty: '빈 파일은 첨부할 수 없습니다.',
 
   // 못 채운 이유 적기 창(화면명세서 S-18)

@@ -39,7 +39,7 @@ before(async () => {
       load(id) {
         if (id === reactId) return `const h=globalThis[Symbol.for('terre.test.evidence.form')];export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useId=(...a)=>h.useId(...a),useLayoutEffect=(...a)=>h.useLayoutEffect(...a);`;
         if (id === jsxId) return `export const Fragment=Symbol.for('react.fragment');export const jsxDEV=(type,props,key)=>({type,props,key});export const jsx=jsxDEV,jsxs=jsxDEV;`;
-        if (id === apiId) return `const h=globalThis[Symbol.for('terre.test.evidence.form')];export class ApiError extends Error{};export const uploadApi={upload:file=>h.upload(file)},reportApi={saveEvidence:(...a)=>h.save(...a)},UPLOAD_EXTENSIONS=['csv','xlsx','pdf','doc','docx'],UPLOAD_MAX_BYTES=30*1024*1024;`;
+        if (id === apiId) return `const h=globalThis[Symbol.for('terre.test.evidence.form')];export class ApiError extends Error{};export const uploadApi={upload:file=>h.upload(file)},reportApi={saveEvidence:(...a)=>h.save(...a)};export {UPLOAD_EXTENSIONS,uploadMaxBytes} from '/src/lib/api.ts';`;
       },
     }],
   });
@@ -172,12 +172,15 @@ test('잘못된 새 파일과 빈 파일을 거절해도 이전에 고른 유효
   h.pick(file('empty.pdf', '')); assert.match(h.text(), /빈 파일/);
   const request = h.submit(); assert.equal(uploads[0].file, original); await uploaded(); await finish(request);
 });
-test('30MiB 경계는 허용하고 1바이트 초과는 업로드 전에 차단한다', async () => {
-  const h = harness(); h.pick({ name: 'large.pdf', size: 30 * 1024 * 1024 + 1 });
-  await h.submit(); h.render(); assert.equal(uploads.length, 0);
-  const accepted = { name: 'boundary.pdf', size: 30 * 1024 * 1024 }; h.pick(accepted);
-  const request = h.submit(); assert.equal(uploads[0].file, accepted); await uploaded(); await finish(request);
-});
+for (const [extension, limitMiB] of [['pdf', 500], ['PDF', 500], ['csv', 30], ['xlsx', 30], ['doc', 30], ['docx', 30]]) {
+  test(`${extension} ${limitMiB}MiB 경계는 허용하고 1바이트 초과는 업로드 전에 차단한다`, async () => {
+    const h = harness(); h.pick({ name: `large.${extension}`, size: limitMiB * 1024 * 1024 + 1 });
+    assert.match(h.text(), /PDF는 500 MiB 이하.*그 밖의 파일은 30 MiB 이하/);
+    await h.submit(); h.render(); assert.equal(uploads.length, 0); assert.equal(saves.length, 0);
+    const accepted = { name: `boundary.${extension}`, size: limitMiB * 1024 * 1024 }; h.pick(accepted);
+    const request = h.submit(); assert.equal(uploads[0].file, accepted); await uploaded(); await finish(request);
+  });
+}
 test('업로드 실패는 내용·파일을 유지하고 근거 저장을 시작하지 않는다', async () => {
   const h = harness(); h.change('text', '실패해도 남길 내용'); const chosen = file(); h.pick(chosen);
   const request = h.submit(); uploads[0].reject(new Error('upload failure')); await request; h.render();

@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import tools.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,8 @@ import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -176,6 +179,32 @@ class ReportItemQueryServiceTest {
 		assertThat(item.evidence()).isNull();
 		assertThat(item.explanation().kind()).isEqualTo("NOT_MATERIAL");
 		assertThat(item.explanation().reason()).isEqualTo("해당 없음");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans={false,true})
+	void 최신_PDF_범위_승인으로_대표_숫자를_만들거나_기존_기업_입력을_덮지_않는다(boolean hasManual) {
+		var numeric=new ActiveIndicator(7,"TNFD","BOD","BOD 농도",null,"corp","CORP_INPUT","조사 실측값",
+				"BOD","BOD 농도",null,"number",false);
+		var approvedRange=new EvidenceItem(7,null,"MANUAL","PDF 원문 검토","SECURED","VERIFIED",
+				"BOD 1.2 ~ 4.5 mg/L (2025년, PDF 1쪽)",null,null,9L,"조사.pdf",true,NOW,"pdf-range:7:0");
+		var manual=new EvidenceItem(7,null,"MANUAL","기업 입력","SECURED","PREDICTED","0 mg/L",
+				BigDecimal.ZERO,"mg/L",8L,"기존.pdf",true,NOW.minusDays(1),"manual");
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(numeric));
+		when(evidenceReportQueryService.evidenceOf(3,"TNFD"))
+				.thenReturn(hasManual?List.of(approvedRange,manual):List.of(approvedRange));
+		when(evidenceReportQueryService.explanationsOf(3,"TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3)).thenReturn(List.of());
+
+		var item=service.items(CORP,"TNFD",null,null,null).get(0);
+		assertThat(item.status()).isEqualTo(hasManual?Status.FULFILLED:Status.OPEN);
+		if(hasManual) {
+			assertThat(item.evidence().valueNum()).isEqualByComparingTo(BigDecimal.ZERO);
+			assertThat(item.evidence().valueText()).isEqualTo("0 mg/L");
+			assertThat(item.evidence().unit()).isEqualTo("mg/L");
+			assertThat(item.evidence().verification()).isEqualTo("POTENTIAL");
+			assertThat(item.evidence().uploadId()).isEqualTo(8L);
+		} else assertThat(item.evidence()).isNull();
 	}
 
 	@Test

@@ -47,11 +47,14 @@ public enum ErrorCode {
 	// 근거 첨부 파일(#60): 없는 번호 · 볼 수 없는 기업의 파일 · 디스크에서 사라진 파일
 	UPLOAD_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없습니다."),
     PDF_ANALYSIS_NOT_FOUND(HttpStatus.NOT_FOUND, "분석 결과를 찾을 수 없습니다."),
+    PDF_RANGE_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이 후보에서 이미 다른 범위를 공시 근거로 등록했습니다."),
+    PDF_ANALYSIS_DEFINITION_CHANGED(HttpStatus.CONFLICT, "공시 지표 정의가 바뀌었습니다. 현재 정의로 다시 분석한 뒤 등록해 주세요."),
+    PDF_ANALYSIS_VERSION_CHANGED(HttpStatus.CONFLICT, "분석기 버전이 바뀌었습니다. 현재 버전으로 다시 분석한 뒤 등록해 주세요."),
     UPLOAD_PAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "PDF 페이지를 찾을 수 없습니다."),
     COMPANY_REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, "회사 자료 검토를 찾을 수 없습니다."),
     COMPANY_REVIEW_BUSY(HttpStatus.CONFLICT, "이 회사의 다른 자료 검토가 진행 중입니다."),
-	// 근거 첨부 파일(#60): 30 MB 상한(application.yml 의 multipart 상한과 같다)
-	UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "30 MB 이하 파일만 올릴 수 있습니다."),
+	// 업로드 경로와 파일 형식에 따른 크기 상한 초과
+	UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "파일 크기가 업로드 한도를 초과했습니다."),
 	// 근거 첨부 파일(#60): 받을 수 있는 형식이 아니거나 내용이 확장자와 맞지 않음
 	UPLOAD_TYPE_INVALID(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CSV · XLSX · PDF · Word 파일만 올릴 수 있습니다."),
 	// 공백 · 밑줄 · 가운뎃점만으로 된 코드는 지표 엑셀 검사가 어떤 칸과도 맞출 수 없어 등록 단계에서 막는다.

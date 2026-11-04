@@ -32,8 +32,9 @@ def candidate(quote="The board reviews nature risks.", **kwargs):
 
 
 def measurement(quote="Water 82,000 m³", value="82000", unit="m³", kind="ACTUAL"):
-    return dict(sourceQuote=quote, metric="water", value=value, unit=unit,
-                period="2026 Jan-Sep", scope="Site X", kind=kind, aggregation="sum")
+    from app.pdf_semantics import metric_key
+    return dict(sourceQuote=quote, metric=metric_key(quote) or "water", value=value, unit=unit,
+                period=None, scope=None, kind=kind, aggregation="sum")
 
 
 def test_real_pdf_pages_and_nonportable_ids(screen_request, settings):
@@ -82,19 +83,19 @@ def test_no_text_does_not_call_model(settings, screen_request, monkeypatch):
     for _ in range(2):
         writer.add_blank_page(100, 100)
     writer.write(settings.upload_dir / "report.pdf")
-    monkeypatch.setattr(engine, "responses_extract", lambda *args: pytest.fail("본문이 없는데 호출"))
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: pytest.fail("본문이 없는데 호출"))
     result = engine.screen_pdf(screen_request, settings)
     assert result.status == "NO_TEXT" and result.pageCount == 2
 
 
 def test_no_evidence_is_successful_extraction_without_candidates(settings, screen_request, monkeypatch):
-    monkeypatch.setattr(engine, "responses_extract", lambda *args: Extraction(candidates=[]))
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: Extraction(candidates=[]))
     result = engine.screen_pdf(screen_request, settings)
     assert result.status == "NO_EVIDENCE" and result.errorCode is None
 
 
 def test_processing_failure_is_not_success(settings, screen_request, monkeypatch):
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise RuntimeError("private document content")
     monkeypatch.setattr(engine, "responses_extract", fail)
     result = engine.screen_pdf(screen_request, settings)
@@ -104,7 +105,7 @@ def test_processing_failure_is_not_success(settings, screen_request, monkeypatch
 
 @pytest.mark.parametrize("error", ["ANALYSIS_TIMEOUT", "UPSTREAM_REJECTED", "INVALID_ANALYZER_OUTPUT", "ANALYSIS_REFUSED"])
 def test_upstream_failure_preserved(settings, screen_request, monkeypatch, error):
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise engine.AnalysisError(error)
     monkeypatch.setattr(engine, "responses_extract", fail)
     result = engine.screen_pdf(screen_request, settings)
@@ -205,6 +206,9 @@ def fake_client(monkeypatch, response, capture):
         async def __aexit__(self, *args): pass
         def stream(self, method, url, **kwargs):
             capture.update(method=method, url=url, **kwargs)
+            if isinstance(response, list):
+                capture.setdefault("requests", []).append(kwargs["json"])
+                return response.pop(0)
             return response
     monkeypatch.setattr(engine.httpx2, "AsyncClient", Client)
 
@@ -216,18 +220,26 @@ def envelope(text='{"candidates":[]}'):
 
 def test_responses_protocol_and_dynamic_definitions(settings, screen_request, monkeypatch):
     seen = {}
-    fake_client(monkeypatch, FakeResponse(envelope()), seen)
+    fact = candidate("arbitrary PDF").model_dump(exclude={"indicatorId"})
+    fake_client(monkeypatch, [
+        FakeResponse(envelope(json.dumps({"facts": [fact]}))),
+        FakeResponse(envelope('{"links":[{"factIndex":0,"indicatorId":1000}]}')),
+    ], seen)
     result = engine.responses_extract(screen_request, ["arbitrary PDF"], settings)
-    assert result.candidates == []
+    assert result.candidates[0].indicatorId == 1000
+    assert result.candidates[0].quote == "arbitrary PDF"
     assert seen["url"] == settings.llm_api_base + "/responses"
     assert seen["json"]["model"] == "gpt-6-luna"
     assert seen["json"]["store"] is False
     assert seen["json"]["text"]["format"]["type"] == "json_schema"
     assert seen["options"]["follow_redirects"] is False
-    content = json.loads(seen["json"]["input"])
-    assert content["indicators"][0]["id"] == 1000
-    assert content["pages"] == [{"page":1,"text":"arbitrary PDF"}]
-    assert "sourceQuote" not in seen["json"]["input"]  # 정답 문장이 입력에 들어가지 않음
+    assert len(seen["requests"]) == 2
+    original = json.loads(seen["requests"][0]["input"][0]["content"][0]["text"])
+    assert original["pages"] == [{"page": 1, "text": "arbitrary PDF", "source": "PDF_TEXT"}]
+    mapping = json.loads(seen["requests"][1]["input"])
+    assert mapping["indicators"][0]["id"] == 1000
+    assert mapping["facts"][0]["quote"] == "arbitrary PDF"
+    assert set(seen["json"]["text"]["format"]["schema"]["$defs"]["FactLink"]["properties"]) == {"factIndex", "indicatorId"}
 
 
 @pytest.mark.parametrize("data,code", [
@@ -265,7 +277,7 @@ def test_accepted_source_text_replaces_unchecked_summary(screen_request):
 
 def test_upper_bound_qualifier_is_not_part_of_unit(screen_request):
     from app.pdf_models import Measurement
-    quote = "목표는 111,600 m³ 이하로 줄이는 것이다."
+    quote = "용수 사용량 목표는 111,600 m³ 이하로 줄이는 것이다."
     c = candidate(quote)
     c.measurements = [Measurement(**measurement(quote, "111600", "m³ 이하", "TARGET"))]
     actual = engine.validate_candidates([c], screen_request, [quote])[0].measurements[0]
@@ -300,7 +312,7 @@ def test_fixture_positive_items_pages_scope_and_composite_values(screen_request,
 def test_internal_api_contract_no_arbitrary_extra_fields(settings, screen_request, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER","api")
     monkeypatch.setenv("UPLOAD_DIR",str(settings.upload_dir))
-    monkeypatch.setattr(engine, "responses_extract", lambda *args: Extraction(candidates=[]))
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: Extraction(candidates=[]))
     with TestClient(app) as client:
         assert client.post("/screen",json={**screen_request.model_dump(), "unknown":"value"}).status_code == 422
         response = client.post("/screen",json=screen_request.model_dump())
@@ -338,7 +350,7 @@ def test_empty_normalized_source_span_is_rejected(quote,page):
 @pytest.mark.parametrize("quote",[" ","\t\r\n","\u00a0\u2003"])
 def test_whitespace_candidate_cannot_become_whole_page(screen_request,settings,monkeypatch,quote):
     # 실제 PDF 읽기부터 원문 검증까지 제품 경로로 확인한다.
-    monkeypatch.setattr(engine,"responses_extract",lambda *args: Extraction(candidates=[candidate(quote=quote)]))
+    monkeypatch.setattr(engine,"responses_extract",lambda *args, **kwargs: Extraction(candidates=[candidate(quote=quote)]))
     result=engine.screen_pdf(screen_request,settings)
     assert result.status=="FAILED" and result.candidates==[] and result.errorCode=="UNGROUNDED_CANDIDATE"
 
@@ -348,9 +360,11 @@ def test_whitespace_measurement_quote_with_null_value_is_rejected(screen_request
     page=engine.read_pages(screen_request,settings.upload_dir)[0]
     c=candidate(quote=page)
     c.measurements=[Measurement(**measurement(quote=quote,value=None,unit=None,kind="UNKNOWN"))]
-    monkeypatch.setattr(engine,"responses_extract",lambda *args: Extraction(candidates=[c]))
+    monkeypatch.setattr(engine,"responses_extract",lambda *args, **kwargs: Extraction(candidates=[c]))
     result=engine.screen_pdf(screen_request,settings)
-    assert result.status=="FAILED" and result.errorCode=="UNGROUNDED_MEASUREMENT" and result.candidates==[]
+    assert result.status == "PARTIAL" and result.errorCode == "UNGROUNDED_MEASUREMENT"
+    assert result.candidates and all(c.measurements == [] for c in result.candidates)
+    assert result.candidates[0].quote == page.strip()
 
 
 @pytest.mark.parametrize("source,value,unit",[
@@ -446,3 +460,364 @@ def test_gms_whole_response_deadline_closes_stream(settings,monkeypatch,trickle)
     with pytest.raises(engine.AnalysisError,match="ANALYSIS_TIMEOUT"):
         engine.response_json({},replace(settings,analysis_timeout=.06))
     assert time.monotonic()-start<1 and closed==[True]
+
+
+def test_noise_weighting_unit_is_bound_to_the_original_value(screen_request):
+    quote = "야간 소음 측정값은 49 dB(A)다."
+    c = candidate(quote)
+    c.measurements = [Measurement(**measurement(quote=quote, value="49", unit="dB(A)"))]
+    assert engine.validate_candidates([c], screen_request, [quote])[0].measurements[0].unit == "dB(A)"
+
+
+def test_invalid_scalar_is_rejected_while_grounded_source_is_retained(screen_request):
+    quote = "Water 82,000 m³"
+    c = candidate(quote)
+    c.measurements = [Measurement(**measurement(quote=quote, value="83000"))]
+    grounded, regions, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT"
+    assert grounded.quote == quote and grounded.measurements == [] and regions == []
+
+
+def test_wrong_metric_is_removed_without_discarding_other_grounded_measurements(screen_request):
+    quote = "방류수 BOD 1 mg/L; SS 2 mg/L."
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD"}),
+                      Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "SS"}),
+                      Measurement(**{**measurement("SS 2 mg/L", "2", "mg/L"), "metric": "SS"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote
+    assert [(m.metric, m.value) for m in actual.measurements] == [("BOD", "1"), ("SS", "2")]
+
+
+def test_unproven_period_and_scope_are_cleared_but_source_and_value_are_retained(screen_request):
+    quote = "시설A 2024년 1분기~2024년 2분기 방류수 BOD 1 mg/L."
+    c = candidate(quote)
+    c.period, c.scope = "2099년", "가상의 다른 시설"
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD",
+                                    "period": "2099년", "scope": "가상의 다른 시설"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote
+    assert actual.period is None and actual.scope is None
+    assert actual.measurements[0].value == "1"
+    assert actual.measurements[0].period is None and actual.measurements[0].scope is None
+
+
+@pytest.mark.parametrize("source_metric,claimed_metric", [
+    ("BOD", "생물화학적 산소 요구량"), ("생물화학적 산소 요구량", "BOD"),
+    ("SS", "부유물질"), ("COD", "화학적 산소 요구량"),
+])
+def test_metric_alias_and_normalized_period_keep_genuine_source_fields(screen_request, source_metric, claimed_metric):
+    quote = f"시설A 2024년 1분기~2024년 2분기 방류수 {source_metric} 1 mg/L."
+    c = candidate(quote)
+    c.period, c.scope = "2024 Q1 - 2024 Q2", "시설A"
+    c.measurements = [Measurement(**{**measurement(f"{source_metric} 1 mg/L", "1", "mg/L"),
+                                    "metric": claimed_metric, "period": c.period, "scope": c.scope})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.quote == quote
+    assert actual.period == "2024 Q1 - 2024 Q2" and actual.scope == "시설A"
+    assert actual.measurements[0].period == actual.period and actual.measurements[0].scope == actual.scope
+
+
+def test_bod_alias_cannot_be_interpreted_as_cod(screen_request):
+    quote = "방류수 생물화학적 산소 요구량 1 mg/L."
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement(quote, "1", "mg/L"), "metric": "COD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.measurements == []
+
+
+def test_construction_period_is_not_reused_as_observation_period(screen_request):
+    quote = ("공사기간(2020년 1분기~2028년 2분기)\n"
+             "조사기간 2024년 1분기~2024년 2분기\n방류수 BOD 1 mg/L.")
+    c = candidate(quote)
+    c.period = "2020년 1분기~2028년 2분기"
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD", "period": c.period})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None
+    assert actual.measurements[0].value == "1" and actual.measurements[0].period is None
+
+
+def test_other_period_and_facility_in_same_quote_cannot_supply_measurement_metadata(screen_request):
+    quote = "시설A 2024년 연간 Water 1 m³. 시설B 2025년 연간 Water 2 m³."
+    c = candidate(quote)
+    c.scope = "시설B"
+    c.measurements = [Measurement(**{**measurement("Water 1 m³", "1", "m³"), "metric": "water",
+                                    "period": "2025년 연간", "scope": "시설B"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.scope is None
+    assert actual.measurements[0].period is None and actual.measurements[0].scope is None
+
+
+def test_measurement_label_outside_its_short_source_quote_is_bound_in_same_source_line(screen_request):
+    quote = "Measured COD 4 mg/L."
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("4 mg/L", "4", "mg/L"), "metric": "COD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.measurements[0].metric == "COD"
+
+
+@pytest.mark.parametrize("facility", ["Site", "Plant", "Facility"])
+@pytest.mark.parametrize("broad_quote", [False, True])
+def test_other_english_facility_cannot_be_shared_with_a_different_measurement(screen_request, facility, broad_quote):
+    quote = f"{facility} A: BOD 1 mg/L.\n{facility} B: BOD 2 mg/L."
+    c = candidate(quote)
+    c.scope = f"{facility} A"
+    source = quote if broad_quote else f"{facility} B: BOD 2 mg/L"
+    c.measurements = [Measurement(**{**measurement(source, "2", "mg/L"), "metric": "BOD", "scope": c.scope})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.scope is None
+    assert actual.quote == quote and actual.measurements[0].value == "2"
+    assert actual.measurements[0].scope is None
+
+
+@pytest.mark.parametrize("facility", ["Site A", "Plant A", "Facility A", "SiteA", "Facility2"])
+def test_single_english_facility_scope_is_preserved(screen_request, facility):
+    quote = f"{facility}: BOD 1 mg/L."
+    c = candidate(quote)
+    c.scope = facility
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD", "scope": facility})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.scope == facility and actual.measurements[0].scope == facility
+
+
+def test_matching_second_facility_measurement_scope_remains_valid_in_a_broad_quote(screen_request):
+    quote = "Site A: BOD 1 mg/L.\nSite B: BOD 2 mg/L."
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement(quote, "2", "mg/L"), "metric": "BOD", "scope": "Site B"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.measurements[0].scope == "Site B"
+
+
+@pytest.mark.parametrize("blank", [" ", "\t\r\n"])
+def test_whitespace_scope_is_cleared_instead_of_matching_every_source_position(screen_request, blank):
+    quote = "Site A: BOD 1 mg/L."
+    c = candidate(quote)
+    c.scope = blank
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD", "scope": blank})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.scope is None and actual.measurements[0].scope is None
+
+
+@pytest.mark.parametrize("claimed_year,valid", [(2024, False), (2025, True)])
+def test_equal_values_of_other_metrics_cannot_supply_a_measurement_period(screen_request, claimed_year, valid):
+    quote = ("2024년 1분기~2024년 2분기\n방류수 BOD 1 mg/L\n"
+             "2025년 1분기~2025년 2분기\nSS 1 mg/L")
+    c = candidate(quote)
+    c.period = f"{claimed_year} Q1 - {claimed_year} Q2"
+    c.measurements = [Measurement(**{**measurement(quote, "1", "mg/L"), "metric": "SS", "period": c.period})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert actual.measurements[0].metric == "SS" and actual.measurements[0].value == "1"
+    if valid:
+        assert error is None and actual.period == c.period and actual.measurements[0].period == c.period
+    else:
+        assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None and actual.measurements[0].period is None
+
+
+def test_actual_measurements_in_different_periods_do_not_acquire_one_shared_period(screen_request):
+    quote = ("2024년 1분기~2024년 2분기\n방류수 BOD 1 mg/L\n"
+             "2025년 1분기~2025년 2분기\nSS 1 mg/L")
+    c = candidate(quote)
+    c.period = "2024년 1분기~2024년 2분기"
+    c.measurements = [Measurement(**{**measurement("BOD 1 mg/L", "1", "mg/L"), "metric": "BOD", "period": c.period}),
+                      Measurement(**{**measurement("SS 1 mg/L", "1", "mg/L"), "metric": "SS",
+                                      "period": "2025년 1분기~2025년 2분기"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None
+    assert [m.period for m in actual.measurements] == ["2024년 1분기~2024년 2분기", "2025년 1분기~2025년 2분기"]
+
+
+def test_baseline_and_target_periods_remain_separate_without_invalidating_their_source_summary(screen_request):
+    quote = ("2024년 1분기~2024년 2분기 기준 Water 1 m³.\n"
+             "2025년 1분기~2025년 2분기 목표 Water 2 m³.")
+    c = candidate(quote)
+    c.period = "기준연도 2024년 1분기~2024년 2분기; 목표연도 2025년 1분기~2025년 2분기"
+    c.measurements = [Measurement(**{**measurement("Water 1 m³", "1", "m³", "BASELINE"),
+                                      "period": "2024년 1분기~2024년 2분기"}),
+                      Measurement(**{**measurement("Water 2 m³", "2", "m³", "TARGET"),
+                                      "period": "2025년 1분기~2025년 2분기"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.period == c.period
+    assert [(m.kind, m.period) for m in actual.measurements] == [
+        ("BASELINE", "2024년 1분기~2024년 2분기"), ("TARGET", "2025년 1분기~2025년 2분기")]
+
+@pytest.mark.parametrize("label", ["법정기준", "허용기준", "관리기준", "기준", "목표", "목표값", "기준연도 2024년"])
+@pytest.mark.parametrize("short_quote", [False, True])
+def test_reference_scalar_cannot_become_actual_measurement(screen_request, label, short_quote):
+    quote = f"방류수 BOD {label} 10 mg/L"
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L" if short_quote else quote, "10", "mg/L"),
+                                    "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote
+    assert actual.measurements == []
+
+
+@pytest.mark.parametrize("quote,kind", [
+    ("방류수 BOD 10 mg/L로 법정기준 이하로 측정되었다.", "ACTUAL"),
+    ("방류수 BOD는 법정기준 이하로 측정된 10 mg/L이다.", "ACTUAL"),
+    ("방류수 BOD 측정값 10 mg/L이며 기준 이하다.", "ACTUAL"),
+    ("방류수 BOD 기준연도 2024년 10 mg/L", "BASELINE"),
+    ("방류수 BOD 기준실적 10 mg/L", "BASELINE"),
+    ("방류수 BOD 목표값 10 mg/L", "TARGET"),
+    ("방류수 BOD 10 mg/L (목표값)", "TARGET"),
+])
+def test_correct_scalar_kinds_and_measurements_below_standard_are_preserved(screen_request, quote, kind):
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L", kind), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.measurements[0].kind == kind
+    assert actual.measurements[0].value == "10"
+
+
+@pytest.mark.parametrize("suffix", ["(기준)", "(법정기준)", "(목표)", "는 목표값이다."])
+def test_reference_scalar_suffix_cannot_become_actual_measurement(screen_request, suffix):
+    quote = "방류수 BOD 10 mg/L" + suffix
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L"), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.measurements == []
+    assert actual.quote == quote
+
+
+@pytest.mark.parametrize("next_period", ["3분기~4분기", "3~4분기", "하반기", "7월~9월", "7~9월", "Q3-Q4"])
+def test_yearless_new_period_does_not_inherit_previous_measurement_period(screen_request, next_period):
+    previous = "2024년 1분기~2024년 2분기"
+    quote = f"{previous}\n방류수 BOD 1 mg/L\n{next_period}\nSS 2 mg/L"
+    c = candidate(quote)
+    c.period = previous
+    c.measurements = [Measurement(**{**measurement("SS 2 mg/L", "2", "mg/L"), "metric": "SS", "period": previous})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None
+    assert actual.measurements[0].period is None and actual.measurements[0].value == "2"
+
+
+def test_explicit_yearless_measurement_period_is_preserved_without_inventing_a_year(screen_request):
+    previous = "2024년 1분기~2024년 2분기"
+    current = "3분기~4분기"
+    quote = f"{previous}\n방류수 BOD 1 mg/L\n{current}\nSS 2 mg/L"
+    c = candidate(quote)
+    c.period = current
+    c.measurements = [Measurement(**{**measurement("SS 2 mg/L", "2", "mg/L"), "metric": "SS", "period": current})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.period == current and actual.measurements[0].period == current
+
+@pytest.mark.parametrize("quote,metric,value", [
+    ("방류수 BOD 법정기준 10 mg/L\nSS 5 mg/L", "SS", "5"),
+    ("방류수 BOD 5 mg/L 목표값 10 mg/L", "BOD", "5"),
+    ("방류수 BOD 5 mg/L(법정기준 10 mg/L)", "BOD", "5"),
+])
+def test_reference_for_a_different_number_does_not_hide_an_actual_scalar(screen_request, quote, metric, value):
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement(f"{value} mg/L", value, "mg/L"), "metric": metric})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.measurements[0].value == value
+
+
+def test_standalone_standard_header_still_applies_to_later_measurement_rows(screen_request):
+    quote = "방류수 법정기준\nBOD 10 mg/L\nSS 5 mg/L"
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("SS 5 mg/L", "5", "mg/L"), "metric": "SS"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.measurements == []
+
+@pytest.mark.parametrize("previous,current", [("상반기", "하반기"), ("1~2분기", "3~4분기"), ("1~3월", "7~9월")])
+def test_yearless_claim_also_stops_at_a_later_period_header(screen_request, previous, current):
+    quote = f"{previous}\n방류수 BOD 1 mg/L\n{current}\nSS 2 mg/L"
+    c = candidate(quote)
+    c.period = previous
+    c.measurements = [Measurement(**{**measurement("SS 2 mg/L", "2", "mg/L"), "metric": "SS", "period": previous})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None
+    assert actual.measurements[0].period is None and actual.measurements[0].value == "2"
+
+@pytest.mark.parametrize("quote,kind", [
+    ("방류수 BOD 법정기준 10 mg/L", "BASELINE"),
+    ("방류수 BOD 법정기준 10 mg/L", "TARGET"),
+    ("방류수 BOD 목표값 10 mg/L", "BASELINE"),
+    ("방류수 BOD 기준연도 2024년 10 mg/L", "TARGET"),
+    ("방류수 BOD 측정값 10 mg/L", "TARGET"),
+])
+def test_explicit_scalar_kind_cannot_be_relabelled_as_another_kind(screen_request, quote, kind):
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L", kind), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote and actual.measurements == []
+
+
+def test_same_value_in_a_standard_cannot_supply_actual_measurement_metadata(screen_request):
+    quote = ("시설A 2024년 1분기~2024년 2분기 방류수 BOD 법정기준 10 mg/L\n"
+             "시설B 2025년 1분기~2025년 2분기 방류수 BOD 측정값 10 mg/L")
+    c = candidate(quote)
+    c.period = "2024년 1분기~2024년 2분기"
+    c.measurements = [Measurement(**{**measurement(quote, "10", "mg/L"), "metric": "BOD",
+                                    "period": c.period, "scope": "시설A"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.period is None
+    assert actual.measurements[0].period is None and actual.measurements[0].scope is None
+    assert actual.measurements[0].kind == "ACTUAL" and actual.measurements[0].value == "10"
+
+@pytest.mark.parametrize("quote", ["방류수 BOD 기준은 10 mg/L", "방류수 BOD 기준이 10 mg/L이다.",
+                                    "방류수 BOD 10 mg/L는 기준이다.", "방류수 BOD 10 mg/L(기준입니다)"])
+def test_bare_standard_with_particles_or_copula_cannot_become_actual(screen_request, quote):
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L"), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote and actual.measurements == []
+
+@pytest.mark.parametrize("quote", ["방류수 BOD 10 mg/L를 목표로 설정하였다.", "방류수 BOD 10 mg/L로 목표를 설정하였다."])
+@pytest.mark.parametrize("kind,valid", [("ACTUAL", False), ("TARGET", True)])
+def test_target_after_object_or_instrumental_particle_keeps_its_kind(screen_request, quote, kind, valid):
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L", kind), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    if valid:
+        assert error is None and actual.measurements[0].kind == "TARGET"
+    else:
+        assert error == "UNGROUNDED_MEASUREMENT" and actual.measurements == []
+    assert actual.quote == quote
+
+
+def test_instrumental_particle_before_measured_value_does_not_make_a_target(screen_request):
+    quote = "방류수 BOD 10 mg/L로 측정하였다."
+    c = candidate(quote)
+    c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L"), "metric": "BOD"})]
+    actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
+    assert error is None and actual.measurements[0].kind == "ACTUAL"
+
+@pytest.mark.parametrize("source_value,value", [
+    ("1000", "1000"), ("10000", "10000"), ("1,000", "1000"),
+    ("1000.25", "1000.25"), ("10,000.25", "10000.25"), ("2025", "2025"),
+])
+def test_large_preceding_measurement_is_not_a_new_period(screen_request, source_value, value):
+    period = "2024년 1분기~2024년 2분기"
+    first_row = f"방류수 BOD {source_value} mg/L"
+    second_row = "SS 2 mg/L"
+    quote = f"{period}\n{first_row}\n{second_row}"
+    item = candidate(quote)
+    item.period = period
+    item.measurements = [Measurement(**{**measurement(row, number, "mg/L"), "metric": metric, "period": period})
+                         for row, number, metric in [(first_row, value, "BOD"), (second_row, "2", "SS")]]
+
+    actual, _, error = engine.grounded_candidate(item, screen_request, [quote], {}, 1, set(), {})
+
+    assert error is None and actual.quote == quote and actual.period == period
+    assert [(entry.metric, entry.value, entry.period) for entry in actual.measurements] == [
+        ("BOD", value, period), ("SS", "2", period)]
+
+
+@pytest.mark.parametrize("new_period", ["2025", "2025년", "2025.07.01", "2025-07-01", "2025/07/01",
+                                        "3분기", "하반기", "Q3", "7월", "2025\n주간 소음",
+                                        "2025\n개선 조치", "2025\n종류별 조사", "2025\n종 다양성"])
+def test_real_period_heading_still_clears_only_subsequent_measurement_period(screen_request, new_period):
+    period = "2024년 1분기~2024년 2분기"
+    quote = f"{period}\n방류수 BOD 1 mg/L\n{new_period}\nSS 2 mg/L"
+    item = candidate(quote)
+    item.period = period
+    item.measurements = [Measurement(**{**measurement(row, value, "mg/L"), "metric": metric, "period": period})
+                         for row, value, metric in [("BOD 1 mg/L", "1", "BOD"), ("SS 2 mg/L", "2", "SS")]]
+
+    actual, _, error = engine.grounded_candidate(item, screen_request, [quote], {}, 1, set(), {})
+
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote and actual.period is None
+    assert [(entry.metric, entry.value, entry.period) for entry in actual.measurements] == [
+        ("BOD", "1", period), ("SS", "2", None)]

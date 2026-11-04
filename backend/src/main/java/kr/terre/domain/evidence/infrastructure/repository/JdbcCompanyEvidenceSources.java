@@ -78,7 +78,10 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         }
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
-                    CASE WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
+                    CASE WHEN e.pdf_range_details IS NOT NULL THEN
+                           CASE WHEN e.pdf_range_details->>'statementKind' IN ('DOCUMENTED','NEGATIVE','PLANNED','NOT_MEASURED','UNCLEAR')
+                                THEN e.pdf_range_details->>'statementKind' ELSE 'UNCLEAR' END
+                         WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
                          THEN 'DOCUMENTED' ELSE 'EMPTY' END AS state,
                     jsonb_build_object('evidence',to_jsonb(e)-'org_id','indicatorCode',i.code,'indicatorName',i.name)::text AS content,
                     (i.active AND (e.assessment_id IS NULL OR

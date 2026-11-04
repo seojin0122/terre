@@ -32,7 +32,7 @@ public class JdbcCompanyReviewRepository implements CompanyReviewRepository {
         String token=UUID.randomUUID().toString();
         List<Long> ids=jdbc.query("""
                 INSERT INTO company_evidence_review(org_id,requested_by,input_hash,snapshot,status,lease_token,lease_until)
-                VALUES(?,?,?,?::jsonb,'PROCESSING',?::uuid,clock_timestamp()+interval '180 seconds')
+                VALUES(?,?,?,?::jsonb,'PROCESSING',?::uuid,clock_timestamp()+interval '930 seconds')
                 ON CONFLICT(org_id,input_hash) DO UPDATE SET
                   status='PROCESSING',lease_token=excluded.lease_token,lease_until=excluded.lease_until,
                   attempts=company_evidence_review.attempts+1,error_code=NULL,updated_at=clock_timestamp()
@@ -50,7 +50,7 @@ public class JdbcCompanyReviewRepository implements CompanyReviewRepository {
     public boolean checkpoint(long id,String token,Phase phase,List<DocumentResult> documents,List<Finding> findings,List<String> issues) {
         return jdbc.update("""
                 UPDATE company_evidence_review SET phase=?,documents=?::jsonb,findings=?::jsonb,issues=?::jsonb,
-                  lease_until=clock_timestamp()+interval '180 seconds',updated_at=clock_timestamp()
+                  lease_until=clock_timestamp()+interval '930 seconds',updated_at=clock_timestamp()
                 WHERE id=? AND lease_token=?::uuid AND status='PROCESSING' AND lease_until>=clock_timestamp()
                 """,phase.name(),json.writeValueAsString(documents),json.writeValueAsString(findings),
                 json.writeValueAsString(issues),id,token)==1;

@@ -76,16 +76,17 @@ public class UploadService {
 		if (actor.role() != MemberRole.CORP || actor.orgId() == null) {
 			throw new CustomException(ErrorCode.FORBIDDEN, "기업 담당자만 근거 파일을 올릴 수 있습니다.");
 		}
-		// 2) 빈 파일은 받지 않고, 30 MB 를 넘으면 413
+		// 2) 빈 파일은 받지 않고, 시험 상한을 넘으면 413
 		if (sizeBytes <= 0) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, "빈 파일은 올릴 수 없습니다.");
 		}
-		if (sizeBytes > UploadFileType.MAX_BYTES) {
+		String fileName = fileNameOf(originalName);
+		String extension = UploadFileType.extension(fileName);
+		long maxBytes = extension.equals("pdf") ? UploadFileType.PDF_MAX_BYTES : UploadFileType.MAX_BYTES;
+		if (sizeBytes > maxBytes) {
 			throw new CustomException(ErrorCode.UPLOAD_TOO_LARGE);
 		}
 		// 3) 파일 이름에서 폴더 부분을 버리고, 받을 수 있는 확장자인지 본다(아니면 415)
-		String fileName = fileNameOf(originalName);
-		String extension = UploadFileType.extension(fileName);
 		String mime = UploadFileType.mimeOf(extension).orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_TYPE_INVALID));
 		// 4) 파일 앞부분이 확장자와 맞는지 본다(이름만 바꾼 다른 파일은 415)
 		if (!UploadFileType.contentMatches(extension, head(content))) {
