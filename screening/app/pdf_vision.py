@@ -13,7 +13,7 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 OBJECT_DEPTH = 15
 
 
-def visible_annotations(page) -> bool:
+def visible_annotations(page, bounds=None) -> bool:
     from .pdf_screen import AnalysisError
     visible = False
     hidden = raw.FPDF_ANNOT_FLAG_HIDDEN | raw.FPDF_ANNOT_FLAG_INVISIBLE | raw.FPDF_ANNOT_FLAG_NOVIEW
@@ -31,6 +31,13 @@ def visible_annotations(page) -> bool:
                 raise AnalysisError("UNAPPLIED_REDACTION")
             if subtype in {raw.FPDF_ANNOT_STAMP, raw.FPDF_ANNOT_WATERMARK,
                            raw.FPDF_ANNOT_INK, raw.FPDF_ANNOT_FREETEXT} and not raw.FPDFAnnot_GetFlags(annotation) & hidden:
+                if bounds is not None:
+                    rect = raw.FS_RECTF()
+                    if raw.FPDFAnnot_GetRect(annotation, rect):
+                        left, bottom, right, top = bounds
+                        if (rect.right <= left or rect.left >= right
+                                or rect.top <= bottom or rect.bottom >= top):
+                            continue
                 visible = True
         finally:
             raw.FPDFPage_CloseAnnot(annotation)

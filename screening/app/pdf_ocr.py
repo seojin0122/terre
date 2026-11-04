@@ -2,7 +2,7 @@
 import math
 import os
 import re
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from ctypes import c_float, c_int, c_uint
 from functools import lru_cache
 from hashlib import file_digest
@@ -313,36 +313,36 @@ def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
                 fingerprint = file_digest(stream, "sha256").hexdigest()
                 if req.expectedSha256 and req.expectedSha256 != fingerprint:
                     raise AnalysisError("FILE_UNAVAILABLE")
-                with PDFIUM_LOCK:
-                    page = document[req.page - 1]
-                    visible_annotations(page)
+                with PDFIUM_LOCK, closing(document[req.page - 1]) as page:
                     dimensions = page.get_size()
                     if not all(math.isfinite(side) and side > 0 for side in dimensions):
                         raise AnalysisError("INVALID_PDF")
                     bitmap = page.render(scale=min(8, MAX_RENDER_SIDE / max(dimensions)),
                                          limit_image_cache=True)
-                    width, height = bitmap.width, bitmap.height
-                    left, top, right, bottom = req.region
-                    crop = (math.floor(left * width), math.floor(top * height),
-                            math.ceil(right * width), math.ceil(bottom * height))
-                    convert = bitmap.get_posconv(page)
-                    x1, y1 = convert.to_page(*crop[:2])
-                    x2, y2 = convert.to_page(*crop[2:])
-                    bounds = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-                    textpage = page.get_textpage()
-                    native_text = textpage.get_text_bounded(*bounds).strip()
-                    native_block = None
-                    native_regions = {}
-                    if native_text:
-                        reject_covered_text(page, bounds)
-                        native_block = TextBlock(text=native_text, region=req.region, confidence=None)
-                        if not needs_raster_ocr(page, bounds):
-                            return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
-                                               blocks=[native_block])
-                        for text, region in native_text_regions(textpage, convert, bounds, (width, height)):
-                            native_regions.setdefault(text, []).append(region)
-                    with bitmap.to_pil().convert("RGB") as rendered:
-                        image = rendered.crop(crop)
+                    with closing(bitmap):
+                        width, height = bitmap.width, bitmap.height
+                        left, top, right, bottom = req.region
+                        crop = (math.floor(left * width), math.floor(top * height),
+                                math.ceil(right * width), math.ceil(bottom * height))
+                        convert = bitmap.get_posconv(page)
+                        x1, y1 = convert.to_page(*crop[:2])
+                        x2, y2 = convert.to_page(*crop[2:])
+                        bounds = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+                        annotated = visible_annotations(page, bounds)
+                        native_block = None
+                        native_regions = {}
+                        with closing(page.get_textpage()) as textpage:
+                            native_text = textpage.get_text_bounded(*bounds).strip()
+                            if native_text:
+                                reject_covered_text(page, bounds)
+                                native_block = TextBlock(text=native_text, region=req.region, confidence=None)
+                                if not annotated and not needs_raster_ocr(page, bounds):
+                                    return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
+                                                       blocks=[native_block])
+                                for text, region in native_text_regions(textpage, convert, bounds, (width, height)):
+                                    native_regions.setdefault(text, []).append(region)
+                        with bitmap.to_pil() as pixels, pixels.convert("RGB") as rendered:
+                            image = rendered.crop(crop)
         with image:
             blocks = recognize(image, crop, (width, height))
         if native_block is not None:
