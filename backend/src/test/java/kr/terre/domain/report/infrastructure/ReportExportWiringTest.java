@@ -25,10 +25,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 운영용 수집기가 아직 없어도 앱은 기동하고, 생성만 명확히 준비 중으로 거절해야 한다. */
+/** 수집기를 누락한 최소 구성에서도 기동하되, 생성은 준비 중으로 거절하는 방어 경계를 검사한다. */
 class ReportExportWiringTest {
     @Test
-    void 수집기가_없는_운영_구성은_기동하고_준비중으로_거절한다() {
+    void 수집기가_누락된_최소_구성은_기동하고_준비중으로_거절한다() {
         var organizations = mock(OrganizationService.class);
         when(organizations.nameOf(1)).thenReturn(Optional.of("합성 기업"));
         var access = mock(IssueAccessService.class);

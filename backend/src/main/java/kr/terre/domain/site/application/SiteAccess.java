@@ -183,6 +183,21 @@ public class SiteAccess {
         return found.stream().map(site -> new SiteRef(site.id(), site.name())).toList();
     }
 
+    /** 내보내는 시점의 사업장 입력만 고정한다. 직원도 같은 소유권 경계를 쓰며 진단 결과는 계산하지 않는다. */
+    public ExportProfile exportProfile(Actor actor, long id) {
+        var site = findOwned(actor, id);
+        List<List<List<List<Double>>>> boundary = site.boundary() == null ? null
+                : site.boundary().polygons().stream().map(polygon -> polygon.stream()
+                        .map(ring -> ring.stream().map(point -> List.of(point.lng(), point.lat())).toList()).toList()).toList();
+        return new ExportProfile(site.id(), site.orgId(), site.name(), site.industryCode(), site.energySource(),
+                site.areaHa(), site.processText(), site.scaleText(), site.materialText(), site.activityNote(),
+                site.regionCode(), site.lat(), site.lng(), boundary);
+    }
+
+    public record ExportProfile(long id, long orgId, String name, String industryCode, String energySource,
+            BigDecimal areaHa, String processText, String scaleText, String materialText, String activityNote,
+            String regionCode, double lat, double lng, List<List<List<List<Double>>>> boundary) {}
+
     public record Point(long id, double lat, double lng) {}
 
     /** 사업장 식별 정보(번호·소속 기업 번호·이름). 응답에 사업장 헤더를 보여줄 때 쓴다. */

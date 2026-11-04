@@ -8,5 +8,8 @@ import java.util.Map;
  * 구현 전에는 빈 보고서를 반환하지 않고 내보내기를 준비 중으로 처리한다.
  */
 public interface ReportSnapshotSource {
-    Map<String, Object> capture(long orgId, String framework, Long siteId);
+    Map<String, Object> capture(long orgId, String framework, Long siteId, Viewer viewer);
+
+    /** 요청에서 확인한 실제 사용자를 전달한다. 수집을 위해 관리자 권한을 만들어 내지 않는다. */
+    record Viewer(long memberId, String role, Long orgId) {}
 }

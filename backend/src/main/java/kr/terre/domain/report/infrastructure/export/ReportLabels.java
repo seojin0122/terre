@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 final class ReportLabels {
     static final Map<String, String> STATE = Map.of("SECURED", "확보완료", "OBTAINABLE", "확보가능", "CORP_INPUT", "기업입력");
     static final Map<String, String> STATUS = Map.of("FULFILLED", "충족", "EXPLAINED", "설명 완료", "OPEN", "미충족");
+    static final Map<String, String> ISSUE_GROUP = Map.of("FIRST", "우선 확인", "CHECK", "확인", "REFERENCE", "참고", "INCALCULABLE", "산정 불가");
     static final Map<String, String> EXPLANATION = Map.of("NOT_MATERIAL", "해당 없음(중요하지 않음)",
             "NOT_MEASURABLE", "측정 불가", "ESTIMATE", "추정값(Potential)");
     static final Map<String, String> VERIFICATION = Map.of("PREDICTED", "Potential", "POTENTIAL", "Potential", "VERIFIED", "Verified");
@@ -55,7 +56,7 @@ final class ReportLabels {
     }
 
     static String withoutFraction(Object time) {
-        return time == null ? NO_DATA : String.valueOf(time).replaceAll("\\.\\d+(?:Z|[+-]\\d{2}(?::?\\d{2})?)?$", "");
+        return time == null ? NO_DATA : String.valueOf(time).replaceAll("\\.\\d+(Z|[+-]\\d{2}(?::?\\d{2})?)?$", "$1");
     }
 
     /** 새 추정값의 방법·가정을 각각 보존하고, 예전 저장본의 합쳐진 reason도 잃지 않는다. */

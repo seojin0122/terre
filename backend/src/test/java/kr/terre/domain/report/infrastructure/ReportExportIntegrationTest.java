@@ -138,7 +138,7 @@ class ReportExportIntegrationTest {
                 + "on conflict(key) do update set value=excluded.value");
         tasks.clear();
         captured = syntheticSnapshot();
-        when(source.capture(eq(1000L), eq(FRAMEWORK), any())).thenAnswer(invocation -> captured);
+        when(source.capture(eq(1000L), eq(FRAMEWORK), any(), any())).thenAnswer(invocation -> captured);
         doAnswer(invocation -> {
             tasks.addLast(invocation.getArgument(0));
             return null;
@@ -173,7 +173,7 @@ class ReportExportIntegrationTest {
         assertThat(stored.path("sites").size()).isEqualTo(2);
         assertThat(stored.path("sites").get(1).path("name").asString()).isEqualTo("두 번째 사업장");
         assertThat(db.queryForObject("select site_id from report_snapshot where id=?", Long.class, id)).isEqualTo(4101L);
-        verify(source).capture(1000, FRAMEWORK, 4101L);
+        verify(source).capture(1000, FRAMEWORK, 4101L, new ReportSnapshotSource.Viewer(10001, "CORP", 1000L));
         mvc.perform(get(path(id)).with(authentication(auth(1000))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("QUEUED"))
                 .andExpect(jsonPath("$.filePath").doesNotExist()).andExpect(jsonPath("$.data").doesNotExist());
@@ -209,7 +209,7 @@ class ReportExportIntegrationTest {
                 .doesNotContain("나중 기업 이름", "나중 사업장", "DB에서 바꾼 사업장");
         assertThat(data(id)).isEqualTo(before);
         assertThat(exports.download(actor(1000), id).content()).containsExactly(first);
-        verify(source).capture(1000, FRAMEWORK, 4101L);
+        verify(source).capture(1000, FRAMEWORK, 4101L, new ReportSnapshotSource.Viewer(10001, "CORP", 1000L));
     }
 
     @Test
@@ -300,7 +300,7 @@ class ReportExportIntegrationTest {
         mvc.perform(post("/api/v1/report/exports").with(authentication(auth(1000)))
                         .contentType(MediaType.APPLICATION_JSON).content(request(null)))
                 .andExpect(status().isPaymentRequired());
-        verify(source, never()).capture(anyLong(), any(), any());
+        verify(source, never()).capture(anyLong(), any(), any(), any());
         db.update("update app_setting set value='false' where key='plan.paywall_enabled'");
         mvc.perform(post("/api/v1/report/exports").with(authentication(auth(1000)))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"PDF\",\"framework\":\"IT71\"}"))

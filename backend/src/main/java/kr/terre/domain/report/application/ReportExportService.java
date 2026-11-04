@@ -71,7 +71,8 @@ public class ReportExportService {
         if (siteId != null && !sites.belongsToOrg(siteId, orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
         // 공통 판정/대응률 구현이 없을 때 0건짜리 정상 보고서를 만들지 않는다.
         if (sources.size() != 1) throw new CustomException(ErrorCode.REPORT_EXPORT_SOURCE_NOT_READY);
-        Map<String, Object> snapshot = detached(sources.get(0).capture(orgId, framework, siteId));
+        var viewer = new ReportSnapshotSource.Viewer(actor.memberId(), actor.role().name(), actor.orgId());
+        Map<String, Object> snapshot = detached(sources.get(0).capture(orgId, framework, siteId, viewer));
         requireSnapshot(snapshot);
         snapshot.put("schemaVersion", 1);
         var job = store.create(orgId, actor.memberId(), format, framework, siteId, snapshot);

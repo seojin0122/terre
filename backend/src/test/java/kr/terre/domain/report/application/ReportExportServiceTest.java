@@ -76,7 +76,7 @@ class ReportExportServiceTest {
         when(access.context(any())).thenReturn(new IssueAccessService.Context(false, "FREE", false,
                 "AVAILABLE", List.of("FIRST"), 1));
         when(exporter.supports(ReportFormat.XLSX)).thenReturn(true);
-        when(source.capture(101, "TNFD", null)).thenReturn(snapshot());
+        when(source.capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenReturn(snapshot());
         when(store.create(eq(101L), eq(11L), eq(ReportFormat.XLSX), eq("TNFD"), any(), anyMap()))
                 .thenReturn(queued);
         // afterCommit에서 사용할 별도 트랜잭션의 본문만 수행한다. DB 커밋은 통합 시험에서 확인한다.
@@ -97,7 +97,7 @@ class ReportExportServiceTest {
     @Test
     void corporationUsesItsOwnOrganizationAndSubmitsOnlyAfterCommit() {
         assertThat(service.create(corp, 202L, ReportFormat.XLSX, "TNFD", null)).isSameAs(queued);
-        verify(source).capture(101, "TNFD", null);
+        verify(source).capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L));
         verifyNoInteractions(executor, worker);
         commit();
         var submitted = ArgumentCaptor.forClass(Runnable.class);
@@ -115,7 +115,7 @@ class ReportExportServiceTest {
         rows.add(new LinkedHashMap<>(Map.of("id", 502L, "name", "두 번째 사업장")));
         original.put("sites", rows);
         when(sites.belongsToOrg(501, 101)).thenReturn(true);
-        when(source.capture(101, "TNFD", 501L)).thenReturn(original);
+        when(source.capture(101, "TNFD", 501L, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenReturn(original);
 
         service.create(corp, null, ReportFormat.XLSX, "TNFD", 501L);
         var data = ArgumentCaptor.forClass(Map.class);
@@ -141,7 +141,7 @@ class ReportExportServiceTest {
 
     @Test
     void incompleteSnapshotIsNotReportedAsSuccessfulZeroCoverage() {
-        when(source.capture(101, "TNFD", null)).thenReturn(Map.of("sites", List.of()));
+        when(source.capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenReturn(Map.of("sites", List.of()));
         expect(ErrorCode.REPORT_EXPORT_SOURCE_NOT_READY,
                 () -> service.create(corp, null, ReportFormat.XLSX, "TNFD", null));
         verifyNoInteractions(store, executor);
@@ -149,7 +149,7 @@ class ReportExportServiceTest {
 
     @Test
     void sourceFailureDoesNotCreateOrScheduleAJob() {
-        when(source.capture(101, "TNFD", null)).thenThrow(new IllegalStateException("합성 수집 실패"));
+        when(source.capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenThrow(new IllegalStateException("합성 수집 실패"));
         assertThatThrownBy(() -> service.create(corp, null, ReportFormat.XLSX, "TNFD", null))
                 .isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(store, executor);

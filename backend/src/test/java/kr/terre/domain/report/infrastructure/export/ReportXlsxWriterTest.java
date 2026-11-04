@@ -61,7 +61,7 @@ class ReportXlsxWriterTest {
     }
 
     @Test
-    void 숫자0과_없는값을_구분하고_분모0은_안전하게_표시한다() throws Exception {
+    void 숫자0과_없는값을_구분하고_대상항목이_없으면_대응률을_계산하지_않는다() throws Exception {
         Map<String, Object> snapshot = snapshot();
         snapshot.put("coverage", coverage(0, 0, 0));
         snapshot.put("indicators", List.of(indicator(List.of(row("valueNum", BigDecimal.ZERO, "unit", "m³",
@@ -70,11 +70,17 @@ class ReportXlsxWriterTest {
             Sheet summary = workbook.getSheet("요약");
             assertThat(summary.getRow(3).getCell(1).getCellType()).isEqualTo(CellType.NUMERIC);
             assertThat(summary.getRow(3).getCell(1).getNumericCellValue()).isZero();
-            assertThat(workbook.getCreationHelper().createFormulaEvaluator().evaluate(summary.getRow(9).getCell(1))
-                    .getNumberValue()).isZero();
+            assertThat(summary.getRow(9).getCell(1).getCellType()).isEqualTo(CellType.STRING);
+            assertThat(summary.getRow(9).getCell(1).getStringCellValue()).isEqualTo("데이터 없음");
             assertThat(text(workbook)).contains("0 m³");
             Cell fileName = workbook.getSheet("근거항목별 근거").getRow(1).getCell(8);
             assertThat(fileName.getStringCellValue()).isEmpty();
+        }
+        snapshot.put("coverage", coverage(10, 0, 0));
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            Cell rate = workbook.getSheet("요약").getRow(9).getCell(1);
+            assertThat(rate.getCellType()).isEqualTo(CellType.FORMULA);
+            assertThat(rate.getNumericCellValue()).isZero();
         }
         snapshot.put("coverage", Map.of());
         try (XSSFWorkbook workbook = open(snapshot)) {
@@ -82,6 +88,88 @@ class ReportXlsxWriterTest {
             assertThat(summary.getRow(3).getCell(1).getStringCellValue()).isEqualTo("데이터 없음");
             assertThat(summary.getRow(9).getCell(1).getCellType()).isEqualTo(CellType.STRING);
             assertThat(summary.getRow(9).getCell(1).getStringCellValue()).isEqualTo("데이터 없음");
+        }
+    }
+
+    @Test
+    void 부분충족_항목은_사업장별_근거와_사유와_미충족을_빈행중복없이_출력한다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        Map<String, Object> item = indicator(List.of(
+                row("siteId", 1, "valueNum", new BigDecimal("1200.500"), "unit", "m³", "sourceLabel", "첫 사업장 원장",
+                        "verification", "VERIFIED", "updatedAt", "2026-11-04T12:34:56.123456+09:00"),
+                row("siteId", 2L, "siteName", "같은 이름", "valueNum", BigDecimal.ZERO, "unit", "m³", "sourceLabel", "둘째 사업장 원장",
+                        "updatedAt", "2026-11-04T03:34:56.1Z")), null);
+        item.put("hint", "사용량을 입력해 주세요");
+        item.put("sites", List.of(
+                row("siteId", 1L, "siteName", "같은 이름", "status", "FULFILLED", "explanation", null),
+                row("siteId", 2, "siteName", "같은 이름", "status", "FULFILLED", "explanation", null),
+                row("siteId", 3L, "siteName", "설명한 사업장", "status", "EXPLAINED", "explanation",
+                        row("kind", "NOT_MEASURABLE", "reason", "계량기 없음", "plan", "2027년 설치")),
+                row("siteId", 4L, "siteName", "미입력 사업장", "status", "OPEN", "explanation", null)));
+        snapshot.put("indicators", List.of(item));
+
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            Sheet sheet = workbook.getSheet("근거항목별 근거");
+            assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(5); // 머리행 + 사유 + 미충족 + 근거 두 건
+            List<Row> rows = IntStream.rangeClosed(1, sheet.getLastRowNum()).mapToObj(sheet::getRow).toList();
+            List<Row> fulfilled = rows.stream().filter(r -> "기업입력 · 충족".equals(r.getCell(4).getStringCellValue())).toList();
+            assertThat(fulfilled).hasSize(2);
+            assertThat(fulfilled.get(0).getCell(5).getStringCellValue()).isEqualTo("1200.500 m³");
+            assertThat(fulfilled.get(0).getCell(6).getStringCellValue()).isEqualTo("첫 사업장 원장");
+            assertThat(fulfilled.get(0).getCell(9).getStringCellValue()).isEqualTo("같은 이름");
+            assertThat(fulfilled.get(0).getCell(10).getStringCellValue()).isEqualTo("2026-11-04T12:34:56+09:00");
+            assertThat(fulfilled.get(1).getCell(5).getStringCellValue()).isEqualTo("0 m³");
+            assertThat(fulfilled.get(1).getCell(6).getStringCellValue()).isEqualTo("둘째 사업장 원장");
+            assertThat(fulfilled.get(1).getCell(10).getStringCellValue()).isEqualTo("2026-11-04T03:34:56Z");
+            assertThat(rows.stream().filter(r -> "설명한 사업장".equals(r.getCell(9).getStringCellValue())))
+                    .singleElement().satisfies(r -> {
+                        assertThat(r.getCell(4).getStringCellValue()).isEqualTo("기업입력 · 설명 완료");
+                        assertThat(r.getCell(5).getStringCellValue()).contains("계량기 없음", "2027년 설치");
+                    });
+            assertThat(rows.stream().filter(r -> "미입력 사업장".equals(r.getCell(9).getStringCellValue())))
+                    .singleElement().satisfies(r -> {
+                        assertThat(r.getCell(4).getStringCellValue()).isEqualTo("기업입력 · 미충족");
+                        assertThat(r.getCell(5).getStringCellValue()).isEqualTo("사용량을 입력해 주세요");
+                    });
+        }
+    }
+
+    @Test
+    void 사업장에_근거가_여러건이면_모든근거를_각각보존하고_공통근거와_혼동하지_않는다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        Map<String, Object> item = indicator(List.of(
+                row("siteId", 1L, "siteName", "사업장 A", "valueText", "첫 근거"),
+                row("siteId", 1L, "siteName", "사업장 A", "valueText", "두 번째 근거"),
+                row("valueText", "기업 공통 근거")), null);
+        item.put("sites", List.of(row("siteId", 1L, "siteName", "사업장 A", "status", "FULFILLED")));
+        snapshot.put("indicators", List.of(item));
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            Sheet sheet = workbook.getSheet("근거항목별 근거");
+            assertThat(sheet.getPhysicalNumberOfRows()).isEqualTo(4);
+            assertThat(sheet.getRow(1).getCell(4).getStringCellValue()).isEqualTo("기업입력 · 충족");
+            assertThat(sheet.getRow(2).getCell(4).getStringCellValue()).isEqualTo("기업입력 · 충족");
+            assertThat(sheet.getRow(3).getCell(4).getStringCellValue()).isEqualTo("기업입력 · 미충족");
+            assertThat(text(workbook)).contains("첫 근거", "두 번째 근거", "기업 공통 근거");
+        }
+    }
+
+    @Test
+    void 저장한_최근접거리는_정밀도를_유지하고_미보존_상세목록을_현재자료로_채우지_않는다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        snapshot.put("sites", List.of(
+                row("name", "가까운 사업장", "pressures", List.of(), "coreKm", 5, "protectedLayer", true,
+                        "nearestSensitiveAreaM", new BigDecimal("12.3456789"), "protectedAreas", null, "species", null),
+                row("name", "겹치는 사업장", "pressures", List.of(), "nearestSensitiveAreaM", BigDecimal.ZERO,
+                        "protectedAreas", List.of(), "species", List.of())));
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            assertThat(text(workbook)).contains("12.3456789 m", "0 m", "진단에 보호지역 상세 목록이 저장되지 않았습니다.");
+            Sheet sheet = workbook.getSheet("사업장 진단");
+            List<Row> missing = new ArrayList<>();
+            for (Row r : sheet) {
+                if (r.getCell(0) != null && "반경 5 km 보호지역".equals(r.getCell(0).getStringCellValue())) missing.add(r);
+            }
+            assertThat(missing).singleElement().satisfies(r ->
+                    assertThat(r.getCell(1).getStringCellValue()).isEqualTo("데이터 없음"));
         }
     }
 
@@ -199,6 +287,35 @@ class ReportXlsxWriterTest {
 
     private XSSFWorkbook open(Map<String, Object> snapshot) throws Exception {
         return new XSSFWorkbook(new ByteArrayInputStream(writer.export(snapshot)));
+    }
+
+    @Test
+    void 이슈의_확인우선그룹은_저장코드가_아닌_사용자용_명칭으로_출력한다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        Map<String, Object> site = site("우선 그룹 사업장", 1);
+        site.put("issues", List.of(
+                row("name", "합성 이슈 A", "rank", 1, "group", "FIRST", "evidence", "첫 번째 판단 근거"),
+                row("name", "합성 이슈 B", "rank", 2, "group", "CHECK", "evidence", "두 번째 판단 근거"),
+                row("name", "합성 이슈 C", "rank", 3, "group", "REFERENCE", "evidence", "세 번째 판단 근거")));
+        snapshot.put("sites", List.of(site));
+
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            List<Row> issueRows = new ArrayList<>();
+            for (Row row : workbook.getSheet("사업장 진단")) {
+                Cell name = row.getCell(0);
+                if (name != null && name.getCellType() == CellType.STRING
+                        && name.getStringCellValue().startsWith("합성 이슈 ")) issueRows.add(row);
+            }
+            assertThat(issueRows).hasSize(3);
+            assertThat(issueRows).extracting(r -> r.getCell(2).getStringCellValue())
+                    .containsExactly("우선 확인", "확인", "참고");
+            assertThat(issueRows).extracting(r -> r.getCell(1).getNumericCellValue())
+                    .containsExactly(1d, 2d, 3d);
+            assertThat(issueRows).extracting(r -> r.getCell(3).getStringCellValue())
+                    .containsExactly("첫 번째 판단 근거", "두 번째 판단 근거", "세 번째 판단 근거");
+            assertThat(text(workbook)).doesNotContain("FIRST", "CHECK", "REFERENCE");
+            assertThat(ReportLabels.of(ReportLabels.ISSUE_GROUP, "INCALCULABLE")).isEqualTo("산정 불가");
+        }
     }
 
     private static String text(XSSFWorkbook workbook) {

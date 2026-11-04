@@ -71,7 +71,8 @@ public class ReportXlsxWriter implements ReportExporter {
             Row pr = s1.createRow(r++);
             cell(pr, 0, "대응률", hs);
             Cell rate = pr.createCell(1);
-            if (cov.get("total") instanceof Number && cov.get("fulfilled") instanceof Number) {
+            if (cov.get("total") instanceof Number total && total.doubleValue() > 0
+                    && cov.get("fulfilled") instanceof Number) {
                 rate.setCellFormula("IFERROR(B5/B4,0)");
             } else {
                 rate.setCellValue(ReportLabels.NO_DATA);
@@ -103,10 +104,11 @@ public class ReportXlsxWriter implements ReportExporter {
             int rr = 1;
             for (Map<String, Object> x : ReportLabels.maps(d.get("indicators"))) {
                 List<Map<String, Object>> evs = ReportLabels.maps(x.get("evidence"));
+                List<Map<String, Object>> indicatorSites = ReportLabels.sites(x);
                 String disclosure = x.getOrDefault("disclosureCode", x.get("code")) + " " + (x.get("disclosureName") == null ? "" : x.get("disclosureName"));
                 String state = ReportLabels.of(ReportLabels.STATE, x.get("state")) + " · " + ReportLabels.of(ReportLabels.STATUS, x.get("status"));
                 Map<String, Object> ex = x.get("explanation") instanceof Map<?, ?> ? ReportLabels.map(x.get("explanation")) : null;
-                if (evs.isEmpty() && ex == null && ReportLabels.sites(x).isEmpty()) {
+                if (evs.isEmpty() && ex == null && indicatorSites.isEmpty()) {
                     fill(s2.createRow(rr++), wrap, fw.get("code"), disclosure, x.get("name"), x.get("pillar"), state, x.get("hint"),
                             "", "", "", "", "");
                 }
@@ -114,17 +116,23 @@ public class ReportXlsxWriter implements ReportExporter {
                     fill(s2.createRow(rr++), wrap, fw.get("code"), disclosure, x.get("name"), x.get("pillar"), state,
                             "설명 완료 · " + ReportLabels.explanation(ex), "", "", "", "", "");
                 }
-                for (Map<String, Object> st : ReportLabels.sites(x)) {
+                for (Map<String, Object> st : indicatorSites) {
                     Map<String, Object> se = st.get("explanation") instanceof Map<?, ?> ? ReportLabels.map(st.get("explanation")) : null;
+                    // 사업장 근거는 아래에서 한 건씩 출력한다. 같은 사업장의 빈 안내 행을 더 만들지 않는다.
+                    if (se == null && evs.stream().anyMatch(e -> siteForEvidence(e, indicatorSites) == st)) continue;
                     fill(s2.createRow(rr++), wrap, fw.get("code"), disclosure, x.get("name"), x.get("pillar"),
                             ReportLabels.of(ReportLabels.STATE, x.get("state")) + " · " + ReportLabels.of(ReportLabels.STATUS, st.get("status")),
-                            se == null ? "" : "설명 완료 · " + ReportLabels.explanation(se), "", "", "", st.get("siteName"), "");
+                            se == null ? x.get("hint") : "설명 완료 · " + ReportLabels.explanation(se), "", "", "", st.get("siteName"), "");
                 }
                 for (Map<String, Object> e : evs) {
+                    Map<String, Object> evidenceSite = siteForEvidence(e, indicatorSites);
+                    String evidenceState = evidenceSite == null ? state : ReportLabels.of(ReportLabels.STATE, x.get("state"))
+                            + " · " + ReportLabels.of(ReportLabels.STATUS, evidenceSite.get("status"));
                     Row row = s2.createRow(rr++);
-                    fill(row, wrap, fw.get("code"), disclosure, x.get("name"), x.get("pillar"), state,
+                    fill(row, wrap, fw.get("code"), disclosure, x.get("name"), x.get("pillar"), evidenceState,
                             ReportLabels.evidenceValue(e), e.get("sourceLabel"), ReportLabels.of(ReportLabels.VERIFICATION, e.get("verification")),
-                            e.get("fileName"), e.get("siteName"), ReportLabels.withoutFraction(e.get("updatedAt")));
+                            e.get("fileName"), e.get("siteName") == null && evidenceSite != null
+                                    ? evidenceSite.get("siteName") : e.get("siteName"), ReportLabels.withoutFraction(e.get("updatedAt")));
                 }
             }
             int[] w = {10, 10, 28, 12, 10, 70, 40, 10, 24, 16, 18};
@@ -175,6 +183,14 @@ public class ReportXlsxWriter implements ReportExporter {
                                     ? ReportLabels.NO_DATA : protectedAreas.size());
                     k = siteInfo(s3, k, hs, wrap, radiusLabel + " 보호종 기록",
                             site.get("species") instanceof List<?> ? species.size() : ReportLabels.NO_DATA);
+                    if (site.containsKey("nearestSensitiveAreaM")) {
+                        Object nearest = site.get("nearestSensitiveAreaM");
+                        k = siteInfo(s3, k, hs, wrap, "가장 가까운 민감 지역 거리", nearest instanceof Number
+                                ? ReportLabels.evidenceValue(Map.of("valueNum", nearest, "unit", "m")) : ReportLabels.NO_DATA);
+                    }
+                    if (!(site.get("protectedAreas") instanceof List<?>)) {
+                        k = siteInfo(s3, k, hs, wrap, "보호지역 상세", "진단에 보호지역 상세 목록이 저장되지 않았습니다.");
+                    }
                     k++;
                     Row protectedHeader = s3.createRow(k++);
                     fill(protectedHeader, hs, "보호지역", "종류", "거리", (coreKm == null ? "기준 반경" : coreKm + " km") + " 안 면적");
@@ -199,7 +215,8 @@ public class ReportXlsxWriter implements ReportExporter {
                     cell(ih, 2, "확인 우선 그룹", hs);
                     cell(ih, 3, "근거", hs);
                     for (Map<String, Object> i : ReportLabels.maps(site.get("issues"))) {
-                        fill(s3.createRow(k++), wrap, i.get("name"), i.get("rank"), i.get("group"), i.get("evidence"));
+                        fill(s3.createRow(k++), wrap, i.get("name"), i.get("rank"),
+                                ReportLabels.of(ReportLabels.ISSUE_GROUP, i.get("group")), i.get("evidence"));
                     }
                     k++;
                     Row ah = s3.createRow(k++);
@@ -229,6 +246,20 @@ public class ReportXlsxWriter implements ReportExporter {
             wb.write(os);
             return os.toByteArray();
         }
+    }
+
+    /** 사업장 번호로 연결한다. 번호 없는 과거 저장본은 이름이 유일할 때만 연결한다. */
+    private static Map<String, Object> siteForEvidence(Map<String, Object> evidence, List<Map<String, Object>> sites) {
+        Object id = evidence.get("siteId");
+        if (id != null) {
+            return sites.stream().filter(site -> site.get("siteId") != null
+                    && String.valueOf(id).equals(String.valueOf(site.get("siteId"))))
+                    .findFirst().orElse(null);
+        }
+        Object name = evidence.get("siteName");
+        if (name == null || String.valueOf(name).isBlank()) return null;
+        List<Map<String, Object>> matches = sites.stream().filter(site -> name.equals(site.get("siteName"))).toList();
+        return matches.size() == 1 ? matches.get(0) : null;
     }
 
     /** 기본정보 값만 B:D로 펼쳐서, 아래 표의 점수·수준 열 너비는 그대로 둔다. */

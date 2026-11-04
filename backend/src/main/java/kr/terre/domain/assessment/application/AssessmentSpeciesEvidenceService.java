@@ -60,6 +60,24 @@ public class AssessmentSpeciesEvidenceService {
                         s.source(),s.confidence(),s.verification().name())).toList());
     }
 
+    /** 저장 당시 기준 반경의 보호종만 내보낸다. 원본 관측 좌표·거리와 현재 종 기준표는 사용하지 않는다. */
+    @RequireRole({MemberRole.CORP,MemberRole.CONSULTANT,MemberRole.ADMIN})
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public ExportView exportView(Actor actor, long assessmentId, Integer coreRadiusM) {
+        long siteId = repository.siteId(assessmentId).orElseThrow(() -> new CustomException(ErrorCode.ASSESSMENT_NOT_FOUND));
+        sites.readPoint(actor, siteId);
+        var stored = repository.find(assessmentId).orElseThrow(() -> new CustomException(ErrorCode.ASSESSMENT_NOT_FOUND));
+        if (!stored.recorded() || coreRadiusM == null || coreRadiusM <= 0) return new ExportView("UNRECORDED", null);
+        return new ExportView("RECORDED", stored.species().stream()
+                .filter(s -> s.grade() != null && s.withinRadiusM() != null && s.withinRadiusM() <= coreRadiusM)
+                .map(s -> new ExportSpecies(s.ktsn(), s.koreanName(), s.scientificName(), s.taxonGroup(), s.grade(),
+                        s.source(), s.confidence(), s.verification().name())).toList());
+    }
+
+    public record ExportView(String snapshotStatus, List<ExportSpecies> species) {}
+    public record ExportSpecies(String ktsn, String name, String scientificName, String taxonGroup, String grade,
+            String source, String confidence, String verification) {}
+
     private static void requireDiagnosisTransaction() {
         Integer isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
         if (isolation == null || isolation < TransactionDefinition.ISOLATION_REPEATABLE_READ
