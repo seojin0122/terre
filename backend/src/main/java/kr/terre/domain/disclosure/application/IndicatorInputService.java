@@ -1,7 +1,9 @@
 package kr.terre.domain.disclosure.application;
 
+import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
+import kr.terre.domain.disclosure.model.EvidenceClassDefault;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -40,5 +42,39 @@ public class IndicatorInputService {
 		// 1) 지금 쓰는 지표만 찾아 2) 공개 값으로 옮긴다
 		return indicatorRepository.findActiveInput(indicatorId)
 				.map(i -> new Definition(i.id(), i.frameworkCode(), i.evidenceRule(), i.inputType(), i.siteScoped()));
+	}
+
+	/** report 도메인이 읽는 지표(근거항목) 한 줄의 공개 값. model.IndicatorSummary 대신 이 값만 다른 도메인에 보인다. */
+	public record ActiveIndicator(long id, String frameworkCode, String code, String name, String pillar,
+			String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
+			String leapStage, String inputType, boolean siteScoped) {
+	}
+
+	/** 공시 기준 하나에 속한 지금 쓰는 지표 전체(대조표 순서). report 도메인이 보고서 화면 목록에 쓴다. */
+	public List<ActiveIndicator> listActive(String frameworkCode) {
+		// 저장소가 대조표 순서(정렬 번호·번호 순)로 이미 거른 목록을 1) 그대로 2) 공개 값으로 옮긴다
+		return indicatorRepository.findAllActiveByFramework(frameworkCode).stream()
+				.map(i -> new ActiveIndicator(i.id(), i.frameworkCode(), i.code(), i.name(), i.pillar(),
+						i.evidenceRule(), EvidenceClassDefault.of(i.evidenceRule(), i.evidenceClass()), i.guide(), i.disclosureCode(), i.disclosureName(),
+						i.leapStage(), i.inputType(), i.siteScoped()))
+				.toList();
+	}
+
+	/** 자동 근거 생성에 필요한 활성 지표의 코드·이름·분류·범위를 공개한다. */
+	public record ActiveIndicatorByRule(long id, String code, String name, String evidenceClass, String mvpScope) {
+		public ActiveIndicatorByRule(long id, String evidenceClass) {
+			this(id, null, null, evidenceClass, null);
+		}
+	}
+
+	/**
+	 * 그 채우는 방법에 속한 지금 쓰는 지표 전체(번호 순). 예: evidenceRule="diag" → 진단으로 채우는 지표.
+	 * 진단 저장이 그 지표마다 자동 근거를 쓸 때 쓴다(공시 기준과 무관하게 전체 기준에서 찾는다).
+	 */
+	public List<ActiveIndicatorByRule> listActiveByRule(String evidenceRule) {
+		return indicatorRepository.findAllActiveByRule(evidenceRule).stream()
+				.map(i -> new ActiveIndicatorByRule(i.id(), i.code(), i.name(),
+						EvidenceClassDefault.of(evidenceRule, i.evidenceClass()), i.mvpScope()))
+				.toList();
 	}
 }

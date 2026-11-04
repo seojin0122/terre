@@ -246,5 +246,44 @@ class SiteAccessTest {
                 .isInstanceOf(CustomException.class);
     }
 
+    @Test void 사업장목록조회는_소유권_확인_없이_그기업_사업장_번호와_이름만_저장소_순서대로_돌려준다() {
+        // 준비(Given): 가짜 사업장 저장소를 만든다. SiteRepository.findAllByOrgId 포트를 쓴다.
+        var sites=mock(SiteRepository.class);
+        // 준비(Given): 기업 3의 사업장 두 곳을 저장소가 돌려줄 순서(10번 먼저, 7번 다음)대로 만든다.
+        var siteA=mock(Site.class);var siteB=mock(Site.class);
+        when(siteA.id()).thenReturn(10L);when(siteA.name()).thenReturn("A공장");
+        when(siteB.id()).thenReturn(7L);when(siteB.name()).thenReturn("B공장");
+        // 준비(Given): 저장소가 기업 3으로 물으면 위 순서(10번, 7번) 그대로 돌려주게 한다.
+        when(sites.findAllByOrgId(3L)).thenReturn(List.of(siteA,siteB));
+        // 준비(Given): sitesOf 는 업종 기준표·공간 저장소를 쓰지 않으므로 생성자만 맞추려고 가짜로 채운다.
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When): Actor 없이 기업 번호(3)만으로 그 기업의 사업장 목록을 읽는다.
+        // belongsToOrg 와 같은 성격이다 - 호출자(report 도메인의 조회 서비스)가 이미 Actor 로 orgId 를
+        // 정했다고 보고, 여기서는 소유권(다른 기업 사업장인지)을 다시 확인하지 않는다.
+        var result=access.sitesOf(3L);
+
+        // 검증(Then): 저장소가 준 순서(10번, 7번) 그대로 SiteRef(번호, 이름) 목록으로 옮겨야 한다.
+        assertThat(result).containsExactly(
+                new SiteAccess.SiteRef(10L,"A공장"),
+                new SiteAccess.SiteRef(7L,"B공장"));
+    }
+
+    @Test void 기업번호조회는_그사업장이_속한_기업번호를_돌려주고_다른기업담당자는404다() {
+        // 준비(Given): 9번 사업장은 3번 기업 것이다.
+        var sites=mock(SiteRepository.class);var site=mock(Site.class);
+        when(site.orgId()).thenReturn(3L);
+        when(sites.findById(9L)).thenReturn(Optional.of(site));
+        var access=new SiteAccess(sites,mock(IndustryCatalog.class),mock(SiteNearbySpatialRepository.class));
+
+        // 실행(When)+검증(Then): 자기 기업(3) 담당자 · 소속 기업 없는 직원 모두 3번 기업 번호를 받는다.
+        assertThat(access.orgIdOf(new Actor(1,MemberRole.CORP,3L),9L)).isEqualTo(3L);
+        assertThat(access.orgIdOf(new Actor(1,MemberRole.CONSULTANT,null),9L)).isEqualTo(3L);
+
+        // 검증(Then): 다른 기업(4) 담당자는 404 다.
+        assertThatThrownBy(()->access.orgIdOf(new Actor(1,MemberRole.CORP,4L),9L))
+                .isInstanceOfSatisfying(CustomException.class,e->assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
+    }
+
     private static class ListHolder { static final MemberRole[] STAFF={MemberRole.CONSULTANT,MemberRole.ADMIN}; }
 }

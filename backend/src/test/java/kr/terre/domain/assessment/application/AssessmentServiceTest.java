@@ -22,6 +22,7 @@ import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.EnergySourceRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.IndustryPressureRow;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
+import kr.terre.domain.evidence.application.EvidenceAssessmentService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.IndustryQueryService;
@@ -76,6 +77,10 @@ class AssessmentServiceTest {
     // 사업장 주변 보호종 양성 기록 집계를 가짜로 대체한다.
     @Mock
     NearbySpeciesService speciesService;
+
+    // 진단 저장 때 diag 규칙 지표의 자동 근거를 남기는 근거 도메인 공개 서비스를 가짜로 대체한다.
+    @Mock
+    EvidenceAssessmentService evidenceAssessmentService;
 
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
@@ -208,11 +213,14 @@ class AssessmentServiceTest {
 
     @Test
     void 진단을_저장하면_압력_이슈_결과와_입력_대조표버전_스냅샷을_함께_남긴다() {
-        // 준비(Given): 7번 회원은 기업 3 소속 기업 담당자(CORP), 9번 사업장(지금 입력 변경 번호 5)
-        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        // 준비(Given): 7번 회원은 소속 기업 없는 컨설턴트(CONSULTANT), 9번 사업장(지금 입력 변경 번호 5)은 실제로 6번 기업 것이다.
+        // actor.orgId() 는 null 인데도 자동 근거는 orgIdOf 가 돌려준 6(사업장이 속한 기업)으로 남아야 한다 —
+        // actor.orgId() 를 그대로 쓰도록 잘못 고쳐도 이 테스트가 바로 잡아낸다(둘이 다른 값이라 섞어 쓰면 검증이 깨진다).
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
         given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
         given(siteAccess.industryProfile(actor, 9L))
                 .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(siteAccess.orgIdOf(actor, 9L)).willReturn(6L);
         given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
         given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
         given(repository.industryPressureRows("35112")).willReturn(
@@ -302,6 +310,14 @@ class AssessmentServiceTest {
 
         // 검증(Then): 사업장 목록 정렬용 캐시도 갱신해야 한다 — 위치민감도 HIGH, ISSUE1 하나가 FIRST 이므로 first=1·check=0·ref=0.
         verify(siteAccess).recordDiagnosisSummary(actor, 9L, "HIGH", 1, 0, 0);
+
+        // 검증(Then): 사업장이 속한 기업(6)과 방금 계산한 사실을 자동 근거에 넘긴다.
+        var evidenceFactsCaptor = ArgumentCaptor.forClass(EvidenceAssessmentService.AssessmentFacts.class);
+        verify(evidenceAssessmentService).recordFromAssessment(org.mockito.ArgumentMatchers.eq(6L),
+                org.mockito.ArgumentMatchers.eq(9L), org.mockito.ArgumentMatchers.eq(100L), evidenceFactsCaptor.capture());
+        assertThat(evidenceFactsCaptor.getValue().siteName()).isEqualTo("테스트 사업장");
+        assertThat(evidenceFactsCaptor.getValue().areaHa()).isEqualByComparingTo("2.50");
+        assertThat(evidenceFactsCaptor.getValue().firstIssues()).containsExactly("이슈1");
     }
 
     @Test
@@ -324,6 +340,7 @@ class AssessmentServiceTest {
         given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
         given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
                 new SiteAccess.SiteInputSnapshot(null, null, null, null, null, null));
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
         given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
         given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
         given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
@@ -367,6 +384,7 @@ class AssessmentServiceTest {
         given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
         given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
                 new SiteAccess.SiteInputSnapshot(null, null, null, null, null, null));
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
         given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후", "WATER", "물"));
         given(repository.pressureLevelLabels()).willReturn(Map.of("L1", "낮음", "H4", "높음"));
         given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
@@ -411,6 +429,7 @@ class AssessmentServiceTest {
         given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
         given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
                 new SiteAccess.SiteInputSnapshot(null, null, null, null, null, null));
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
         given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
         given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
         given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
