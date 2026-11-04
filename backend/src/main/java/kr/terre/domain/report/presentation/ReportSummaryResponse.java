@@ -19,14 +19,13 @@ public record ReportSummaryResponse(FrameworkView framework, long totalItems, lo
 	public record FrameworkView(String code, String name, String version) {
 	}
 
-	/** frameworkCode · frameworkName · frameworkVersion 은 disclosure 도메인 model 을 직접 받지 않도록 값만 뽑아서 받는다. */
-	public static ReportSummaryResponse of(String frameworkCode, String frameworkName, String frameworkVersion,
-			Summary summary) {
+	public static ReportSummaryResponse of(Summary summary) {
 		Map<String, Long> classes = new LinkedHashMap<>();
 		classes.put("SECURED", summary.evidenceClassCounts().getOrDefault("SECURED", 0L));
 		classes.put("OBTAINABLE", summary.evidenceClassCounts().getOrDefault("OBTAINABLE", 0L));
 		classes.put("CORP_INPUT", summary.evidenceClassCounts().getOrDefault("CORP_INPUT", 0L));
-		return new ReportSummaryResponse(new FrameworkView(frameworkCode, frameworkName, frameworkVersion),
+		return new ReportSummaryResponse(
+				new FrameworkView(summary.frameworkCode(), summary.frameworkName(), summary.frameworkVersion()),
 				summary.totalItems(), summary.met(), summary.explained(), summary.unmet(), summary.responseRate(),
 				classes, summary.updatedAt());
 	}
