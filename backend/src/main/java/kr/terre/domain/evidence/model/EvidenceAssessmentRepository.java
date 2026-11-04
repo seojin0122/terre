@@ -7,13 +7,15 @@ package kr.terre.domain.evidence.model;
 public interface EvidenceAssessmentRepository {
 
 	/**
-	 * 진단으로 생긴 자동 근거를 넣거나 바꾼다(한 줄). evidenceClass 는 그 지표의 정의값(evidence_class)을 그대로 쓴다.
+	 * 진단으로 생긴 자동 근거를 넣거나 바꾼다(한 줄). 재진단하면 내용과 출처도 함께 갱신한다.
 	 *
-	 * @param orgId       근거가 속할 기업 번호
-	 * @param siteId      근거가 속할 사업장 번호
-	 * @param indicatorId 근거를 남길 지표 번호
+	 * @param orgId        근거가 속할 기업 번호
+	 * @param siteId       근거가 속할 사업장 번호
 	 * @param assessmentId 이 근거를 만든 진단 번호
-	 * @param evidenceClass 근거 분류(SECURED/OBTAINABLE/CORP_INPUT)
+	 * @param evidence     이 진단으로 생성한 근거의 내용과 출처
 	 */
-	void upsertAssessmentEvidence(long orgId, long siteId, long indicatorId, long assessmentId, String evidenceClass);
+	void upsertAssessmentEvidence(long orgId, long siteId, long assessmentId, GeneratedAssessmentEvidence evidence);
+
+	/** 자료가 없어 더는 만들 수 없는 자동 근거만 제거한다. 기업 직접 입력은 건드리지 않는다. */
+	void deleteAssessmentEvidence(long orgId, long siteId, long indicatorId);
 }

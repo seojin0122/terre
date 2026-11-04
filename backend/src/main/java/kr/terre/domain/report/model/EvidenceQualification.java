@@ -18,7 +18,8 @@ public final class EvidenceQualification {
 			return false;
 		}
 		return switch (rule) {
-			case "map", "diag", "site" -> "assessment".equals(originKey);
+			case "map", "diag", "site" -> "assessment".equals(originKey)
+					&& valueText != null && !valueText.isBlank();
 			case "corp" -> "manual".equals(originKey) && validManual(inputType, valueText, valueNum, uploadId);
 			case "monitor" -> originKey != null && originKey.startsWith("monitoring:");
 			default -> false;

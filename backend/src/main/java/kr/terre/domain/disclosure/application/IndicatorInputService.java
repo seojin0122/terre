@@ -60,8 +60,11 @@ public class IndicatorInputService {
 				.toList();
 	}
 
-	/** 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는 지표 한 줄의 공개 값. 자동 근거를 쓸 때 근거 분류를 그대로 가져다 쓴다. */
-	public record ActiveIndicatorByRule(long id, String evidenceClass) {
+	/** 자동 근거 생성에 필요한 활성 지표의 코드·이름·분류·범위를 공개한다. */
+	public record ActiveIndicatorByRule(long id, String code, String name, String evidenceClass, String mvpScope) {
+		public ActiveIndicatorByRule(long id, String evidenceClass) {
+			this(id, null, null, evidenceClass, null);
+		}
 	}
 
 	/**
@@ -70,7 +73,8 @@ public class IndicatorInputService {
 	 */
 	public List<ActiveIndicatorByRule> listActiveByRule(String evidenceRule) {
 		return indicatorRepository.findAllActiveByRule(evidenceRule).stream()
-				.map(i -> new ActiveIndicatorByRule(i.id(), EvidenceClassDefault.of(evidenceRule, i.evidenceClass())))
+				.map(i -> new ActiveIndicatorByRule(i.id(), i.code(), i.name(),
+						EvidenceClassDefault.of(evidenceRule, i.evidenceClass()), i.mvpScope()))
 				.toList();
 	}
 }

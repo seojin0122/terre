@@ -59,7 +59,7 @@ public class AssessmentService {
     private final Settings appSettings;
     // 사업장 주변 보호종 양성 기록 집계. species 도메인 공개 서비스.
     private final NearbySpeciesService speciesService;
-    // 진단 저장 때 diag 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
+    // 진단 저장 때 map·diag·site 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
     private final EvidenceAssessmentService evidenceAssessmentService;
 
     /**
@@ -309,8 +309,29 @@ public class AssessmentService {
                 radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), resultSnapshot);
         long assessmentId = repository.saveAssessment(newAssessment);
 
-        // 12-1) diag 규칙 지표의 자동 근거를 evidence 테이블에 남긴다(보고서 충족 판정이 이 진단을 "현재 근거"로 본다).
-        evidenceAssessmentService.recordFromAssessment(siteAccess.orgIdOf(actor, siteId), siteId, assessmentId);
+        // 12-1) 방금 계산한 불변 사실을 넘겨 자동 근거를 만든다. pressure_result/issue_result는 아직 저장 전이라 다시 읽지 않는다.
+        SiteAccess.SiteHeader siteHeader = siteAccess.headerOf(actor, siteId);
+        SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
+        List<String> namedPressures = pressureResults.stream()
+                .filter(p -> p.level() != null && !"ND".equals(p.level()) && !"NA".equals(p.level()))
+                .map(p -> pressureNames.getOrDefault(p.pressureCode(), p.pressureCode()) + " "
+                        + levelLabels.getOrDefault(p.level(), p.level()) + "(" + p.level() + ")")
+                .toList();
+        List<String> firstIssueNames = sortedIssues.stream()
+                .filter(r -> r.priority().group() == HexMapRules.Group.FIRST).map(IssuePriorityRules.IssueResult::name)
+                .toList();
+        List<String> checkIssueNames = sortedIssues.stream()
+                .filter(r -> r.priority().group() == HexMapRules.Group.CHECK).map(IssuePriorityRules.IssueResult::name)
+                .toList();
+        String tableLabel = tableVersionLabels.stream().map(row -> (String) row.get("label"))
+                .filter(label -> label != null && !label.isBlank()).collect(Collectors.joining(", "));
+        var evidenceFacts = new EvidenceAssessmentService.AssessmentFacts(siteHeader.name(), industryName,
+                ctx.location().name(), ctx.facts().nearestSensitiveAreaM(), ctx.facts().protectedLayerAvailable(),
+                ctx.speciesPresent(), siteInput.areaHa(), siteInput.regionCode(), point.lat(), point.lng(),
+                ctx.coreRadiusM(), namedPressures, firstIssueNames, checkIssueNames,
+                tableLabel.isBlank() ? "현재 적용 버전" : tableLabel);
+        evidenceAssessmentService.recordFromAssessment(siteAccess.orgIdOf(actor, siteId), siteId, assessmentId,
+                evidenceFacts);
 
         // 13) 압력 13개를 pressure_result 에, 이슈 전체를 issue_result 에 행 단위로도 남긴다 — JSON 스냅샷과
         // 달리, 나중에 "확인 우선 그룹이 FIRST인 이슈만" 같은 조회를 표로 바로 할 수 있게 하기 위해서다.
@@ -336,7 +357,7 @@ public class AssessmentService {
         // 15) 방금 만든 스냅샷 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
         // 지금 시각으로 근사한다 — 같은 요청 안이라 차이가 없고, 저장을 위해 다시 읽는 조회를 하나 줄인다.
         return new AssessmentView(assessmentId, OffsetDateTime.now(), false, null,
-                siteAccess.headerOf(actor, siteId), input, summary, spatial, resultSnapshot);
+                siteHeader, input, summary, spatial, resultSnapshot);
     }
 
     /**

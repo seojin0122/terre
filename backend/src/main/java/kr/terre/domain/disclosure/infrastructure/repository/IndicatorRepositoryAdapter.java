@@ -49,7 +49,7 @@ class IndicatorRepositoryAdapter implements IndicatorRepository {
 		// 1) 그 채우는 방법(evidence_rule)에 속한, 지금 쓰는 지표만 번호 순으로 찾는다
 		// 2) 자동 근거 쓰기에 필요한 칸(번호 · 근거 분류)만 도메인 값으로 옮긴다
 		return indicatorJpaRepository.findByEvidenceRuleAndActiveTrueOrderByIdAsc(evidenceRule).stream()
-				.map(e -> new IndicatorRuleRow(e.getId(), e.getEvidenceClass()))
+				.map(e -> new IndicatorRuleRow(e.getId(), e.getCode(), e.getName(), e.getEvidenceClass(), e.getMvpScope()))
 				.toList();
 	}
 

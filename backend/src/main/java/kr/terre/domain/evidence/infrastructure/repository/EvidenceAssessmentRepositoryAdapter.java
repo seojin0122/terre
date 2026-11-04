@@ -1,6 +1,7 @@
 package kr.terre.domain.evidence.infrastructure.repository;
 
 import kr.terre.domain.evidence.model.EvidenceAssessmentRepository;
+import kr.terre.domain.evidence.model.GeneratedAssessmentEvidence;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -20,16 +21,26 @@ class EvidenceAssessmentRepositoryAdapter implements EvidenceAssessmentRepositor
 	private final JdbcTemplate jdbc;
 
 	@Override
-	public void upsertAssessmentEvidence(long orgId, long siteId, long indicatorId, long assessmentId,
-			String evidenceClass) {
-		// 이미 그 (기업, 지표, 사업장) 자동 근거 줄이 있으면 분류(class)·진단 번호·갱신 시각만 새 값으로 바꾸고,
-		// 없으면 새 줄을 넣는다. 신뢰도는 PREDICTED(검증 전)로 고정한다 — 진단은 사람이 직접 확인한 근거가 아니다.
+	public void upsertAssessmentEvidence(long orgId, long siteId, long assessmentId,
+			GeneratedAssessmentEvidence evidence) {
+		// 재진단 때 과거 문장·출처·신뢰도를 남기지 않고 모든 자동 근거 칸을 새 사실로 바꾼다.
 		jdbc.update("""
-				insert into evidence (org_id, site_id, indicator_id, source_kind, source_label, confidence,
+				insert into evidence (org_id, site_id, indicator_id, value_text, source_kind, source_label, confidence,
 				                      verification, class, origin_key, assessment_id, updated_at)
-				values (?, ?, ?, 'DIAG', '진단 결과', 'MEDIUM', 'PREDICTED', ?, ?, ?, now())
+				values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())
 				on conflict (org_id, indicator_id, coalesce(site_id, 0), origin_key) do update set
-				  class = excluded.class, assessment_id = excluded.assessment_id, updated_at = now()""",
-				orgId, siteId, indicatorId, evidenceClass, ASSESSMENT, assessmentId);
+				  value_text = excluded.value_text, source_kind = excluded.source_kind,
+				  source_label = excluded.source_label, confidence = excluded.confidence,
+				  verification = excluded.verification, class = excluded.class,
+				  assessment_id = excluded.assessment_id, updated_at = now()""",
+				orgId, siteId, evidence.indicatorId(), evidence.valueText(), evidence.sourceKind(),
+				evidence.sourceLabel(), evidence.confidence(), evidence.verification(), evidence.evidenceClass(),
+				ASSESSMENT, assessmentId);
+	}
+
+	@Override
+	public void deleteAssessmentEvidence(long orgId, long siteId, long indicatorId) {
+		jdbc.update("delete from evidence where org_id = ? and site_id = ? and indicator_id = ? and origin_key = ?",
+				orgId, siteId, indicatorId, ASSESSMENT);
 	}
 }

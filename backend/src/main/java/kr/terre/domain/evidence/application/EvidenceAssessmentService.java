@@ -1,44 +1,54 @@
 package kr.terre.domain.evidence.application;
 
+import java.math.BigDecimal;
+import java.util.List;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.evidence.model.AssessmentEvidenceText;
 import kr.terre.domain.evidence.model.EvidenceAssessmentRepository;
+import kr.terre.domain.evidence.model.GeneratedAssessmentEvidence;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 진단을 저장할 때, 진단(diag)으로 채우는 근거항목 전체에 자동 근거를 남기는 유스케이스.
- * 보고서 충족 판정(EvidenceReportRow.qualifies/isCurrent)이 이 진단을 "현재 근거"로 보게 하기 위해서다.
+ * 진단을 저장할 때 지도(map)·진단(diag)·사업장(site) 지표의 실제 자동 근거를 남기는 유스케이스.
+ * 같은 진단에서 계산한 사실을 받아 결과 행 저장 전에도 안전하게 문장을 만들고, 재진단 때 내용과 출처를 갱신한다.
  */
 @Service
 @RequiredArgsConstructor
 public class EvidenceAssessmentService {
-
-	// 자동 근거를 넣어도 CORP_INPUT(기업 입력)으로 보이면 안 되므로, 지표 정의에 근거 분류가 비어 있을 때 대신 쓰는 값.
-	// evidence.class 칸은 NOT NULL 이라 null 을 그대로 넣을 수 없고, CORP_INPUT 이 아니기만 하면 보고서 쪽은 충족으로 본다.
-	private static final String DEFAULT_EVIDENCE_CLASS = "OBTAINABLE";
 
 	// 지금 쓰는 지표를 채우는 방법(evidence_rule)별로 읽는 공시 도메인 공개 서비스
 	private final IndicatorInputService indicatorInputService;
 	// 진단 자동 근거 저장소 포트
 	private final EvidenceAssessmentRepository repository;
 
-	/**
-	 * 진단으로 생긴 자동 근거를 evidence 테이블에 남긴다. diag 규칙 지표 전체를 돌며, 지표마다 한 줄씩 upsert 한다.
-	 *
-	 * @param orgId        근거가 속할 기업 번호(사업장이 실제로 속한 기업)
-	 * @param siteId       진단을 저장한 사업장 번호
-	 * @param assessmentId 방금 저장된 진단 번호
-	 */
+	/** assessment 도메인이 방금 계산한 값만 넘기는 공개 계약. DB 결과 행을 아직 저장하지 않았어도 사용할 수 있다. */
+	public record AssessmentFacts(String siteName, String industryName, String locationLevel,
+			Double nearestSensitiveAreaM, boolean protectedLayerAvailable, boolean speciesPresent,
+			BigDecimal areaHa, String regionCode, double lat, double lng, int coreRadiusM,
+			List<String> pressures, List<String> firstIssues, List<String> checkIssues, String tableLabel) {
+	}
+
+	/** 지도·진단·사업장 지표에 가용한 자동 근거를 쓰고, 더는 가용하지 않으면 해당 자동 행만 지운다. */
 	@Transactional
-	public void recordFromAssessment(long orgId, long siteId, long assessmentId) {
-		// 1) 지금 쓰는 diag 규칙 지표 전체(번호, evidence_class)를 읽는다.
-		var indicators = indicatorInputService.listActiveByRule("diag");
-		// 2) 지표마다 한 줄씩 upsert 한다. evidenceClass 가 null 이면 기본값으로 대신한다.
-		for (var indicator : indicators) {
-			String evidenceClass = indicator.evidenceClass() == null ? DEFAULT_EVIDENCE_CLASS
-					: indicator.evidenceClass();
-			repository.upsertAssessmentEvidence(orgId, siteId, indicator.id(), assessmentId, evidenceClass);
+	public void recordFromAssessment(long orgId, long siteId, long assessmentId, AssessmentFacts facts) {
+		AssessmentEvidenceText.Facts textFacts = new AssessmentEvidenceText.Facts(facts.siteName(),
+				facts.industryName(), facts.locationLevel(), facts.nearestSensitiveAreaM(),
+				facts.protectedLayerAvailable(), facts.speciesPresent(), facts.areaHa(), facts.regionCode(),
+				facts.lat(), facts.lng(), facts.coreRadiusM(), facts.pressures(), facts.firstIssues(),
+				facts.checkIssues(), facts.tableLabel());
+		for (String rule : List.of("map", "diag", "site")) {
+			for (var indicator : indicatorInputService.listActiveByRule(rule)) {
+				GeneratedAssessmentEvidence generated = AssessmentEvidenceText.generate(indicator.id(),
+						indicator.code(), indicator.name(), rule, indicator.mvpScope(), textFacts);
+				if (generated == null) {
+					// 생성할 자료가 사라진 자동 행만 제거한다. 기업 입력(manual)은 보존한다.
+					repository.deleteAssessmentEvidence(orgId, siteId, indicator.id());
+				} else {
+					repository.upsertAssessmentEvidence(orgId, siteId, assessmentId, generated);
+				}
+			}
 		}
 	}
 }

@@ -93,6 +93,50 @@ class AssessmentEvidenceIntegrationTest {
         assertThat(db.queryForObject("SELECT count(*) FROM pressure_result WHERE assessment_id=?",Long.class,id)).isEqualTo(13);
         assertThat(db.queryForObject("SELECT verification FROM pressure_result WHERE assessment_id=? LIMIT 1",String.class,id)).isEqualTo("PREDICTED");
     }
+
+    @Test void automatic_evidence_keeps_real_content_and_replaces_old_content_on_rediagnosis() {
+        db.update("INSERT INTO framework(code,name,sort) VALUES('REV114','Review 114',991) ON CONFLICT(code) DO NOTHING");
+        db.update("INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped) VALUES "
+                + "(9101,'REV114','MAP-1','위치 분석','map',1,true,false),"
+                + "(9102,'REV114','DIAG-1','확인 우선순위','diag',2,true,false),"
+                + "(9103,'REV114','SITE-1','사업장 면적','site',3,true,false),"
+                + "(9104,'REV114','CORP-1','기업 입력','corp',4,true,false)");
+        area(35);
+        long first = service.saveAssessment(ADMIN, 1).id();
+
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9101 AND origin_key='assessment'", String.class))
+                .contains("위치 민감도");
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", String.class))
+                .contains("우선 확인");
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9103 AND origin_key='assessment'", String.class))
+                .contains("2.5 ha");
+        assertThat(db.queryForObject("SELECT class FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", String.class))
+                .isEqualTo("SECURED");
+
+        // 기존 자동 행에 과거 문장과 출처가 있어도 재진단은 모든 생성 칸을 새 값으로 바꾼다.
+        db.update("UPDATE evidence SET value_text='OLD DIAGNOSIS TEXT',source_label='OLD SOURCE' "
+                + "WHERE indicator_id=9102 AND origin_key='assessment'");
+        db.update("INSERT INTO evidence(org_id,indicator_id,value_text,source_kind,source_label,confidence,verification,class,origin_key,updated_at) "
+                + "VALUES(100,9104,'기업 수동 입력','MANUAL','기업','MEDIUM','PREDICTED','SECURED','manual',now())");
+        db.update("UPDATE site SET process_text='updated process' WHERE id=1");
+        long second = service.saveAssessment(ADMIN, 1).id();
+        assertThat(second).isNotEqualTo(first);
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", String.class))
+                .doesNotContain("OLD DIAGNOSIS TEXT");
+        assertThat(db.queryForObject("SELECT source_label FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", String.class))
+                .doesNotContain("OLD SOURCE");
+        assertThat(db.queryForObject("SELECT assessment_id FROM evidence WHERE indicator_id=9102 AND origin_key='assessment'", Long.class))
+                .isEqualTo(second);
+
+        // 지도 자료와 면적이 없어지면 해당 자동 행만 제거하고 기업 수동 입력은 보존한다.
+        db.update("DELETE FROM protected_area");
+        db.update("UPDATE site SET area_ha=NULL WHERE id=1");
+        service.saveAssessment(ADMIN, 1);
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE indicator_id IN(9101,9103) AND origin_key='assessment'", Long.class))
+                .isZero();
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9104 AND origin_key='manual'", String.class))
+                .isEqualTo("기업 수동 입력");
+    }
     @Test void rename_is_fresh_but_activity_edit_is_stale_without_rewriting_old_result() {
         long id=service.saveAssessment(ADMIN,1).id();
         var before=service.latest(ADMIN,1).orElseThrow().resultSnapshot();
