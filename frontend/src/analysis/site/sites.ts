@@ -7,13 +7,13 @@ import { api, ApiError, type Site, type SiteDetail, type SiteNearby } from '../.
 import type { LngLat, MapCtl } from '../../lib/map';
 import { useOpenProject } from '../../lib/openProject';
 import { useLoad } from '../../lib/useLoad';
-import { changeJourneySite, positiveId } from '../../lib/journey';
+import { changeJourneySite } from '../../lib/journey';
+import { defaultJourneySite, selectedJourneySite } from '../../lib/journeySite';
 import { pad } from '../layout';
 
 /** enabled 가 아니면(기업 담당자가 아니면) 목록을 받지 않는다 */
 export function useSiteState(map: MapCtl, enabled: boolean) {
   const [sp, setSp] = useSearchParams();
-  const siteId = positiveId(sp.get('site'));
   // 이 값을 올리면 목록 · 고른 사업장의 상세 · 주변 집계를 다시 받는다(등록 · 수정 · 삭제 뒤)
   const [version, setVersion] = useState(0);
   // 목록은 다시 받는 동안에도 예전 것을 보여 준다(지도의 사업장 점이 깜빡이지 않게)
@@ -33,7 +33,7 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
       live = false;
     };
   }, [enabled, version]);
-  const site = sites?.find(s => s.id === siteId) ?? null;
+  const site = selectedJourneySite(sp, sites ?? []);
   const key = site ? `${site.id}:${version}` : '';
   const detail = useLoad(`site:${key}`, () => (site ? api.get<SiteDetail>(`/sites/${site.id}`) : Promise.resolve(null)),
     '알 수 없는 오류가 났습니다.');
@@ -49,6 +49,15 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
       return chosen === undefined ? prev : changeJourneySite(next, chosen);
     }, { replace: true });
   }, [setSp, sites]);
+
+  /** 직접 들어온 단계의 첫 선택. 수동 선택을 보존하고 좌표 effect가 이동하도록 주소만 갱신한다. */
+  const chooseDefaultSite = useCallback((candidate: Pick<Site, 'id' | 'orgId'>) => {
+    setSp(prev => {
+      const next = defaultJourneySite(prev, [candidate], candidate.orgId);
+      if (!next) return prev;
+      return next;
+    }, { replace: true });
+  }, [setSp]);
 
   const reload = useCallback(() => setVersion(v => v + 1), []);
 
@@ -92,6 +101,7 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
     /** 실제 지도에 그린 반경. 목록과 상세 위치가 일치한 뒤에만 공개한다. */
     radiiM,
     chooseSite,
+    chooseDefaultSite,
     reload,
   };
 }
