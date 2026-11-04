@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.ActionRecommendationRepository;
+import kr.terre.domain.assessment.model.ActionRecommendations;
 import kr.terre.domain.assessment.model.HexMapRepository;
 import kr.terre.domain.assessment.model.HexMapRules;
 import kr.terre.domain.assessment.model.HexSettings;
@@ -20,6 +22,7 @@ import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.evidence.application.EvidenceAssessmentService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
+import kr.terre.domain.reference.application.ActivityRecommendationCatalog;
 import kr.terre.domain.reference.application.IndustryClassificationView;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.reference.application.PressureTypeQueryService;
@@ -61,6 +64,8 @@ public class AssessmentService {
     private final NearbySpeciesService speciesService;
     // 진단 저장 때 map·diag·site 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
     private final EvidenceAssessmentService evidenceAssessmentService;
+    private final ActivityRecommendationCatalog activityCatalog;
+    private final ActionRecommendationRepository actionRecommendations;
 
     /**
      * 사업장의 업종(KSIC)으로 압력 13개의 수준을 계산한다. 발전원을 골랐고(energySource != null) 그
@@ -228,6 +233,19 @@ public class AssessmentService {
         resultSnapshot.put("pressures", pressureSnapshot);
         resultSnapshot.put("issues", issueSnapshot);
         resultSnapshot.put("tableVersions", tableVersionLabels);
+        // 활동은 이 진단에서 쓴 대조표 버전으로 한 번 계산하고 표시 속성까지 고정한다.
+        // 빈 목록도 저장해 '정상 추천 0개'와 추천을 보존하지 않던 과거 진단을 구분한다.
+        Object activityVersion = tableVersionsSnapshot.get("ISSUE_ACTIVITY");
+        List<ActionRecommendations.Candidate> activityCandidates = activityVersion instanceof Number version
+                ? activityCatalog.links(version.longValue()).stream().map(row -> new ActionRecommendations.Candidate(
+                        row.activityCode(), row.issueCode(), row.name(), row.groupName(), row.mitigationStep(),
+                        row.difficulty(), row.effect(), row.ecosystem(), row.description(), row.execAvailable(), row.fitScore())).toList()
+                : List.of();
+        Map<String, String> groupNames = activityCatalog.groupNames();
+        List<ActionRecommendations.Issue> actionIssues = sortedIssues.stream().map(row -> new ActionRecommendations.Issue(
+                row.issueCode(), row.name(), row.priority().group().name(), groupNames.get(row.priority().group().name()))).toList();
+        List<ActionRecommendations.Recommendation> rankedActions = ActionRecommendations.rank(actionIssues, activityCandidates);
+        resultSnapshot.put("recommendations", rankedActions);
 
         // 8) 확인 우선 그룹별 이슈 수와, 우선 확인(FIRST) 이슈 코드 목록을 모은다.
         int first = 0, check = 0, ref = 0;
@@ -350,6 +368,7 @@ public class AssessmentService {
                     priority.pressureLevel(), ctx.location().name(), priority.group().name(), priority.noLocation()));
         }
         repository.saveIssueResults(assessmentId, issueRows);
+        actionRecommendations.save(assessmentId, rankedActions);
 
         // 14) 사업장 목록 정렬·표시용 캐시(위치 민감도, 그룹별 이슈 수)를 갱신한다.
         siteAccess.recordDiagnosisSummary(actor, siteId, ctx.location().name(), first, check, ref);

@@ -15,6 +15,29 @@ import tools.jackson.databind.ObjectMapper;
 
 class AssessmentResponseTest {
 
+    @Test
+    void 정상_추천0개와_추천을_보존하지_않은_과거진단을_구분한다() {
+        var original = view(Map.of(), Map.of(), List.of(), List.of());
+        var context = new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0);
+        var selection = new IssueAccessService.Selection(context, List.of());
+        assertThat(AssessmentResponse.from(original, selection).actionSnapshotAvailable()).isFalse();
+        original.resultSnapshot().put("recommendations", List.of());
+        assertThat(AssessmentResponse.from(original, selection).actionSnapshotAvailable()).isTrue();
+    }
+
+    @Test
+    void 전체_스냅샷이_null인_과거진단은_현재값으로_채우지_않고_미보존으로_응답한다() {
+        var old = new AssessmentView(100L, OffsetDateTime.parse("2026-11-03T00:00:00Z"), false, null,
+                SITE_HEADER, Map.of(), Map.of(), Map.of(), null);
+        var context = new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0);
+        assertThat(AssessmentResponse.issueAccessRows(old)).isEmpty();
+        var response = AssessmentResponse.from(old, new IssueAccessService.Selection(context, List.of()));
+        assertThat(response.actionSnapshotAvailable()).isFalse();
+        assertThat(response.issues()).isEmpty();
+        assertThat(response.pressures()).isEmpty();
+        assertThat(response.tableVersions()).isEmpty();
+    }
+
     private static final SiteAccess.SiteHeader SITE_HEADER = new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장");
 
     private static AssessmentView view(Map<String, Object> input, Map<String, Object> summary,

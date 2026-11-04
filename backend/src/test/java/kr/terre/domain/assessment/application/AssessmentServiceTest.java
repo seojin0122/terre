@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import kr.terre.domain.assessment.model.ActionRecommendationRepository;
 import kr.terre.domain.assessment.model.HexMapRepository;
 import kr.terre.domain.assessment.model.HexMapRules;
 import kr.terre.domain.assessment.model.IssuePriorityRules;
@@ -25,6 +26,7 @@ import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.evidence.application.EvidenceAssessmentService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
+import kr.terre.domain.reference.application.ActivityRecommendationCatalog;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.reference.application.PressureTypeQueryService;
 import kr.terre.domain.reference.model.ActiveTableVersion;
@@ -53,6 +55,12 @@ class AssessmentServiceTest {
     // 업종-압력, 발전원-압력 대조표를 읽는 포트를 가짜로 대체한다.
     @Mock
     AssessmentRepository repository;
+
+    @Mock
+    ActivityRecommendationCatalog activityCatalog;
+
+    @Mock
+    ActionRecommendationRepository actionRecommendations;
 
     // 핵사곤 지도의 설정값(hex.*, priority.*)을 읽는 포트를 가짜로 대체한다(확인 우선 그룹 임계값에 재사용).
     @Mock
