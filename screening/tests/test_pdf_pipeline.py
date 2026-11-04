@@ -584,3 +584,34 @@ def test_response_budget_falls_back_to_the_previous_snapshot_if_metadata_grows(m
     assert result.candidates == resume.candidates and result.units == resume.units
     assert result.errorCode == "RESPONSE_LIMIT" and "이전 결과" in result.warnings[0]
     assert len(result.model_dump_json().encode("utf-8")) <= engine.MAX_RESPONSE_BYTES
+
+@pytest.mark.parametrize("new_period", ["3분기", "하반기", "Q3"])
+def test_screen_http_keeps_yearless_following_period_ranges_unconfirmed(pipeline, monkeypatch, new_period):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    req, settings = pipeline([""])
+    blocks = [TextBlock(text=text, region=(.2, top, .8, top+.012), confidence=.95)
+              for text, top in [("방류수질", .10), ("2024년 1분기~2025년 2분기", .12),
+                                ("BOD:1~3mg/L", .14), (new_period, .16), ("SS:4~6mg/L", .18)]]
+    text = "\n".join(block.text for block in blocks)
+    item = candidate(text)
+
+    def sources(req, root, native, images, first_page, cache, deadline):
+        cache[1] = blocks
+        return [text], {1}, []
+
+    monkeypatch.setattr(pdf_vision, "images_for_pdf", lambda *args, **kwargs: {1: b"synthetic-image"})
+    monkeypatch.setattr(engine, "prepared_sources", sources)
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: Extraction(candidates=[item]))
+    monkeypatch.setattr(main, "load_settings", lambda: settings)
+    with TestClient(main.app) as client:
+        response = client.post("/screen", json=req.model_dump(mode="json"))
+
+    assert response.status_code == 200
+    result = next(value for value in response.json()["candidates"] if value["quote"] == text)
+    assert result["valueText"] == text and result["evidenceType"] == "OCR"
+    ranges = {value["metric"]: value for value in result["visualRanges"]}
+    assert ranges["BOD"]["period"] == "2024년 1분기 ~ 2025년 2분기" and ranges["BOD"]["status"] == "OCR_MATCHED"
+    assert ranges["SS"]["period"] is None and ranges["SS"]["status"] == "REVIEW_REQUIRED"
+    assert ranges["SS"]["region"] is None

@@ -19,7 +19,7 @@ from .pdf_models import MAX_PDF_PAGES, AnalysisUnit, Candidate, Extraction, Scre
 log = logging.getLogger("screening")
 # 파서의 경고에는 손상된 PDF 객체 원문이 들어갈 수 있어 고정 오류 코드로만 보고한다.
 logging.getLogger("pypdf").setLevel(logging.CRITICAL)
-ENGINE_VERSION = "pdf-evidence-v8"
+ENGINE_VERSION = "pdf-evidence-v9"
 MAX_BYTES = 500 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 30 * 1024 * 1024
 MAX_PAGES = MAX_PDF_PAGES

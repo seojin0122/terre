@@ -202,7 +202,9 @@ def test_unsupported_new_date_never_inherits_the_previous_quarter():
     assert len(result) == 1
     assert [r.metric for r in enrich_ranges(result[0],blocks,proposed_ranges(result[0])).visualRanges] == ["BOD"]
     item = candidate(text)
-    assert all(r.status == "REVIEW_REQUIRED" for r in enrich_ranges(item,blocks,proposed_ranges(item)).visualRanges)
+    ranges = {value.metric: value for value in enrich_ranges(item, blocks, proposed_ranges(item)).visualRanges}
+    assert ranges["BOD"].status == "OCR_MATCHED"
+    assert ranges["SS"].period is None and ranges["SS"].status == "REVIEW_REQUIRED"
 
 
 @pytest.mark.parametrize("title", ["유입수질", "먹는물수질", "우수수질", "해수수질"])
@@ -310,3 +312,93 @@ def test_missing_or_repeated_ocr_quote_never_confirms_a_range_elsewhere():
                              (blocks + duplicate, item)):
         result = enrich_ranges(original, source, proposed_ranges(original)).visualRanges[0]
         assert result.status == "REVIEW_REQUIRED" and result.region is None
+
+@pytest.mark.parametrize("new_period", ["3분기", "3~4분기", "하반기", "Q3", "Q3-Q4", "7월", "7~9월", "2026년", "2026년 1월~2026년 2월"])
+@pytest.mark.parametrize("evidence_type", ["IMAGE", "OCR"])
+def test_new_period_boundary_preserves_prior_range_and_keeps_later_range_for_review(new_period, evidence_type):
+    previous = "2024년 1분기~2025년 2분기"
+    blocks = [block("방류수질", .10), block(previous, .12), block("BOD:1~3mg/L", .14),
+              block(new_period, .16), block("SS:4~6mg/L", .18)]
+    text = "\n".join(b.text for b in blocks)
+    item = candidate(text) if evidence_type == "IMAGE" else text_candidate(text).model_copy(update={"evidenceType": "OCR"})
+    result = {value.metric: value for value in enrich_ranges(item, blocks, proposed_ranges(item)).visualRanges}
+    assert set(result) == {"BOD", "SS"}
+    assert result["BOD"].period == "2024년 1분기 ~ 2025년 2분기"
+    assert result["BOD"].status == "OCR_MATCHED" and result["BOD"].region == blocks[2].region
+    assert result["SS"].period is None and result["SS"].status == "REVIEW_REQUIRED" and result["SS"].region is None
+    assert item.quote == ("" if evidence_type == "IMAGE" else text)
+
+
+@pytest.mark.parametrize("new_period", ["3분기", "하반기", "Q3", "7월", "2026년"])
+def test_automatic_source_ranges_stop_before_unsupported_following_period(new_period):
+    from app.pdf_ranges import source_range_candidates
+    blocks = [block("방류수질", .10), block("2024년 1분기~2025년 2분기", .12), block("BOD:1~3mg/L", .14),
+              block(new_period, .16), block("SS:4~6mg/L", .18)]
+    text = "\n".join(b.text for b in blocks)
+    request = source_request([indicator(99, "폐수 농도", "폐수 농도")])
+    result = source_range_candidates(request, [text], 2, {2}, {2: blocks})
+    assert len(result) == 1 and result[0].quote == "\n".join(b.text for b in blocks[:3])
+    ranges = enrich_ranges(result[0], blocks, proposed_ranges(result[0])).visualRanges
+    assert [value.metric for value in ranges] == ["BOD"] and ranges[0].status == "OCR_MATCHED"
+
+
+def test_new_supported_period_binds_only_following_ranges_including_automatic_candidates():
+    from app.pdf_ranges import source_range_candidates
+    first = "2024년 1분기~2024년 2분기"
+    second = "2025년 3분기~2025년 4분기"
+    blocks = [block("방류수질", .10), block(first, .12), block("BOD:1~3mg/L", .14),
+              block(second, .16), block("SS:4~6mg/L", .18)]
+    text = "\n".join(b.text for b in blocks)
+    item = text_candidate(text).model_copy(update={"evidenceType": "OCR"})
+    ranges = {value.metric: value for value in enrich_ranges(item, blocks, proposed_ranges(item)).visualRanges}
+    assert ranges["BOD"].period == "2024년 1분기 ~ 2024년 2분기"
+    assert ranges["SS"].period == "2025년 3분기 ~ 2025년 4분기"
+    assert all(value.status == "OCR_MATCHED" for value in ranges.values())
+    request = source_request([indicator(99, "폐수 농도", "폐수 농도")])
+    automatic = source_range_candidates(request, [text], 2, {2}, {2: blocks})
+    confirmed = {(value.metric, value.period) for source in automatic
+                 for value in enrich_ranges(source, blocks, proposed_ranges(source)).visualRanges
+                 if value.status == "OCR_MATCHED"}
+    assert confirmed == {(value.metric, value.period) for value in ranges.values()}
+
+
+@pytest.mark.parametrize("new_period", ["3분기", "하반기", "Q3"])
+def test_period_heading_in_another_column_does_not_reset_the_selected_column(new_period):
+    from app.pdf_ranges import matched_regions
+    blocks = [block("방류수질", .10), block("2024년 1분기~2025년 2분기", .12), block("BOD:1~3mg/L", .14),
+              block(new_period, .16, left=.65), block("SS:4~6mg/L", .18)]
+    selected_text = "\n".join(b.text for b in blocks if b.region[0] < .5)
+    ranges = enrich_ranges(candidate(selected_text), blocks, proposed_ranges(candidate(selected_text))).visualRanges
+    assert {value.metric for value in ranges if value.status == "OCR_MATCHED"} == {"BOD", "SS"}
+    assert {value.metric for value in matched_regions(blocks)} == {"BOD", "SS"}
+
+
+def test_construction_period_between_range_rows_does_not_replace_observation_period():
+    blocks = [block("방류수질", .10), block("2024년 1분기~2025년 2분기", .12), block("BOD:1~3mg/L", .14),
+              block("공사기간 2026년 상반기~2027년 하반기", .16), block("SS:4~6mg/L", .18)]
+    text = "\n".join(b.text for b in blocks)
+    ranges = enrich_ranges(candidate(text), blocks, proposed_ranges(candidate(text))).visualRanges
+    assert {value.metric for value in ranges} == {"BOD", "SS"}
+    assert all(value.period == "2024년 1분기 ~ 2025년 2분기" and value.status == "OCR_MATCHED" for value in ranges)
+
+@pytest.mark.parametrize("new_period", ["3분기", "하반기", "Q3"])
+def test_multiline_ocr_block_preserves_ranges_before_a_new_period(new_period):
+    text = ("방류수질\n2024년 1분기~2025년 2분기\nBOD:1~3mg/L\n"
+            + new_period + "\nSS:4~6mg/L")
+    blocks = [block(text, .10)]
+    item = text_candidate(text).model_copy(update={"evidenceType": "OCR"})
+    ranges = {value.metric: value for value in enrich_ranges(item, blocks, proposed_ranges(item)).visualRanges}
+    assert ranges["BOD"].status == "OCR_MATCHED" and ranges["BOD"].region == blocks[0].region
+    assert ranges["SS"].period is None and ranges["SS"].status == "REVIEW_REQUIRED"
+
+
+def test_explicit_period_after_an_unknown_period_restores_only_subsequent_rows():
+    text = ("방류수질\n2024년 1분기~2024년 2분기\nBOD:1~3mg/L\n하반기\nSS:4~6mg/L\n"
+            "2025년 3분기~2025년 4분기\nT-N:7~9mg/L")
+    blocks = [block(text, .10), block("T-P:0.1~0.3mg/L", .13)]
+    item = candidate(text + "\n" + blocks[1].text)
+    ranges = {value.metric: value for value in enrich_ranges(item, blocks, proposed_ranges(item)).visualRanges}
+    assert ranges["BOD"].period == "2024년 1분기 ~ 2024년 2분기" and ranges["BOD"].status == "OCR_MATCHED"
+    assert ranges["SS"].period is None and ranges["SS"].status == "REVIEW_REQUIRED"
+    assert all(ranges[metric].period == "2025년 3분기 ~ 2025년 4분기" and ranges[metric].status == "OCR_MATCHED"
+               for metric in ("T-N", "T-P"))

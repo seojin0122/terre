@@ -6,6 +6,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from .pdf_models import Candidate, ScreenCandidate, VisualRange
+from .pdf_semantics import YEARLESS_PERIOD_MARKER
 
 NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d{1,14})(?:\.\d{1,8})?"
 SEPARATOR = r"[~∼〜–—-]"
@@ -18,7 +19,7 @@ MEDIA = re.compile(r"방류수(?:질)?|지하수(?:질)?|지표수(?:질)?|하�
                    r"유입수(?:질)?|먹는물(?:수질)?|우수(?:수질)?|해수(?:수질)?")
 STANDARD = re.compile(r"기준치|기준값|허용기준|환경기준|협의기준|수질기준|법정기준|관리기준|설계기준|목표치|목표값|"
                       r"(?:^|[;(])(?:기준|목표)(?=$|[);:])")
-DATE_MARKER = re.compile(r"(?<!\d)20\d{2}(?:년|[./-])|(?<!\d)(?:1[0-2]|[1-9])월")
+DATE_MARKER = re.compile(r"(?<!\d)20\d{2}(?:년|[./-])|" + YEARLESS_PERIOD_MARKER)
 RANGE = re.compile(
     rf"(?<![a-z])(?P<metric>{METRICS})[은는이가]?[:=]?;*"
     rf"(?:\(?(?P<before>{UNITS})\)?[:=]?;*)?"
@@ -81,7 +82,7 @@ def medium(label):
     return {"대기": "air", "대기질": "air", "소음": "noise", "토양": "soil"}.get(label)
 
 
-def measurements(text):
+def measurement_matches(text):
     text = re.sub(rf"(^|;)[oᄋ○●•·](?={METRICS})", r"\1", text)
     for match in RANGE.finditer(text):
         units = {value for value in (match["before"], match["low_unit"], match["after"]) if value}
@@ -103,7 +104,32 @@ def measurements(text):
             continue
         low, high = map(Decimal, numbers)
         if low <= high:
-            yield metric, low, high, unit
+            yield match, metric, low, high, unit
+
+
+def measurements(text):
+    for _, metric, low, high, unit in measurement_matches(text):
+        yield metric, low, high, unit
+
+
+def period_after(text, previous=None):
+    for row in text.split(";"):
+        if unsupported_period(row):
+            previous = None
+            continue
+        found = period_labels(row)
+        row = CONSTRUCTION.sub("", row)
+        if found or PERIOD.search(row) or HALF_YEAR.search(row):
+            previous = found[0] if len(found) == 1 else None
+    return previous
+
+
+def period_measurements(text, previous=None):
+    period, offset = previous, 0
+    for match, metric, low, high, unit in measurement_matches(text):
+        period = period_after(match.string[offset:match.start()], period)
+        yield metric, low, high, unit, period
+        offset = match.end()
 
 
 def source_section(text):
@@ -136,9 +162,7 @@ def proposed_ranges(candidate):
     sources = [candidate.quote, *(visual.transcribedText or "" for visual in candidate.visualEvidence)]
     for source in sources:
         section, context = source_section(normalized(source))
-        found_periods = period_labels(section)
-        period = found_periods[0] if len(found_periods) == 1 else None
-        for metric, low, high, unit in measurements(section):
+        for metric, low, high, unit, period in period_measurements(section):
             proposal = RangeProposal(metric, low, high, unit, period, context or implied_medium(metric, unit))
             proposed[proposal] = None
     return list(proposed) if len(proposed) <= 50 else []
@@ -212,15 +236,11 @@ def matched_regions(blocks):
             last_bottom = max(last_bottom, region[3])
             selected.append((text, region))
         for text, region in fragments(selected):
-            if unsupported_period(text):
-                period = None
-            found = period_labels(text)
-            if found:
-                period = found[0] if len(found) == 1 else None
-            if period:
-                for metric, low, high, unit in measurements(text):
-                    key = RangeProposal(metric, low, high, unit, period, context)
+            for metric, low, high, unit, measured_period in period_measurements(text, period):
+                if measured_period:
+                    key = RangeProposal(metric, low, high, unit, measured_period, context)
                     matches.setdefault(key, set()).add(region)
+            period = period_after(text, period)
     return matches
 
 
@@ -311,7 +331,8 @@ def range_source_quote(page_text, blocks, context, period, regions):
     quote = "\n".join(block.text for block in blocks[header:last + 1]).strip()
     text = normalized(quote)
     contexts = {medium(hit[0]) for hit in MEDIA.finditer(text)}
-    if (not quote or len(quote) > 6000 or contexts != {context} or period_labels(text) != [period]):
+    if (not quote or len(quote) > 6000 or contexts != {context}
+            or not any(found_period == period for *_, found_period in period_measurements(text))):
         return None
     needle, source = "".join(quote.split()), "".join(page_text.split())
     if quote not in page_text or source.find(needle) != source.rfind(needle):

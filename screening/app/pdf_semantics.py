@@ -167,10 +167,11 @@ def period_normalized(text):
     return re.sub(r"[~∼〜–—]", "-", text)
 
 
-PERIOD_CHANGE = re.compile(
-    r"\d{4}|(?<!\d)[1-4](?:-[1-4])?분기|상반기|하반기|"
+YEARLESS_PERIOD_MARKER = (
+    r"(?<!\d)[1-4](?:-[1-4])?분기|상반기|하반기|"
     r"(?<!\d)(?:1[0-2]|[1-9])(?:-(?:1[0-2]|[1-9]))?월|q[1-4](?!\d)"
 )
+PERIOD_CHANGE = re.compile(r"\d{4}|" + YEARLESS_PERIOD_MARKER)
 
 
 def period_matches(value, source, *, before=None):
