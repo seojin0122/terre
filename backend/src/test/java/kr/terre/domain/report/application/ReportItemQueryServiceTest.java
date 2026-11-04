@@ -565,6 +565,71 @@ class ReportItemQueryServiceTest {
 	}
 
 	@Test
+	void 마지막_변경_시각은_보이는_설명_사유의_시각을_넣고_충족으로_숨은_사유는_뺀다() {
+		// 준비(Given): COMMON 은 직접 입력(3일 전)으로 충족이고 더 최근(지금) 사유가 숨어 있다. FILE 은 근거 없이 사유(1일 전)로 설명 완료다
+		EvidenceItem manual = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "정책", null, null,
+				null, null, true, true, NOW.minusDays(3));
+		Explanation hidden = new Explanation("NOT_MATERIAL", "숨은 사유", null, null, null, null, NOW);
+		Explanation shown = new Explanation("NOT_MATERIAL", "보이는 사유", null, null, null, null, NOW.minusDays(1));
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, FILE));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(manual));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD"))
+				.thenReturn(Map.of(1L, Map.of(0L, hidden), 4L, Map.of(0L, shown)));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of());
+
+		// 실행(When)
+		ReportItemQueryService.Summary summary = service.summary(CORP, "TNFD", null, null);
+
+		// 검증(Then): 직접 입력(3일 전)보다 새 설명 사유(1일 전)가 나오고, 충족 때문에 화면에 안 보이는 사유(지금)는 빠진다
+		assertThat(summary.updatedAt()).isEqualTo(NOW.minusDays(1));
+	}
+
+	@Test
+	void 사업장별_사유는_기업_전체가_미충족이어도_반영하고_사업장으로_좁히면_다른_사업장_사유는_뺀다() {
+		// 준비(Given): 사업장별 기업 입력 지표. 10번은 사유(2일 전), 20번은 사유(1일 전), 30번은 아무것도 없어 기업 전체는 미충족이다
+		Explanation at10 = new Explanation("NOT_MATERIAL", "10번 사유", null, null, null, null, NOW.minusDays(2));
+		Explanation at20 = new Explanation("NOT_MATERIAL", "20번 사유", null, null, null, null, NOW.minusDays(1));
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of(2L, Map.of(10L, at10, 20L, at20)));
+		when(siteAccess.sitesOf(3L)).thenReturn(
+				List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장"), new SiteRef(30L, "C공장")));
+		when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+
+		// 실행(When)
+		ReportItemQueryService.Summary whole = service.summary(CORP, "TNFD", null, null);
+		ReportItemQueryService.Summary site10 = service.summary(CORP, "TNFD", null, 10L);
+
+		// 검증(Then): 기업 전체는 미충족이어도 사업장 줄(sites[])에 보이는 사유 중 최신(1일 전), 10번으로 좁히면 10번 사유(2일 전)만 본다
+		assertThat(whole.unmet()).isEqualTo(1L);
+		assertThat(whole.updatedAt()).isEqualTo(NOW.minusDays(1));
+		assertThat(site10.updatedAt()).isEqualTo(NOW.minusDays(2));
+	}
+
+	@Test
+	void 만료된_진단_근거는_마지막_변경_시각에서_빼고_부분_충족_사업장의_현재_근거는_남긴다() {
+		// 준비(Given): 진단 지표. 10번은 현재 근거(2일 전), 20번은 입력이 바뀌어 만료된 근거(지금, current=false)다. 사유는 없다
+		EvidenceItem current10 = new EvidenceItem(3L, 10L, "DIAG", "A공장", "SECURED", "PREDICTED", "진단 문장", null,
+				null, null, null, true, true, NOW.minusDays(2));
+		EvidenceItem expired20 = new EvidenceItem(3L, 20L, "DIAG", "B공장", "SECURED", "PREDICTED", "옛 진단 문장", null,
+				null, null, null, false, false, NOW);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(DIAG));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(current10, expired20));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+
+		// 실행(When)
+		ReportItemQueryService.Summary whole = service.summary(CORP, "TNFD", null, null);
+		ReportItemQueryService.Summary site20 = service.summary(CORP, "TNFD", null, 20L);
+
+		// 검증(Then): 기업 전체는 부분 충족(대표 근거 없음)이어도 10번의 현재 근거 시각을 남기고, 더 최근인 만료 근거는 뺀다
+		assertThat(whole.updatedAt()).isEqualTo(NOW.minusDays(2));
+		// 만료 근거만 있는 20번으로 좁히면 보이는 근거 · 사유가 없으므로 null 이다
+		assertThat(site20.updatedAt()).isNull();
+	}
+
+	@Test
 	void 요약도_다른_기업_사업장으로_좁히면_404다() {
 		when(siteAccess.belongsToOrg(99L, 3L)).thenReturn(false);
 
