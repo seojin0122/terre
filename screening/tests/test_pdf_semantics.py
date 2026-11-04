@@ -2,7 +2,33 @@ import pytest
 
 from app.pdf_models import Candidate, Indicator, VisualEvidence
 from app.pdf_screen import AnalysisError
-from app.pdf_semantics import validate_indicator
+from app.pdf_semantics import period_matches, validate_indicator
+
+
+@pytest.mark.parametrize("preceding", ["BOD 1000 mg/L", "BOD 10000 mg/L", "BOD 1,000 mg/L",
+    "BOD 1000.25 mg/L", "BOD 2025 mg/L", "BOD 2025.5 mg/L", "BOD 2025\nmg/L",
+    "BOD 2025~2026 mg/L", "설비번호 2025", "설비1000",
+    "수목 2025주", "수목 2025주를 이식", "생물 2025종"])
+def test_prior_measurements_and_identifiers_do_not_start_a_new_period(preceding):
+    period = "2024년 1분기~2024년 2분기"
+    prefix = f"{period}\n방류수 {preceding}\nSS "
+    assert period_matches(period, prefix + "2 mg/L", before=prefix)
+
+
+@pytest.mark.parametrize("next_period", ["2025", "2025년", "2025연간", "2025.07.01", "2025-07-01",
+    "2025/07/01", "2025-07", "2025/07", "2025~2026", "2025년 1분기", "3분기", "하반기", "Q3", "7월",
+    "2025\n주간 소음", "2025\n개선 조치", "2025\n종류별 조사", "2025\n종 다양성",
+    "2025\n톤수별 배출량", "2025\n리터 단위 배출량", "2025\n헥타르별 복원면적"])
+def test_actual_date_or_period_headers_still_stop_inheritance(next_period):
+    period = "2024년 1분기~2024년 2분기"
+    prefix = f"{period}\n방류수 BOD 1 mg/L\n{next_period}\nSS "
+    assert not period_matches(period, prefix + "2 mg/L", before=prefix)
+
+
+def test_isolated_year_like_numeric_row_does_not_prove_the_previous_period():
+    period = "2024년 1분기~2024년 2분기"
+    prefix = f"{period}\n방류수 BOD\n2025\nmg/L\nSS "
+    assert not period_matches(period, prefix + "2 mg/L", before=prefix)
 
 
 def indicator(name, requirements, input_type="number", item_id=731):

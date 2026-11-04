@@ -34,7 +34,7 @@ public class HttpPdfScreener implements PdfScreener {
     HttpPdfScreener(ObjectMapper json,String base,String model,Duration timeout) {
         this.json = json;
         this.url = URI.create(base.replaceAll("/+$", "") + "/screen");
-        this.version = "gms-responses:" + model + ":pdf-evidence-v9";
+        this.version = "gms-responses:" + model + ":pdf-evidence-v10";
         this.timeout=timeout;
     }
 

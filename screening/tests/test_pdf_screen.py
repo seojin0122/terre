@@ -783,3 +783,41 @@ def test_instrumental_particle_before_measured_value_does_not_make_a_target(scre
     c.measurements = [Measurement(**{**measurement("10 mg/L", "10", "mg/L"), "metric": "BOD"})]
     actual, _, error = engine.grounded_candidate(c, screen_request, [quote], {}, 1, set(), {})
     assert error is None and actual.measurements[0].kind == "ACTUAL"
+
+@pytest.mark.parametrize("source_value,value", [
+    ("1000", "1000"), ("10000", "10000"), ("1,000", "1000"),
+    ("1000.25", "1000.25"), ("10,000.25", "10000.25"), ("2025", "2025"),
+])
+def test_large_preceding_measurement_is_not_a_new_period(screen_request, source_value, value):
+    period = "2024년 1분기~2024년 2분기"
+    first_row = f"방류수 BOD {source_value} mg/L"
+    second_row = "SS 2 mg/L"
+    quote = f"{period}\n{first_row}\n{second_row}"
+    item = candidate(quote)
+    item.period = period
+    item.measurements = [Measurement(**{**measurement(row, number, "mg/L"), "metric": metric, "period": period})
+                         for row, number, metric in [(first_row, value, "BOD"), (second_row, "2", "SS")]]
+
+    actual, _, error = engine.grounded_candidate(item, screen_request, [quote], {}, 1, set(), {})
+
+    assert error is None and actual.quote == quote and actual.period == period
+    assert [(entry.metric, entry.value, entry.period) for entry in actual.measurements] == [
+        ("BOD", value, period), ("SS", "2", period)]
+
+
+@pytest.mark.parametrize("new_period", ["2025", "2025년", "2025.07.01", "2025-07-01", "2025/07/01",
+                                        "3분기", "하반기", "Q3", "7월", "2025\n주간 소음",
+                                        "2025\n개선 조치", "2025\n종류별 조사", "2025\n종 다양성"])
+def test_real_period_heading_still_clears_only_subsequent_measurement_period(screen_request, new_period):
+    period = "2024년 1분기~2024년 2분기"
+    quote = f"{period}\n방류수 BOD 1 mg/L\n{new_period}\nSS 2 mg/L"
+    item = candidate(quote)
+    item.period = period
+    item.measurements = [Measurement(**{**measurement(row, value, "mg/L"), "metric": metric, "period": period})
+                         for row, value, metric in [("BOD 1 mg/L", "1", "BOD"), ("SS 2 mg/L", "2", "SS")]]
+
+    actual, _, error = engine.grounded_candidate(item, screen_request, [quote], {}, 1, set(), {})
+
+    assert error == "UNGROUNDED_MEASUREMENT" and actual.quote == quote and actual.period is None
+    assert [(entry.metric, entry.value, entry.period) for entry in actual.measurements] == [
+        ("BOD", "1", period), ("SS", "2", None)]

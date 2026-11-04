@@ -171,7 +171,10 @@ YEARLESS_PERIOD_MARKER = (
     r"(?<!\d)[1-4](?:-[1-4])?분기|상반기|하반기|"
     r"(?<!\d)(?:1[0-2]|[1-9])(?:-(?:1[0-2]|[1-9]))?월|q[1-4](?!\d)"
 )
-PERIOD_CHANGE = re.compile(r"\d{4}|" + YEARLESS_PERIOD_MARKER)
+PERIOD_CHANGE = re.compile(
+    r"(?<!\d)\d{4}(?:년|연간|q[1-4](?!\d)|[./-]\d{1,2}[./-]\d{1,2}(?!\d))|"
+    r"(?:^|;)(?:19|20)\d{2}(?:[./-]\d{1,2}|-\d{4})?(?=;|$)|" + YEARLESS_PERIOD_MARKER
+)
 
 
 def period_matches(value, source, *, before=None):

@@ -615,3 +615,66 @@ def test_screen_http_keeps_yearless_following_period_ranges_unconfirmed(pipeline
     assert ranges["BOD"]["period"] == "2024년 1분기 ~ 2025년 2분기" and ranges["BOD"]["status"] == "OCR_MATCHED"
     assert ranges["SS"]["period"] is None and ranges["SS"]["status"] == "REVIEW_REQUIRED"
     assert ranges["SS"]["region"] is None
+
+@pytest.mark.parametrize("source_value,value", [
+    ("1000", "1000"), ("10000", "10000"), ("1,000", "1000"),
+    ("1000.25", "1000.25"), ("10,000.25", "10000.25"), ("2025", "2025"),
+])
+def test_screen_http_large_measurement_keeps_shared_period_and_succeeds(pipeline, monkeypatch, source_value, value):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    period = "2024년 1분기~2024년 2분기"
+    first_row, second_row = f"방류수 BOD {source_value} mg/L", "SS 2 mg/L"
+    text = f"{period}\n{first_row}\n{second_row}"
+    req, settings = pipeline([text])
+    item = candidate(text)
+    item.period = period
+    item.measurements = [Measurement(sourceQuote=row, metric=metric, value=number, unit="mg/L", period=period,
+                                     scope=None, kind="ACTUAL", aggregation=None)
+                         for row, number, metric in [(first_row, value, "BOD"), (second_row, "2", "SS")]]
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: Extraction(candidates=[item]))
+    monkeypatch.setattr(main, "load_settings", lambda: settings)
+    with TestClient(main.app) as client:
+        response = client.post("/screen", json=req.model_dump(mode="json"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "SUCCEEDED" and body["errorCode"] is None and body["warnings"] == []
+    assert len(body["units"]) == 1 and body["units"][0]["status"] == "SUCCEEDED"
+    assert body["units"][0]["errorCode"] is None
+    actual, = body["candidates"]
+    assert actual["quote"] == text and actual["period"] == period
+    assert [(entry["metric"], entry["value"], entry["period"]) for entry in actual["measurements"]] == [
+        ("BOD", value, period), ("SS", "2", period)]
+
+
+@pytest.mark.parametrize("new_period", ["2025", "2025년", "2025.07.01", "2025-07-01", "2025/07/01",
+                                        "3분기", "하반기", "Q3", "7월", "2025\n주간 소음",
+                                        "2025\n개선 조치", "2025\n종류별 조사", "2025\n종 다양성"])
+def test_screen_http_real_period_change_preserves_source_and_reports_partial(pipeline, monkeypatch, new_period):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    period = "2024년 1분기~2024년 2분기"
+    text = f"{period}\n방류수 BOD 1 mg/L\n{new_period}\nSS 2 mg/L"
+    req, settings = pipeline([text])
+    item = candidate(text)
+    item.period = period
+    item.measurements = [Measurement(sourceQuote=row, metric=metric, value=value, unit="mg/L", period=period,
+                                     scope=None, kind="ACTUAL", aggregation=None)
+                         for row, value, metric in [("BOD 1 mg/L", "1", "BOD"), ("SS 2 mg/L", "2", "SS")]]
+    monkeypatch.setattr(engine, "responses_extract", lambda *args, **kwargs: Extraction(candidates=[item]))
+    monkeypatch.setattr(main, "load_settings", lambda: settings)
+    with TestClient(main.app) as client:
+        response = client.post("/screen", json=req.model_dump(mode="json"))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "PARTIAL" and body["errorCode"] == "UNGROUNDED_MEASUREMENT"
+    assert len(body["units"]) == 1 and body["units"][0]["status"] == "FAILED"
+    assert body["units"][0]["errorCode"] == "UNGROUNDED_MEASUREMENT"
+    actual, = body["candidates"]
+    assert actual["quote"] == text and actual["period"] is None
+    assert [(entry["metric"], entry["value"], entry["period"]) for entry in actual["measurements"]] == [
+        ("BOD", "1", period), ("SS", "2", None)]

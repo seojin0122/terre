@@ -573,22 +573,22 @@ class PdfAnalysisIntegrationTest {
     }
 
     @Test void 분석기_버전이_바뀌면_새_실행을_만들고_이전_분석은_그대로다() throws Exception {
-        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v8");
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v9");
         when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> new PdfAnalysis.Result(
                 PdfAnalysis.Status.SUCCEEDED,screener.version(),1,success().candidates(),List.of(),null));
         var old=analyze(owner,upload,item);
-        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v9");
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v10");
         var latest=analyze(owner,upload,item);
         assertThat(latest.get("id").asLong()).isNotEqualTo(old.get("id").asLong());
-        assertThat(repository.find(old.get("id").asLong()).orElseThrow().extractor()).endsWith("v8");
-        assertThat(repository.find(latest.get("id").asLong()).orElseThrow().extractor()).endsWith("v9");
+        assertThat(repository.find(old.get("id").asLong()).orElseThrow().extractor()).endsWith("v9");
+        assertThat(repository.find(latest.get("id").asLong()).orElseThrow().extractor()).endsWith("v10");
         assertThat(repository.find(old.get("id").asLong()).orElseThrow().candidates()).isEqualTo(repository.find(latest.get("id").asLong()).orElseThrow().candidates());
     }
 
     @ParameterizedTest
     @ValueSource(booleans={false,true})
     void 이전_분석기의_새_승인은_거부하되_기존_동일_승인은_그대로_반환한다(boolean alreadyApproved) throws Exception {
-        String oldVersion="gms-responses:gpt-6-luna:pdf-evidence-v8";
+        String oldVersion="gms-responses:gpt-6-luna:pdf-evidence-v9";
         when(screener.version()).thenReturn(oldVersion);
         var cut=new PdfAnalysis.VisualRange("BOD",new java.math.BigDecimal("1.20"),new java.math.BigDecimal("4.50"),
                 "mg/L","2024년 1분기 ~ 2025년 2분기",1,List.of(0.1,0.2,0.3,0.4),PdfAnalysis.RangeStatus.OCR_MATCHED);
@@ -604,7 +604,7 @@ class PdfAnalysisIntegrationTest {
         String approval=null;
         if(alreadyApproved) approval=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rangeOrdinals\":[0]}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v9");
+        when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v10");
         var repeat=mvc.perform(post(url).with(authentication(consultant())).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rangeOrdinals\":[0]}"));
         if(alreadyApproved) {

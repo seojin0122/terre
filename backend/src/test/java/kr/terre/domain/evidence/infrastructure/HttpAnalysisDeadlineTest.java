@@ -14,7 +14,7 @@ import org.junit.jupiter.api.*;
 import tools.jackson.databind.ObjectMapper;
 
 class HttpAnalysisDeadlineTest {
-    private final String payload="{\"status\":\"NO_EVIDENCE\",\"extractor\":\"gms-responses:gpt-6-luna:pdf-evidence-v9\",\"pageCount\":1,\"candidates\":[],\"warnings\":[],\"errorCode\":null}";
+    private final String payload="{\"status\":\"NO_EVIDENCE\",\"extractor\":\"gms-responses:gpt-6-luna:pdf-evidence-v10\",\"pageCount\":1,\"candidates\":[],\"warnings\":[],\"errorCode\":null}";
     private HttpServer server;
     private ExecutorService executor;
     private HttpPdfScreener client;
