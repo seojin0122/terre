@@ -144,7 +144,8 @@ def test_native_region_bypasses_paddle_and_existing_species_still_reads_text(sam
     assert species.json()["mentions"][0]["page"] == "p.1"
 
 
-def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch):
+@pytest.mark.parametrize("split", [False, True])
+def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch, split):
     text_pdf(sample, raster_transform=b"1 0 0 .65 0 0")
     calls = []
 
@@ -152,9 +153,14 @@ def test_whole_mixed_page_reads_scan_even_with_native_header(sample, monkeypatch
         calls.append(image.size)
         with image.crop((200, 380, 1000, 510)) as header:
             assert header.getextrema()[0][0] < 255
-        header_box = [(200, 415), (840, 415), (840, 511), (200, 511)]
-        return [
-            ("UPPER   TEXT", header_box, 0.97),
+        if split:
+            header = [
+                ("TEXT", [(505, 428), (830, 428), (830, 505), (505, 505)], 0.97),
+                ("UPPER", [(205, 428), (525, 428), (525, 505), (205, 505)], 0.97),
+            ]
+        else:
+            header = [("UPPER   TEXT", [(200, 415), (840, 415), (840, 511), (200, 511)], 0.97)]
+        return header + [
             ("UPPER TEXT", [(150, 800), (750, 800), (750, 850), (150, 850)], 0.97),
             ("종명: 삶.", [(150, 900), (750, 900), (750, 950), (150, 950)], 0.97),
         ]
@@ -198,6 +204,36 @@ def test_conflicting_hidden_text_leaves_scanned_content_visible(sample, monkeypa
     assert [block["text"] for block in response.json()["blocks"]] == ["UPPER TEXT", "SCAN 1234"]
 
 
+def test_dedup_keeps_ocr_suggestion_on_matching_pdf_text(sample, monkeypatch):
+    text_pdf(sample, raster_transform=b"1 0 0 1 0 0", hidden=True)
+    writer = PdfWriter(clone_from=sample)
+    page = writer.pages[0]
+    stream = DecodedStreamObject()
+    stream.set_data(page.get_contents().get_data().replace(b"(UPPER TEXT)", b"(ABCDE)"))
+    page.replace_contents(stream)
+    cmap = DecodedStreamObject()
+    cmap.set_data(
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Synth def "
+        b"/CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 5 beginbfchar "
+        b"<41> <C885> <42> <BA85> <43> <003A> <44> <0020> <45> <C0B6> endbfchar "
+        b"endcmap CMapName currentdict /CMap defineresource pop end end"
+    )
+    page["/Resources"]["/Font"]["/F1"][NameObject("/ToUnicode")] = writer._add_object(cmap)
+    writer.write(sample)
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: [
+        ("종명: 삶", [(202, 424), (560, 424), (560, 504), (202, 504)], 0.97),
+    ])
+
+    with TestClient(app) as client:
+        response = client.post("/ocr", json=request(sample))
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "MIXED"
+    assert [(b["text"], b.get("suggestedText")) for b in response.json()["blocks"]] == [
+        ("종명: 삶", None), ("종명: 삶", "종명: 삵"),
+    ]
+
+
 @pytest.mark.parametrize("wrap_raster", [False, True])
 def test_native_text_with_one_small_logo_does_not_need_ocr(sample, monkeypatch, wrap_raster):
     with Image.new("RGB", (600, 400), "navy") as image:
@@ -221,6 +257,8 @@ def test_native_text_with_one_small_logo_does_not_need_ocr(sample, monkeypatch, 
 ])
 def test_invalid_request_never_reaches_ocr(sample, monkeypatch, fields, status, code):
     monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: pytest.fail("Invalid request invoked OCR"))
+    if code == "PAGE_NOT_FOUND":
+        monkeypatch.setattr(pdf_ocr, "file_digest", lambda *_: pytest.fail("Missing page hashed the PDF"))
     with TestClient(app) as client:
         response = client.post("/ocr", json=request(sample, **fields))
     assert response.status_code == status
@@ -235,6 +273,33 @@ def test_unapplied_redaction_is_rejected_before_text_is_read(sample, monkeypatch
         response = client.post("/ocr", json=request(sample))
     assert response.status_code == 422
     assert response.json() == {"detail": "UNAPPLIED_REDACTION"}
+
+
+@pytest.mark.parametrize("cover_text", [False, True])
+def test_black_rectangle_blocks_covered_text_only_when_drawn_over_it(sample, monkeypatch, cover_text):
+    text_pdf(sample)
+    writer = PdfWriter(clone_from=sample)
+    page = writer.pages[0]
+    original = page.get_contents().get_data()
+    rect = b"q 2 0 0 1 0 0 cm 0 g 17.5 288 100 40 re f Q"
+    stream = DecodedStreamObject()
+    stream.set_data(b"\n".join((original, rect) if cover_text else (rect, original)))
+    page.replace_contents(stream)
+    writer.write(sample)
+    monkeypatch.setattr(pdf_ocr, "predict_lines", lambda _: pytest.fail("Native text invoked OCR"))
+
+    with TestClient(app) as client:
+        upper = client.post("/ocr", json=request(sample, region=[0, 0, 1, 0.5]))
+        lower = client.post("/ocr", json=request(sample, region=[0, 0.5, 1, 1]))
+
+    if cover_text:
+        assert upper.status_code == 422
+        assert upper.json() == {"detail": "UNAPPLIED_REDACTION"}
+    else:
+        assert upper.status_code == 200
+        assert upper.json()["blocks"][0]["text"] == "UPPER TEXT"
+    assert lower.status_code == 200
+    assert lower.json()["blocks"][0]["text"] == "LOWER TEXT"
 
 
 def test_unavailable_runtime_only_affects_ocr(sample, monkeypatch):

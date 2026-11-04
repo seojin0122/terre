@@ -2,6 +2,8 @@
 import math
 import os
 import re
+from contextlib import contextmanager
+from ctypes import c_float, c_int, c_uint
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
@@ -154,6 +156,58 @@ def box_area(box) -> float:
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
+def in_page_coordinates(obj, value, transform):
+    while obj is not None:
+        value = transform(obj.get_matrix(), *value)
+        obj = obj.container
+    return value
+
+
+def black_rectangle(obj):
+    count = raw.FPDFPath_CountSegments(obj)
+    if count not in (4, 5):
+        return None
+    fill, stroke = c_int(), raw.FPDF_BOOL()
+    red, green, blue, alpha = (c_uint() for _ in range(4))
+    if (not raw.FPDFPath_GetDrawMode(obj, fill, stroke) or not fill.value
+            or not raw.FPDFPageObj_GetFillColor(obj, red, green, blue, alpha)
+            or alpha.value != 255 or max(red.value, green.value, blue.value) > 16):
+        return None
+    points = []
+    for index in range(count):
+        segment = raw.FPDFPath_GetPathSegment(obj, index)
+        expected = raw.FPDF_SEGMENT_LINETO if index else raw.FPDF_SEGMENT_MOVETO
+        x, y = c_float(), c_float()
+        if (not segment or raw.FPDFPathSegment_GetType(segment) != expected
+                or not raw.FPDFPathSegment_GetPoint(segment, x, y)):
+            return None
+        point = in_page_coordinates(obj, (x.value, y.value), pdfium.PdfMatrix.on_point)
+        points.append(tuple(round(coordinate, 5) for coordinate in point))
+    xs, ys = zip(*points)
+    corners = {(x, y) for x in (min(xs), max(xs)) for y in (min(ys), max(ys))}
+    if len(corners) == 4 and set(points) == corners and all(
+        x1 == x2 or y1 == y2 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])
+    ):
+        return min(xs), min(ys), max(xs), max(ys)
+    return None
+
+
+def reject_covered_text(page, bounds):
+    # shortcut: recognize opaque black rectangles drawn over text until the source can verify redaction.
+    earlier_text = []
+    for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_PATH],
+                                max_depth=OBJECT_DEPTH):
+        if obj.type == raw.FPDF_PAGEOBJ_TEXT:
+            box = in_page_coordinates(obj.container, obj.get_bounds(), pdfium.PdfMatrix.on_rect)
+            visible = intersect(bounds, box)
+            if visible:
+                earlier_text.append(visible)
+        elif earlier_text:
+            cover = black_rectangle(obj)
+            if cover and any(intersect(cover, text) for text in earlier_text):
+                raise AnalysisError("UNAPPLIED_REDACTION")
+
+
 def needs_raster_ocr(page, bounds) -> bool:
     small_image = False
     for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM],
@@ -195,13 +249,56 @@ def native_text_regions(textpage, convert, bounds, size):
                      max(x1, x2) / width, max(y1, y2) / height)
 
 
-def duplicates_native(block: TextBlock, native_regions) -> bool:
-    text = comparison_text(block.text)
-    for region in native_regions.get(text, ()):
-        overlap = intersect(block.region, region)
-        if overlap and box_area(overlap) >= 0.5 * max(box_area(block.region), box_area(region)):
-            return True
-    return False
+def same_position(first, second) -> bool:
+    overlap = intersect(first, second)
+    return bool(overlap and box_area(overlap) >= 0.5 * max(box_area(first), box_area(second)))
+
+
+def remove_native_duplicates(blocks: list[TextBlock], native_regions) -> list[TextBlock]:
+    duplicates = set()
+    for text, regions in native_regions.items():
+        for region in regions:
+            matches = []
+            for index, block in enumerate(blocks):
+                if block.suggestedText is not None:
+                    continue
+                overlap = intersect(block.region, region)
+                if not overlap or box_area(overlap) < 0.5 * box_area(block.region):
+                    continue
+                if comparison_text(block.text) == text and same_position(block.region, region):
+                    duplicates.add(index)
+                else:
+                    matches.append((index, block))
+            if len(matches) < 2:
+                continue
+            matches.sort(key=lambda item: item[1].region[0])
+            parts = [block for _, block in matches]
+            top, bottom = max(b.region[1] for b in parts), min(b.region[3] for b in parts)
+            # Detection boxes can overlap slightly even when the words are separate.
+            adjacent = zip((block.region for block in parts), (block.region for block in parts[1:]))
+            if (top >= bottom
+                    or any(a[2] - b[0] > 0.25 * min(a[2] - a[0], b[2] - b[0]) for a, b in adjacent)
+                    or comparison_text(" ".join(b.text for b in parts)) != text):
+                continue
+            combined = (parts[0].region[0], min(b.region[1] for b in parts),
+                        max(b.region[2] for b in parts), max(b.region[3] for b in parts))
+            if same_position(combined, region):
+                duplicates.update(index for index, _ in matches)
+    return [block for index, block in enumerate(blocks) if index not in duplicates]
+
+
+@contextmanager
+def open_pdf(stream, page_number):
+    with PDFIUM_LOCK:
+        document = pdfium.PdfDocument(stream)
+        if page_number > len(document):
+            document.close()
+            raise AnalysisError("PAGE_NOT_FOUND")
+    try:
+        yield document
+    finally:
+        with PDFIUM_LOCK:
+            document.close()
 
 
 def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
@@ -211,45 +308,45 @@ def extract_pdf_region(req: OcrRequest, root: Path) -> OcrResponse:
             # Hash and render through the same handle even if the path is replaced.
             if os.fstat(stream.fileno()).st_size > MAX_SOURCE_BYTES:
                 raise AnalysisError("DOCUMENT_LIMIT")
-            fingerprint = file_digest(stream, "sha256").hexdigest()
-            if req.expectedSha256 and req.expectedSha256 != fingerprint:
-                raise AnalysisError("FILE_UNAVAILABLE")
-            stream.seek(0)
-            with PDFIUM_LOCK, pdfium.PdfDocument(stream) as document:
-                if req.page > len(document):
-                    raise AnalysisError("PAGE_NOT_FOUND")
-                page = document[req.page - 1]
-                visible_annotations(page)
-                dimensions = page.get_size()
-                if not all(math.isfinite(side) and side > 0 for side in dimensions):
-                    raise AnalysisError("INVALID_PDF")
-                bitmap = page.render(scale=min(8, MAX_RENDER_SIDE / max(dimensions)),
-                                     limit_image_cache=True)
-                width, height = bitmap.width, bitmap.height
-                left, top, right, bottom = req.region
-                crop = (math.floor(left * width), math.floor(top * height),
-                        math.ceil(right * width), math.ceil(bottom * height))
-                convert = bitmap.get_posconv(page)
-                x1, y1 = convert.to_page(*crop[:2])
-                x2, y2 = convert.to_page(*crop[2:])
-                bounds = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-                textpage = page.get_textpage()
-                native_text = textpage.get_text_bounded(*bounds).strip()
-                native_block = None
-                native_regions = {}
-                if native_text:
-                    native_block = TextBlock(text=native_text, region=req.region, confidence=None)
-                    if not needs_raster_ocr(page, bounds):
-                        return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
-                                           blocks=[native_block])
-                    for text, region in native_text_regions(textpage, convert, bounds, (width, height)):
-                        native_regions.setdefault(text, []).append(region)
-                with bitmap.to_pil().convert("RGB") as rendered:
-                    image = rendered.crop(crop)
+            with open_pdf(stream, req.page) as document:
+                stream.seek(0)
+                fingerprint = file_digest(stream, "sha256").hexdigest()
+                if req.expectedSha256 and req.expectedSha256 != fingerprint:
+                    raise AnalysisError("FILE_UNAVAILABLE")
+                with PDFIUM_LOCK:
+                    page = document[req.page - 1]
+                    visible_annotations(page)
+                    dimensions = page.get_size()
+                    if not all(math.isfinite(side) and side > 0 for side in dimensions):
+                        raise AnalysisError("INVALID_PDF")
+                    bitmap = page.render(scale=min(8, MAX_RENDER_SIDE / max(dimensions)),
+                                         limit_image_cache=True)
+                    width, height = bitmap.width, bitmap.height
+                    left, top, right, bottom = req.region
+                    crop = (math.floor(left * width), math.floor(top * height),
+                            math.ceil(right * width), math.ceil(bottom * height))
+                    convert = bitmap.get_posconv(page)
+                    x1, y1 = convert.to_page(*crop[:2])
+                    x2, y2 = convert.to_page(*crop[2:])
+                    bounds = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+                    textpage = page.get_textpage()
+                    native_text = textpage.get_text_bounded(*bounds).strip()
+                    native_block = None
+                    native_regions = {}
+                    if native_text:
+                        reject_covered_text(page, bounds)
+                        native_block = TextBlock(text=native_text, region=req.region, confidence=None)
+                        if not needs_raster_ocr(page, bounds):
+                            return OcrResponse(fileSha256=fingerprint, page=req.page, source="PDF_TEXT",
+                                               blocks=[native_block])
+                        for text, region in native_text_regions(textpage, convert, bounds, (width, height)):
+                            native_regions.setdefault(text, []).append(region)
+                    with bitmap.to_pil().convert("RGB") as rendered:
+                        image = rendered.crop(crop)
         with image:
             blocks = recognize(image, crop, (width, height))
         if native_block is not None:
-            blocks = [block for block in blocks if not duplicates_native(block, native_regions)]
+            blocks = remove_native_duplicates(blocks, native_regions)
             return OcrResponse(fileSha256=fingerprint, page=req.page,
                                source="MIXED" if blocks else "PDF_TEXT",
                                blocks=[native_block, *blocks])
