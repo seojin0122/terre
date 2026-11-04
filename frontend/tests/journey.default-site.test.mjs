@@ -48,6 +48,9 @@ const bridge = {
   mapView: () => active.view,
   get(path) {
     const owner = active;
+    if (path.endsWith('/nearby') && owner.pendingNearby) {
+      return new Promise(resolve => owner.pendingNearby.push({ path, resolve }));
+    }
     if (path !== '/sites') return Promise.resolve(path.endsWith('/nearby') ? { radiiM: [1000] } : owner.rows[0]);
     return new Promise((resolve, reject) => owner.requests.push({ resolve, reject }));
   },
@@ -242,18 +245,27 @@ test('실제 지도 사업장 hook도 site/org 불일치를 선택하지 않는�
   assert.equal(state.site, null); assert.equal(calls.at(-1)[1], null);
 });
 
-test('실제 자동 선택 메서드는 138번 없이 지도 이동 의도를 남기고 기존 집계 완료 뒤 카메라를 옮긴다', async () => {
+test('자동 선택은 목록의 좌표로 즉시 2km 이동하고 늦은 주변 집계가 카메라를 다시 옮기지 않는다', async () => {
   const h = harness('framework=TNFD');
+  h.owner.pendingNearby = [];
   const selected = [], flights = [];
   const map = { setSites: (...args) => selected.push(args), showSiteArea() {}, flyToSite: (...args) => flights.push(args) };
   let state = h.render(useSiteState, map, true);
   state.chooseDefaultSite(rows()[0]);
   assert.equal(h.owner.params.get('site'), '7'); assert.equal(h.owner.params.get('org'), '10');
+  assert.equal(flights.length, 0, '목록에서 선택 좌표를 확인하기 전에는 이동하지 않는다');
   h.owner.requests[0].resolve(rows().filter(s => s.orgId === 10)); await ticks();
-  state = h.render(useSiteState, map, true); await ticks();
   state = h.render(useSiteState, map, true);
   assert.equal(state.site.id, 7); assert.equal(selected.at(-1)[1], 7);
-  assert.equal(flights.length, 1); assert.deepEqual(flights[0][0], [127.5, 34.8]); assert.equal(flights[0][1], 1000);
+  assert.equal(h.owner.pendingNearby.length, 1); assert.equal(h.owner.pendingNearby[0].path, '/sites/7/nearby');
+  assert.equal(state.nearby.loading, true, '주변 집계를 기다리는 동안에도 카메라 이동은 완료된다');
+  assert.equal(flights.length, 1); assert.deepEqual(flights[0][0], [127.5, 34.8]); assert.equal(flights[0][1], 2000);
+  await ticks(); state = h.render(useSiteState, map, true);
+  assert.equal(flights.length, 1, '상세 응답으로 다시 렌더해도 카메라는 그대로다');
+  h.owner.pendingNearby[0].resolve({ radiiM: [1000, 3000, 5000] }); await ticks();
+  state = h.render(useSiteState, map, true);
+  assert.equal(state.nearby.loading, false); assert.deepEqual(state.radiiM, [1000, 3000, 5000]);
+  assert.equal(flights.length, 1, '늦은 주변 집계는 실제 반경만 갱신하고 카메라를 다시 맞추지 않는다');
   state.chooseDefaultSite(rows()[1]); h.render(useSiteState, map, true);
   assert.equal(h.owner.params.get('site'), '7'); assert.equal(flights.length, 1, '기존 선택을 바꾸거나 다시 이동하지 않는다');
 });
