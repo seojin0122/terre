@@ -8,11 +8,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.disclosure.application.FrameworkService;
+import kr.terre.domain.disclosure.application.FrameworkService.FrameworkInfo;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.disclosure.application.IndicatorInputService.ActiveIndicator;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
@@ -31,6 +34,8 @@ import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 보고서 화면(GET /report/items)이 쓰는 조회 창구. 공시 기준에 속한 지금 쓰는 지표(disclosure) · 근거와 설명 완료 사유(evidence) ·
@@ -86,6 +91,7 @@ public class ReportItemQueryService {
 	 * @param site   사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체(사업장별 근거항목은 등록한 사업장을 모아 판정한다)
 	 * @param status 그 상태만 거를 때. null 이면 전체
 	 */
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public List<Item> items(Actor actor, String frameworkCode, Long org, Long site, Status status) {
 		long orgId = targetOrg(actor, org);
 		// 1) 기준표에 없는 공시 기준이면 404. 빈 목록(200 [])은 "있는 기준인데 근거항목이 아직 없다"는 뜻으로만 쓴다
@@ -101,10 +107,88 @@ public class ReportItemQueryService {
 		return status == null ? items : items.stream().filter(item -> item.status() == status).toList();
 	}
 
+	/**
+	 * 공시 기준 하나의 대응률(충족 ÷ 전체) · 근거 3분류 비율 · 마지막 근거 변경 시각(#84). items 와 같은 모집단(itemsOf)을
+	 * 써서 목록 · 요약의 상태별 개수가 항상 같게 한다. 설명 완료는 분자(met)에서 빼고 분모(totalItems)에는 넣는다.
+	 *
+	 * @param actor 요청한 사람. 권한 규칙은 items 와 같다
+	 * @param org   컨설턴트 · 관리자가 고를 기업(기업 담당자는 쓰지 않는다)
+	 * @param site  사업장 하나로 좁혀 볼 때 그 사업장 번호. null 이면 기업 전체
+	 */
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public Summary summary(Actor actor, String frameworkCode, Long org, Long site) {
+		// 1) 기업을 먼저 정하고(items 와 같은 순서 — 권한 거절이 기준표 확인보다 먼저 나가야 한다)
+		long orgId = targetOrg(actor, org);
+		// 2) 없는 공시 기준 코드면 이름 · 판을 채울 수 없으므로 404 로 거절한다.
+		FrameworkInfo framework = frameworkService.find(frameworkCode)
+				.orElseThrow(() -> new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND));
+		// 3) 다른 기업의 사업장이거나 없는 번호면 404
+		if (site != null && !siteAccess.belongsToOrg(site, orgId)) {
+			throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+		}
+		// 4) items 와 같은 모집단으로 판정한다. updatedAt 도 이 판정 결과에서 계산해 목록과 어긋나지 않게 한다.
+		List<Item> items = itemsOf(actor, orgId, frameworkCode, site);
+		long total = items.size();
+		long met = items.stream().filter(i -> i.status() == Status.FULFILLED).count();
+		long explained = items.stream().filter(i -> i.status() == Status.EXPLAINED).count();
+		long unmet = total - met - explained;
+		// 근거항목이 0개면 대응률은 "0%"가 아니라 "데이터 없음"(null)이다.
+		Double responseRate = total == 0 ? null : (double) met / total;
+		// EvidenceClassDefault 가 이미 rule 별 기본값을 채워서 지금은 null 이 나올 수 없지만, 혹시 모를 값(3분류가
+		// 아닌 값)까지 센 합이 totalItems 와 달라지지 않도록 3분류만 방어적으로 거른다.
+		Map<String, Long> evidenceClassCounts = items.stream()
+				.filter(i -> i.evidenceClass() != null)
+				.collect(Collectors.groupingBy(Item::evidenceClass, Collectors.counting()));
+		OffsetDateTime updatedAt = lastUpdatedAt(items);
+		return new Summary(framework.code(), framework.name(), framework.version(), total, met, explained, unmet,
+				responseRate, evidenceClassCounts, updatedAt);
+	}
+
+	/**
+	 * 그 범위(사업장 하나 또는 기업 전체)의 목록에 실제로 보이는 근거 · 설명 사유 중 가장 최근에 바뀐 시각. 하나도 없으면 null.
+	 * 판정이 끝난 items 에서 읽으므로 만료된 진단 근거(current=false), 충족 때문에 숨은 사유, 고르지 않은 사업장 · 지운 사업장의
+	 * 줄, 지금 쓰지 않는 지표의 줄은 저절로 빠진다. 기업 전체 보기에서 대표 근거가 없는 항목(부분 충족)도 사업장 줄(sites[])의
+	 * 근거 · 사유 시각은 남긴다.
+	 */
+	private static OffsetDateTime lastUpdatedAt(List<Item> items) {
+		return items.stream()
+				// 1) 항목마다 대표 근거 · 대표 사유와 사업장 줄의 근거 · 사유 시각을 모으고
+				.flatMap(ReportItemQueryService::shownTimes)
+				// 2) 비어 있는 칸은 빼고 가장 최근 시각을 고른다
+				.filter(Objects::nonNull)
+				.max(OffsetDateTime::compareTo)
+				.orElse(null);
+	}
+
+	/** 항목 하나가 화면에 내보내는 근거 · 사유의 시각들(없는 칸은 null). */
+	private static Stream<OffsetDateTime> shownTimes(Item item) {
+		Stream<OffsetDateTime> own = Stream.of(timeOf(item.evidence()), timeOf(item.explanation()));
+		Stream<OffsetDateTime> perSite = item.sites().stream()
+				.flatMap(s -> Stream.of(timeOf(s.evidence()), timeOf(s.explanation())));
+		return Stream.concat(own, perSite);
+	}
+
+	private static OffsetDateTime timeOf(EvidenceView evidence) {
+		return evidence == null ? null : evidence.updatedAt();
+	}
+
+	private static OffsetDateTime timeOf(ExplanationView explanation) {
+		return explanation == null ? null : explanation.updatedAt();
+	}
+
+	/**
+	 * 공시 기준 하나의 대응 수준. met(충족) · explained(설명 완료) · unmet(미충족) 개수와 대응률(met/totalItems),
+	 * 근거항목 정의의 3분류(evidenceClass)별 개수, 마지막 근거 변경 시각을 담는다.
+	 */
+	public record Summary(String frameworkCode, String frameworkName, String frameworkVersion, long totalItems,
+			long met, long explained, long unmet, Double responseRate, Map<String, Long> evidenceClassCounts,
+			OffsetDateTime updatedAt) {
+	}
+
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
-		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
+		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		Map<Long, List<EvidenceItem>> byIndicator = maskLockedIssueNames(actor, sites, evidence)
 				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
