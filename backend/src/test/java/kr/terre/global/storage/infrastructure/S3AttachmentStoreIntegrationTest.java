@@ -93,6 +93,46 @@ class S3AttachmentStoreIntegrationTest {
 	}
 
 	@Test
+	void 머리_버퍼보다_크고_조각보다_작은_파일도_한_번에_올린다() throws Exception {
+		// 머리 버퍼(1MiB)를 넘겨 조각 버퍼로 옮겨 담은 뒤, 조각(5MiB)을 못 채워 단일 PUT 으로 끝나는 구간.
+		// 공시 PDF 가 가장 많이 들어오는 크기인데 다른 테스트가 지나지 않는다.
+		// 옮겨 담을 때 오프셋이 어긋나면 지문이 바로 달라진다
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
+		byte[] content = new byte[3 * 1024 * 1024];
+		new Random(7).nextBytes(content);
+
+		var saved = store.save(11L, "pdf", new ByteArrayInputStream(content));
+
+		assertThat(saved.sizeBytes()).isEqualTo(content.length);
+		assertThat(saved.sha256()).isEqualTo(sha256(content));
+		try (var opened = store.open(saved.storagePath()).orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
+		store.delete(saved.storagePath());
+	}
+
+	@Test
+	void 머리_버퍼와_조각_경계에_딱_맞는_파일도_내용이_그대로다() throws Exception {
+		// 경계값 둘: 정확히 머리 버퍼 크기(1MiB)와 정확히 조각 크기(5MiB).
+		// 앞은 "더 읽을 게 없는데 조각 버퍼로 넘어가는" 경우, 뒤는 "조각 하나짜리 멀티파트"다
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
+
+		for (int megabytes : new int[] { 1, 5 }) {
+			byte[] content = new byte[megabytes * 1024 * 1024];
+			new Random(megabytes).nextBytes(content);
+
+			var saved = store.save(12L, "pdf", new ByteArrayInputStream(content));
+
+			assertThat(saved.sizeBytes()).isEqualTo(content.length);
+			assertThat(saved.sha256()).isEqualTo(sha256(content));
+			try (var opened = store.open(saved.storagePath()).orElseThrow()) {
+				assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+			}
+			store.delete(saved.storagePath());
+		}
+	}
+
+	@Test
 	void 조각_여러_개로_나뉘는_파일도_내용과_지문이_그대로다() throws Exception {
 		// 조각 5MiB × 2 보다 크게 만들어 멀티파트 경로를 지나게 한다
 		AttachmentStore store = store(DataSize.ofMegabytes(5));
