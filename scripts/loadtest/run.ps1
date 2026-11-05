@@ -170,10 +170,12 @@ finally {
   # 5) 관찰 종료·기록 수거
   if (-not $Local) {
     ssh $Server "pkill -f 'loadtest/monitor.sh'; true"
-    scp -q "${Server}:$Remote/stats.csv" "${Server}:$Remote/db.csv" "$Out\" 2>$null
+    # 끝의 \ 는 따옴표를 깨뜨리므로 / 로 (폴더 이름에 공백이 있어도 됨)
+    scp -q "${Server}:$Remote/stats.csv" "${Server}:$Remote/db.csv" "$Out/" 2>$null
     ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -aq --filter name=terre-service); echo; cat /sys/fs/cgroup/cpu.stat 2>/dev/null | head -3" |
       Out-File "$Out\after-server.txt" -Encoding utf8
-    ssh $Server "docker logs --since $StartedAt terre-service-backend-1 2>&1 | grep -iE 'timeout|HikariPool|Connection is not available|OutOfMemory|ERROR' | tail -200" |
+    # WARN/ERROR 첫 줄만(스택 트레이스 제외), 줄 수 제한 없이. report.py 7절이 종류·단계별로 센다
+    ssh $Server "docker logs --since $StartedAt terre-service-backend-1 2>&1 | grep -E '^[0-9]{4}-' | grep -E ' (WARN|ERROR) ' | grep -v HHH000247 | cut -c1-400" |
       Out-File "$Out\backend-errors.txt" -Encoding utf8
     ssh $Server "docker ps --format '{{.Names}} {{.Status}}'" | Out-File "$Out\after-ps.txt" -Encoding utf8
     Log '서버 기록 수거 완료'

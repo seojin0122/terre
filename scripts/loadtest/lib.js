@@ -29,12 +29,18 @@ export function stages() {
 
 /** 공통 판정. 에러율 10% 를 넘으면 30초 지켜본 뒤 테스트를 스스로 멈춘다(서버 보호). 나머지는 기록용 기준. */
 export function thresholds(extra) {
-  return Object.assign({
+  const out = Object.assign({
     http_req_failed: [
       { threshold: 'rate<0.10', abortOnFail: true, delayAbortEval: '30s' },
       'rate<0.01',
     ],
   }, extra);
+  // 이름별 실패율도 summary 에 남기기(report.py 7절). 'rate<=1' 은 늘 통과하는 기준이라 판정에는 영향 없음
+  for (const k of Object.keys(extra || {})) {
+    const m = /^http_req_duration\{name:([^}]+)\}$/.exec(k);
+    if (m) out[`http_req_failed{name:${m[1]}}`] = ['rate<=1'];
+  }
+  return out;
 }
 
 export const rand = (a, b) => a + Math.random() * (b - a);

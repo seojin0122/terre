@@ -3,7 +3,7 @@
     python scripts/loadtest/report.py scripts/loadtest/results/<시각>
 
 run.ps1 이 끝날 때 자동으로 부른다. 읽는 파일: meta.csv, steps.csv, recovery.csv, health.csv, <시나리오>-<단계>-summary.json,
-stats.csv·db.csv(서버 관찰, 로컬 실행이면 없음), before/after-server.txt, backend-errors.txt.
+stats.csv·db.csv(서버 관찰, 로컬 실행이면 없음), before/after-server.txt, backend-errors.txt, <시나리오>-<단계>-k6.err.log.
 표준 라이브러리만 쓴다. 숫자는 모두 파일에서 읽고, "판정·도입안" 절만 사람이 채운다.
 """
 import csv
@@ -53,19 +53,89 @@ def light(p95_ratio, failed):
 
 
 def load_summary(path):
-    """k6 --summary-export → {groups: {name: {p50,p95,max}}, failed, reqs, rps}"""
+    """k6 --summary-export → {groups: {name: {p50,p95,max,failed}}, failed, reqs, rps, checks}"""
     m = json.loads(path.read_text(encoding="utf-8"))["metrics"]
     groups = {}
     for key, val in m.items():
         mm = re.match(r"http_req_duration\{name:([^}]+)\}", key)
         if mm:
-            groups[mm.group(1)] = {"p50": val.get("p(50)", 0), "p95": val.get("p(95)", 0), "max": val.get("max", 0)}
+            groups[mm.group(1)] = {"p50": val.get("p(50)", 0), "p95": val.get("p(95)", 0), "max": val.get("max", 0), "failed": None}
+    for key, val in m.items():  # lib.js thresholds() 가 이름별 http_req_failed 를 넣어 두면 여기서 읽힘
+        mm = re.match(r"http_req_failed\{name:([^}]+)\}", key)
+        if mm and mm.group(1) in groups:
+            groups[mm.group(1)]["failed"] = val.get("value", 0.0)
+    ck = m.get("checks", {})
     return {
         "groups": groups,
         "failed": m.get("http_req_failed", {}).get("value", 0.0),
         "reqs": int(m.get("http_reqs", {}).get("count", 0)),
         "rps": m.get("http_reqs", {}).get("rate", 0.0),
+        "checks": (int(ck.get("passes", 0)), int(ck.get("fails", 0))),
     }
+
+
+# backend 로그 한 줄: 시각 LEVEL pid --- [app] [thread] logger : 메시지
+LOG_RE = re.compile(r"^(\S+)\s+(WARN|ERROR)\s+\d+\s+---\s+\[[^\]]*\]\s+\[[^\]]*\]\s+(\S+)\s*:\s*(.*)$")
+# 아는 메시지의 뜻. (정규화한 메시지의 앞부분, 설명)
+ERROR_MEANING = [
+    ("HikariPool-1 - Connection is not available", "DB 연결 풀(10개)이 다 쓰여 30초 기다리다 포기 → 그 요청은 500 응답"),
+    ("저장소 접근 실패", "위 DB 연결 실패를 GlobalExceptionHandler 가 받아 사용자에게 돌려준 기록(같은 사건)"),
+    ("Could not open JPA EntityManager", "트랜잭션 시작에 DB 연결을 못 받음(같은 사건의 ERROR 쪽 기록)"),
+    ("Servlet.service() for servlet", "요청 처리 중 예외(대부분 위 DB 연결 실패의 스택)"),
+    ("Could not write JSON","응답을 쓰기 전에 클라이언트가 끊음(k6 60초 타임아웃·브라우저 취소)"),
+    ("Health contributor", "docker 헬스체크의 DB 핑까지 느려짐(수 초). 연속 실패하면 unhealthy"),
+    ("DataSource health check failed", "헬스체크가 DB 연결을 못 받아 실패. 3번 연속이면 컨테이너가 unhealthy 로 표시됨"),
+    ("OutOfMemory", "JVM 메모리 부족 — 컨테이너 재시작 필요"),
+]
+
+
+def normalize_msg(msg):
+    msg = re.sub(r"\d+ms", "Nms", msg)
+    msg = re.sub(r"(total|active|idle|waiting)=\d+", r"\1=N", msg)
+    msg = re.sub(r"\[Request processing failed: ([^\]]*)\].*", r"[\1]", msg)
+    return msg[:140]
+
+
+def meaning_of(msg):
+    for head, why in ERROR_MEANING:
+        if head in msg:
+            return why
+    return ""
+
+
+def parse_backend_errors(lines):
+    """→ [(utc 'HH:MM:SS', level, 정규화 메시지, 원문)]"""
+    from datetime import datetime, timezone
+    out = []
+    for ln in lines:
+        m = LOG_RE.match(ln.strip())
+        if not m:
+            continue
+        ts, level, _logger, msg = m.groups()
+        try:
+            utc = datetime.fromisoformat(ts).astimezone(timezone.utc).strftime("%H:%M:%S")
+        except ValueError:
+            utc = ts[11:19]
+        out.append((utc, level, normalize_msg(msg), ln.strip()))
+    return out
+
+
+def parse_k6_errors(path):
+    """k6 stderr 의 Request Failed 줄 → Counter[(요청 종류, 오류 종류)]"""
+    from collections import Counter
+    c = Counter()
+    if not path.exists():
+        return c
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.search(r'error="(\w+) \\"([^\\"]+)\\": (.*?)"', ln)
+        if not m:
+            continue
+        method, url, err = m.groups()
+        url = re.sub(r"^https?://[^/]+", "", url)
+        url = re.sub(r"/\d+", "/N", url)
+        url = re.sub(r"\?.*", "", url)
+        c[(f"{method} {url}", err)] += 1
+    return c
 
 
 def in_window(t, start, end):
@@ -238,13 +308,6 @@ def main(folder):
     for (scen, step), h in health.items():
         L.append(f"| {NAMES.get(scen, scen)[:1]} {step}명 뒤 컨테이너 | {h.strip()} |")
     L.append("")
-    if errors:
-        L.append("backend 오류 로그 첫 5줄:")
-        L.append("")
-        L.append("```")
-        L.extend(e[:160] for e in errors[:5])
-        L.append("```")
-        L.append("")
     L.append("## 6. 판정과 도입안 (사람이 채움)")
     L.append("")
     L.append("- 시연 목표(동시 50명) 충족 여부: ")
@@ -258,7 +321,86 @@ def main(folder):
     L.append("| 3 | | | |")
     L.append("| 4 | | | |")
     L.append("")
-    L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`")
+    # 7. 에러 상세 — 단계별로 "몇 건이, 어디서, 왜" 를 k6 쪽과 backend 로그 쪽에서 맞춰 본다
+    parsed = parse_backend_errors(errors)
+    L.append("## 7. 에러 상세")
+    L.append("")
+    L.append("### 7-1. 단계별 집계")
+    L.append("")
+    L.append("| 단계 | 실패 요청(k6) | 이름별 실패율 | 체크 실패 | k6 타임아웃·연결 오류 | backend WARN / ERROR 줄 | 가장 많은 backend 메시지 |")
+    L.append("|---|---|---|---|---|---|---|")
+    step_errs = {}
+    for r in rows:
+        s = r["summ"]
+        n_fail = round(s["reqs"] * s["failed"])
+        by_name = [(g, v["failed"]) for g, v in s["groups"].items() if v.get("failed")]
+        by_name_txt = ", ".join(f"{GROUP_LABEL.get(g, g)} {f*100:.1f}%" for g, f in sorted(by_name, key=lambda x: -x[1])[:4]) or "-"
+        k6e = parse_k6_errors(out / f"{r['scen']}-{r['step']}-k6.err.log")
+        k6_txt = ", ".join(f"{u} {e} {n}건" for (u, e), n in k6e.most_common(3)) or "-"
+        start, end = r["window"]
+        inwin = [p for p in parsed if in_window(p[0], start, end)]
+        step_errs[(r["scen"], r["step"])] = inwin
+        n_warn = sum(1 for p in inwin if p[1] == "WARN")
+        n_err = sum(1 for p in inwin if p[1] == "ERROR")
+        top = defaultdict(int)
+        for p in inwin:
+            top[p[2]] += 1
+        top_txt = max(top.items(), key=lambda kv: kv[1]) if top else None
+        top_txt = f"{top_txt[0][:60]} ({top_txt[1]}건)" if top_txt else "-"
+        label = "데우기 5명" if r["step"] == WARMUP else f"{r['step']}명"
+        L.append(f"| {NAMES.get(r['scen'], r['scen'])[:1]} {label} | {n_fail:,} / {s['reqs']:,} ({s['failed']*100:.2f}%) | {by_name_txt} | {s['checks'][1]} / {sum(s['checks'])} | {k6_txt} | {n_warn} / {n_err} | {top_txt} |")
+    L.append("")
+    L.append("실패 요청 = k6 가 센 http_req_failed(4xx·5xx·타임아웃·연결 오류). 이름별 실패율은 lib.js thresholds() 가 넣는 `http_req_failed{name}` 이 있을 때만 채워짐. "
+             "체크 실패 = 스크립트의 check() 가 틀린 횟수(로그인·응답 모양). backend 줄 수는 그 단계 시간 창(UTC) 안의 WARN/ERROR 로그")
+    L.append("")
+    L.append("### 7-2. backend 메시지 종류별 (전체 측정 시간)")
+    L.append("")
+    if parsed:
+        kinds = defaultdict(lambda: {"n": 0, "first": None, "first_step": "", "level": "", "raw": ""})
+        for utc, level, msg, raw in parsed:
+            k = kinds[msg]
+            k["n"] += 1
+            if k["first"] is None or utc < k["first"]:
+                k["first"], k["level"], k["raw"] = utc, level, raw
+                k["first_step"] = next((f"{NAMES.get(r['scen'], r['scen'])[:1]} {r['step']}명" for r in rows if in_window(utc, *r["window"])), "단계 사이")
+        L.append("| 건수 | 수준 | 메시지 | 처음 나온 때(UTC) | 뜻 |")
+        L.append("|---|---|---|---|---|")
+        for msg, k in sorted(kinds.items(), key=lambda kv: -kv[1]["n"]):
+            L.append(f"| {k['n']} | {k['level']} | `{msg.replace('|', '¦')}` | {k['first']} ({k['first_step']}) | {meaning_of(msg)} |")
+        L.append("")
+        L.append("### 7-3. 분 단위 타임라인 (backend WARN+ERROR 수, 에러가 있던 분만)")
+        L.append("")
+        per_min = defaultdict(int)
+        for utc, _level, _msg, _raw in parsed:
+            per_min[utc[:5]] += 1
+        L.append("| 분(UTC) | 단계 | 건수 | 막대 |")
+        L.append("|---|---|---|---|")
+        for minute in sorted(per_min):
+            n = per_min[minute]
+            t = minute + ":30"
+            step_label = next((f"{NAMES.get(r['scen'], r['scen'])[:1]} {r['step']}명" for r in rows if in_window(t, *r["window"])), "회복·사이")
+            L.append(f"| {minute} | {step_label} | {n} | {'█' * min(40, max(1, n // 5))} |")
+        L.append("")
+        L.append("### 7-4. 원문 보기")
+        L.append("")
+        L.append("`backend-errors.txt` 에 전체 줄이 있음(시각은 서버 시간 KST). 찾는 법:")
+        L.append("")
+        L.append("```")
+        L.append("rg 'Connection is not available' backend-errors.txt        # 종류로")
+        L.append("rg '^2026-..-..T12:2[2-4]' backend-errors.txt               # 시간(KST)으로")
+        L.append("rg 'ERROR' backend-errors.txt | head                        # ERROR 만")
+        L.append("```")
+        L.append("")
+        L.append("종류별 원문 한 줄씩:")
+        L.append("")
+        L.append("```")
+        for msg, k in sorted(kinds.items(), key=lambda kv: -kv[1]["n"])[:8]:
+            L.append(k["raw"][:220])
+        L.append("```")
+    else:
+        L.append("backend 로그에 WARN/ERROR 없음")
+    L.append("")
+    L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `*-k6.err.log`(k6 쪽 실패), `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`")
     (out / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"보고서: {out / 'report.md'}")
     print("\n".join(L[:12]))
