@@ -131,12 +131,11 @@ function Legend() {
 /** 패널을 접고 펼 때 지금 보던 곳이 보이는 자리의 가운데에 오도록 지도를 옆으로만 옮긴다 */
 function FoldSync({ folded }: { folded: boolean }) {
   const { map } = useMapView();
-  const first = useRef(true);
+  const previousFolded = useRef(folded);
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    // 최초 진입이나 StrictMode 재실행은 건너뛰고, 실제 패널 개폐 때만 위치를 보정한다.
+    if (previousFolded.current === folded) return;
+    previousFolded.current = folded;
     const w = document.getElementById('panel')?.offsetWidth ?? 0;
     if (innerWidth > NARROW && w) map.panX(folded ? -w / 2 : w / 2);
   }, [folded, map]);
