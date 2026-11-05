@@ -26,19 +26,22 @@ class LocalFileStoreTest {
 	Path root;
 
 	@Test
-	void 정상_저장하면_바이트와_크기_SHA256_및_절대경로를_유지한다() throws Exception {
+	void 정상_저장하면_상대_키와_바이트_크기_SHA256_을_유지한다() throws Exception {
 		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
 		LocalFileStore store = store();
 
 		var saved = store.save(7L, "pdf", new ByteArrayInputStream(content));
-		Path path = Path.of(saved.storagePath());
 
-		assertThat(path).isAbsolute().startsWith(root.resolve("7"));
-		assertThat(Files.readAllBytes(path)).isEqualTo(content);
+		// 서버 디스크 경로가 아니라 저장소 안의 상대 키를 돌려준다(오브젝트 스토리지로 바꿔도 같은 값)
+		assertThat(saved.storagePath()).startsWith("7/").endsWith(".pdf");
+		assertThat(Path.of(saved.storagePath())).isRelative();
 		assertThat(saved.sizeBytes()).isEqualTo(content.length);
 		assertThat(saved.sha256()).isEqualTo(HexFormat.of().formatHex(
 				MessageDigest.getInstance("SHA-256").digest(content)));
-		assertThat(store.find(saved.storagePath())).contains(path);
+		// 돌려준 키로 바로 열 수 있어야 한다
+		try (var opened = store.open(saved.storagePath()).orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
 	}
 
 	@Test

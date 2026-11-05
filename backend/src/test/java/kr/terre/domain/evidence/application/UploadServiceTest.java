@@ -46,6 +46,21 @@ class UploadServiceTest {
 		return () -> new ByteArrayInputStream(bytes);
 	}
 
+	/** 저장소가 열어 준 로컬 파일 대역. 로컬 구현은 원본이라 close 가 아무것도 하지 않는다. */
+	private static FileStore.LocalCopy copy(Path path) {
+		return new FileStore.LocalCopy() {
+
+			@Override
+			public Path path() {
+				return path;
+			}
+
+			@Override
+			public void close() {
+			}
+		};
+	}
+
 	@Test
 	void 기업_담당자가_올리면_기업_폴더에_저장하고_표에_원래_이름과_지문을_남긴다() throws Exception {
 		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new FileStore.Stored("/up/3/a.pdf", "ab12", 13));
@@ -101,8 +116,8 @@ class UploadServiceTest {
 		// 준비(Given): 3번 기업이 올린 파일이 표와 디스크에 있다
 		Path stored = Path.of("/up/3/a.pdf");
 		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "근거.pdf",
-				"application/pdf", "/up/3/a.pdf")));
-		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.of(stored));
+				"application/pdf", "3/a.pdf")));
+		when(fileStore.open("3/a.pdf")).thenReturn(Optional.of(copy(stored)));
 
 		// 실행(When)+검증(Then): 같은 기업 담당자 · 컨설턴트 · 관리자 모두 원래 이름과 형식으로 받는다
 		for (Actor actor : List.of(corp, new Actor(20L, MemberRole.CONSULTANT, null),
@@ -134,8 +149,8 @@ class UploadServiceTest {
 	void 없는_번호나_디스크에서_사라진_파일은_404다() {
 		when(uploadRepository.find(70L)).thenReturn(Optional.empty());
 		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "a.pdf",
-				"application/pdf", "/up/3/a.pdf")));
-		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.empty());
+				"application/pdf", "3/a.pdf")));
+		when(fileStore.open("3/a.pdf")).thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> service.download(corp, 70L))
 				.isInstanceOf(CustomException.class)
