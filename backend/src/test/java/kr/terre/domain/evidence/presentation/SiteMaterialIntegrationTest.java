@@ -38,6 +38,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -166,6 +167,51 @@ class SiteMaterialIntegrationTest {
                 .andExpect(status().isOk()).andExpect(content().bytes(original));
     }
 
+    @ParameterizedTest @ValueSource(strings={"2025.75","2025.000000000000000000001","1e100"})
+    void 소수_보고연도와_정수범위_초과는_신규파일과_DB등록_없이_거절한다(String value) throws Exception {
+        long before=filesCount();
+        var invalid=metadata("POST_SURVEY");invalid.put("reportYear",new BigDecimal(value));
+        mvc.perform(multipart("/api/v1/sites/"+site+"/materials")
+                .file(new MockMultipartFile("file","synthetic.pdf","application/pdf",original))
+                .file(new MockMultipartFile("metadata","metadata.json","application/json",json.writeValueAsBytes(invalid)))
+                .with(authentication(owner))).andExpect(status().isBadRequest());
+        assertThat(count("site_material")).isZero();
+        assertThat(count("upload")).isZero();
+        assertThat(filesCount()).isEqualTo(before);
+    }
+
+    @ParameterizedTest @CsvSource({"revision,1.75","revision,-0.75","revision,9223372036854775808",
+            "baselineYear,2020.75","sourcePage,1.75","sourcePage,1.000000000000000000001","sourcePage,2147483648"})
+    void 수정번호_기준연도_쪽수의_소수와_범위초과는_기존요약을_바꾸지_않는다(String field,String value) throws Exception {
+        long id=register("POST_SURVEY").get("id").asLong();
+        replace(id,0,List.of(row("기존 항목","0.00",1)));
+        var changed=row("변경 항목","9.99",1);
+        Map<String,Object> body=new LinkedHashMap<>();body.put("revision",1);body.put("rows",List.of(changed));
+        if(field.equals("revision")) body.put("revision",new BigDecimal(value));else changed.put(field,new BigDecimal(value));
+        mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rows.length()").value(1)).andExpect(jsonPath("$.rows[0].item").value("기존 항목"))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("0.00"))
+                .andExpect(jsonPath("$.rows[0].sourcePage").value(1)).andExpect(jsonPath("$.rows[0].baselineYear").value(2020));
+    }
+
+    @Test void 정수와_같은_소수표기는_정확하게_변환하고_실측값의_원문은_보존한다() throws Exception {
+        var values=metadata("POST_SURVEY");values.put("reportYear",new BigDecimal("2025.0"));
+        var registered=mvc.perform(multipart("/api/v1/sites/"+site+"/materials")
+                .file(new MockMultipartFile("file","synthetic.pdf","application/pdf",original))
+                .file(new MockMultipartFile("metadata","metadata.json","application/json",json.writeValueAsBytes(values)))
+                .with(authentication(owner))).andExpect(status().isCreated()).andExpect(jsonPath("$.reportYear").value(2025)).andReturn();
+        long id=json.readTree(registered.getResponse().getContentAsString()).get("id").asLong();
+        var row=row("BOD","0.00",1);row.put("sourcePage",new BigDecimal("1.0"));row.put("baselineYear",new BigDecimal("2020.0"));
+        mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("revision",new BigDecimal("0.0"),"rows",List.of(row)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rows[0].sourcePage").value(1)).andExpect(jsonPath("$.rows[0].baselineYear").value(2020))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("0.00"));
+    }
+
     @ParameterizedTest @ValueSource(ints={-1,0,3,501})
     void 실제_원본에_없는_쪽은_여러행을_전부_저장하지_않는다(int page) throws Exception {
         long id=register("POST_SURVEY").get("id").asLong();
@@ -263,6 +309,33 @@ class SiteMaterialIntegrationTest {
         } finally { pool.shutdownNow(); }
         assertThat(jdbc.queryForObject("SELECT revision FROM site_material WHERE id=?",Long.class,id)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT current_value FROM survey_summary WHERE material_id=?",String.class,id)).isIn("1~2","3~4");
+    }
+
+    @Test void 소수_수정번호의_동시요청은_정상요청의_revision을_차지하지_않는다() throws Exception {
+        long id=register("POST_SURVEY").get("id").asLong();
+        replace(id,0,List.of(row("원래 항목","0.00",1)));
+        var barrier=new java.util.concurrent.CyclicBarrier(2);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> valid=()-> {
+                barrier.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                return mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(summary(1,List.of(row("정상 항목","2.00",1)))))
+                        .andReturn().getResponse().getStatus();
+            };
+            Callable<Integer> invalid=()-> {
+                barrier.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                return mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("revision",new BigDecimal("1.75"),
+                                "rows",List.of(row("잘못된 항목","9.99",1)))))).andReturn().getResponse().getStatus();
+            };
+            var results=pool.invokeAll(List.of(valid,invalid));
+            assertThat(List.of(results.get(0).get(),results.get(1).get())).containsExactly(200,400);
+        } finally { pool.shutdownNow(); }
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.rows[0].item").value("정상 항목"))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("2.00"));
     }
 
     @Test void 타기업_사업장과_삭제_사업장은_등록하지_않는다() throws Exception {
