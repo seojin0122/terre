@@ -42,8 +42,11 @@ class S3ClientConfig {
 	/**
 	 * 버킷이 없으면 만든다. 배포가 {@code docker compose up} 한 번으로 끝나야 해서 수동 준비 단계를 두지 않는다.
 	 *
-	 * <p>이미 있으면 그대로 둔다. 만들지 못하면 서버를 띄우지 않는다. 버킷 없이 떠 봐야 첨부 업로드가
-	 * 전부 실패하는데, 그 사실을 첫 업로드 때가 아니라 시작할 때 알아야 한다.
+	 * <p>내 버킷이 이미 있으면 그대로 둔다. 그 밖의 실패는 삼키지 않아 서버가 뜨지 않는다. 버킷 없이
+	 * 떠 봐야 첨부 업로드가 전부 실패하는데, 그 사실을 첫 업로드 때가 아니라 시작할 때 알아야 한다.
+	 *
+	 * <p>특히 {@code BucketAlreadyExists} 는 "<b>남이 이미 쓰는 이름</b>"이라는 뜻이라 삼키면 안 된다.
+	 * 삼키면 관리형 S3 에서 이름이 겹쳤을 때 서버는 멀쩡히 뜨고 첨부만 전부 403 이 된다.
 	 */
 	@Bean
 	ApplicationRunner storageBucketInitializer(S3Client s3, ObjectStorageProperties properties) {
@@ -51,8 +54,12 @@ class S3ClientConfig {
 			try {
 				s3.createBucket(CreateBucketRequest.builder().bucket(properties.bucket()).build());
 				log.info("첨부 파일 버킷을 만들었습니다 bucket={}", properties.bucket());
-			} catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException e) {
+			} catch (BucketAlreadyOwnedByYouException e) {
 				log.debug("첨부 파일 버킷이 이미 있습니다 bucket={}", properties.bucket());
+			} catch (BucketAlreadyExistsException e) {
+				throw new IllegalStateException(
+						"첨부 파일 버킷 이름을 다른 계정이 쓰고 있습니다. terre.storage.bucket 을 바꿔 주세요. bucket="
+								+ properties.bucket(), e);
 			}
 		};
 	}

@@ -56,18 +56,38 @@ class S3AttachmentStore implements AttachmentStore {
 
 	@Override
 	public String fingerprint(Path path) throws IOException {
-		// 크기 상한은 올릴 때 이미 걸렀다. 우리 저장소에서 나온 파일이라 여기서 다시 막지 않는다
-		return FileDigest.sha256(path, Long.MAX_VALUE);
+		// 상한은 포트가 정한다. local 구현과 달라지면 같은 파일이 한쪽에서만 분석된다
+		return FileDigest.sha256(path, MAX_FINGERPRINT_BYTES);
 	}
+
+	/**
+	 * 작은 파일을 가려내려고 먼저 읽어 보는 크기.
+	 *
+	 * <p>첨부 대부분은 몇 MiB 안쪽이다. 처음부터 조각 크기(기본 16MiB)로 버퍼를 잡으면 5KB 파일
+	 * 하나에도 16MiB 가 잡혀, 동시 업로드가 늘면 힙(약 1.2GB)이 출렁인다.
+	 */
+	private static final int SMALL_BUFFER = 1024 * 1024;
 
 	@Override
 	public Stored save(long orgId, String extension, InputStream content) throws IOException {
 		String key = orgId + "/" + UUID.randomUUID() + "." + extension;
 		MessageDigest digest = FileDigest.newDigest();
-		byte[] buffer = new byte[partSize];
 
-		// 1) 조각 하나 분량을 먼저 읽는다. 거기서 끝나면 멀티파트를 쓰지 않는다(작은 파일이 대부분이다)
-		int first = fill(content, buffer);
+		// 1) 작은 버퍼로 먼저 읽어 본다. 거기서 끝나면 멀티파트도, 큰 버퍼도 쓰지 않는다
+		byte[] small = new byte[SMALL_BUFFER];
+		int head = fill(content, small);
+		if (head < SMALL_BUFFER) {
+			digest.update(small, 0, head);
+			s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentLength((long) head).build(),
+					RequestBody.fromInputStream(new ByteArrayInputStream(small, 0, head), head));
+			return new Stored(key, FileDigest.hex(digest), head);
+		}
+
+		// 2) 더 있으면 그때 조각 버퍼를 잡고, 먼저 읽은 앞부분을 옮겨 담아 이어 읽는다
+		byte[] buffer = new byte[partSize];
+		System.arraycopy(small, 0, buffer, 0, head);
+		small = null;
+		int first = head + fill(content, buffer, head);
 		if (first < partSize) {
 			digest.update(buffer, 0, first);
 			s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentLength((long) first).build(),
@@ -75,7 +95,7 @@ class S3AttachmentStore implements AttachmentStore {
 			return new Stored(key, FileDigest.hex(digest), first);
 		}
 
-		// 2) 큰 파일은 조각으로 나눠 올린다
+		// 3) 조각 하나를 넘으면 나눠 올린다
 		String uploadId = s3.createMultipartUpload(
 				CreateMultipartUploadRequest.builder().bucket(bucket).key(key).build()).uploadId();
 		try {
@@ -170,7 +190,16 @@ class S3AttachmentStore implements AttachmentStore {
 
 	/** 버퍼가 다 차거나 입력이 끝날 때까지 읽는다. 한 번의 read 가 조금만 주는 경우를 메운다. */
 	private static int fill(InputStream in, byte[] buffer) throws IOException {
-		int filled = 0;
+		return fill(in, buffer, 0);
+	}
+
+	/**
+	 * {@code offset} 부터 버퍼를 채운다.
+	 *
+	 * @return 이번에 더 읽은 바이트 수(채워진 총량이 아니다)
+	 */
+	private static int fill(InputStream in, byte[] buffer, int offset) throws IOException {
+		int filled = offset;
 		while (filled < buffer.length) {
 			int read = in.read(buffer, filled, buffer.length - filled);
 			if (read == -1) {
@@ -178,6 +207,6 @@ class S3AttachmentStore implements AttachmentStore {
 			}
 			filled += read;
 		}
-		return filled;
+		return filled - offset;
 	}
 }

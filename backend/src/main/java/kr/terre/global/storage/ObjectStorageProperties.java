@@ -28,12 +28,18 @@ public record ObjectStorageProperties(
 		DataSize cacheMaxSize,
 		DataSize partSize) {
 
+	/** 조각 하나를 byte[] 로 잡으므로 int 범위를 넘을 수 없다. S3 규격 상한(5GiB)보다 넉넉히 아래로 둔다. */
+	private static final DataSize MAX_PART_SIZE = DataSize.ofMegabytes(256);
+
 	public ObjectStorageProperties {
 		// RustFS 는 리전을 쓰지 않지만 SDK 가 값을 요구한다
 		region = region == null || region.isBlank() ? "us-east-1" : region;
 		pathStyleAccess = pathStyleAccess == null || pathStyleAccess;
 		cacheMaxSize = cacheMaxSize == null ? DataSize.ofGigabytes(20) : cacheMaxSize;
-		// 5MiB 미만은 S3 멀티파트 규격이 허용하지 않는다(마지막 조각만 예외)
-		partSize = partSize == null || partSize.toMegabytes() < 5 ? DataSize.ofMegabytes(16) : partSize;
+		// 5MiB 미만은 S3 멀티파트 규격이 허용하지 않는다(마지막 조각만 예외).
+		// 위쪽도 막는다. 조각 하나를 byte[] 로 잡으므로 int 를 넘으면 음수가 되어 기동이 깨진다
+		if (partSize == null || partSize.toMegabytes() < 5 || partSize.toBytes() > MAX_PART_SIZE.toBytes()) {
+			partSize = DataSize.ofMegabytes(16);
+		}
 	}
 }

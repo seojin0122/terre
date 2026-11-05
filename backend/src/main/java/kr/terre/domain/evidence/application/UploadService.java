@@ -57,8 +57,9 @@ public class UploadService {
 		AttachmentStore.LocalCopy file = fileStore.open(upload.storagePath())
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
 		// 3) 위치와 원래 이름 · 형식을 돌려준다
-		//    사본을 여기서 닫지 않는다. 서버 디스크는 원본이라 닫을 것이 없고, 오브젝트 스토리지는
-		//    내용 주소(sha256) 캐시라 응답을 다 보낸 뒤 캐시 정리가 맡는다
+		//    사본을 여기서 닫지 않는다. 응답 본문을 쓰는 것은 이 메서드가 끝난 뒤라, 여기서 닫으면
+		//    너무 이르다. 수거는 저장소가 맡는다(서버 디스크는 원본이라 지우지 않고,
+		//    오브젝트 스토리지는 키로 주소를 잡은 캐시라 용량 정리가 치운다)
 		return new Download(file.path(), upload.fileName(), upload.mime());
 	}
 

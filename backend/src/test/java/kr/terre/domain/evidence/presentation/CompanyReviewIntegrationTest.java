@@ -53,6 +53,8 @@ class CompanyReviewIntegrationTest {
     private long org,other,member,item,upload;
     private String framework,region,industry;
     private Path file;
+    /** 저장소 키(upload-dir 기준 상대 위치). 절대경로는 저장소가 거절한다 */
+    private String key() { return file.getFileName().toString(); }
     private ActorAuthenticationToken staff,owner,outsider;
     private final Criteria criteria=new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31));
     @BeforeEach void setup() throws Exception {
@@ -64,7 +66,7 @@ class CompanyReviewIntegrationTest {
         jdbc.update("INSERT INTO org_framework VALUES(?,?)",org,framework);
         item=item("A",false);
         file=dir.resolve(UUID.randomUUID()+".pdf");Files.writeString(file,"%PDF-1.7 synthetic");
-        upload=jdbc.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'report.pdf',?,now(),?) RETURNING id",Long.class,org,file.toString(),member);
+        upload=jdbc.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'report.pdf',?,now(),?) RETURNING id",Long.class,org,key(),member);
         when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v3");
         when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> {
             List<PdfAnalysis.Definition> definitions=inv.getArgument(2);
@@ -136,7 +138,7 @@ class CompanyReviewIntegrationTest {
         mvc.perform(post(url()).with(authentication(staff)).contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isBadRequest());
     }
     @Test void 미지원_파일은_종합_완료가_아니고_재시도도_완료_문서는_재사용한다() throws Exception {
-        jdbc.update("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'manual.xlsx',?,now(),?)",org,file.toString(),member);
+        jdbc.update("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'manual.xlsx',?,now(),?)",org,key(),member);
         var a=start(false);
         assertThat(a.get("status").asString()).isEqualTo("PARTIAL");
         assertThat(a.get("coverageComplete").asBoolean()).isFalse();
@@ -379,13 +381,15 @@ class CompanyReviewIntegrationTest {
         for(int n=0;n<2;n++) jdbc.update("""
                 INSERT INTO species_candidate(region_code,project_id,species_name,source_kind,source_label,source_ref,file_path,status)
                 VALUES(?,?,?,'DOCUMENT','test','p.1',?,'UNREVIEWED')
-                """,region,project,"합성 종"+n,file.toString());
+                """,region,project,"합성 종"+n,key());
         var input=sources.capture(org,criteria,"v");
         var docs=input.snapshot().documents().stream().filter(d -> d.kind()==DocumentKind.PROJECT_DOCUMENT).toList();
         assertThat(docs).hasSize(1);
-        assertThat(sources.open(org,docs.get(0))).contains(file.toRealPath());
+        var opened=sources.open(org,docs.get(0));
+        assertThat(opened).isPresent();
+        assertThat(opened.get().path()).isEqualTo(file.toRealPath());
         assertThat(sources.open(other,docs.get(0))).isEmpty();
-        jdbc.update("UPDATE species_candidate SET file_path=? WHERE project_id=?",dir.resolve("../outside.pdf").normalize().toString(),project);
+        jdbc.update("UPDATE species_candidate SET file_path=? WHERE project_id=?","../outside.pdf",project);
         assertThat(sources.open(org,docs.get(0))).isEmpty();
     }
     @Test void 진단_없이도_사업장별_등록값을_전달하고_변경_뒤_기존_출처를_보존한다() throws Exception {

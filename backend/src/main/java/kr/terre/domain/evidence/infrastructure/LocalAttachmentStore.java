@@ -32,7 +32,7 @@ class LocalAttachmentStore implements AttachmentStore {
 
     @Override
     public String fingerprint(Path path) throws IOException {
-        return FileDigest.sha256(path, UploadFileType.PDF_MAX_BYTES);
+        return FileDigest.sha256(path, AttachmentStore.MAX_FINGERPRINT_BYTES);
     }
 
 	private final TerreProperties properties;

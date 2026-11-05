@@ -30,6 +30,15 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 class LocalFileCache {
 
+	/** 받는 중인 임시 파일의 꼬리표. 정리 대상에서 뺀다. */
+	static final String PART_SUFFIX = ".part";
+
+	/** 정리를 멈출 지점(상한 대비 %). 상한에 딱 맞춰 멈추면 다음 한 건마다 다시 전체 순회가 돈다. */
+	private static final int SWEEP_TARGET_PERCENT = 90;
+
+	/** 이 시간 안에 쓴 파일은 지우지 않는다. 방금 넣은 것을 도로 지우지 않기 위해서다. */
+	private static final long RECENT_MILLIS = 60_000;
+
 	private final Path root;
 	private final long maxBytes;
 	// 정리는 한 번에 하나만 돈다. 여러 요청이 동시에 같은 파일을 지우려 들지 않게 한다
@@ -57,7 +66,7 @@ class LocalFileCache {
 		Path target = StorageKeys.resolve(root, storageKey)
 				.orElseThrow(() -> new IOException("캐시에 쓸 수 없는 키입니다 key=" + storageKey));
 		Files.createDirectories(target.getParent());
-		Path partial = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + ".part");
+		Path partial = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
 		try {
 			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
 			move(partial, target);
@@ -77,13 +86,24 @@ class LocalFileCache {
 		}
 	}
 
-	/** 용량이 상한을 넘으면 오래 안 쓴 것부터 지운다. */
+	/**
+	 * 용량이 상한을 넘으면 오래 안 쓴 것부터 지운다.
+	 *
+	 * <p>상한의 {@value #SWEEP_TARGET_PERCENT}% 아래까지 내린다. 상한에 딱 맞춰 멈추면 다음 한 건만
+	 * 받아도 다시 넘어서, 캐시를 쓸 때마다 전체 순회가 돈다.
+	 */
 	private void sweep() {
 		synchronized (sweepLock) {
 			List<Entry> entries = new ArrayList<>();
 			long total = 0;
+			long now = System.currentTimeMillis();
 			try (Stream<Path> files = Files.walk(root)) {
 				for (Path path : files.filter(Files::isRegularFile).toList()) {
+					// 받는 중인 임시 파일은 세지도, 지우지도 않는다.
+					// 지우면 그 요청의 move 가 깨져 멀쩡한 파일이 "없음"이 된다
+					if (path.getFileName().toString().endsWith(PART_SUFFIX)) {
+						continue;
+					}
 					try {
 						BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
 						entries.add(new Entry(path, attributes.size(), lastUsed(attributes)));
@@ -99,10 +119,15 @@ class LocalFileCache {
 			if (total <= maxBytes) {
 				return;
 			}
+			long target = maxBytes / 100 * SWEEP_TARGET_PERCENT;
 			entries.sort(Comparator.comparingLong(Entry::lastUsed));
 			for (Entry entry : entries) {
-				if (total <= maxBytes) {
+				if (total <= target) {
 					break;
+				}
+				// 방금 쓴 파일은 남긴다. 지금 이 요청이 막 넣은 것을 도로 지우지 않기 위해서다
+				if (now - entry.lastUsed() < RECENT_MILLIS) {
+					continue;
 				}
 				if (deleteQuietly(entry.path())) {
 					total -= entry.size();
