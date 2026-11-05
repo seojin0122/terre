@@ -523,6 +523,26 @@ class SiteMaterialIntegrationTest {
         assertThat(filesCount()).isEqualTo(before);
     }
 
+    @Test void 실제페이지보다_큰_선언쪽수는_등록하지_않고_기존요약을_보존한다() throws Exception {
+        long id=register("POST_SURVEY").get("id").asLong();
+        replace(id,0,List.of(row("기존 항목","0",2)));
+        long before=filesCount();
+        String content=new String(original,java.nio.charset.StandardCharsets.ISO_8859_1);
+        String changed=content.replace("/Count 2","/Count 9");
+        assertThat(changed).isNotEqualTo(content);
+        registerRequest(owner,site,"POST_SURVEY",changed.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))
+                .andExpect(status().isBadRequest());
+        assertThat(filesCount()).isEqualTo(before);
+        assertThat(count("upload")).isEqualTo(1L);
+        assertThat(count("site_material")).isEqualTo(1L);
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("0"))
+                .andExpect(jsonPath("$.rows[0].sourcePage").value(2));
+        register("POST_SURVEY");
+        assertThat(count("site_material")).isEqualTo(2L);
+    }
+
     @Test void 분석쪽수_상한과_별개로_긴_원본과_마지막쪽_요약을_보관한다() throws Exception {
         JsonNode material=json.readTree(registerRequest(owner,site,"POST_SURVEY",pdf(501))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
