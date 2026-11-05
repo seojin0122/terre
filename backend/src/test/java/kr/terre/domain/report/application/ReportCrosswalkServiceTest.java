@@ -11,7 +11,7 @@ import kr.terre.domain.disclosure.application.IndicatorCrosswalkService.Definiti
 import kr.terre.domain.evidence.application.EvidenceInputService;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService;
 import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.report.model.CrosswalkLinks;
 import kr.terre.global.exception.CustomException;
