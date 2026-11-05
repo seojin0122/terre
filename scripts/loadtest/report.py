@@ -225,7 +225,7 @@ def main(folder):
         bottleneck = f"{bottleneck[0]} (CPU 최고 {bottleneck[1][0]:.0f}%, 메모리 최고 {bottleneck[1][1]:.0f}%)"
 
     L = []
-    L.append(f"# 부하 테스트 결과 ({out.name})")
+    L.append(f"# {meta.get('title') or '부하 테스트 결과'} ({out.name})")   # meta.csv 에 title 줄을 넣으면 제목이 바뀜
     L.append("")
     L.append(f"**결론:** {' / '.join(conclusion)} / 가장 먼저 포화된 컨테이너: {bottleneck}")
     L.append("")
@@ -272,6 +272,9 @@ def main(folder):
                 if not v:
                     cells.append("-")
                     continue
+                if v["p95"] == 0 and v["max"] == 0:
+                    cells.append("-")   # 요청이 한 번도 안 감(자동 중단 등). 0ms 가 아님
+                    continue
                 lim = P95_LIMIT.get(g, DEFAULT_LIMIT)
                 mark = "**" if v["p95"] > lim else ""
                 cells.append(f"{mark}{v['p95']:.0f}{mark}")
@@ -280,7 +283,7 @@ def main(folder):
             label = "데우기 5명" if r["step"] == WARMUP else f"{r['step']}명"
             L.append(f"| {r['light']} {label} | {s['reqs']:,} | {s['rps']:.1f} | {s['failed']*100:.2f}% | " + " | ".join(cells) + f" | {rec_txt} |")
         L.append("")
-        L.append("굵은 글씨 = 기준 초과. 회복 = 부하가 끝난 뒤 layers 가 3번 연속 정상(한가할 때 ×3 이내)으로 돌아오기까지 걸린 시간")
+        L.append("굵은 글씨 = 기준 초과. `-` = 그 단계에서 요청이 한 번도 안 감(자동 중단 등). 회복 = 부하가 끝난 뒤 layers 가 3번 연속 정상(한가할 때 ×3 이내)으로 돌아오기까지 걸린 시간")
         L.append("")
     if stats_rows:
         L.append("## 4. 컨테이너 피크 (단계 동안 최고 CPU% / 메모리% — 메모리는 상한 대비)")
@@ -294,6 +297,36 @@ def main(folder):
             L.append(f"| {NAMES.get(r['scen'], r['scen'])[:1]} {label} | " + " | ".join(f"{pk[c][0]:.0f} / {pk[c][1]:.0f}" for c in CONTAINERS) + f" | {dp[0]} / {dp[1]} / {dp[2]} |")
         L.append("")
         L.append("CPU% 는 docker stats 기준(코어 1개 = 100%, 서버 전체 400%). DB 연결은 pg_stat_activity 의 현재 DB 연결 수")
+        L.append("")
+        # 4-2. 단계별 평균 CPU — t3 는 4 vCPU 의 40%(=160%) 를 넘게 쓰면 CPU 크레딧이 깎인다
+        CREDIT_LINE = 160.0
+        def avg_cpu(window):
+            start, end = window
+            tot, dbv = defaultdict(float), []
+            for r in stats_rows:
+                if len(r) < 5 or not in_window(r[0], start, end) or not r[1].startswith("terre-service"):
+                    continue
+                tot[r[0]] += pct(r[2])
+                if "db-1" in r[1]:
+                    dbv.append(pct(r[2]))
+            if not tot:
+                return None
+            return sum(tot.values()) / len(tot), (sum(dbv) / len(dbv) if dbv else 0.0)
+        L.append("### 4-2. 단계별 평균 CPU 와 크레딧 (t3 기준선 160% = 4 vCPU 의 40%)")
+        L.append("")
+        L.append("| 단계 | 전체 CPU 평균 | db 평균 | 초당 요청 | 크레딧 |")
+        L.append("|---|---|---|---|---|")
+        for r in rows:
+            a = avg_cpu(r["window"])
+            if not a:
+                continue
+            label = "데우기 5명" if r["step"] == WARMUP else f"{r['step']}명"
+            credit = "안 깎임 ✅" if a[0] < CREDIT_LINE else f"깎임 (약 {(a[0]-CREDIT_LINE)/100:.1f}크레딧/분)"
+            L.append(f"| {NAMES.get(r['scen'], r['scen'])[:1]} {label} | {a[0]:.0f}% | {a[1]:.0f}% | {r['summ']['rps']:.0f} | {credit} |")
+        L.append("")
+        L.append("크레딧 1개 = CPU 1개를 1분 동안 100% 쓰는 양. 쉴 때 시간당 96개가 차고 최대 2,304개(24시간분)까지 쌓임. "
+                 "잔액이 최대치 근처면 4 vCPU 를 꽉 쓰는 측정도 1시간에 144개(6%)만 쓰므로 1~3시간 측정은 낮에 해도 됨. "
+                 "잔액·Unlimited 모드 여부는 AWS 콘솔 EC2 모니터링의 CPUCreditBalance 에서만 확인 가능")
         L.append("")
     L.append("## 5. 상태 변화")
     L.append("")
@@ -321,6 +354,11 @@ def main(folder):
     L.append("| 3 | | | |")
     L.append("| 4 | | | |")
     L.append("")
+    # 사람이 쓴 도입안(decision.md)이 결과 폴더에 있으면 6절 아래에 그대로 붙인다
+    decision = out / "decision.md"
+    if decision.exists():
+        L.extend(decision.read_text(encoding="utf-8-sig").rstrip("\n").splitlines())
+        L.append("")
     # 7. 에러 상세 — 단계별로 "몇 건이, 어디서, 왜" 를 k6 쪽과 backend 로그 쪽에서 맞춰 본다
     parsed = parse_backend_errors(errors)
     L.append("## 7. 에러 상세")
@@ -444,7 +482,7 @@ def main(folder):
         L.append("backend 로그에 WARN/ERROR 없음")
     L.append("")
     L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `*-k6.err.log`(k6 쪽 실패), `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`, `nginx-status.txt`·`nginx-total.txt`(API 별 상태 코드)")
-    # 사람이 쓴 문제 목록(triage.md)이 결과 폴더에 있으면 제목 바로 아래, 맨 위에 끼워 넣는다
+    # 사람이 쓴 문제 목록(triage.md)이 결과 폴더에 있으면 제목 바로 아래, 맨 위에 끼워 넣는다 (decision.md 는 6절 아래)
     triage = out / "triage.md"
     if triage.exists():
         L[2:2] = triage.read_text(encoding="utf-8-sig").rstrip("\n").splitlines() + [""]
