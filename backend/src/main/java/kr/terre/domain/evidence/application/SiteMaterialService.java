@@ -3,6 +3,7 @@ package kr.terre.domain.evidence.application;
 import java.util.List;
 import kr.terre.domain.evidence.model.FileStore;
 import kr.terre.domain.evidence.model.MaterialPdfReader;
+import kr.terre.domain.evidence.model.MaterialTransactionFailure;
 import kr.terre.domain.evidence.model.SiteMaterial;
 import kr.terre.domain.evidence.model.SiteMaterialRepository;
 import kr.terre.domain.evidence.model.SurveySummary;
@@ -31,11 +32,13 @@ public class SiteMaterialService {
     private final FileStore files;
     private final MaterialPdfReader pdf;
     private final TransactionTemplate transaction;
+    private final MaterialTransactionFailure transactionFailure;
 
     public SiteMaterialService(UploadService uploads, SiteMaterialRepository materials, SiteAccess sites,
-            FileStore files, MaterialPdfReader pdf, PlatformTransactionManager transactions) {
+            FileStore files, MaterialPdfReader pdf, PlatformTransactionManager transactions,MaterialTransactionFailure transactionFailure) {
         this.uploads=uploads;this.materials=materials;this.sites=sites;this.files=files;this.pdf=pdf;
         this.transaction=new TransactionTemplate(transactions);
+        this.transactionFailure=transactionFailure;
     }
 
     @Transactional(propagation=Propagation.NOT_SUPPORTED)
@@ -48,27 +51,37 @@ public class SiteMaterialService {
                 || metadata!=null && metadata.type()!=SiteMaterial.Type.POST_SURVEY && !List.of("pdf","xlsx").contains(extension))
             throw new CustomException(ErrorCode.UPLOAD_TYPE_INVALID);
         var prepared=uploads.stage(actor,fileName,sizeBytes,content);
-        boolean committed=false;
+        boolean keepFile=false;
+        boolean[] writesComplete={false};
         long[] newUploadId={0};
         try {
             Integer pageCount=extension.equals("pdf")?pdf.pageCount(files.find(prepared.stored().storagePath())
                     .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND))):null;
-            // execute는 커밋까지 마친 뒤 반환하므로 커밋 실패도 신규 파일 정리 범위에 포함된다.
+            // execute는 커밋을 마친 뒤 반환한다. 실패는 확정 롤백과 결과 불명을 구분한다.
             var material=transaction.execute(status -> {
                 if(!sites.belongsToOrg(siteId,orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
                 var upload=uploads.persist(actor,prepared);
                 newUploadId[0]=upload.id();
-                return materials.insert(orgId,siteId,upload.id(),metadata,pageCount,actor.memberId());
+                var saved=materials.insert(orgId,siteId,upload.id(),metadata,pageCount,actor.memberId());
+                writesComplete[0]=true;
+                return saved;
             });
-            committed=true;
+            keepFile=true;
             return new View(material,List.of());
-        } finally { if(!committed) cleanupFailedRegistration(prepared,newUploadId[0]); }
+        } catch(RuntimeException | Error failure) {
+            if(writesComplete[0]) {
+                keepFile=true;
+                if(transactionFailure.rollbackConfirmed(failure)) keepFile=false;
+                else log.warn("자료 커밋 결과가 불명확해 원본 파일을 보존합니다. uploadId={}",newUploadId[0]);
+            }
+            throw failure;
+        } finally { if(!keepFile) cleanupFailedRegistration(prepared,newUploadId[0]); }
     }
 
     private void cleanupFailedRegistration(UploadService.Prepared prepared,long uploadId) {
         if(uploadId!=0) {
             try {
-                // 커밋 응답만 유실된 경우에는 이미 등록된 원본을 지우지 않는다.
+                // 이미 등록된 원본을 지우지 않도록 정리 전에 한 번 더 확인한다.
                 if(materials.findByUpload(uploadId).isPresent()) return;
             } catch(RuntimeException uncertain) {
                 log.warn("신규 자료 등록 결과를 확인하지 못해 원본 파일을 보존합니다.");

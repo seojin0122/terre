@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class SiteMaterialServiceTest {
@@ -26,7 +27,8 @@ class SiteMaterialServiceTest {
     private final FileStore files=mock(FileStore.class);
     private final MaterialPdfReader pdf=mock(MaterialPdfReader.class);
     private final PlatformTransactionManager tx=mock(PlatformTransactionManager.class);
-    private final SiteMaterialService service=new SiteMaterialService(uploads,repository,sites,files,pdf,tx);
+    private final MaterialTransactionFailure transactionFailure=mock(MaterialTransactionFailure.class);
+    private final SiteMaterialService service=new SiteMaterialService(uploads,repository,sites,files,pdf,tx,transactionFailure);
     private final Actor owner=new Actor(1,MemberRole.CORP,2L);
     private final SiteMaterial.Metadata metadata=new SiteMaterial.Metadata(SiteMaterial.Type.POST_SURVEY,2025,"2차년도",null,"전체 지구");
     private final UploadService.Prepared staged=new UploadService.Prepared("원본.pdf","application/pdf",new FileStore.Stored("file.pdf","hash",10));
@@ -61,13 +63,23 @@ class SiteMaterialServiceTest {
         verify(uploads).stage(eq(owner),eq("원본.PDF "),eq(10L),any());
     }
     @Test void 커밋시점에_실패해도_이번요청의_신규파일을_정리한다() {
-        doThrow(new TransactionSystemException("synthetic commit failure")).when(tx).commit(any());
-        assertThatThrownBy(()->service.register(owner,3,metadata,"원본.pdf",10,()->null)).isInstanceOf(TransactionSystemException.class);
+        var rollback=new UnexpectedRollbackException("synthetic confirmed rollback");
+        when(transactionFailure.rollbackConfirmed(rollback)).thenReturn(true);
+        doThrow(rollback).when(tx).commit(any());
+        assertThatThrownBy(()->service.register(owner,3,metadata,"원본.pdf",10,()->null)).isInstanceOf(UnexpectedRollbackException.class);
         verify(uploads).discard(staged);
     }
     @Test void 커밋응답이_유실되어도_등록된_파일은_지우지_않는다() {
         doThrow(new TransactionSystemException("synthetic commit response loss")).when(tx).commit(any());
         when(repository.findByUpload(4)).thenReturn(Optional.of(material));
+        assertThatThrownBy(()->service.register(owner,3,metadata,"원본.pdf",10,()->null)).isInstanceOf(TransactionSystemException.class);
+        verify(uploads,never()).discard(any());
+        verify(repository,never()).findByUpload(4);
+    }
+    @Test void 커밋결과가_불명확하고_행이_아직_안보여도_원본을_지우지_않는다() {
+        doThrow(new TransactionSystemException("synthetic pending commit",new java.sql.SQLException("connection lost","08007")))
+                .when(tx).commit(any());
+        when(repository.findByUpload(4)).thenReturn(Optional.empty());
         assertThatThrownBy(()->service.register(owner,3,metadata,"원본.pdf",10,()->null)).isInstanceOf(TransactionSystemException.class);
         verify(uploads,never()).discard(any());
     }
