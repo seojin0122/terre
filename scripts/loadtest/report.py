@@ -343,21 +343,22 @@ def main(folder):
     L.append("")
     L.append("## 6. 판정과 도입안 (사람이 채움)")
     L.append("")
-    L.append("- 시연 목표(동시 50명) 충족 여부: ")
-    L.append("- 병목 컨테이너와 근거: ")
-    L.append("- 예상(DB 연결 풀 10개, t3 크레딧)과 맞았는지: ")
-    L.append("")
-    L.append("| 우선순위 | 도입안 | 근거(위 표의 수치) | Jira |")
-    L.append("|---|---|---|---|")
-    L.append("| 1 | | | |")
-    L.append("| 2 | | | |")
-    L.append("| 3 | | | |")
-    L.append("| 4 | | | |")
-    L.append("")
-    # 사람이 쓴 도입안(decision.md)이 결과 폴더에 있으면 6절 아래에 그대로 붙인다
+    # 사람이 쓴 판정·도입안(decision.md)이 결과 폴더에 있으면 그것을 쓰고, 없으면 빈 양식을 남긴다
     decision = out / "decision.md"
     if decision.exists():
         L.extend(decision.read_text(encoding="utf-8-sig").rstrip("\n").splitlines())
+        L.append("")
+    else:
+        L.append("- 시연 목표(동시 50명) 충족 여부:")
+        L.append("- 병목 컨테이너와 근거:")
+        L.append("- 예상(DB 연결 풀 10개, t3 크레딧)과 맞았는지:")
+        L.append("")
+        L.append("| 우선순위 | 도입안 | 근거(위 표의 수치) | Jira |")
+        L.append("|---|---|---|---|")
+        L.append("| 1 | | | |")
+        L.append("| 2 | | | |")
+        L.append("| 3 | | | |")
+        L.append("| 4 | | | |")
         L.append("")
     # 7. 에러 상세 — 단계별로 "몇 건이, 어디서, 왜" 를 k6 쪽과 backend 로그 쪽에서 맞춰 본다
     parsed = parse_backend_errors(errors)
@@ -486,7 +487,8 @@ def main(folder):
     triage = out / "triage.md"
     if triage.exists():
         L[2:2] = triage.read_text(encoding="utf-8-sig").rstrip("\n").splitlines() + [""]
-    (out / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    # 줄 끝 공백 제거 — CI 의 docs-check(git diff --check)가 문서의 끝 공백을 실패로 본다
+    (out / "report.md").write_text("\n".join(l.rstrip() for l in L) + "\n", encoding="utf-8")
     print(f"보고서: {out / 'report.md'}")
     print("\n".join(L[:12]))
 
