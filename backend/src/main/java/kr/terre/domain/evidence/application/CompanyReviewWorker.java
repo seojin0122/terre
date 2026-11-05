@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
+import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -128,8 +129,19 @@ public class CompanyReviewWorker {
     }
     private boolean save(Actor actor,long id,String token,Phase phase,List<DocumentResult> docs,List<Finding> items,List<String> issues) {
         var review=reviews.find(id).orElseThrow();
-        // 진행 중 추가된 비공개 자료도 다음 외부 호출 전에 같은 권한 경계로 검사한다.
-        materials.checkCompanyStart(actor,review.orgId());
+        // ADMIN도 현재 자동 분석 정책을 따라야 하며, 추출이 끝난 후보·분할 종합도 예외가 아니다.
+        try {
+            materials.checkCompanyStart(actor,review.orgId());
+            for(var document:review.snapshot().documents()) {
+                if(document.kind()==DocumentKind.UPLOAD && !materials.automaticAnalysisAllowed(actor,document.id())) {
+                    reviews.finish(id,token,Status.FAILED,"SOURCE_CHANGED");
+                    return false;
+                }
+            }
+        } catch(CustomException inaccessible) {
+            reviews.finish(id,token,Status.FAILED,"SOURCE_CHANGED");
+            return false;
+        }
         return reviews.checkpoint(id,token,phase,List.copyOf(docs),List.copyOf(items),List.copyOf(issues));
     }
     private boolean complete(String status) { return "SUCCEEDED".equals(status)||"NO_EVIDENCE".equals(status); }

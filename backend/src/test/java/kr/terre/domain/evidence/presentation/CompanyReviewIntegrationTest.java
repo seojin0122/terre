@@ -496,7 +496,7 @@ class CompanyReviewIntegrationTest {
         assertThat(again.review().findings()).isEqualTo(saved.findings());
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"company-review-v4","company-review-v5"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"company-review-v4","company-review-v5","company-review-v6"})
     void 이전_회사검토_버전은_보존하고_새_정책_검토와_구분한다(String previousPolicy) throws Exception {
         String previousVersion=screener.version()+":"+previousPolicy;
         var previous=reviews.claim(org,member,sources.capture(org,criteria,previousVersion),false);
@@ -507,7 +507,7 @@ class CompanyReviewIntegrationTest {
                 .andExpect(jsonPath("$.analyzerVersion").value(previousVersion));
         var current=start(false);
         assertThat(current.get("id").asLong()).isNotEqualTo(previous.review().id());
-        assertThat(current.get("analyzerVersion").asString()).endsWith(":company-review-v6");
+        assertThat(current.get("analyzerVersion").asString()).endsWith(":company-review-v7");
         assertThat(jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,previous.review().id()))
                 .isEqualTo(snapshot);
     }
@@ -516,6 +516,7 @@ class CompanyReviewIntegrationTest {
         jdbc.update("UPDATE indicator SET site_scoped=true WHERE id=?",item);
         long emission=item("GRI 101-6-c",true);
         item("TNFD C2.1",true);item("TNFD C2.4",true);
+        item("TNFD-C2.1-1",true);item("TNFD-C2.4-1",true);item("GRI-101-6-c-1",true);
         long surveyUpload=registerSurvey(site);
         mvc.perform(put("/api/v1/report/items/"+item+"/evidence?site="+site).with(authentication(owner))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"valueText\":\"BOD 2 mg/L\",\"uploadId\":"+surveyUpload+"}"))
@@ -575,6 +576,85 @@ class CompanyReviewIntegrationTest {
         mvc.perform(get("/api/v1/evidence-reviews/"+review).with(authentication(staff))).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/evidence-reviews/"+review).with(authentication(token(MemberRole.ADMIN,null))))
                 .andExpect(status().isOk());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "ADMIN,IBAT,PDF", "ADMIN,WWF_BRF,PDF", "CONSULTANT,IBAT,PDF", "CONSULTANT,WWF_BRF,PDF",
+            "ADMIN,IBAT,BATCH", "ADMIN,WWF_BRF,BATCH", "CONSULTANT,IBAT,BATCH", "CONSULTANT,WWF_BRF,BATCH",
+            "ADMIN,IBAT,CHUNK", "ADMIN,WWF_BRF,CHUNK", "CONSULTANT,IBAT,CHUNK", "CONSULTANT,WWF_BRF,CHUNK"
+    })
+    void 진행중_분류가_바뀌면_다음_모델호출을_중단하고_과거_검토와_PDF후보를_보존한다(
+            MemberRole role,String type,String boundary) throws Exception {
+        long oldId=start(false).get("id").asLong();
+        String old=jdbc.queryForObject("SELECT to_jsonb(r)::text FROM company_evidence_review r WHERE id=?",String.class,oldId);
+        var oldCandidates=jdbc.queryForList("SELECT to_jsonb(c)::text FROM pdf_evidence_candidate c JOIN pdf_analysis a ON a.id=c.analysis_id WHERE a.upload_id=?",String.class,upload);
+        Files.writeString(file,"%PDF-1.7 changed synthetic text");
+        long site=jdbc.queryForObject("INSERT INTO site(org_id,name,geom) VALUES(?,'A',ST_SetSRID(ST_Point(127,37),4326)) RETURNING id",Long.class,org);
+        if(boundary.equals("BATCH")) for(int n=0;n<20;n++) item("BATCH-"+n,false);
+        if(boundary.equals("CHUNK")) jdbc.update("""
+                INSERT INTO report_snapshot(org_id,framework_code,format,status,data)
+                VALUES(?,?,'PDF','DONE',jsonb_build_object('text',repeat('x',250000)))
+                """,org,framework);
+        Runnable classify=() -> jdbc.update("""
+                INSERT INTO site_material(org_id,site_id,upload_id,type,reference_date,page_count,created_by,updated_by)
+                VALUES(?,?,?,?,CURRENT_DATE,1,?,?)
+                """,org,site,upload,type,member,member);
+        clearInvocations(screener,analyzer,executor);
+        doAnswer(inv -> {
+            List<PdfAnalysis.Definition> definitions=inv.getArgument(2);
+            if(boundary.equals("PDF")) classify.run();
+            return new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,screener.version(),1,definitions.stream().map(d ->
+                    new PdfAnalysis.Candidate(d.id(),1,"registered text","registered text",PdfAnalysis.StatementKind.DOCUMENTED,
+                            "2026","company",List.of())).toList(),List.of(),null);
+        }).when(screener).analyze(any(),anyString(),anyList());
+        doAnswer(inv -> {
+            Request request=inv.getArgument(0);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM site_material WHERE upload_id=?",Long.class,upload)).isZero();
+            classify.run();
+            return new Result(request.items().stream().map(i -> CompanyReviewRules.fallback(i,"원문 확인",TaskKind.VERIFY_EVIDENCE)).toList(),null);
+        }).when(analyzer).review(any());
+        doNothing().when(executor).execute(any());
+        long id=json.readTree(mvc.perform(post(url()).with(authentication(token(role,null)))
+                .contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString()).get("id").asLong();
+        String snapshot=jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,id);
+        var task=ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).execute(task.capture());
+        task.getValue().run();
+
+        var stopped=reviews.find(id).orElseThrow();
+        assertThat(stopped.status()).isEqualTo(Status.FAILED);
+        assertThat(stopped.errorCode()).isEqualTo("SOURCE_CHANGED");
+        assertThat(jdbc.queryForObject("SELECT type FROM site_material WHERE upload_id=?",String.class,upload)).isEqualTo(type);
+        verify(screener).analyze(any(),anyString(),anyList());
+        verify(analyzer,times(boundary.equals("PDF")?0:1)).review(any());
+        assertThat(jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,id)).isEqualTo(snapshot);
+        assertThat(jdbc.queryForObject("SELECT to_jsonb(r)::text FROM company_evidence_review r WHERE id=?",String.class,oldId)).isEqualTo(old);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pdf_analysis WHERE upload_id=? AND status='SUCCEEDED'",Long.class,upload))
+                .isEqualTo(2L);
+        assertThat(jdbc.queryForList("SELECT to_jsonb(c)::text FROM pdf_evidence_candidate c JOIN pdf_analysis a ON a.id=c.analysis_id WHERE a.upload_id=?",String.class,upload))
+                .hasSize(boundary.equals("BATCH")?22:2).containsAll(oldCandidates)
+                .allSatisfy(value -> assertThat(value).contains("registered text"));
+        mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(token(MemberRole.ADMIN,null))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceChanged").value(true));
+        mvc.perform(get("/api/v1/evidence-reviews/"+id).with(authentication(staff))).andExpect(status().isNotFound());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value=MemberRole.class,names={"ADMIN","CONSULTANT"})
+    void 분류가_바뀌지_않은_기존_PDF는_두_역할_모두_정상_종합한다(MemberRole role) throws Exception {
+        var result=json.readTree(mvc.perform(post(url()).with(authentication(token(role,null)))
+                .contentType(MediaType.APPLICATION_JSON).content(body(false))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(result.get("status").asString()).isEqualTo("SUCCEEDED");
+        var request=ArgumentCaptor.forClass(Request.class);
+        verify(analyzer).review(request.capture());
+        assertThat(request.getValue().items()).allSatisfy(i ->
+                assertThat(i.sources()).anySatisfy(s -> {
+                    assertThat(s.kind()).isEqualTo("PDF_CANDIDATE");
+                    assertThat(s.content()).contains("registered text");
+                }));
     }
     private long registerSurvey(long site) throws Exception {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
