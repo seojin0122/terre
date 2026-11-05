@@ -55,6 +55,21 @@ terre:
   admin-email: ${ADMIN_EMAIL:admin@terre.local}
   admin-password: ${ADMIN_PASSWORD:}
   upload-dir: ${UPLOAD_DIR:./uploads}
+  # 첨부 파일 오브젝트 스토리지(S3 호환). 지금은 RustFS 를 가리킨다.
+  # 관리형 S3 로 옮길 때는 endpoint · region · 자격증명만 바꾸면 되고 코드는 그대로다
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
+    region: ${STORAGE_REGION:us-east-1}
+    bucket: ${STORAGE_BUCKET:terre-uploads}
+    # 자격증명은 저장소에 두지 않는다. 서버는 .env, 개발 PC 는 각자 환경변수로 넣는다
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
+    # 자체 호스팅은 경로 방식(<주소>/<버킷>/<키>). 관리형 S3 로 가면 false 로 바꾼다
+    path-style-access: ${STORAGE_PATH_STYLE:true}
+    # 내려받은 파일을 두는 곳. screening 이 경로로 읽어야 해서 backend 와 같은 볼륨이어야 한다
+    cache-dir: ${STORAGE_CACHE_DIR:./cache}
+    cache-max-size: ${STORAGE_CACHE_MAX_SIZE:20GB}
+    part-size: ${STORAGE_PART_SIZE:16MB}
   # 시작 시 읽기·검증할 대조표 폴더. 상대 경로는 서버 실행 위치를 기준으로 한다
   company-dir: ${COMPANY_DIR:./data/company}
   # 공식 연계 파일(선택). 지정한 XLSX만 기존 계산 자료를 보존하며 적용한다
