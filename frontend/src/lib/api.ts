@@ -175,24 +175,27 @@ function query(params: Record<string, string | number | null | undefined>): stri
 }
 
 export const reportApi = {
+  crosswalk: (scope: ReportScope = {}) => api.get<ReportCrosswalkRow[]>(`/report/crosswalk${query({ org: scope.org })}`),
+  reuse: (id: number, targetIds: number[], scope: ReportScope = {}) =>
+    api.post<ReportReuseResult[]>(`/report/items/${id}/reuse${query({ org: scope.org })}`, { targetIds }),
   // TODO(API 협의): GET /report/frameworks → Framework[]. 기업이 첫 설정에서 고른 공시 기준(org_framework), sort 순. 건너뛰었으면 []
   frameworks: (scope: ReportScope = {}) => api.get<Framework[]>(`/report/frameworks${query({ org: scope.org })}`),
   // TODO(API 협의): PUT /me/frameworks → 200 Framework[](바뀐 목록, sort 순). 기업 단위(org_framework)로 저장, 첫 설정과 같은 규칙(#101)
   //                 CORP 만 바꾼다(컨설턴트 · 관리자 403). 하나 이상 필수, 없는 코드면 400, 겹치는 코드는 한 번만 저장
   changeFrameworks: (body: FrameworksRequest) => api.put<Framework[]>('/me/frameworks', body),
-  // TODO(API 협의): GET /report/summary?framework= → ReportSummary. 이번에는 기업 전체 한 가지(사업장별은 나중에 site 쿼리)
+  // 사업장별 대응률은 site를 명시한다. 기존 보고서의 기업 전체 호출은 site를 보내지 않는다.
   summary: (framework: string, scope: ReportScope = {}) =>
-    api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org })}`),
+    api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org, site: scope.site })}`),
   // TODO(API 협의): GET /report/items?framework= → ReportItem[] (indicator.sort 순). 상태 거르기는 화면이 한다(서버 쿼리로 할지 미정)
   items: (framework: string, scope: ReportScope = {}) =>
     api.get<ReportItem[]>(`/report/items${query({ framework, org: scope.org })}`),
   // TODO(API 협의): PUT /report/items/{id}/evidence → 200 ReportItem(서버가 판정한 상태). {id} 는 ReportItem.id(지금은 indicator.id 로 가정)
   //                 기업 전체(site_id null)로 저장. 저장하면 그 근거항목의 못 채운 이유는 지우는지(가짜 API 는 지운다)
   saveEvidence: (id: number, body: EvidenceInput, scope: ReportScope = {}) =>
-    api.put<ReportItem>(`/report/items/${id}/evidence${query({ org: scope.org })}`, body),
+      api.put<ReportItem>(`/report/items/${id}/evidence${query({ org: scope.org, site: scope.site })}`, body),
   // TODO(API 협의): PUT /report/items/{id}/explanation → 200 ReportItem. 종류별 필수 칸이 비면 400. 저장하면 근거는 지우는지(가짜 API 는 지운다)
   saveExplanation: (id: number, body: ExplanationInput, scope: ReportScope = {}) =>
-    api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org })}`, body),
+      api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org, site: scope.site })}`, body),
   // TODO(API 협의): POST /report/exports → 202 ReportExport(status QUEUED). report_snapshot 한 줄을 만든다(#71 · #85)
   //                 같은 범위 · 공시 기준 · 형식이 아직 QUEUED · RUNNING 이면 409. 권한이 없으면 403, 없는 공시 기준 · 사업장이면 404
   // TODO(API 협의): 컨설턴트도 내보낼 수 있는지(명세에 없음). 지금은 기업 담당자 · 컨설턴트(?org=) 둘 다 된다고 가정
@@ -463,6 +466,10 @@ export interface Site {
   /** 규모 원문. 진단 화면의 새 면적 값은 "숫자 ㎡" 문자열. areaHa와 별도이며 과거 자유 입력도 올 수 있다. */
   scaleText: string | null;
   materialText: string | null;
+  /** 서버에 저장된 최근 진단 요약. 읽기 전용이며 저장 요청에는 포함하지 않는다. */
+  locationLevel?: string | null;
+  priorityFirst?: number | null;
+  priorityCheck?: number | null;
 }
 
 /** GET /sites/{id} 의 응답: 목록 한 줄 + 영역 */
@@ -609,6 +616,8 @@ export type FrameworkUpdateRequest = Omit<FrameworkRegisterRequest, 'code'>;
 /** 보고서를 볼 범위. 사업장별로 볼 때 site 를 더한다 */
 export interface ReportScope {
   org?: number | null;
+  /** 대응률을 사업장 하나로 좁혀 볼 때만 지정한다. 생략하면 기업 전체다. */
+  site?: number | null;
 }
 
 /** 근거 3분류(evidence_class). 근거항목 정의에서 정해져 기업이 아무것도 넣지 않아도 나온다 */
@@ -647,6 +656,15 @@ export type EvidenceSource = 'MAP' | 'DIAG' | 'MANUAL';
 // TODO(API 협의): 응답 필드 이름. 근거항목이 indicator 한 줄인지, 지표 하나에 근거항목 여러 개인지(ReportSummary 위 TODO 와 같은 질문)
 // TODO(API 협의): 공시 항목(disclosure_code)별로 묶어서 줄지. 지금은 평평한 목록을 받아 화면이 disclosureCode 로 묶는다
 /** GET /report/items 의 항목. 근거항목 하나와 그 근거 · 설명 */
+export interface ReportCrosswalkLink {
+  indicatorId: number; framework: string; code: string; name: string; disclosureCode: string | null;
+  rule: string | null; inputType: string | null; siteScoped: boolean; status: ItemStatus | null;
+}
+export interface ReportCrosswalkRow extends ReportCrosswalkLink {
+  crosswalk: string | null; links: ReportCrosswalkLink[]; unresolved: string[]; hasInput: boolean;
+}
+export interface ReportReuseResult { indicatorId: number; code: string | null; ok: boolean; message: string }
+
 export interface ReportItem {
   // TODO(API 협의): 근거항목 고유 번호와 세는 단위. 지표 하나에 근거항목이 여러 개면 indicator.id 와 따로 받아야 한다
   /**
@@ -667,6 +685,19 @@ export interface ReportItem {
   inputType: string | null;
   /** 필요한 자료. 미충족일 때 무엇을 넣으면 되는지 보여 준다 */
   requiredData: string | null;
+  /** 준비 자료 안내용 판정 기준과 공급 경로. 과거 응답에는 없을 수 있다. */
+  rule?: string;
+  mvpScope?: string | null;
+  supplyChannel?: string | null;
+  siteScoped?: boolean;
+  /** 사업장별 항목의 개별 상태. 기업 전체 요약과 구분해 입력 대상을 고른다. */
+  sites?: {
+    siteId: number;
+    siteName: string;
+    status: ItemStatus;
+    evidence?: ItemEvidence | null;
+    explanation?: ItemExplanation | null;
+  }[];
   status: ItemStatus;
   /** 충족이면 근거. 아니면 null */
   evidence: ItemEvidence | null;

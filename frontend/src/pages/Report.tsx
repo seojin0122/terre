@@ -21,8 +21,10 @@ import { ReportExport } from './ReportExport';
 import { FrameworkPickerModal } from './ReportFrameworkPicker';
 import { ReportLeap } from './ReportLeap';
 import { ReportReadiness } from './ReportReadiness';
+import { ReportCrosswalk } from './ReportCrosswalk';
 import { usePageTitle } from './usePageTitle';
 import '../styles/report.css';
+import '../styles/report-reference.css';
 
 export function Report() {
   usePageTitle(T.title);
@@ -44,6 +46,7 @@ function ReportContent() {
   const sites = useLoad(`report-sites:${orgId}`, () => orgId == null ? Promise.resolve([] as Site[]) : api.get<Site[]>('/sites'), '사업장을 불러오지 못했습니다.');
   // TODO(API 협의): 근거 · 못 채운 이유 입력은 기업 담당자만. 컨설턴트는 보기만 한다(#102 와 같은 방식)
   const canInput = me?.role === 'CORP';
+  const crossView = sp.get('view') === 'crosswalk';
   // 저장할 때마다 늘린다. 요약 · 목록이 같은 범위(기업, 컨설턴트면 ?org=)로 서버 값을 다시 받는다
   const [rev, setRev] = useState(0);
   // 공시 기준을 바꾼 뒤의 탭 목록. 기업 담당자만 바꾸고, 기업 담당자의 org 는 늘 null 이라 기업이 섞이지 않는다
@@ -81,6 +84,7 @@ function ReportContent() {
       const next = new URLSearchParams(prev);
       if (code !== prev.get('framework')) clearJourney(next);
       next.set('framework', code);
+      next.delete('view');
       return next;
     }, { replace: true });
 
@@ -113,9 +117,8 @@ function ReportContent() {
   };
 
   return (
-    <section className="page report">
-      <h1 className="page-title">{T.title}</h1>
-      <p className="page-desc">{T.desc}</p>
+    <section className="page report report-page">
+      <div className="page-h"><div><h1>{T.title}</h1></div></div>
 
       {hasFlow && <ReportJourneyCard loading={flowLoading} error={flow.error ?? sites.error} context={flowContext} framework={current?.code}
         stale={staleFlow} onClear={clearFlow} onRetry={() => { sites.retry(); flow.retry(); }} />}
@@ -140,35 +143,36 @@ function ReportContent() {
         <>
           {all && <p className="report-meta">{T.allFrameworks}</p>}
           <section className="report-scope" aria-label="보고서와 내보내기 범위">
-            <b>{me?.role === 'CORP' ? me.org?.name : sites.data?.find(site => site.orgId === orgId)?.orgName ?? '선택한 기업'} / 기업 전체</b>
+            <div className="report-scope-heading"><b>{me?.role === 'CORP' ? me.org?.name : sites.data?.find(site => site.orgId === orgId)?.orgName ?? '선택한 기업'}</b><span>기업 전체</span></div>
             <p>지도에서 고른 사업장과 상관없이 모든 사업장을 합친 보고서입니다.</p>
             {sites.loading ? <p role="status">포함된 사업장을 확인하고 있습니다…</p> : sites.error ? <p role="alert">포함 사업장 목록을 확인하지 못했습니다.{' '}
-              <button type="button" className="linkbtn" onClick={sites.retry}>다시 확인</button></p> : <details>
+              <button type="button" className="linkbtn" onClick={sites.retry}>다시 확인</button></p> : <details className="report-site-list">
               <summary>포함 사업장 {sites.data?.filter(site => site.orgId === orgId).length ?? 0}곳 · 목록 확인</summary>
               <ul>{sites.data?.filter(site => site.orgId === orgId).map(site => <li key={site.id}>{site.name}</li>)}</ul>
             </details>}
+            <ReportExport key={`export:${org}`} framework={current} org={org} />
           </section>
           {/* #66 내보내기(S-16 ①): 보고서 위쪽. 고른 공시 기준 · 범위가 바뀌면 진행을 새로 시작한다 */}
           {/* 기업이 바뀔 때만 새로 그린다. 공시 기준 탭을 바꿔도 진행 중인 내보내기 번호는 기준 · 범위 · 형식별로 남는다 */}
-          <ReportExport key={`export:${org}`} framework={current} org={org} />
           <div className="report-tabs-row">
-            <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} />
-            {canInput && (
-              <button type="button" className="btn report-change" onClick={() => setPicking(true)}>{T.changeFrameworks}</button>
-            )}
+            <FrameworkTabs frameworks={frameworks} current={current.code} onPick={pick} crossView={crossView}
+              onCross={() => setSp(prev => { const next = new URLSearchParams(prev); next.delete('evidence'); next.set('view', 'crosswalk'); return next; }, { replace: true })}
+              onChange={canInput ? () => setPicking(true) : undefined} />
           </div>
           {picking && (
             <FrameworkPickerModal selected={all ? [] : frameworks.map(f => f.code)}
               onClose={() => setPicking(false)} onSaved={onChanged} />
           )}
-          <div id="report-tabpanel" role="tabpanel" aria-label={current.name} className="report-body">
+          <div id="report-tabpanel" role="tabpanel" aria-label={crossView ? '프레임워크 간 지표 대응표' : current.name} className="report-body">
+            {crossView ? <ReportCrosswalk key={`crosswalk:${org}`} org={org} corp={canInput} onChange={() => setRev(r => r + 1)} /> : <>
             <ReportReadiness framework={current.code} org={org} rev={rev} />
             <ReportEvidenceList key={`items:${orgId}:${current.code}:${sp.get('site')}:${sp.get('assessment')}:${sp.get('issue')}:${sp.get('activity')}`}
               framework={current.code} org={org} rev={rev} preparingEvidence={selectedEvidenceId} focusReady={!flowLoading}
               evidenceRequested={sp.has('evidence') && frameworkAllowed && (!hasFlow || !!flowContext)}
-              renderAction={canInput ? it => <ReportItemAction item={it} scope={{ org }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
+              renderAction={canInput ? (it, site) => <ReportItemAction item={it} scope={{ org, site }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
             {/* #66 TNFD LEAP 요약(S-20): 보고서 하단, 이해상충 고지 바로 위 */}
             <ReportLeap org={org} rev={rev} />
+            </>}
           </div>
         </>
       )}
@@ -183,13 +187,13 @@ function ReportContent() {
 export function ReportJourneyCard({ loading, error, context, stale, onClear, onRetry, framework }: {
   loading: boolean; error?: string; context: ReportJourney | null; stale: boolean; onClear: () => void; onRetry: () => void; framework?: string;
 }) {
-  return <section className="report-journey" aria-label="지금 보고 있는 이슈와 활동">
+  return <section className={`report-journey report-flow${context ? '' : ' report-flow-unavailable'}`} aria-label="지금 보고 있는 이슈와 활동">
     {loading ? <p role="status">활동 연결을 확인하고 있습니다…</p> : error ? <>
       <LoadError message={error} retryLabel={T.retry} onRetry={onRetry} />
       <button type="button" className="linkbtn" onClick={onClear}>선택을 풀고 보고서 보기</button>
     </> : context ? <>
       <b>지금 검토 중</b>
-      <p>{context.site.name} → {context.issueName}{context.activityName && <> → {context.activityName} <small>활동 후보</small></>}</p>
+      <p className="report-flow-path">{context.site.name} <span aria-hidden="true">→</span> {context.issueName}{context.activityName && <> <span aria-hidden="true">→</span> {context.activityName} <small>활동 후보</small></>}</p>
       <Link className="linkbtn" to={journeyUrl('/action', { siteId: context.site.id, orgId: context.site.orgId,
         assessmentId: context.assessmentId, issueCode: context.issueCode, activityCode: context.activityCode, framework })}>활동·준비 자료로 돌아가기</Link>
     </> : <>
@@ -209,7 +213,7 @@ async function loadTabs(org: number | null): Promise<Tabs> {
 }
 
 /** 공시 기준 탭. 왼쪽 · 오른쪽 화살표로도 옮긴다 */
-function FrameworkTabs({ frameworks, current, onPick }: { frameworks: Framework[]; current: string; onPick: (code: string) => void }) {
+function FrameworkTabs({ frameworks, current, onPick, crossView, onCross, onChange }: { frameworks: Framework[]; current: string; onPick: (code: string) => void; crossView: boolean; onCross: () => void; onChange?: () => void }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -220,17 +224,19 @@ function FrameworkTabs({ frameworks, current, onPick }: { frameworks: Framework[
     refs.current[next]?.focus();
   };
   return (
-    <div className="report-tabs" role="tablist" aria-label={T.tabsLabel}>
+    <div className="report-tabs tabs" role="tablist" aria-label={T.tabsLabel}>
       {frameworks.map((f, i) => {
-        const on = f.code === current;
+        const on = f.code === current && !crossView;
         return (
           <button key={f.code} ref={el => { refs.current[i] = el; }} type="button" role="tab"
-            aria-selected={on} aria-controls="report-tabpanel" tabIndex={on ? 0 : -1}
+            aria-label={f.name} aria-selected={on} aria-controls="report-tabpanel" tabIndex={on ? 0 : -1}
             onClick={() => onPick(f.code)} onKeyDown={e => onKey(e, i)}>
-            {f.name}
+            {({ TNFD: 'TNFD', GRI101: 'GRI 101', ESRS_E4: 'ESRS E4', CDSB: 'CDSB' } as Record<string, string>)[f.code] ?? f.name}
           </button>
         );
       })}
+      <button type="button" role="tab" aria-selected={crossView} aria-controls="report-tabpanel" onClick={onCross}>지표 대응표</button>
+      {onChange && <button type="button" className="linkbtn report-change" onClick={onChange}>{T.changeFrameworks}</button>}
     </div>
   );
 }

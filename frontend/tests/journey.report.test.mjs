@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { createServer } from 'vite';
 
-let server, loadReportJourney, reportEvidenceSelection, reportJourneyQuery, positiveJourneyId, ReportJourneyCard, ReportEvidenceCard, ReportExport;
+let server, loadReportJourney, reportEvidenceSelection, reportJourneyQuery, positiveJourneyId, ReportJourneyCard, ReportEvidenceCard, ReportExport, ReportItemAction;
 before(async () => {
   server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false,
     server: { middlewareMode: true, watch: null, hmr: false, ws: false }, appType: 'custom', logLevel: 'silent' });
@@ -15,6 +15,7 @@ before(async () => {
   ({ ReportJourneyCard } = await server.ssrLoadModule('/src/pages/Report.tsx'));
   ({ ReportEvidenceCard } = await server.ssrLoadModule('/src/pages/ReportEvidenceList.tsx'));
   ({ ReportExport } = await server.ssrLoadModule('/src/pages/ReportExport.tsx'));
+  ({ ReportItemAction } = await server.ssrLoadModule('/src/pages/ReportItemAction.tsx'));
 });
 after(async () => { await server?.close(); });
 
@@ -120,7 +121,31 @@ test('준비할 근거 카드는 실제 항목을 펼치고 강조하지만 충�
 test('내보내기는 보고서 요약·목록과 같은 기업 전체 범위를 표시한다', () => {
   const html = render(ReportExport, { framework: { code: 'TNFD', name: '합성 공시 기준' }, org: 10 });
   assert.ok(html.includes('기업 전체'));
-  assert.ok(html.includes('보고서 요약과 근거 목록에 표시된 기업 전체 범위'));
+  assert.ok(html.includes('내보내기 · 기업 전체'));
+  assert.ok(html.includes('aria-label="합성 공시 기준 · 기업 전체 내보내기"'));
   assert.ok(html.includes('합성 공시 기준'));
   assert.ok(!html.includes('<select'));
+});
+
+const perSiteItem = { id: 103, code: 'SITE', name: '사업장 근거', rule: 'corp', siteScoped: true, evidenceClass: 'CORP_INPUT',
+  inputType: 'number', status: 'unmet', evidence: null, explanation: null,
+  sites: [{ siteId: 7, siteName: '사업장 A', status: 'met', evidence: { valueText: null, valueNum: 0, unit: 'ha', sourceKind: 'MANUAL', sourceLabel: '기업 입력', verification: 'POTENTIAL', updatedAt: '2026-11-05T00:00:00Z' } },
+    { siteId: 8, siteName: '사업장 B', status: 'unmet', evidence: null, explanation: null }] };
+
+test('사업장별 입력은 각 사업장 근거 블록 안에 정확한 번호의 버튼을 둔다', () => {
+  const html = render(ReportEvidenceCard, { it: perSiteItem, preparing: true,
+    renderSiteAction: siteId => createElement('button', { 'data-site': siteId }, `사업장 ${siteId} 입력`) });
+  assert.match(html, /사업장 A[\s\S]*?data-site="7"[\s\S]*?<\/section>/);
+  assert.match(html, /사업장 B[\s\S]*?data-site="8"[\s\S]*?<\/section>/);
+  assert.ok(html.includes('0 ha')); assert.ok(!html.includes('<select'));
+});
+
+test('고정 사업장 버튼은 드롭다운 없이 해당 사업장의 기존 상태를 사용하고 잘못된 번호를 대체하지 않는다', () => {
+  const met = render(ReportItemAction, { item: perSiteItem, scope: { org: 10, site: 7 }, onSaved() {} });
+  assert.ok(met.includes('근거 고치기')); assert.ok(!met.includes('<select'));
+  assert.ok(!met.includes('채우지 못한 이유 적기')); assert.ok(!met.includes('disabled=""'));
+  const missing = render(ReportItemAction, { item: perSiteItem, scope: { org: 10, site: 999 }, onSaved() {} });
+  assert.ok(missing.includes('disabled=""')); assert.ok(!missing.includes('근거 고치기')); assert.ok(!missing.includes('<select'));
+  const fallback = render(ReportItemAction, { item: perSiteItem, scope: { org: 10 }, onSaved() {} });
+  assert.ok(fallback.includes('<select'));
 });

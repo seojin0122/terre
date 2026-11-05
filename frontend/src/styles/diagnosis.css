@@ -200,3 +200,22 @@
 .dg-confidence.verified { background: var(--blue-soft); color: var(--blue); }
 .dg-evidence-title { margin: 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
 .dg-evidence { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+
+/* 공시 준비 수준: 사업장과 기업 전체의 분모를 따로 표시한다. */
+.dg-coverage { display: grid; gap: 12px; padding: 14px 16px 16px; }
+.dg-coverage h2 { margin: 0; font-size: 15px; }
+.dg-coverage-note { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.dg-coverage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dg-coverage-scope { min-width: 0; }
+.dg-coverage-scope h3 { margin: 0 0 10px; font-size: 12px; color: var(--ink-2); }
+.dg-coverage-rows { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.dg-coverage-rows li { min-width: 0; }
+.dg-coverage-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+.dg-coverage-label b { overflow-wrap: anywhere; font-weight: 600; }
+.dg-coverage-label strong { white-space: nowrap; color: var(--blue); }
+.dg-coverage-track { height: 6px; margin: 6px 0; overflow: hidden; border-radius: 999px; background: var(--soft); }
+.dg-coverage-track span { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
+.dg-coverage-counts { margin: 6px 0 0; font-size: 11px; color: var(--ink-3); line-height: 1.5; }
+.dg-coverage .form-error { margin: 6px 0 0; font-size: 12px; }
+.dg-coverage-scope > .mini { margin-top: 10px; }
+@media (max-width: 600px) { .dg-coverage-grid { grid-template-columns: 1fr; } }

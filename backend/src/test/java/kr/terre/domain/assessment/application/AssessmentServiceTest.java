@@ -240,6 +240,10 @@ class AssessmentServiceTest {
         given(repository.priorityMatrix()).willReturn(Map.of());
         given(hexMap.settings()).willReturn(settingsMap());
         givenLocationContext(actor, 9L, 0d, true);
+        given(siteAccess.locationFacts(actor, 9L, 5000)).willReturn(new SiteAccess.LocationFacts(0d, true,
+                true, 2, List.of(new SiteAccess.NearbySensitiveArea("NATURE_RESERVE", "자연보전지역", "보전지역A", 0d, true))));
+        given(speciesService.summarize(37.0, 127.0, List.of(5000)))
+                .willReturn(new NearbySpeciesSummary(true, List.of(new NearbySpeciesSummary.Count(5000, 3, 1, 2))));
         given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
         // 준비(Given): 사업장이 입력한 사업 활동 정보(면적·공정·규모·원료 등)
         given(siteAccess.inputSnapshot(actor, 9L)).willReturn(
@@ -282,6 +286,12 @@ class AssessmentServiceTest {
         assertThat(saved.input()).containsEntry("materialText", "old material");
         assertThat(saved.settings()).isNotNull();
         assertThat(saved.settings()).containsEntry("coreRadiusM", 5000);
+        assertThat(saved.spatial()).containsEntry("insideSensitive", true)
+                .containsEntry("protectedWithinCore", 2).containsEntry("endangeredWithinCore", 3L);
+        assertThat((List<?>) saved.spatial().get("nearest")).hasSize(1);
+        assertThat((List<?>) saved.spatial().get("locationReasons")).isNotEmpty();
+        // 전체 관측종과 승인 수는 이 집계에 없으므로 0 또는 보호종 수로 만들어 넣지 않는다.
+        assertThat(saved.spatial()).doesNotContainKeys("speciesWithinCore", "endangeredVerified");
         assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
         assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
         // 열람 제한 없는 조회에서도 근거를 보여줄 수 있도록, 결과 스냅샷의 이슈 행에도 근거가 담겨야 한다.

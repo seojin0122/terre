@@ -1,3 +1,4 @@
+import { siteStatusText } from '../../lib/siteStatus';
 // 지도 패널의 '내 사업장'(기능명세 9행): 등록한 사업장 목록과 등록 · 수정 · 삭제, 사업장 고르기.
 // 고른 사업장은 지도에 크게 보이고, 아래 카드에 민감지역 내 · 근접 판정과 반경 안 집계(8 · 10행)가 나온다.
 
@@ -8,7 +9,7 @@ import { SiteCard } from './SiteCard';
 import { SiteModal } from './SiteForm';
 
 const message = (e: unknown, what: string) => (e instanceof ApiError ? `${what} ${e.message}` : what);
-const haText = (v: number) => `${v.toLocaleString('ko-KR', { maximumFractionDigits: 2 })} ha`;
+
 
 export function SiteSection() {
   const st = useMapView().sites;
@@ -56,10 +57,7 @@ export function SiteSection() {
   const sites = st.sites;
   return (
     <section>
-      <div className="lbl-row">
-        <div className="lbl">내 사업장</div>
-        <button type="button" className="mini primary" onClick={() => { setStatus(null); setModal({}); }}>＋ 사업장 등록</button>
-      </div>
+      <div className="lbl">내 사업장<small>{sites?.length ? `${sites.length}곳 · 등록 순` : ''}</small></div>
       {(error || st.listError) && <p className="form-error" role="alert">{error ?? `사업장 목록을 받지 못했습니다. ${st.listError}`}</p>}
       {status && <p className="note" role="status">{status}</p>}
       {sites === null ? (
@@ -67,35 +65,16 @@ export function SiteSection() {
       ) : sites.length === 0 ? (
         <div className="empty-note">아직 등록한 사업장이 없습니다.</div>
       ) : (
-        <ul className="site-list">
-          {sites.map(s => (
-            <li key={s.id} className={`site-row${s.id === st.site?.id ? ' on' : ''}`}>
-              <button type="button" className="site-main" aria-pressed={s.id === st.site?.id}
-                title={s.id === st.site?.id ? '지금 보고 있는 사업장' : '이 사업장을 지도에서 보기'} onClick={() => st.chooseSite(s.id)}>
-                <b>{s.name}</b>
-                <small>{s.regionName ?? '지역 정보 없음'}</small>
-                <small>
-                  {[s.industryName ?? '업종 입력 전', s.areaHa != null ? haText(s.areaHa) : null, s.hasBoundary ? '영역 있음' : null]
-                    .filter(Boolean).join(' · ')}
-                </small>
-              </button>
-              {confirmId === s.id ? (
-                <div className="site-act">
-                  <span>삭제할까요?</span>
-                  <button type="button" className="mini danger" disabled={busyId === s.id} onClick={() => remove(s)}>삭제</button>
-                  <button type="button" className="mini" onClick={() => setConfirmId(null)}>취소</button>
-                </div>
-              ) : (
-                <div className="site-act">
-                  <button type="button" className="mini" disabled={busyId === s.id} onClick={() => edit(s.id)}>수정</button>
-                  <button type="button" className="mini" onClick={() => setConfirmId(s.id)}>삭제</button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="reference-site-list">
+          {sites.map(s => <div key={s.id} className={`site${s.id === st.site?.id ? ' cur' : ''}`}>
+            <div><b>{s.name}</b><p>{s.regionName ?? '행정동 경계 밖(해상 등)'} · {siteStatusText(s)}</p></div>
+            {s.id !== st.site?.id && <button type="button" className="ghost" onClick={() => st.chooseSite(s.id)}>고르기</button>}
+          </div>)}
+        </div>
       )}
-      {st.site && <SiteCard />}
+      <button type="button" className="linkbtn" onClick={() => { setStatus(null); setModal({}); }}>+ 사업장 등록</button>
+      {st.site && <SiteCard onEdit={() => edit(st.site!.id)} onRemove={() => setConfirmId(st.site!.id)} busy={busyId === st.site.id} />}
+      {confirmId !== null && <div className="inline-delete-confirm" role="alertdialog" aria-label="사업장 삭제 확인"><p>선택한 사업장을 삭제할까요? 진단 기록과 이 사업장의 근거도 함께 지워집니다.</p><button type="button" className="mini danger" disabled={busyId === confirmId} onClick={() => { const target = sites?.find(x => x.id === confirmId); if (target) void remove(target); }}>삭제</button> <button type="button" className="mini" onClick={() => setConfirmId(null)}>취소</button></div>}
       {modal && <SiteModal site={modal.site} onClose={() => setModal(null)} onSaved={saved} />}
     </section>
   );

@@ -728,3 +728,9 @@
 .report-journey p { margin: 8px 0; }
 .report-preparing { outline: 2px solid var(--primary, #267d65); outline-offset: 2px; scroll-margin-top: 14px; }
 .report-preparing-label { color: var(--primary, #267d65); font-weight: 700; }
+.report-input-site { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; font-size: 13px; }
+.report-input-site select { max-width: 280px; }
+.report-site-evidence { display: grid; gap: 8px; margin-top: 12px; }
+.report-site-evidence-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.report-site-evidence-row h4 { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 8px; font-size: 13px; }
+.report-site-evidence-row h4 small { color: var(--ink-2); font-weight: 400; }

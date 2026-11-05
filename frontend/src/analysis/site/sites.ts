@@ -79,9 +79,9 @@ export function useSiteState(map: MapCtl, enabled: boolean) {
   const lng = site?.lng;
   useEffect(() => {
     if (selectedId == null || lat == null || lng == null) return;
-    // 기존 2km 카메라 맞춤을 즉시 사용한다. 실제 진단 반경은 서버 집계 그대로다.
+    // 완성본처럼 기본 분석 반경(최대 10km)이 보이는 범위로 즉시 이동한다. 실제 반경 표시는 서버 집계 그대로다.
     // 집계가 늦게 와도 사용자가 옮긴 지도나 3D 시점을 다시 초기화하지 않는다.
-    map.flyToSite([lng, lat], 2000, pad());
+    map.flyToSite([lng, lat], 10000, pad());
   }, [map, selectedId, lat, lng]);
 
   // 왼쪽 메뉴의 '열린 프로젝트'에 고른 사업장 이름

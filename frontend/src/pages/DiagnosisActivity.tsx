@@ -66,10 +66,10 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
   );
 
   return (
-    <details className="dg-card" open={open}>
+    <details className="card fold-card activity-card dg-card" id="diagnosis-input" open={open}>
       <summary>
-        <b>{T.activityTitle}</b>
-        <span>{hasResult ? T.activityHintDone : T.activityHint}</span>
+        <strong>{hasResult ? '사업 활동 정보 확인 · 수정' : '진단할 사업 활동 정보'}</strong>
+        <span>{hasResult ? '업종 · 공정 · 규모 · 원료' : '업종을 확인하고 진단을 시작하세요'}</span>
       </summary>
       <form className="dg-body" onSubmit={run} noValidate>
         <dl className="kvs">
@@ -77,6 +77,8 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
             <dt>{T.location}</dt>
             <dd>{site.regionName ?? T.outside}</dd>
           </div>
+          <div><dt>면적</dt><dd>{site.areaHa == null ? '입력 전' : `${site.areaHa.toLocaleString()} ha (${(site.areaHa / 100).toLocaleString(undefined, { maximumFractionDigits: 3 })} km²)`}{site.hasBoundary ? ' · 그린 영역' : ''}</dd></div>
+          {site.activityNote && <div><dt>활동 내용</dt><dd>{site.activityNote}</dd></div>}
         </dl>
         <IndustryPicker id="dgInd" value={ind} energy={energy} onEnergy={setEnergy}
           onChange={v => {
@@ -84,8 +86,8 @@ export function DiagnosisActivity({ site, hasResult, open, onStart, onDone }: {
             if (v?.code !== ind?.code) setEnergy(null);
           }} />
         {field('processText', T.process, T.processPh, 500)}
-        <DiagnosisScale value={scale} onChange={setScale} disabled={busy} />
-        {field('materialText', T.material, T.materialPh, 500)}
+        <div className="row2"><DiagnosisScale value={scale} onChange={setScale} disabled={busy} />
+          {field('materialText', T.material, T.materialPh, 500)}</div>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-btns">
           <button type="submit" className="btn primary" disabled={busy || !ind}>{busy ? T.running : hasResult ? T.rerun : T.run}</button>

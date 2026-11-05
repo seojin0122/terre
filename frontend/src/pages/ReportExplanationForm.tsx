@@ -102,6 +102,7 @@ function ExplanationForm({ item, scope, onCancel, onSaved }: {
     <form className="report-form" onSubmit={submit} noValidate>
       <p className="report-form-item">
         <b>{item.name}</b> <small>{item.code}</small>
+        {scope.site != null && <small>사업장: {item.sites?.find(site => site.siteId === scope.site)?.siteName ?? '선택한 사업장'}</small>}
       </p>
 
       <fieldset className={`report-kinds${errors.kind ? ' invalid' : ''}`}

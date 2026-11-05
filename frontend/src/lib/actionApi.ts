@@ -1,7 +1,8 @@
 import { api, ApiError } from './api';
-import type { ActionAssessment, ActionPlan, ActionPreparation, ActionSort, InquiryCreated, InquiryInput } from './actionPanel';
+import type { ActionAssessment, ActionPlan, ActionSort, InquiryCreated, InquiryInput } from './actionPanel';
+import { toActionPreparation } from './actionPreparation';
 
-/** 완성본 c893701의 Controller 경로. 실제 팀 서버 연결 여부와 별개로 이 계약을 기준으로 자체 검사한다. */
+/** 팀 서버의 실제 조회·저장 계약을 쓰고, 활동 화면에 필요한 응답만 변환한다. */
 export const actionApi = {
   latest: (siteId: number) => api.get<ActionAssessment | undefined>(`/sites/${siteId}/assessments/latest`),
   plan: async (assessmentId: number, sort: ActionSort) => {
@@ -14,14 +15,13 @@ export const actionApi = {
     return plan;
   },
   preparation: async (framework: string, orgId?: number) => {
-    const result = await api.get<ActionPreparation>(
-      `/reports/summary?framework=${encodeURIComponent(framework)}${orgId == null ? '' : `&orgId=${orgId}`}`);
-    if (!result || result.framework !== framework || !Array.isArray(result.indicators)
-      || result.indicators.some(row => !row || !Array.isArray(row.sites) || typeof row.indicatorId !== 'number'
-        || !['FULFILLED', 'EXPLAINED', 'OPEN'].includes(row.status))) {
+    const result = await api.get<unknown>(
+      `/report/items?framework=${encodeURIComponent(framework)}${orgId == null ? '' : `&org=${orgId}`}`);
+    try {
+      return toActionPreparation(framework, result);
+    } catch {
       throw new ApiError(200, '공시 준비 항목 응답을 확인할 수 없습니다. 다시 불러와 주세요.');
     }
-    return result;
   },
   inquire: async (body: InquiryInput) => {
     const receipt = await api.post<InquiryCreated>('/inquiries', body);

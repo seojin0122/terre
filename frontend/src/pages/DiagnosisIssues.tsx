@@ -1,3 +1,4 @@
+import { Term } from '../components/Term';
 // 완성본의 IssueGroups/IssueCard 표시 규칙. 계산·순위는 서버 값을 사용한다.
 import { useId, useState, type ReactNode } from 'react';
 import { Modal } from '../components/Modal';
@@ -19,31 +20,30 @@ function IssueCard({ issue, detailLocked, onInquiry, action }: { issue: IssueVie
   const confidence = issue.verification === 'VERIFIED' ? 'Verified'
     : issue.verification === 'PREDICTED' ? 'Potential' : T.issueConfidenceUnknown;
   return (
-    <li className="dg-issue">
-      <div className="dg-issue-head">
+    <li className="dg-issue iss">
+      <div className="dg-issue-head iss-t">
         <h4>{issue.name}</h4>
-        <span className={`dg-confidence ${issue.verification === 'VERIFIED' ? 'verified' : ''}`}>{confidence}</span>
-      </div>
-      <div className="dg-issue-meta">
-        {level && <span>{T.issuePressure}: <b>{levelName}</b></span>}
+        <span className="chips">
+        {level && <span>압력 <b className={`lvb ${({ VH: 'vh', H: 'hi', M: 'mid', L: 'lo', VL: 'vl', NA: 'na', ND: 'nd' } as Record<string, string>)[level] ?? 'nd'}`}>{levelName}</b></span>}
         {issue.noLocation === true && <span className="lvb nd">{T.issueNoLocation}</span>}
+        <span className={`dg-confidence vtag ${issue.verification === 'VERIFIED' ? 'verified v' : 'p'}`}>{confidence}</span><Term name={confidence} />
+        </span>
       </div>
       {issue.evidence.length > 0
-        ? <><p className="dg-evidence-title">{T.issueEvidence}</p>
-          <ul className="dg-evidence">{issue.evidence.map((line, index) => <li key={index}>{line}</li>)}</ul></>
+        ? <ul className="dg-evidence ev-lines">{issue.evidence.map((line, index) => <li key={index}>{line}</li>)}</ul>
         : detailLocked && <p className="hint">{T.issueDetailsRestricted}</p>}
       {action}
     </li>
   );
 }
 
-export function DiagnosisIssues({ issues, detailLocked = false, renderAction }: { issues: unknown; detailLocked?: boolean; renderAction?: (issue: IssueView) => ReactNode }) {
+export function DiagnosisIssues({ issues, detailLocked = false, renderAction, title = T.issuesTitle }: { issues: unknown; detailLocked?: boolean; renderAction?: (issue: IssueView) => ReactNode; title?: string }) {
   const headingId = useId();
   const [inquiryOpen, setInquiryOpen] = useState(false);
   const result = readDiagnosisIssues(issues);
   return (
-    <section className="dg-card dg-result dg-issues" aria-labelledby={headingId}>
-      <h2 id={headingId}>{T.issuesTitle}</h2>
+    <section className="card dg-card dg-result dg-issues" id="diagnosis-issues" aria-labelledby={headingId}>
+      <div className="card-h"><h2 id={headingId}>{title}</h2></div>
       {result.state === 'unavailable' ? <p className="hint">{T.issuesUnavailable}</p>
         : result.state === 'empty' ? <p className="hint">{T.issuesEmpty}</p>
           : <>
@@ -52,7 +52,6 @@ export function DiagnosisIssues({ issues, detailLocked = false, renderAction }: 
               <ul className="dg-evidence dg-legacy-issues">{result.legacyItems?.map(issue => <li key={issue.key}>{issue.name}</li>)}</ul>
             ) : (
               <>
-                <p className="hint">{T.issuesHint}</p>
                 {result.groups.map(group => (
                   <section key={group.code} className={`dg-issue-group dg-group-${group.code.toLowerCase()}`}>
                     <h3>{ISSUE_GROUP_NAME[group.code]} <span>{T.issuesCount(group.items.length)}</span></h3>

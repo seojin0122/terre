@@ -1,0 +1,47 @@
+/* terre-complete c893701의 진단 카드와 섹션 순서. 진단 범위에만 적용한다. */
+.diagnosis-page{padding:6px 0 8px;max-width:none;margin:0;gap:14px}
+.diagnosis-page .page-h{display:flex;align-items:flex-start;flex-direction:column;gap:8px}
+.diagnosis-page .page-h h1{margin:0;font-size:21px;letter-spacing:-.02em}
+.diagnosis-page .card{background:#fff;border:1px solid var(--line);border-radius:var(--r,14px);padding:16px;box-shadow:none;min-width:0}
+.diagnosis-page .card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.diagnosis-page .card-h h2{margin:0;font-size:16px}.diagnosis-page .card-h h2 small{font-size:12px;color:var(--ink-2);font-weight:400}
+.diagnosis-page .muted{color:var(--ink-3)}
+.diagnosis-page .section-nav{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:-4px;z-index:3;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.diagnosis-page .section-nav button{border:1px solid var(--line);background:var(--soft);color:var(--ink-2);border-radius:8px;padding:8px 12px;font-weight:600;font-size:13px}
+.diagnosis-page .fold-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;font-size:14px;padding:0;flex-wrap:nowrap}
+.diagnosis-page .fold-card>summary::-webkit-details-marker{display:none}
+.diagnosis-page .fold-card>summary::after{content:'+';font-size:20px;color:var(--blue);margin-left:auto}
+.diagnosis-page .fold-card[open]>summary::after{content:'−'}
+.diagnosis-page .fold-card>summary span{font-size:12px;color:var(--ink-2);font-weight:400}
+.diagnosis-page .fold-body{margin-top:16px}.diagnosis-page .dg-body{margin-top:16px;padding:0;gap:12px}
+.diagnosis-page .grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.diagnosis-page .fold-card .fold-body>.card{padding:0;border:0;box-shadow:none}
+.diagnosis-page .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.diagnosis-page .gsum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.diagnosis-page .gsum>div{border-radius:10px;padding:8px 10px;display:grid;gap:2px;background:var(--soft)}
+.diagnosis-page .gsum>div span{font-size:11.5px;font-weight:700}.diagnosis-page .gsum>div b{font-size:20px;font-variant-numeric:tabular-nums}
+.diagnosis-page .gsum .first{background:var(--crit-soft)}.diagnosis-page .gsum .first span,.diagnosis-page .gsum .first b{color:var(--crit)}
+.diagnosis-page .gsum .check{background:var(--warn-soft)}.diagnosis-page .gsum .check span,.diagnosis-page .gsum .check b{color:#b86a00}
+.diagnosis-page .gsum .ref{background:var(--blue-soft)}.diagnosis-page .gsum .ref span,.diagnosis-page .gsum .ref b{color:var(--blue)}
+.diagnosis-page .gsum .inc{background:#fff;border:1px dashed var(--line-2)}.diagnosis-page .gsum .inc span,.diagnosis-page .gsum .inc b{color:var(--ink-3)}
+.diagnosis-page .summary-issues{font-size:13px;line-height:1.6;margin:12px 0 8px}.diagnosis-page .summary-issues p{margin:0}.diagnosis-page .summary-issues b{margin-right:6px}
+.diagnosis-page .summary-location{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-2)}
+.diagnosis-page .dg-result{gap:10px}.diagnosis-page .dg-result>.card-h{margin-bottom:0}
+.diagnosis-page .dg-issue{background:var(--soft);border:0;border-radius:12px;padding:10px 12px;display:grid;gap:6px}
+.diagnosis-page .dg-issue-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.diagnosis-page .dg-issue-head h4{margin:0;font-size:13.5px}
+.diagnosis-page .dg-issue-head .chips{font-size:11.5px;gap:4px;color:var(--ink-3)}
+.diagnosis-page .dg-issue-group h3{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3);margin:0 0 6px}
+.diagnosis-page .dg-group-first h3{color:var(--crit)}.diagnosis-page .dg-group-check h3{color:#b86a00}.diagnosis-page .dg-group-reference h3{color:var(--blue)}
+.diagnosis-page .dg-issue-list{gap:6px}.diagnosis-page .ev-lines{margin:0;padding-left:16px;display:grid;gap:2px;font-size:12px;color:var(--ink-2);line-height:1.5}
+.diagnosis-page .vtag{font-size:11px;font-weight:700;padding:3px 7px;border-radius:6px}.diagnosis-page .vtag.p{background:var(--warn-soft);color:#8a5200}.diagnosis-page .vtag.v{background:var(--nature-soft);color:#17663f}
+.diagnosis-page .prs-g li{font-size:12.5px}.diagnosis-page .src-line{font-size:11px;line-height:1.6;color:var(--ink-3);margin:8px 0 0}
+.diagnosis-page .diagnosis-location{display:grid;gap:10px}.diagnosis-page .diagnosis-location .lvb{justify-self:start}
+.diagnosis-page .kvs .kv{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}.diagnosis-page .kvs .kv span{color:var(--ink-3)}.diagnosis-page .kvs .kv b{font-weight:600;text-align:right}
+.diagnosis-page .dg-coverage{display:block}.diagnosis-page .dg-coverage-note{font-size:12px;color:var(--ink-2);margin:0 0 14px}
+.diagnosis-page .dg-coverage-scope h3{font-size:12px;margin:0 0 8px;color:var(--ink-2)}
+.diagnosis-page .bars{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.diagnosis-page .bars .pill{display:grid;grid-template-columns:110px 1fr 40px;gap:10px;align-items:center;font-size:13px;padding:0;border:0;background:none}
+.diagnosis-page .pill .tr{height:8px;background:var(--soft-2);border-radius:999px;overflow:hidden}.diagnosis-page .pill .tr i{display:block;height:100%;border-radius:999px;background:var(--blue);transition:width .6s}
+.diagnosis-page .pill em{font-style:normal;font-size:12px;font-weight:700;color:var(--ink-2);text-align:right;font-variant-numeric:tabular-nums}.diagnosis-page .pill b{font-weight:700}
+.diagnosis-page .bars .pill small{margin-left:6px;font-size:11.5px;grid-column:2 / -1;margin-top:-6px}
+@media(max-width:600px){.diagnosis-page .row2{grid-template-columns:1fr}.diagnosis-page .gsum>div{padding:8px}.diagnosis-page .bars .pill{grid-template-columns:80px 1fr 40px}}

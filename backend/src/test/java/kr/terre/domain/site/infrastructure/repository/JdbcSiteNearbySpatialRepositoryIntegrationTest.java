@@ -113,8 +113,8 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
         // 실행(When): 보호종 최소 공개 반경 설정을 읽는다.
         String speciesMinKm = jdbc.queryForObject("select value from app_setting where key = ?", String.class,
                 "species.min_display_radius_km");
-        // 검증(Then): 참고 프로젝트 기준의 지도 원 1·3·5km가 설치된다.
-        assertThat(radiiKm).isEqualTo("1,3,5");
+        // 검증(Then): V27이 갱신한 기본 지도 원 1·5·10km가 설치된다.
+        assertThat(radiiKm).isEqualTo("1,5,10");
         // 검증(Then): 민감 판정은 분석 원에 포함된 5km를 사용한다.
         assertThat(coreKm).isEqualTo("5");
         // 검증(Then): 5km 미만 보호종 수를 표시하지 않도록 최소값을 설치한다.
@@ -378,14 +378,14 @@ class JdbcSiteNearbySpatialRepositoryIntegrationTest {
             // 정리: 다음 합성 테스트에 이 가상 인증이 남지 않도록 스레드 정보를 지운다.
             SecurityContextHolder.clearContext();
         }
-        // 검증(Then): V17 설정의 1·3·5km 원이 서비스 결과에 적용된다.
-        assertThat(view.radiiM()).containsExactly(1000, 3000, 5000);
+        // 검증(Then): V27 기본 설정의 1·5·10km 원이 서비스 결과에 적용된다.
+        assertThat(view.radiiM()).containsExactly(1000, 5000, 10000);
         // 검증(Then): 국립공원 참고 버퍼를 제외한 세 실제 지정만 목록에 남는다.
         assertThat(view.protectedAreas()).hasSize(3);
         // 검증(Then): 세 습지는 모두 민감 지정으로 별도 목록에도 남는다.
         assertThat(view.sensitiveAreas()).hasSize(3);
-        // 검증(Then): 보호종 수는 공개 허용 5km 반경에 대해서만 전달된다.
-        assertThat(view.species()).extracting(SiteNearbyView.SpeciesCount::radiusM).containsExactly(5000);
+        // 검증(Then): 보호종 수는 최소 공개 반경 이상인 5km·10km에 대해서만 전달된다.
+        assertThat(view.species()).extracting(SiteNearbyView.SpeciesCount::radiusM).containsExactly(5000, 10000);
         // 검증(Then): 관측 자료가 없다는 표시와 고유종 0은 구분된다.
         assertThat(view.speciesLayer()).isFalse();
     }

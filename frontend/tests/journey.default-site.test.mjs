@@ -245,7 +245,7 @@ test('실제 지도 사업장 hook도 site/org 불일치를 선택하지 않는�
   assert.equal(state.site, null); assert.equal(calls.at(-1)[1], null);
 });
 
-test('자동 선택은 목록의 좌표로 즉시 2km 이동하고 늦은 주변 집계가 카메라를 다시 옮기지 않는다', async () => {
+test('자동 선택은 목록의 좌표로 즉시 10km 시야로 이동하고 늦은 주변 집계가 카메라를 다시 옮기지 않는다', async () => {
   const h = harness('framework=TNFD');
   h.owner.pendingNearby = [];
   const selected = [], flights = [];
@@ -259,7 +259,7 @@ test('자동 선택은 목록의 좌표로 즉시 2km 이동하고 늦은 주변
   assert.equal(state.site.id, 7); assert.equal(selected.at(-1)[1], 7);
   assert.equal(h.owner.pendingNearby.length, 1); assert.equal(h.owner.pendingNearby[0].path, '/sites/7/nearby');
   assert.equal(state.nearby.loading, true, '주변 집계를 기다리는 동안에도 카메라 이동은 완료된다');
-  assert.equal(flights.length, 1); assert.deepEqual(flights[0][0], [127.5, 34.8]); assert.equal(flights[0][1], 2000);
+  assert.equal(flights.length, 1); assert.deepEqual(flights[0][0], [127.5, 34.8]); assert.equal(flights[0][1], 10000);
   await ticks(); state = h.render(useSiteState, map, true);
   assert.equal(flights.length, 1, '상세 응답으로 다시 렌더해도 카메라는 그대로다');
   h.owner.pendingNearby[0].resolve({ radiiM: [1000, 3000, 5000] }); await ticks();

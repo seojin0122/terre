@@ -1,7 +1,6 @@
 // 고른 사업장 카드: 등록 값, 민감지역 내 · 근접 판정(기능명세 10행), 분석 반경 안 집계(8행).
 // 진단 없이 지금 위치로 계산한 값이다. 자료가 없으면 0 이 아니라 '데이터 없음'으로 보인다.
 
-import { useEffect, useRef } from 'react';
 import { LoadError } from '../../components/LoadError';
 import type { SiteNearby } from '../../lib/api';
 import { useMapView } from '../scene';
@@ -14,24 +13,16 @@ const dist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m /
 /** "순천만 습지보호지역(습지보호지역)". 이름이 곧 유형이면(백두대간보호지역) 한 번만 */
 const areaName = (a: { name: string; kindName: string }) => (a.name === a.kindName ? a.name : `${a.name}(${a.kindName})`);
 
-export function SiteCard() {
+export function SiteCard({ onEdit, onRemove, busy }: { onEdit?: () => void; onRemove?: () => void; busy?: boolean }) {
   const st = useMapView().sites;
   const s = st.site;
   const n = st.nearby;
-  const ref = useRef<HTMLDivElement>(null);
-  // 지도에서 사업장 점을 눌러 골랐을 때 카드가 패널 아래쪽에 묻히지 않게
-  useEffect(() => {
-    ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [s?.id]);
   if (!s) return null;
 
   return (
-    <div className="site-card" ref={ref}>
-      <div className="site-card-h">
-        <b>{s.name}</b>
-        <button type="button" className="mini" onClick={() => st.chooseSite(null)}>닫기</button>
-      </div>
-      <dl className="kvs">
+    <div className="site-card">
+      <div className="lbl">{s.name}<small><button type="button" className="linkbtn" disabled={busy} onClick={onEdit}>수정</button> · <button type="button" className="linkbtn" disabled={busy} onClick={onRemove}>삭제</button></small></div>
+      <dl className="kvs plain reference-kvs">
         <div>
           <dt>위치</dt>
           <dd>{s.regionName ?? '행정구역 밖(바다 등)'} · {s.lat.toFixed(4)} N, {s.lng.toFixed(4)} E</dd>
@@ -83,9 +74,9 @@ function Judgement({ n }: { n: SiteNearby }) {
     <div className="judge">
       <div className="judge-h">
         <span className={`lvb ${inside ? 'hi' : near ? 'mid' : 'lo'}`}>
-          {inside ? '민감지역 내' : near ? '민감지역 근접' : '민감지역 없음'}
+          {inside ? '민감지역 안' : near ? '민감지역 근처' : '민감지역 없음'}
         </span>
-        <small>판정 반경 {km} km</small>
+        <small>사용한 반경 {km} km</small>
       </div>
       <p className="note">
         {inside
@@ -106,7 +97,7 @@ function RadiusTable({ n }: { n: SiteNearby }) {
   const spMin = n.speciesMinRadiusM;
   return (
     <>
-      <table className="radius-tbl">
+      <table className="tbl compact radius-tbl">
         <thead>
           <tr>
             <th scope="col">반경</th>

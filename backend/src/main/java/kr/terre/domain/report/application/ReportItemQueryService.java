@@ -65,7 +65,14 @@ public class ReportItemQueryService {
 	/** 보고서 화면이 읽는 근거항목 한 줄. model(disclosure.IndicatorSummary · evidence.EvidenceReportRow)을 직접 내보내지 않는다. */
 	public record Item(long indicatorId, String code, String name, String pillar, String evidenceClass, String guide,
 			String disclosureCode, String disclosureName, String leapStage, String inputType, boolean siteScoped,
-			Status status, EvidenceView evidence, ExplanationView explanation, List<SiteView> sites) {
+			Status status, EvidenceView evidence, ExplanationView explanation, List<SiteView> sites,
+			String rule, String supplyChannel, String mvpScope) {
+		public Item(long indicatorId, String code, String name, String pillar, String evidenceClass, String guide,
+				String disclosureCode, String disclosureName, String leapStage, String inputType, boolean siteScoped,
+				Status status, EvidenceView evidence, ExplanationView explanation, List<SiteView> sites) {
+			this(indicatorId, code, name, pillar, evidenceClass, guide, disclosureCode, disclosureName, leapStage,
+					inputType, siteScoped, status, evidence, explanation, sites, null, null, null);
+		}
 	}
 
 	/** 사업장별 지표의 실제 근거·설명과 개별 판정. 기업 전체 상태를 합쳐도 원본 값을 잃지 않는다. */
@@ -371,7 +378,8 @@ public class ReportItemQueryService {
 		return new Item(indicator.id(), indicator.code(), indicator.name(), indicator.pillar(),
 				indicator.evidenceClass(), indicator.guide(), indicator.disclosureCode(), indicator.disclosureName(),
 				indicator.leapStage(), indicator.inputType(), indicator.siteScoped(), status, evidenceViewOf(evidence),
-				explanationViewOf(explanation), sites);
+				explanationViewOf(explanation), sites, indicator.evidenceRule(), indicator.supplyChannel(),
+				indicator.mvpScope());
 	}
 
 	private static EvidenceView evidenceViewOf(EvidenceItem e) {

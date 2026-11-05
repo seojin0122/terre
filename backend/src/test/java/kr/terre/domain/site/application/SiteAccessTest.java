@@ -98,6 +98,9 @@ class SiteAccessTest {
         // 검증(Then): 내부(inside)이므로 거리는 0, 보호지역 자료 유무는 true 다.
         assertThat(facts.nearestSensitiveAreaM()).isEqualTo(0d);
         assertThat(facts.protectedLayerAvailable()).isTrue();
+        assertThat(facts.insideSensitive()).isTrue();
+        assertThat(facts.protectedWithinCore()).isEqualTo(1);
+        assertThat(facts.nearest()).extracting(SiteAccess.NearbySensitiveArea::name).containsExactly("보전지역A");
     }
 
     @Test void 연관없음_보호지역은_빼고_연관있는_것_중_가장_가까운_거리를_남긴다() {
@@ -116,6 +119,9 @@ class SiteAccessTest {
 
         // 검증(Then): 연관없음(P1, 10m)은 제외되고 연관있는 P2(200m)가 남아야 한다 — 더 가깝다고 P1을 쓰면 안 된다.
         assertThat(facts.nearestSensitiveAreaM()).isEqualTo(200d);
+        assertThat(facts.insideSensitive()).isFalse();
+        assertThat(facts.protectedWithinCore()).isEqualTo(1);
+        assertThat(facts.nearest()).extracting(SiteAccess.NearbySensitiveArea::name).containsExactly("P2");
     }
 
     @Test void 근처에_연관있는_보호지역이_없으면_거리는_null이다() {

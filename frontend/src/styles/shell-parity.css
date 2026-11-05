@@ -1,0 +1,34 @@
+/* 일반 완성본 c893701 service.css의 셸·메뉴 규격. 업무 화면과 API 계약은 바꾸지 않는다. */
+:root{--bg:#eef1f5;--soft:#f4f5f7;--soft-2:#e9ecf0;--line:#e3e6eb;--line-2:#cfd5dd;--ink:#111111;--ink-2:#4b5563;--ink-3:#8b929c;--blue:#1e80fd;--blue-2:#5394f2;--blue-soft:#e9f2ff;--blue-line:#b9d5ff;--nature:#1f9d61;--nature-soft:#e6f6ee;--warn:#f08c00;--warn-soft:#fff3e0;--crit:#e5484d;--crit-soft:#fdecec;--act:#7c5cff;--act-soft:#f1edff;--shadow:0 8px 28px rgba(17,24,39,.10);--r:16px;--f-ui:"Pretendard","Noto Sans KR",system-ui,sans-serif}
+.svc{position:fixed;inset:0;display:flex;background:var(--bg);--side-w:224px}
+.svc>.side{position:relative;top:auto;width:224px;flex:none;height:auto;overflow-y:auto;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;z-index:20}
+.svc .side .brand{display:flex;align-items:center;gap:8px;height:auto;padding:4px 8px 18px;white-space:nowrap}
+.svc .side .brand svg{flex:none}
+.svc .side .brand b{font-size:21px;font-weight:800;color:var(--blue);letter-spacing:-.02em}
+.svc .side nav{display:grid;gap:2px;margin-top:0}
+.svc .side nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--ink-2);text-decoration:none;font-weight:600;font-size:14px}
+.svc .side nav a i{font-style:normal;width:18px;text-align:center;color:var(--ink-3)}
+.svc .side nav a:hover{background:var(--soft);color:var(--ink-2)}
+.svc .side nav a.on{background:var(--blue-soft);color:var(--blue)}
+.svc .side nav a.on i{color:var(--blue)}
+.svc .side nav .side-logout{display:flex;align-items:center;gap:10px;padding:10px 12px;border:0;background:none;color:var(--ink-2);font-weight:600;font-size:14px;cursor:pointer;margin-top:10px;border-top:1px solid var(--line);border-radius:0 0 10px 10px;text-align:left}
+.svc .side nav .side-logout i{font-style:normal;width:18px;text-align:center;color:var(--ink-3)}
+.svc .side nav .side-logout:hover{background:var(--soft)}
+.svc .side-f{margin-top:auto;padding:12px;border-top:1px solid var(--line);font-size:13px;font-weight:700;color:var(--ink-2);display:grid;gap:2px}
+.svc .side-f small{font-weight:500;color:var(--ink-3)}
+.svc .side-f span{display:grid;gap:1px}
+.svc .side-f span+span{margin-top:8px}
+.svc .side-f .open-proj{padding-bottom:10px;border-bottom:1px dashed var(--line);word-break:keep-all}
+.svc .side-f .open-proj em{font-style:normal;font-weight:500;color:var(--ink-3)}
+.svc .side-dim{display:none}
+.svc .svc-main{flex:1;min-width:0;overflow:auto}
+.svc.map-mode .svc-main{position:relative;overflow:hidden;padding:0}
+.svc.map-mode .content:has(>.scene){padding:0}
+.svc.map-mode .scene{height:100vh}
+.svc .menu-btn.float{position:fixed;top:10px;left:10px;z-index:18;background:#fff;border-radius:10px;box-shadow:var(--shadow);width:40px;height:40px}
+@media(max-width:860px){
+  .svc>.side{position:fixed;top:0;bottom:0;left:0;transform:translateX(-100%);transition:transform .2s}
+  .svc.menu-open>.side{transform:none}
+  .svc.menu-open>.side-dim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:19}
+  .svc .menu-btn{display:block}
+}

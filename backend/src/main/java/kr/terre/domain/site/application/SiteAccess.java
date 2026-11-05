@@ -116,12 +116,21 @@ public class SiteAccess {
         var site = findOwned(actor, id);
         var radii = List.of(reachM);
         var summary = nearbySpatial.areaLayerSummary(site, radii);
-        Double nearest = nearbySpatial.protectedAreas(site, radii).stream()
+        var hits = nearbySpatial.protectedAreas(site, radii);
+        Double nearest = hits.stream()
                 .filter(AreaHit::sensitiveArea)
                 .map(hit -> hit.candidate().inside() ? 0d : hit.candidate().distanceM())
                 .min(Double::compare)
                 .orElse(null);
-        return new LocationFacts(nearest, summary.sensitiveLayer());
+        List<NearbySensitiveArea> sensitive = hits.stream().filter(AreaHit::sensitiveArea)
+                .sorted(java.util.Comparator.comparingDouble(hit -> hit.candidate().distanceM()))
+                .map(hit -> new NearbySensitiveArea(hit.candidate().kind(), hit.kindName(), hit.name(),
+                        hit.candidate().distanceM(), hit.candidate().inside())).toList();
+        int designatedCount = (int) hits.stream().filter(AreaHit::sensitiveArea)
+                .filter(hit -> hit.candidate().designated() && hit.candidate().inRadius(reachM)).count();
+        return new LocationFacts(nearest, summary.sensitiveLayer(),
+                hits.stream().filter(AreaHit::sensitiveArea).anyMatch(hit -> hit.candidate().inside()),
+                designatedCount, sensitive);
     }
 
     /**
@@ -210,7 +219,16 @@ public class SiteAccess {
     public record IndustryProfile(long id, String industryCode, String energySource, long inputRevision) {}
 
     /** 가장 가까운 "연관있음" 보호지역까지 거리(없으면 null)와 보호지역 자료 유무. */
-    public record LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable) {}
+    public record LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable,
+            Boolean insideSensitive, Integer protectedWithinCore, List<NearbySensitiveArea> nearest) {
+        public LocationFacts { nearest = nearest == null ? List.of() : List.copyOf(nearest); }
+        public LocationFacts(Double nearestSensitiveAreaM, boolean protectedLayerAvailable) {
+            this(nearestSensitiveAreaM, protectedLayerAvailable, null, null, List.of());
+        }
+    }
+
+    /** 공개 보호지역의 진단 당시 이름·거리만 담는다. 관측종 위치는 포함하지 않는다. */
+    public record NearbySensitiveArea(String kind, String kindName, String name, double distanceM, boolean inside) {}
 
     /** 사업장이 입력한 사업 활동 정보(면적·공정·규모·원료·활동 설명·지역코드). 진단 입력 스냅샷에 쓴다. */
     public record SiteInputSnapshot(BigDecimal areaHa, String processText, String scaleText,

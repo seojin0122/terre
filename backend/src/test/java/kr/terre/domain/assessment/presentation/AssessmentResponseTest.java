@@ -16,6 +16,40 @@ import tools.jackson.databind.ObjectMapper;
 class AssessmentResponseTest {
 
     @Test
+    void 위치와_그룹_요약은_저장된_값만_선별하고_관측좌표를_노출하지_않는다() throws Exception {
+        var saved = view(Map.of(), Map.of(), List.of(), List.of(
+                row("code", "FIRST1", "name", "확인1", "group", "FIRST"),
+                row("code", "NONE", "name", "해당없음", "group", "NOT_RELEVANT")));
+        var spatial = row("locationLevel", "HIGH", "coreRadiusM", 5000,
+                "protectedLayerAvailable", true, "nearestSensitiveAreaM", 123.5,
+                "insideSensitive", false, "protectedWithinCore", 2, "endangeredWithinCore", 3,
+                "locationReasons", List.of("저장된 위치 근거"),
+                "nearest", List.of(row("kind", "NATURE_RESERVE", "name", "저장된 보호지역", "distanceM", 123.5,
+                        "inside", false, "privateToken", "secret")),
+                "observations", List.of(row("lat", 35.1, "lng", 127.2)), "privateToken", "secret");
+        var original = new AssessmentView(saved.id(), saved.createdAt(), saved.stale(), saved.staleReason(),
+                saved.site(), saved.input(), saved.summary(), spatial, saved.resultSnapshot());
+        var selection = new IssueAccessService.Selection(
+                new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0), List.of("FIRST1", "NONE"));
+        var response = AssessmentResponse.from(original, selection);
+        assertThat(response.summary().groupCounts()).containsEntry("FIRST", 1).containsEntry("CHECK", 0)
+                .doesNotContainKey("NOT_RELEVANT");
+        assertThat(response.summary().locationLevel()).isEqualTo("HIGH");
+        assertThat(response.summary().coreRadiusM()).isEqualTo(5000);
+        assertThat(response.summary().protectedLayerAvailable()).isTrue();
+        assertThat(response.spatial().nearestSensitiveAreaM()).isEqualTo(123.5);
+        assertThat(response.summary().speciesWithinCore()).isNull();
+        assertThat(response.summary().insideSensitive()).isFalse();
+        assertThat(response.summary().protectedWithinCore()).isEqualTo(2);
+        assertThat(response.summary().endangeredWithinCore()).isEqualTo(3);
+        assertThat(response.summary().locationReasons()).containsExactly("저장된 위치 근거");
+        assertThat(response.spatial().nearest()).extracting(AssessmentResponse.NearProtectedArea::name)
+                .containsExactly("저장된 보호지역");
+        var json = new ObjectMapper().writeValueAsString(response);
+        assertThat(json).doesNotContain("observations", "privateToken", "secret", "35.1", "127.2");
+    }
+
+    @Test
     void 정상_추천0개와_추천을_보존하지_않은_과거진단을_구분한다() {
         var original = view(Map.of(), Map.of(), List.of(), List.of());
         var context = new IssueAccessService.Context(false, null, false, "AVAILABLE", List.of(), 0);

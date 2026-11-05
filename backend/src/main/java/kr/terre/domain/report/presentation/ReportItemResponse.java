@@ -18,7 +18,8 @@ import kr.terre.domain.report.model.IndicatorFulfillment.Status;
  */
 public record ReportItemResponse(long id, String code, String name, String pillar, String disclosureCode,
 		String disclosureName, String leapStage, String evidenceClass, String inputType, String requiredData,
-		String status, Evidence evidence, Explanation explanation, List<Site> sites) {
+		String status, Evidence evidence, Explanation explanation, List<Site> sites, String rule,
+		String supplyChannel, String mvpScope, boolean siteScoped) {
 
 	/** 사업장별 지표에서 각 사업장의 판정과 실제 근거·설명을 잃지 않고 제공한다. */
 	public record Site(long siteId, String siteName, String status, Evidence evidence, Explanation explanation) {
@@ -38,7 +39,8 @@ public record ReportItemResponse(long id, String code, String name, String pilla
 		return new ReportItemResponse(item.indicatorId(), item.code(), item.name(), item.pillar(),
 				item.disclosureCode(), item.disclosureName(), item.leapStage(), item.evidenceClass(),
 				item.inputType(), item.guide(), statusOf(item.status()), evidenceOf(item.evidence()),
-				explanationOf(item.explanation()), item.sites().stream().map(ReportItemResponse::siteOf).toList());
+				explanationOf(item.explanation()), item.sites().stream().map(ReportItemResponse::siteOf).toList(),
+				item.rule(), item.supplyChannel(), item.mvpScope(), item.siteScoped());
 	}
 
 	private static Site siteOf(SiteView site) {

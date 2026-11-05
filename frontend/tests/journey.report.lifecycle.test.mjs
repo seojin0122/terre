@@ -42,7 +42,8 @@ before(async () => {
   };
   for (const [path, name] of [['../components/ConflictNotice','ConflictNotice'],['../components/LoadError','LoadError'],
     ['./ReportEvidenceList','ReportEvidenceList'],['./ReportItemAction','ReportItemAction'],['./ReportExport','ReportExport'],
-    ['./ReportFrameworkPicker','FrameworkPickerModal'],['./ReportLeap','ReportLeap'],['./ReportReadiness','ReportReadiness']]) {
+    ['./ReportFrameworkPicker','FrameworkPickerModal'],['./ReportLeap','ReportLeap'],['./ReportReadiness','ReportReadiness'],
+    ['./ReportCrosswalk','ReportCrosswalk']]) {
     modules[path] = `export function ${name}(){return null}`;
   }
   const jsx = '\0report-lifecycle-jsx';
@@ -78,7 +79,14 @@ function harness() {
   };
   const find = predicate => { const node = nodes(tree).find(predicate); assert.ok(node); return node; };
   const saved = () => {
-    find(n => n.type === 'button' && text(n) === '공시 기준 바꾸기').props.onClick(); render();
+    // 탭이 하위 컴포넌트로 분리되어도 실제 제품 버튼의 핸들러를 실행한다.
+    const tabs = find(n => typeof n.type === 'function' && n.type.name === 'FrameworkTabs');
+    active = { slots: [], cursor: 0, effects: [] };
+    let tabTree;
+    try { tabTree = tabs.type(tabs.props); } finally { active = null; }
+    const changeButton = nodes(tabTree).find(n => n.type === 'button' && text(n) === '공시 기준 바꾸기');
+    assert.ok(changeButton);
+    changeButton.props.onClick(); render();
     return find(n => typeof n.type === 'function' && n.type.name === 'FrameworkPickerModal').props.onSaved;
   };
   render();
