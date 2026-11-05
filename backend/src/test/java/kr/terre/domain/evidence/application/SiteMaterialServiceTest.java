@@ -56,6 +56,10 @@ class SiteMaterialServiceTest {
         order.verify(tx).commit(any());
         verify(uploads,never()).discard(any());
     }
+    @Test void 기존_업로드처럼_확장자_뒤_공백과_대문자를_허용한다() {
+        assertThat(service.register(owner,3,metadata,"원본.PDF ",10,()->null).material()).isEqualTo(material);
+        verify(uploads).stage(eq(owner),eq("원본.PDF "),eq(10L),any());
+    }
     @Test void 커밋시점에_실패해도_이번요청의_신규파일을_정리한다() {
         doThrow(new TransactionSystemException("synthetic commit failure")).when(tx).commit(any());
         assertThatThrownBy(()->service.register(owner,3,metadata,"원본.pdf",10,()->null)).isInstanceOf(TransactionSystemException.class);

@@ -38,6 +38,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -152,6 +153,17 @@ class SiteMaterialIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id));
         assertThat(count("evidence")).isZero();
         assertThat(count("pdf_analysis")).isZero();
+    }
+
+    @Test void 기존_업로드와_같이_파일명_공백을_정리하고_대문자_PDF를_등록한다() throws Exception {
+        var result=mvc.perform(multipart("/api/v1/sites/"+site+"/materials")
+                .file(new MockMultipartFile("file","synthetic.PDF ","application/pdf",original))
+                .file(new MockMultipartFile("metadata","metadata.json","application/json",json.writeValueAsBytes(metadata("POST_SURVEY"))))
+                .with(authentication(owner))).andExpect(status().isCreated()).andReturn();
+        long upload=json.readTree(result.getResponse().getContentAsString()).get("uploadId").asLong();
+        assertThat(jdbc.queryForObject("SELECT file_name FROM upload WHERE id=?",String.class,upload)).isEqualTo("synthetic.PDF");
+        mvc.perform(get("/api/v1/uploads/"+upload+"/file").with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(content().bytes(original));
     }
 
     @ParameterizedTest @ValueSource(ints={-1,0,3,501})
@@ -440,6 +452,24 @@ class SiteMaterialIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(manual(upload)))
                 .andExpect(status().isBadRequest());
         assertThat(count("evidence")).isZero();
+    }
+
+    @ParameterizedTest @ValueSource(strings={"GRI 101-7-a","GRI 101-7-b"})
+    void 환경상태_지표는_배출량_금지_안내가_있어도_원본첨부와_요약검토를_허용한다(String code) throws Exception {
+        var material=register("POST_SURVEY");
+        long upload=material.get("uploadId").asLong();
+        long target=indicator(code,true);
+        jdbc.update("UPDATE indicator SET name='환경 상태와 조치',required_data=? WHERE id=?",
+                "주변 환경 농도이며 오염물질 배출량 지표로 사용하지 않음",target);
+        replace(material.get("id").asLong(),0,List.of(row("BOD","1~2",1)));
+        mvc.perform(put("/api/v1/report/items/"+target+"/evidence?site="+site).with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(manual(upload))).andExpect(status().isOk());
+        review(admin);
+        var requests=ArgumentCaptor.forClass(Request.class);
+        verify(analyzer).review(requests.capture());
+        var matching=requests.getValue().items().stream().filter(i -> i.indicator().id()==target).findFirst().orElseThrow();
+        assertThat(matching.sources()).extracting(Source::kind).contains("SURVEY_SUMMARY","SURVEY_EVIDENCE");
+        assertThat(count("evidence")).isEqualTo(1L);
     }
 
     @Test void 기존_미분류_원본은_종전처럼_같은_기업의_다른_사업장에_연결할_수_있다() throws Exception {

@@ -69,10 +69,13 @@ public final class CompanyReviewRules {
         String framework=normalized(frameworkValue).replaceAll("[^a-z0-9]","");
         String quantity=normalized(Objects.toString(name,"")+" "+Objects.toString(requirements,""));
         String compact=quantity.replaceAll("\\s+","");
-        return (framework.contains("gri") && code.equals("1016c")) || code.equals("gri1016c")
+        if ((framework.contains("gri") && code.equals("1016c")) || code.equals("gri1016c")
                 || (framework.contains("tnfd") && Set.of("c21","c24").contains(code))
-                || Set.of("tnfdc21","tnfdc24").contains(code)
-                || compact.contains("배출량") || compact.contains("배출질량")
+                || Set.of("tnfdc21","tnfdc24").contains(code)) return true;
+        // 고객사가 요약표·조치의 연결 대상으로 정한 코드는 안내문의 배출량 언급과 구분한다.
+        if ((framework.contains("gri") && Set.of("1017a","1017b").contains(code))
+                || Set.of("gri1017a","gri1017b").contains(code)) return false;
+        return compact.contains("배출량") || compact.contains("배출질량")
                 || quantity.matches("(?s).*\\bemissions?\\b.*\\b(?:mass|amount|quantity)\\b.*")
                 || quantity.matches("(?s).*\\b(?:mass|amount|quantity)\\b.*\\bemissions?\\b.*");
     }

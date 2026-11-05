@@ -495,8 +495,10 @@ class CompanyReviewIntegrationTest {
         assertThat(again.review().id()).isEqualTo(saved.id());
         assertThat(again.review().findings()).isEqualTo(saved.findings());
     }
-    @Test void 이전_회사검토_버전은_보존하고_새_정책_검토와_구분한다() throws Exception {
-        String previousVersion=screener.version()+":company-review-v4";
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"company-review-v4","company-review-v5"})
+    void 이전_회사검토_버전은_보존하고_새_정책_검토와_구분한다(String previousPolicy) throws Exception {
+        String previousVersion=screener.version()+":"+previousPolicy;
         var previous=reviews.claim(org,member,sources.capture(org,criteria,previousVersion),false);
         reviews.finish(previous.review().id(),previous.token(),Status.SUCCEEDED,null);
         String snapshot=jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,previous.review().id());
@@ -505,7 +507,7 @@ class CompanyReviewIntegrationTest {
                 .andExpect(jsonPath("$.analyzerVersion").value(previousVersion));
         var current=start(false);
         assertThat(current.get("id").asLong()).isNotEqualTo(previous.review().id());
-        assertThat(current.get("analyzerVersion").asString()).endsWith(":company-review-v5");
+        assertThat(current.get("analyzerVersion").asString()).endsWith(":company-review-v6");
         assertThat(jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,previous.review().id()))
                 .isEqualTo(snapshot);
     }
@@ -531,7 +533,7 @@ class CompanyReviewIntegrationTest {
                     Long.class,org,framework,"{\"items\":[{\"evidence\":{\""+key+"\":\""+surveyUpload+"\",\"valueText\":\"BOD 2 mg/L\"}},"
                             +"{\"evidence\":{\"uploadId\":"+upload+",\"valueText\":\"Annual mass 2 t\"}}]}"));
         }
-        var captured=sources.capture(org,criteria,"synthetic:company-review-v5");
+        var captured=sources.capture(org,criteria,"synthetic:company-review-v6");
         var survey=captured.snapshot().sources().stream().filter(s -> s.ref().equals("evidence:"+surveyEvidence)).findFirst().orElseThrow();
         assertThat(survey.kind()).isEqualTo("SURVEY_EVIDENCE");
         assertThat(survey.content()).contains("BOD 2 mg/L");

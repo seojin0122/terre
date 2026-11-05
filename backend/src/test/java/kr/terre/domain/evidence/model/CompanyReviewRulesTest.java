@@ -196,6 +196,16 @@ class CompanyReviewRulesTest {
         assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A","Emission control measures",null)).isFalse();
     }
 
+    @Test void 환경상태_공식코드는_배출량_금지_안내가_있어도_조사자료를_허용한다() {
+        for(String code:List.of("101-7-a","101-7-b")) {
+            String requirements="주변 환경 농도이며 오염물질 배출량 지표로 사용하지 않음";
+            assertThat(CompanyReviewRules.requiresEmissionQuantity("GRI",code,"환경 상태 및 조치",requirements)).isFalse();
+            assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","GRI "+code,"환경 상태 및 조치",requirements)).isFalse();
+        }
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("GRI","101-6-c","배출량","주변 농도는 배출량으로 사용하지 않음")).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","101-7-a","오염물질 배출량",null)).isTrue();
+    }
+
     @Test void 사후조사_수동입력과_승인근거도_다른_배출량_지표로_재활용하지_않는다() {
         var state=new PdfAnalysis.Definition(70,"GRI","101-7-a","환경 상태 변화","기준값과 현재값","file",true);
         for(var emission:List.of(

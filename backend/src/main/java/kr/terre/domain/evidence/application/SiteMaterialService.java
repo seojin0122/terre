@@ -43,7 +43,7 @@ public class SiteMaterialService {
             String fileName,long sizeBytes,InputStreamSource content) {
         if(actor.role()!=MemberRole.CORP || actor.orgId()==null) throw new CustomException(ErrorCode.FORBIDDEN);
         long orgId=sites.orgIdOf(actor,siteId);
-        String extension=UploadFileType.extension(fileName==null?"":fileName);
+        String extension=UploadFileType.extension(fileName==null?"":fileName.trim());
         if(metadata==null || metadata.type()==SiteMaterial.Type.POST_SURVEY && !extension.equals("pdf")
                 || metadata!=null && metadata.type()!=SiteMaterial.Type.POST_SURVEY && !List.of("pdf","xlsx").contains(extension))
             throw new CustomException(ErrorCode.UPLOAD_TYPE_INVALID);
