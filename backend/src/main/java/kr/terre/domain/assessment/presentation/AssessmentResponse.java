@@ -14,7 +14,7 @@ import kr.terre.domain.setting.application.IssueAccessService;
  */
 public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stale, String staleReason,
         SiteView site, InputView input, SummaryView summary, List<PressureView> pressures, List<IssueView> issues,
-        Integer issueLimit, List<TableVersionView> tableVersions, boolean actionSnapshotAvailable) {
+        Integer issueLimit, List<TableVersionView> tableVersions, boolean actionSnapshotAvailable, SpatialView spatial) {
 
     /** 사업장 헤더(번호·소속 기업·이름). 소유권이 확인된 지금 값이다(과거 진단 결과와 별개). */
     public record SiteView(long id, long orgId, String name) {}
@@ -27,7 +27,14 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
     public record IndustryView(String code, String name, String isicCodes, boolean multiIsic,
             boolean multiActivity, String energySource, Object industryMapping) {}
 
-    public record SummaryView(IndustryView industry) {}
+    public record SummaryView(IndustryView industry, Map<String, Integer> groupCounts, String locationLevel,
+            Integer coreRadiusM, Boolean protectedLayerAvailable, List<String> locationReasons,
+            Boolean insideSensitive, Integer protectedWithinCore, Integer speciesWithinCore,
+            Integer endangeredWithinCore, Integer endangeredVerified) {}
+
+    /** 진단 당시 저장된 위치 판단만 공개한다. 관측 좌표나 현재 주변 조회값은 포함하지 않는다. */
+    public record SpatialView(Double nearestSensitiveAreaM, List<NearProtectedArea> nearest) {}
+    public record NearProtectedArea(String kind, String kindName, String name, Double distanceM, Boolean inside) {}
 
     /** 압력 하나(결과 스냅샷 값 그대로, driver 도 저장 때 고정한 값이다). */
     public record PressureView(String code, String name, String driver, String level, String levelLabel,
@@ -121,9 +128,19 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
         SiteView siteView = new SiteView(view.site().id(), view.site().orgId(), view.site().name());
 
+        Map<String, Object> spatial = view.spatial() == null ? Map.of() : view.spatial();
+        SummaryView summaryView = new SummaryView(industryView, groupCounts(snapshot),
+                firstString(summary, spatial, "locationLevel"),
+                firstInteger(summary, spatial, "coreRadiusM"),
+                firstBoolean(summary, spatial, "protectedLayerAvailable"), firstStrings(summary, spatial, "locationReasons"),
+                firstBoolean(summary, spatial, "insideSensitive"), firstInteger(summary, spatial, "protectedWithinCore"),
+                firstInteger(summary, spatial, "speciesWithinCore"), firstInteger(summary, spatial, "endangeredWithinCore"),
+                firstInteger(summary, spatial, "endangeredVerified"));
+        Object nearest = spatial.get("nearestSensitiveAreaM");
         return new AssessmentResponse(view.id(), view.createdAt(), view.stale(), view.staleReason(), siteView,
-                inputView, new SummaryView(industryView), pressures, issues, issueLimit, tableVersions,
-                snapshot.get("recommendations") instanceof List<?>);
+                inputView, summaryView, pressures, issues, issueLimit, tableVersions,
+                snapshot.get("recommendations") instanceof List<?>,
+                new SpatialView(nearest instanceof Number n ? n.doubleValue() : null, nearestAreas(spatial.get("nearest"))));
     }
 
     /** 이슈 열람 제한에 쓸 Issue 목록(코드·순위·그룹)을 결과 스냅샷에서 뽑는다. rank 는 저장된 순서(1부터)다. */
@@ -147,6 +164,50 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
     private static boolean bool(Map<String, Object> map, String key) {
         return Boolean.TRUE.equals(map.get(key));
+    }
+
+    private static Map<String, Integer> groupCounts(Map<String, Object> snapshot) {
+        if (!(snapshot.get("issues") instanceof List<?> rows)) return null;
+        Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        List.of("FIRST", "CHECK", "REFERENCE", "INCALCULABLE").forEach(key -> counts.put(key, 0));
+        for (Object item : rows) {
+            if (!(item instanceof Map<?, ?> row) || !(row.get("group") instanceof String group)) return null;
+            if (counts.containsKey(group)) counts.put(group, counts.get(group) + 1);
+            else if (!"NOT_RELEVANT".equals(group)) return null;
+        }
+        return counts;
+    }
+
+    private static Integer integer(Object value) { return value instanceof Number n ? n.intValue() : null; }
+    private static Boolean booleanValue(Object value) { return value instanceof Boolean b ? b : null; }
+    private static String firstString(Map<String, Object> first, Map<String, Object> second, String key) {
+        String value = string(first, key); return value != null ? value : string(second, key);
+    }
+    private static Integer firstInteger(Map<String, Object> a, Map<String, Object> b, String key) {
+        Integer value = integer(a.get(key)); if (value != null) return value;
+        return integer(b.get(key));
+    }
+    private static Boolean firstBoolean(Map<String, Object> a, Map<String, Object> b, String key) {
+        Boolean value = booleanValue(a.get(key)); return value != null ? value : booleanValue(b.get(key));
+    }
+    private static List<String> strings(Object value) {
+        return value instanceof List<?> list ? list.stream().filter(String.class::isInstance).map(String.class::cast).toList() : List.of();
+    }
+    private static List<String> firstStrings(Map<String, Object> first, Map<String, Object> second, String key) {
+        return strings(first.get(key) instanceof List<?> ? first.get(key) : second.get(key));
+    }
+    private static List<NearProtectedArea> nearestAreas(Object value) {
+        if (!(value instanceof List<?> rows)) return null;
+        List<NearProtectedArea> result = new ArrayList<>();
+        for (Object item : rows) {
+            if (!(item instanceof Map<?, ?> raw)) continue;
+            Object name = raw.get("name"), distance = raw.get("distanceM");
+            if (!(name instanceof String) || !(distance instanceof Number n)) continue;
+            result.add(new NearProtectedArea(raw.get("kind") instanceof String kind ? kind : null,
+                    raw.get("kindName") instanceof String kindName ? kindName : null, (String) name,
+                    n.doubleValue(), booleanValue(raw.get("inside"))));
+        }
+        return result;
     }
 
     /** 이슈 행에 저장된 근거 문자열 목록을 읽는다. 예전 진단(저장 때 evidence 를 안 남겼던 자료)은 빈 목록이다. */

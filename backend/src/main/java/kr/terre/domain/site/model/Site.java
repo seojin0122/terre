@@ -6,7 +6,16 @@ import java.math.RoundingMode;
 /** 사업장. 대표 위치(lat, lng)와 영역(boundary, 없을 수 있음)을 가진다. */
 public record Site(Long id, long orgId, String name, double lat, double lng, String industryCode,
 		BigDecimal areaHa, SiteBoundary boundary, String energySource, String activityNote,
-		String processText, String scaleText, String materialText, String regionCode) {
+		String processText, String scaleText, String materialText, String regionCode,
+		String locationLevel, Integer priorityFirst, Integer priorityCheck) {
+
+	/** 최근 진단 표시가 없는 기존 생성·수정 경로와의 호환 생성자. 요약은 조회 전용이다. */
+	public Site(Long id, long orgId, String name, double lat, double lng, String industryCode,
+			BigDecimal areaHa, SiteBoundary boundary, String energySource, String activityNote,
+			String processText, String scaleText, String materialText, String regionCode) {
+		this(id, orgId, name, lat, lng, industryCode, areaHa, boundary, energySource, activityNote,
+				processText, scaleText, materialText, regionCode, null, null, null);
+	}
 
 	public Site(Long id, long orgId, String name, double lat, double lng, String industryCode,
 			BigDecimal areaHa, SiteBoundary boundary, String energySource, String activityNote,

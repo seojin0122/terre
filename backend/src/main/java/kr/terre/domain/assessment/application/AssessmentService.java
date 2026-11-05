@@ -309,6 +309,17 @@ public class AssessmentService {
         spatial.put("protectedLayerAvailable", ctx.facts().protectedLayerAvailable());
         spatial.put("speciesPresent", ctx.speciesPresent());
         spatial.put("coreRadiusM", ctx.coreRadiusM());
+        // 이 진단을 계산할 때 이미 읽은 공간 사실만 고정한다. 과거 조회에서는 다시 계산하지 않는다.
+        spatial.put("insideSensitive", ctx.facts().insideSensitive());
+        spatial.put("protectedWithinCore", ctx.facts().protectedWithinCore());
+        spatial.put("nearest", ctx.facts().nearest().stream().map(area -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("kind", area.kind()); row.put("kindName", area.kindName()); row.put("name", area.name());
+            row.put("distanceM", area.distanceM()); row.put("inside", area.inside());
+            return row;
+        }).toList());
+        spatial.put("endangeredWithinCore", ctx.endangeredWithinCore());
+        spatial.put("locationReasons", List.of(locationReasonOf(ctx)));
 
         // 11) 분석 반경들(analysis.radii_km, m 단위)과 이번에 쓴 설정값을 만든다.
         List<Integer> radiusM = Arrays.stream(appSettings.get("analysis.radii_km").split(","))
@@ -515,16 +526,19 @@ public class AssessmentService {
         int coreRadiusM = coreRadiusM();
         SiteAccess.LocationFacts facts = siteAccess.locationFacts(actor, siteId, coreRadiusM);
         SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
-        boolean species = speciesPresent(point.lat(), point.lng(), coreRadiusM);
+        var speciesSummary = speciesService.summarize(point.lat(), point.lng(), List.of(coreRadiusM));
+        var coreSpecies = speciesSummary.counts().stream().filter(count -> count.radiusM() == coreRadiusM).findFirst();
+        boolean species = coreSpecies.map(count -> count.total() > 0).orElse(false);
         HexMapRules.Location location = HexMapRules.location(
                 facts.nearestSensitiveAreaM(), species, facts.protectedLayerAvailable(), coreRadiusM);
         int locationScore = repository.locationLevelScores().getOrDefault(location.name(), 0);
-        return new LocationContext(location, locationScore, facts, species, coreRadiusM);
+        return new LocationContext(location, locationScore, facts, species, coreRadiusM,
+                speciesSummary.datasetPresent() ? coreSpecies.map(count -> count.total()).orElse(null) : null);
     }
 
     /** 위치 민감도 판정에 쓰는 모든 값을 한곳에 묶은 값. */
     private record LocationContext(HexMapRules.Location location, int locationScore,
-            SiteAccess.LocationFacts facts, boolean speciesPresent, int coreRadiusM) {}
+            SiteAccess.LocationFacts facts, boolean speciesPresent, int coreRadiusM, Long endangeredWithinCore) {}
 
     /** 핵사곤 지도와 공유하는 확인 우선 그룹 임계값(priority.*)을 읽는다. */
     private HexSettings hexSettings() {
@@ -534,12 +548,6 @@ public class AssessmentService {
     /** 진단의 위치 판정·보호지역/보호종 조회 반경(analysis.core_radius_km, m 단위)을 읽는다. */
     private int coreRadiusM() {
         return kmToM(appSettings.get("analysis.core_radius_km"));
-    }
-
-    /** 대표점 반경 안에 양성(그레이드 I·II 보호종) 관측 기록이 실제로 있는지 본다. */
-    private boolean speciesPresent(double lat, double lng, int radiusM) {
-        return speciesService.summarize(lat, lng, List.of(radiusM)).counts().stream()
-                .anyMatch(count -> count.radiusM() == radiusM && count.total() > 0);
     }
 
     /** km 문자열을 반올림한 m 정수로 바꾼다. */

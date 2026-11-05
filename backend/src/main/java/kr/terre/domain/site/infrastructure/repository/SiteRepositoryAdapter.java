@@ -63,7 +63,8 @@ class SiteRepositoryAdapter implements SiteRepository {
 		// 5) 번호(id)가 붙은 도메인 값으로 돌려준다. 나머지 값은 저장 전 그대로다
 		return new Site(saved.getId(), site.orgId(), site.name(), site.lat(), site.lng(), site.industryCode(),
 				site.areaHa(), site.boundary(), site.energySource(), site.activityNote(), site.processText(),
-				site.scaleText(), site.materialText(), saved.getRegionCode());
+				site.scaleText(), site.materialText(), saved.getRegionCode(),
+				saved.getLocationLevel(), saved.getPriorityFirst(), saved.getPriorityCheck());
 	}
 
 	@Override
@@ -102,7 +103,8 @@ class SiteRepositoryAdapter implements SiteRepository {
 	private static Site toDomain(SiteEntity e) {
 		return new Site(e.getId(), e.getOrgId(), e.getName(), e.getGeom().getY(), e.getGeom().getX(),
 				e.getIndustryCode(), e.getAreaHa(), e.getBoundary() == null ? null : toBoundary(e.getBoundary()),
-				e.getEnergySource(), e.getActivityNote(), e.getProcessText(), e.getScaleText(), e.getMaterialText(), e.getRegionCode());
+				e.getEnergySource(), e.getActivityNote(), e.getProcessText(), e.getScaleText(), e.getMaterialText(), e.getRegionCode(),
+				e.getLocationLevel(), e.getPriorityFirst(), e.getPriorityCheck());
 	}
 
 	// JTS MultiPolygon 을 폴리곤 → 고리 → 위치(경도, 위도) 구조의 SiteBoundary 로 바꾼다

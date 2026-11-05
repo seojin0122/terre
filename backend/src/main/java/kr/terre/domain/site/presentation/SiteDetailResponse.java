@@ -15,7 +15,8 @@ public record SiteDetailResponse(long id, long orgId, String orgName, String nam
 		boolean multiIsic, String energyMode,
 		String energySource, BigDecimal areaHa, boolean hasBoundary, String activityNote, String processText,
 		String scaleText, String materialText, JsonNode boundary, IndustryMappingDetails industryMapping,
-		String sidoCode, String sidoName, String sggCode, String sggName) {
+		String sidoCode, String sidoName, String sggCode, String sggName,
+		String locationLevel, Integer priorityFirst, Integer priorityCheck) {
 
 	/** 서비스 결과(사업장 + 기업 이름 + 업종 이름)를 상세 응답으로 바꾼다. 도메인 객체를 그대로 내보내지 않는다. */
 	public static SiteDetailResponse from(SiteView view) {
@@ -33,6 +34,7 @@ public record SiteDetailResponse(long id, long orgId, String orgName, String nam
 				site.processText(), site.scaleText(), site.materialText(),
 				GeoJsonBoundaryMapper.toGeoJson(site.boundary()), IndustryMappingDetails.from(view.industryMapping()),
 				region == null ? null : region.sidoCode(), region == null ? null : region.sidoName(),
-				region == null ? null : region.sggCode(), region == null ? null : region.sggName());
+				region == null ? null : region.sggCode(), region == null ? null : region.sggName(),
+				site.locationLevel(), site.priorityFirst(), site.priorityCheck());
 	}
 }
