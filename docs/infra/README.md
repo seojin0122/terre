@@ -12,6 +12,7 @@
 |---|---|---|
 | [01-service-flow-analysis.md](01-service-flow-analysis.md) | 인프라 요구사항 정의 (Jira S15P31C107-89): 가용 자원 · 기능 흐름 · 데이터 규모 · 운영 · 보호 요구 · 요구사항 표 | 2026-10-23 |
 | [02-current-structure.md](02-current-structure.md) | 현재 구조 · 의존성 분석 (Jira S15P31C107-90): 실행 위치 · 통신 · 저장과 공유 · 빌드와 Runner. 완성 구조(참고 비교)와 현재 상태를 나눠 적음 | 2026-10-23 |
+| [10-gms-analysis-handoff.md](10-gms-analysis-handoff.md) | GMS PDF 분석 운영 인계 (Jira S15P31C107-147) · 현재 설정, 합성 자료 검증, 운영 활성화와 복귀 | 2026-11-04 |
 
 ## 파일 이름 규칙
 
