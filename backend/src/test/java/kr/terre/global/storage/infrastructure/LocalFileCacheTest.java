@@ -122,6 +122,39 @@ class LocalFileCacheTest {
 	}
 
 	@Test
+	void 쓰는_중인_사본은_오래됐어도_지우지_않는다() throws Exception {
+		// 시간 유예(60초)로는 긴 분석(최대 900초)을 보호할 수 없다. 쓰는 사람이 있으면 남겨야 한다
+		LocalFileCache cache = cache(3000);
+		Path keep = cache.put("7/쓰는중.pdf", new ByteArrayInputStream(new byte[1500]));
+		age("7/쓰는중.pdf", 30);
+		cache.acquire(keep);
+
+		cache.put("7/새것.pdf", new ByteArrayInputStream(new byte[2000]));
+
+		assertThat(keep).exists();
+	}
+
+	@Test
+	void 마지막_사용자가_놓아_준_뒤에야_정리_대상이_된다() throws Exception {
+		LocalFileCache cache = cache(3000);
+		Path shared = cache.put("7/공유.pdf", new ByteArrayInputStream(new byte[1500]));
+		age("7/공유.pdf", 30);
+		cache.acquire(shared);
+		cache.acquire(shared);
+
+		// 한 명만 놓아 줬으면 아직 쓰는 중이다
+		cache.release(shared);
+		cache.put("7/채움1.pdf", new ByteArrayInputStream(new byte[2000]));
+		assertThat(shared).exists();
+
+		// 마지막 사용자가 놓아 주면 그때부터 지울 수 있다
+		cache.release(shared);
+		age("7/채움1.pdf", 30);
+		cache.put("7/채움2.pdf", new ByteArrayInputStream(new byte[2000]));
+		assertThat(shared).doesNotExist();
+	}
+
+	@Test
 	void 받는_중인_조각은_정리_대상이_아니다() throws Exception {
 		LocalFileCache cache = cache(1000);
 		Path dir = Files.createDirectories(root.resolve("7"));

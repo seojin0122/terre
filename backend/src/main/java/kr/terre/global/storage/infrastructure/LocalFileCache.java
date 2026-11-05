@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import kr.terre.global.storage.StorageKeys;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +44,8 @@ class LocalFileCache {
 
 	private final Path root;
 	private final long maxBytes;
+	/** 지금 쓰고 있는 사본과 사용자 수. 여기 있는 동안에는 용량 정리가 건드리지 않는다. */
+	private final ConcurrentHashMap<Path, Integer> inUse = new ConcurrentHashMap<>();
 	// 정리는 한 번에 하나만 돈다. 여러 요청이 동시에 같은 파일을 지우려 들지 않게 한다
 	private final Object sweepLock = new Object();
 
@@ -65,6 +68,21 @@ class LocalFileCache {
 					touch(path);
 					return path;
 				});
+	}
+
+	/**
+	 * 사본을 쓰는 동안 정리 대상에서 뺀다. 다 쓰면 {@link #release(Path)} 로 놓아 준다.
+	 *
+	 * <p>시간(마지막 사용 시각)으로는 "쓰는 중"을 표현할 수 없다. 분석은 900초까지 걸릴 수 있어
+	 * 어떤 유예를 두어도 그보다 오래 쓰는 경우가 생긴다. 쓰는 사람이 있는지로 판단한다.
+	 */
+	void acquire(Path path) {
+		inUse.merge(path, 1, Integer::sum);
+	}
+
+	/** 다 썼다고 알린다. 마지막 사용자가 놓아 주면 그때부터 정리 대상이 된다. */
+	void release(Path path) {
+		inUse.computeIfPresent(path, (key, count) -> count == 1 ? null : count - 1);
 	}
 
 	/** 캐시에 둔 사본을 치운다. 원본이 저장소에서 사라졌을 때 쓴다. */
@@ -141,6 +159,7 @@ class LocalFileCache {
 				for (Path path : files.filter(Files::isRegularFile).toList()) {
 					// 받는 중인 임시 파일은 세지도, 지우지도 않는다.
 					// 지우면 그 요청의 move 가 깨져 멀쩡한 파일이 "없음"이 된다
+					// 받는 중인 임시 파일과 심볼릭 링크는 세지도 지우지도 않는다
 					if (path.getFileName().toString().endsWith(PART_SUFFIX) || Files.isSymbolicLink(path)) {
 						continue;
 					}
@@ -165,6 +184,11 @@ class LocalFileCache {
 			for (Entry entry : entries) {
 				if (total <= target) {
 					break;
+				}
+				// 지금 쓰고 있는 사본은 지우지 않는다. 분석은 900초까지 걸릴 수 있어
+				// 시간 유예로는 사용 기간을 보장할 수 없다(S15P31C107-143 리뷰)
+				if (inUse.containsKey(entry.path())) {
+					continue;
 				}
 				// 방금 쓴 파일은 남긴다. 지금 이 요청이 막 넣은 것을 도로 지우지 않기 위해서다
 				if (now - entry.lastUsed() < RECENT_MILLIS) {

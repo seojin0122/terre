@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import kr.terre.global.storage.AttachmentStore;
 import kr.terre.global.storage.FileDigest;
 import kr.terre.global.storage.ObjectStorageProperties;
@@ -152,7 +153,7 @@ class S3AttachmentStore implements AttachmentStore {
 		}
 		Optional<Path> cached = cache.find(storageKey);
 		if (cached.isPresent()) {
-			return cached.map(S3AttachmentStore::copyOf);
+			return cached.map(this::copyOf);
 		}
 		try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
 				GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {
@@ -189,12 +190,16 @@ class S3AttachmentStore implements AttachmentStore {
 	}
 
 	/**
-	 * 캐시에 받아 둔 사본. close 는 아무것도 하지 않는다.
+	 * 캐시에 받아 둔 사본. 여는 동안 정리 대상에서 빼고, 닫을 때 놓아 준다.
 	 *
-	 * <p>응답을 다 보내기 전에 지워지면 안 되고, 같은 파일을 곧 다시 읽는 일이 잦다(분석은 쪽 단위로
-	 * 여러 번 연다). 그래서 사본 수거는 close 가 아니라 캐시의 용량 정리가 맡는다.
+	 * <p>쓰는 중에 용량 정리가 지워 버리면, 원본이 멀쩡한데도 분석 뒤 지문이 FILE_UNAVAILABLE 이
+	 * 되거나 페이지 조회가 실패한다. 시간 유예로는 막을 수 없어서(분석은 900초까지) 사용자 수로 센다.
+	 *
+	 * <p>여러 번 닫아도 한 번만 놓아 준다. 호출부가 try-with-resources 와 finally 를 겹쳐 쓸 수 있다.
 	 */
-	private static LocalCopy copyOf(Path path) {
+	private LocalCopy copyOf(Path path) {
+		cache.acquire(path);
+		AtomicBoolean released = new AtomicBoolean();
 		return new LocalCopy() {
 
 			@Override
@@ -204,6 +209,9 @@ class S3AttachmentStore implements AttachmentStore {
 
 			@Override
 			public void close() {
+				if (released.compareAndSet(false, true)) {
+					cache.release(path);
+				}
 			}
 		};
 	}
