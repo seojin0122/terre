@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.infrastructure;
+package kr.terre.domain.species.infrastructure;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -10,6 +10,7 @@ import java.util.Map;
 import kr.terre.domain.species.model.DocumentSpeciesScreener;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
+import kr.terre.global.http.BoundedHttpExchange;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
