@@ -59,7 +59,7 @@ public final class CompanyReviewRules {
     }
 
     private static boolean surveyForEmissions(PdfAnalysis.Definition definition,Source source) {
-        if(!"SURVEY_SUMMARY".equals(source.kind())) return false;
+        if(!Set.of("SURVEY_SUMMARY","SURVEY_EVIDENCE","SURVEY_REPORT").contains(source.kind())) return false;
         return requiresEmissionQuantity(definition.framework(),definition.code(),definition.name(),definition.requirements());
     }
 

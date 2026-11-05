@@ -9,6 +9,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -27,6 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -87,6 +89,8 @@ class CompanyReviewIntegrationTest {
         jdbc.update("DELETE FROM monitoring_value WHERE kpi_id IN (SELECT k.id FROM monitoring_kpi k JOIN customer_project p ON p.id=k.project_id WHERE p.org_id=?)",org);
         jdbc.update("DELETE FROM monitoring_kpi WHERE project_id IN (SELECT id FROM customer_project WHERE org_id=?)",org);
         jdbc.update("DELETE FROM customer_project WHERE org_id=?",org);
+        jdbc.update("DELETE FROM survey_summary WHERE material_id IN (SELECT id FROM site_material WHERE org_id=?)",org);
+        jdbc.update("DELETE FROM site_material WHERE org_id=?",org);
         jdbc.update("DELETE FROM upload WHERE org_id=?",org);
         jdbc.update("DELETE FROM site WHERE org_id IN (?,?)",org,other);
         if(region!=null) jdbc.update("DELETE FROM admin_region WHERE code=?",region);
@@ -490,6 +494,97 @@ class CompanyReviewIntegrationTest {
         assertThat(again.acquired()).isFalse();
         assertThat(again.review().id()).isEqualTo(saved.id());
         assertThat(again.review().findings()).isEqualTo(saved.findings());
+    }
+    @Test void 이전_회사검토_버전은_보존하고_새_정책_검토와_구분한다() throws Exception {
+        String previousVersion=screener.version()+":company-review-v4";
+        var previous=reviews.claim(org,member,sources.capture(org,criteria,previousVersion),false);
+        reviews.finish(previous.review().id(),previous.token(),Status.SUCCEEDED,null);
+        String snapshot=jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,previous.review().id());
+        mvc.perform(get("/api/v1/evidence-reviews/"+previous.review().id()).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceChanged").value(true))
+                .andExpect(jsonPath("$.analyzerVersion").value(previousVersion));
+        var current=start(false);
+        assertThat(current.get("id").asLong()).isNotEqualTo(previous.review().id());
+        assertThat(current.get("analyzerVersion").asString()).endsWith(":company-review-v5");
+        assertThat(jdbc.queryForObject("SELECT snapshot::text FROM company_evidence_review WHERE id=?",String.class,previous.review().id()))
+                .isEqualTo(snapshot);
+    }
+    @Test void 등록한_사후조사_환경근거는_출처를_보존하고_배출량_검토에서는_제외한다() throws Exception {
+        long site=jdbc.queryForObject("INSERT INTO site(org_id,name,geom) VALUES(?,'A',ST_SetSRID(ST_Point(127,37),4326)) RETURNING id",Long.class,org);
+        jdbc.update("UPDATE indicator SET site_scoped=true WHERE id=?",item);
+        long emission=item("GRI 101-6-c",true);
+        item("TNFD C2.1",true);item("TNFD C2.4",true);
+        long surveyUpload=registerSurvey(site);
+        mvc.perform(put("/api/v1/report/items/"+item+"/evidence?site="+site).with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"valueText\":\"BOD 2 mg/L\",\"uploadId\":"+surveyUpload+"}"))
+                .andExpect(status().isOk());
+        mvc.perform(put("/api/v1/report/items/"+emission+"/evidence?site="+site).with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"valueText\":\"Annual mass 2 t\",\"uploadId\":"+upload+"}"))
+                .andExpect(status().isOk());
+        long surveyEvidence=jdbc.queryForObject("SELECT id FROM evidence WHERE org_id=? AND upload_id=?",Long.class,org,surveyUpload);
+        long massEvidence=jdbc.queryForObject("SELECT id FROM evidence WHERE org_id=? AND upload_id=?",Long.class,org,upload);
+        long normalReport=jdbc.queryForObject("INSERT INTO report_snapshot(org_id,framework_code,format,status,data) VALUES(?,?,'PDF','DONE',?::jsonb) RETURNING id",
+                Long.class,org,framework,"{\"items\":[{\"evidence\":{\"uploadId\":"+upload+",\"valueText\":\"Annual mass 2 t\"}}]}");
+        var surveyReports=new java.util.ArrayList<Long>();
+        for(String key:List.of("uploadId","upload_id")) {
+            surveyReports.add(jdbc.queryForObject("INSERT INTO report_snapshot(org_id,framework_code,format,status,data) VALUES(?,?,'PDF','DONE',?::jsonb) RETURNING id",
+                    Long.class,org,framework,"{\"items\":[{\"evidence\":{\""+key+"\":\""+surveyUpload+"\",\"valueText\":\"BOD 2 mg/L\"}},"
+                            +"{\"evidence\":{\"uploadId\":"+upload+",\"valueText\":\"Annual mass 2 t\"}}]}"));
+        }
+        var captured=sources.capture(org,criteria,"synthetic:company-review-v5");
+        var survey=captured.snapshot().sources().stream().filter(s -> s.ref().equals("evidence:"+surveyEvidence)).findFirst().orElseThrow();
+        assertThat(survey.kind()).isEqualTo("SURVEY_EVIDENCE");
+        assertThat(survey.content()).contains("BOD 2 mg/L");
+        assertThat(captured.snapshot().sources().stream().filter(s -> s.ref().equals("report:"+normalReport)))
+                .singleElement().satisfies(s -> assertThat(s.kind()).isEqualTo("PAST_REPORT"));
+        for(long report:surveyReports) {
+            assertThat(captured.snapshot().sources().stream().filter(s -> s.ref().equals("report:"+report)))
+                    .singleElement().satisfies(s -> {
+                        assertThat(s.kind()).isEqualTo("SURVEY_REPORT");
+                        assertThat(s.content()).contains("BOD 2 mg/L","Annual mass 2 t");
+                        assertThat(s.current()).isFalse();
+                    });
+        }
+        var items=CompanyReviewRules.items(captured.snapshot(),List.of());
+        var stateSources=items.stream().filter(i -> i.indicator().id()==item).findFirst().orElseThrow().sources();
+        assertThat(stateSources).extracting(Source::ref).contains("evidence:"+surveyEvidence,"report:"+normalReport);
+        for(long report:surveyReports) assertThat(stateSources).extracting(Source::ref).contains("report:"+report);
+        assertThat(items.stream().filter(i -> i.indicator().id()!=item)).allSatisfy(i ->
+                assertThat(i.sources()).extracting(Source::ref).doesNotContain("evidence:"+surveyEvidence)
+                        .doesNotContain(surveyReports.stream().map(id -> "report:"+id).toArray(String[]::new))
+                        .contains("evidence:"+massEvidence,"report:"+normalReport));
+        assertThat(jdbc.queryForObject("SELECT value_text FROM evidence WHERE id=?",String.class,surveyEvidence)).isEqualTo("BOD 2 mg/L");
+    }
+    @Test void 삭제사업장의_비공개_첨부가_과거보고서에만_남아도_회사검토로_노출하지_않는다() throws Exception {
+        long site=jdbc.queryForObject("INSERT INTO site(org_id,name,geom) VALUES(?,'A',ST_SetSRID(ST_Point(127,37),4326)) RETURNING id",Long.class,org);
+        long surveyUpload=registerSurvey(site);
+        jdbc.update("INSERT INTO report_snapshot(org_id,framework_code,format,status,data) VALUES(?,?,'PDF','DONE',?::jsonb)",
+                org,framework,"{\"items\":[{\"siteId\":"+site+",\"evidence\":{\"uploadId\":"+surveyUpload+",\"valueText\":\"PRIVATE_SURVEY_VALUE\"}}]}");
+        jdbc.update("UPDATE site SET deleted_at=now() WHERE id=?",site);
+        var captured=sources.capture(org,criteria,"synthetic");
+        assertThat(captured.snapshot().sources()).extracting(Source::kind)
+                .doesNotContain("SITE_MATERIAL","SURVEY_SUMMARY","SURVEY_EVIDENCE");
+        assertThat(captured.snapshot().sources().stream().filter(s -> s.kind().equals("SURVEY_REPORT")))
+                .singleElement().satisfies(s -> assertThat(s.content()).contains("PRIVATE_SURVEY_VALUE"));
+        var result=json.readTree(mvc.perform(post(url()).with(authentication(token(MemberRole.ADMIN,null)))
+                .contentType(MediaType.APPLICATION_JSON).content(body(false)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        long review=result.get("id").asLong();
+        mvc.perform(get("/api/v1/evidence-reviews/"+review).with(authentication(staff))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/evidence-reviews/"+review).with(authentication(token(MemberRole.ADMIN,null))))
+                .andExpect(status().isOk());
+    }
+    private long registerSurvey(long site) throws Exception {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        var pdf=new com.lowagie.text.Document();
+        com.lowagie.text.pdf.PdfWriter.getInstance(pdf,bytes);
+        pdf.open();pdf.add(new com.lowagie.text.Paragraph("Synthetic survey BOD 2 mg/L"));pdf.close();
+        var response=mvc.perform(multipart("/api/v1/sites/"+site+"/materials").with(authentication(owner))
+                .file(new MockMultipartFile("file","survey.pdf","application/pdf",bytes.toByteArray()))
+                .file(new MockMultipartFile("metadata","","application/json",
+                        "{\"type\":\"POST_SURVEY\",\"reportYear\":2026,\"reportScope\":\"project area\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return json.readTree(response.getContentAsString()).get("uploadId").asLong();
     }
     private long project() {
         region="135-"+UUID.randomUUID().toString().substring(0,12);

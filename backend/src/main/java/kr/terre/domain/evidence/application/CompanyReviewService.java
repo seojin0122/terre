@@ -97,7 +97,7 @@ public class CompanyReviewService {
         materials.checkReviewRead(actor,review);
         return review;
     }
-    private String version() { return screener.version()+":company-review-v4"; }
+    private String version() { return screener.version()+":company-review-v5"; }
     private void access(Actor actor,long org) {
         if(actor.role()==MemberRole.CORP && (actor.orgId()==null || actor.orgId()!=org)
                 || organizations.nameOf(org).isEmpty()) throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);

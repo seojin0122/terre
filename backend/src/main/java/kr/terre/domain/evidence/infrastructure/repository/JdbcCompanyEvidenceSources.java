@@ -114,6 +114,7 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 true,"USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
+                    CASE WHEN m.id IS NOT NULL THEN 'SURVEY_EVIDENCE' ELSE 'REGISTERED_EVIDENCE' END AS source_kind,
                     CASE WHEN e.pdf_range_details IS NOT NULL THEN
                            CASE WHEN e.pdf_range_details->>'statementKind' IN ('DOCUMENTED','NEGATIVE','PLANNED','NOT_MEASURED','UNCLEAR')
                                 THEN e.pdf_range_details->>'statementKind' ELSE 'UNCLEAR' END
@@ -124,9 +125,10 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                       (a.id=(SELECT max(x.id) FROM assessment x WHERE x.site_id=e.site_id AND x.result_snapshot IS NOT NULL)
                        AND a.site_input_revision=s.input_revision))) AS current
                 FROM evidence e JOIN indicator i ON i.id=e.indicator_id
+                LEFT JOIN site_material m ON m.upload_id=e.upload_id AND m.org_id=e.org_id AND m.type='POST_SURVEY'
                 LEFT JOIN site s ON s.id=e.site_id LEFT JOIN assessment a ON a.id=e.assessment_id
                 WHERE e.org_id=? AND (e.site_id IS NULL OR (s.org_id=e.org_id AND s.deleted_at IS NULL)) ORDER BY e.id
-                """,(r,n) -> new Source("evidence:"+r.getLong("id"),"REGISTERED_EVIDENCE",r.getString("content"),
+                """,(r,n) -> new Source("evidence:"+r.getLong("id"),r.getString("source_kind"),r.getString("content"),
                 r.getBoolean("current"),r.getString("verification"),r.getObject("site_id",Long.class),
                 r.getString("state"),r.getLong("indicator_id"),true),orgId));
         sources.addAll(jdbc.query("""
@@ -144,11 +146,18 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 """,(r,n) -> new Source("assessment:"+r.getLong("id"),"ASSESSMENT",r.getString("content"),r.getBoolean("current"),
                 "SNAPSHOT",r.getLong("site_id"),null,null,false),orgId));
         sources.addAll(jdbc.query("""
-                SELECT r.id,r.site_id,(to_jsonb(r)-'file_path'-'created_by'-'org_id')::text AS content
+                SELECT r.id,r.site_id,(to_jsonb(r)-'file_path'-'created_by'-'org_id')::text AS content,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM jsonb_array_elements_text(
+                            jsonb_path_query_array(r.data,'$.**.uploadId') ||
+                            jsonb_path_query_array(r.data,'$.**.upload_id')) refs(upload_id)
+                        JOIN site_material m ON m.upload_id::text=refs.upload_id
+                        WHERE m.org_id=r.org_id AND m.type='POST_SURVEY'
+                    ) THEN 'SURVEY_REPORT' ELSE 'PAST_REPORT' END AS source_kind
                 FROM report_snapshot r LEFT JOIN site s ON s.id=r.site_id
                 WHERE r.org_id=? AND r.status='DONE' AND (r.site_id IS NULL OR (s.org_id=r.org_id AND s.deleted_at IS NULL))
                 ORDER BY r.id
-                """,(r,n) -> new Source("report:"+r.getLong("id"),"PAST_REPORT",r.getString("content"),false,
+                """,(r,n) -> new Source("report:"+r.getLong("id"),r.getString("source_kind"),r.getString("content"),false,
                 "HISTORICAL_SNAPSHOT",r.getObject("site_id",Long.class),null,null,false),orgId));
         sources.addAll(jdbc.query("""
                 SELECT k.id,jsonb_build_object('kpi',to_jsonb(k)-'created_by','values',coalesce(

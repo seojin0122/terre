@@ -11,6 +11,7 @@ import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
 
 /** 신규 사업장 자료의 권한·모델 전달 정책. 미분류 기존 첨부에는 기존 계약을 적용한다. */
 @Service
@@ -19,6 +20,7 @@ public class MaterialAccessService {
     private final SiteMaterialRepository materials;
     private final SiteAccess sites;
     private final IndicatorInputService indicators;
+    private final ObjectMapper json;
 
     public boolean canReadUpload(Actor actor, long uploadId) {
         try { checkUploadRead(actor,uploadId); return true; }
@@ -66,11 +68,35 @@ public class MaterialAccessService {
     public void checkReviewRead(Actor actor, CompanyEvidenceReview review) {
         if (allowed(actor, review.orgId())) return;
         boolean privateSources = review.snapshot().sources().stream()
-                .anyMatch(s -> "SITE_MATERIAL".equals(s.kind()) || "SURVEY_SUMMARY".equals(s.kind()));
+                .anyMatch(s -> java.util.List.of("SITE_MATERIAL", "SURVEY_SUMMARY", "SURVEY_EVIDENCE", "SURVEY_REPORT").contains(s.kind())
+                        || !readableSourceReferences(actor,s));
         boolean privateDocuments = review.snapshot().documents().stream()
                 .filter(d -> d.kind() == CompanyEvidenceReview.DocumentKind.UPLOAD)
                 .anyMatch(d -> materials.findByUpload(d.id()).isPresent());
         if (privateSources || privateDocuments) throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);
+    }
+
+    private boolean readableSourceReferences(Actor actor,CompanyEvidenceReview.Source source) {
+        if(!java.util.List.of("PAST_REPORT","REGISTERED_EVIDENCE").contains(source.kind())) return true;
+        // 삭제 사업장도 과거 보고서에 남을 수 있어, 현재 목록 대신 당시 첨부 참조로 확인한다.
+        try { return readableReferences(actor,json.readValue(source.content(),Object.class)); }
+        catch(RuntimeException invalid) { return false; }
+    }
+
+    private boolean readableReferences(Actor actor,Object value) {
+        if(value instanceof java.util.Map<?,?> map) {
+            for(String key:java.util.List.of("uploadId","upload_id")) {
+                Object id=map.get(key);
+                if(id!=null) {
+                    try {
+                        long upload=new java.math.BigDecimal(id.toString()).longValueExact();
+                        if(upload<=0 || !canReadUpload(actor,upload)) return false;
+                    } catch(NumberFormatException | ArithmeticException invalid) { return false; }
+                }
+            }
+            return map.values().stream().allMatch(item -> readableReferences(actor,item));
+        }
+        return !(value instanceof java.util.List<?> list) || list.stream().allMatch(item -> readableReferences(actor,item));
     }
 
     private static boolean allowed(Actor actor, long orgId) {

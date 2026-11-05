@@ -195,4 +195,25 @@ class CompanyReviewRulesTest {
         assertThat(CompanyReviewRules.requiresEmissionQuantity("GRI","101-7-a","환경 상태 변화","수질 농도")).isFalse();
         assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A","Emission control measures",null)).isFalse();
     }
+
+    @Test void 사후조사_수동입력과_승인근거도_다른_배출량_지표로_재활용하지_않는다() {
+        var state=new PdfAnalysis.Definition(70,"GRI","101-7-a","환경 상태 변화","기준값과 현재값","file",true);
+        for(var emission:List.of(
+                new PdfAnalysis.Definition(71,"GRI","101-6-c","배출량","연간 배출 질량","file",true),
+                new PdfAnalysis.Definition(71,"TNFD","C2.1","배출량","연간 배출 질량","file",true),
+                new PdfAnalysis.Definition(71,"TNFD","C2.4","배출량","연간 배출 질량","file",true))) {
+            for(String kind:List.of("SURVEY_EVIDENCE","SURVEY_REPORT")) {
+                var survey=new Source("evidence:40",kind,"BOD 2 mg/L",true,"USER_RECORDED",
+                        9L,"DOCUMENTED",70L,true);
+                var mass=source("mass",true,"VERIFIED","DOCUMENTED",9L);
+                var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                        List.of(new Target(state,"corp"),new Target(emission,"corp")),
+                        List.of(new Site(9,"A",0)),List.of(),List.of(survey,mass),"v");
+                var items=CompanyReviewRules.items(snapshot,List.of());
+                assertThat(items.get(0).sources()).extracting(Source::ref).containsExactly("evidence:40","mass");
+                assertThat(items.get(1).sources()).as("%s %s",emission.code(),kind).containsExactly(mass);
+                assertThat(snapshot.sources()).containsExactly(survey,mass);
+            }
+        }
+    }
 }
