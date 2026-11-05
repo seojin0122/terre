@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.model;
+package kr.terre.global.storage;
 
 import java.io.IOException;
 import java.io.InputStream;

@@ -5,7 +5,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
 import kr.terre.global.security.actor.MemberRole;

@@ -15,7 +15,7 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
 import kr.terre.global.security.actor.MemberRole;

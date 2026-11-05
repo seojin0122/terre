@@ -14,7 +14,7 @@ import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 import kr.terre.TerreProperties;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

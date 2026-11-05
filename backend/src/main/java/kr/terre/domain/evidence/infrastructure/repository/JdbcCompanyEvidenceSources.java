@@ -28,8 +28,8 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final Path root;
-    private final kr.terre.domain.evidence.model.FileStore files;
-    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,kr.terre.domain.evidence.model.FileStore files) {
+    private final kr.terre.global.storage.FileStore files;
+    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,kr.terre.global.storage.FileStore files) {
         this.jdbc=jdbc;this.json=json;this.files=files;root=Path.of(properties.uploadDir()).toAbsolutePath().normalize();
     }
 

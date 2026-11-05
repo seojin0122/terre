@@ -15,7 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.FileStore;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
 import kr.terre.domain.evidence.model.PdfScreener;

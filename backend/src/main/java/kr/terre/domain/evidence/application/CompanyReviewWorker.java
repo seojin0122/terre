@@ -8,6 +8,7 @@ import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
+import kr.terre.global.storage.FileStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
