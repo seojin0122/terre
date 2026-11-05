@@ -1,5 +1,7 @@
 # Terre 실행 묶음 (db · redis · backend · screening · web)
 #   개발 PC(DB·Redis만):  docker compose --env-file .env up -d db redis
+#     첨부를 오브젝트 저장으로 쓰려면 rustfs 도 함께 띄우고 STORAGE_KIND=object 로 실행해요.
+#     (기본값은 local 이라 안 띄우면 서버 디스크에 저장해요)   docker compose --env-file .env up -d db redis rustfs
 #   전체(빌드):     docker compose --env-file .env --profile app up -d --build
 #   서버(CI 배포):  IMAGE_TAG=<sha> docker compose --env-file .env --profile app up -d   (Registry 이미지 pull)
 #   바깥에 열리는 건 web 하나(기본 8088). backend·screening·db·redis 는 바깥에 열지 않아요.
@@ -57,6 +59,37 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # 첨부 파일 오브젝트 스토리지 (S3 호환). 바깥에 열지 않고 compose 안에서만 쓴다.
+  # 디스크는 db·캐시와 같은 EBS 하나라 이중화 효과는 없다. 목적은 파일 접근을 S3 API 로 통일해
+  # 나중에 관리형 S3 로 엔드포인트만 바꿔 옮기는 것이다 (-143)
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${STORAGE_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      # 콘솔은 쓰지 않는다. 바깥에 열지 않아도 공격 면을 늘릴 이유가 없다
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+      TZ: Asia/Seoul
+    ports:
+      # 개발 PC에서 backend 를 직접 띄우거나 통합 테스트를 돌릴 때만 쓰는 포트 (이 PC 안에서만 열림)
+      - "127.0.0.1:${STORAGE_PORT:-9000}:9000"
+    volumes:
+      # rustfsdata 는 캐시(files)와 나눈다. 캐시는 용량 상한으로 지우는 대상이고
+      # 이쪽은 원본이라 절대 지우면 안 된다
+      - rustfsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:9000/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    mem_limit: 1g
+    logging: *default-logging
+    restart: unless-stopped
+
   backend:
     profiles: ["app"]
     image: ${CI_REGISTRY_IMAGE:-terre}/backend:${IMAGE_TAG:-local}
@@ -77,6 +110,13 @@ services:
       VWORLD_API_KEY: ${VWORLD_API_KEY}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       UPLOAD_DIR: /data/uploads
+      # 첨부 파일은 rustfs 에 둔다. 내려받은 사본은 screening 과 같은 볼륨(/data)에 캐시한다
+      STORAGE_KIND: object
+      STORAGE_ENDPOINT: http://rustfs:9000
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-terre-uploads}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+      STORAGE_CACHE_DIR: /data/cache
       SCREENING_URL: http://screening:8000
       DEM_DIR: /tiles/dem
       TZ: Asia/Seoul
@@ -88,6 +128,8 @@ services:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rustfs:
         condition: service_healthy
     # backend 가 살아 있는지 Docker 가 직접 확인한다 (-130). 이미지에 curl 이 없어 bash 의 /dev/tcp 로 HTTP 를 친다.
     # /actuator/health/readiness 는 "요청을 받을 준비가 됐는지" 만 답한다 (-154). 기동 때 도는 작업(대조표 읽기 등)이 끝나면 UP 이 되고,
@@ -146,5 +188,8 @@ services:
 volumes:
   dbdata:
   redisdata:
+  # backend·screening 이 함께 쓰는 공간. 오브젝트 저장으로 바뀐 뒤로는 내려받은 사본 캐시(/data/cache)가 주 용도다
   files:
   tilecache:   # 지도 타일 nginx 캐시 (S15P31C107-153). 지워도 다시 채워지므로 백업 대상 아님
+  # 첨부 파일 원본. 캐시와 달리 지우면 안 된다
+  rustfsdata:
