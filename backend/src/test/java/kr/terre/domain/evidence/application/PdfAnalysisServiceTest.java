@@ -43,6 +43,7 @@ class PdfAnalysisServiceTest {
     @Mock PdfAnalysisRepository analyses;
     @Mock PdfScreener screener;
     @Mock SiteAccess sites;
+    @Mock MaterialAccessService materials;
     @InjectMocks PdfAnalysisService service;
 
     private final Actor consultant=new Actor(5,MemberRole.CONSULTANT,null);

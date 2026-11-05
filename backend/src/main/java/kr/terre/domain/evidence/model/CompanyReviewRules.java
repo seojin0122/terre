@@ -3,8 +3,10 @@ package kr.terre.domain.evidence.model;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.text.Normalizer;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 
 /** 작업 제안은 기존 설명·근거를 없다고 바꾸거나 미처리 자료를 검토 완료로 바꾸지 않는다. */
@@ -43,12 +45,42 @@ public final class CompanyReviewRules {
         var d=target.indicator();
         List<Source> applicable=sources.stream()
                 .filter(s -> s.siteId()==null || site==null || Objects.equals(s.siteId(),site))
+                .filter(s -> !surveyForEmissions(d,s))
                 // 다른 항목 자료도 함께 대조하되, 그 항목에 직접 연결된 것으로 표시하지 않는다.
                 .map(s -> new Source(s.ref(),s.kind(),s.content(),s.current(),s.verification(),s.siteId(),s.state(),
                         s.indicatorId(),s.direct() && Objects.equals(s.indicatorId(),d.id())
                         && (s.siteId()==null || Objects.equals(s.siteId(),site))))
                 .toList();
         return new ReviewItem(d,target.evidenceRule(),site,name,applicable);
+    }
+
+    private static String normalized(String value) {
+        return Normalizer.normalize(Objects.toString(value,""),Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean surveyForEmissions(PdfAnalysis.Definition definition,Source source) {
+        if(!Set.of("SURVEY_SUMMARY","SURVEY_EVIDENCE","SURVEY_REPORT").contains(source.kind())) return false;
+        return requiresEmissionQuantity(definition.framework(),definition.code(),definition.name(),definition.requirements());
+    }
+
+    /** 조사 요약은 단위 표기를 추측해 배출량 근거로 바꾸지 않는다. */
+    public static boolean requiresEmissionQuantity(String frameworkValue,String codeValue,String name,String requirements) {
+        String code=normalized(codeValue).replaceAll("\\s+","").replaceAll("[\\p{Pd}\\u2212]","-");
+        String framework=normalized(frameworkValue).replaceAll("[^a-z0-9]","");
+        boolean gri=framework.contains("gri") || code.startsWith("gri");
+        boolean tnfd=framework.contains("tnfd") || code.startsWith("tnfd");
+        String griCode=code.replaceFirst("^gri[-_:]?","");
+        String tnfdCode=code.replaceFirst("^tnfd[-_:]?","");
+        String quantity=normalized(Objects.toString(name,"")+" "+Objects.toString(requirements,""));
+        String compact=quantity.replaceAll("\\s+","");
+        // 세부 항목은 구분자 뒤에서만 이어져 C2.1과 C2.10의 의미가 섞이지 않는다.
+        if ((gri && griCode.matches("101[-._]?6[-._]?c(?:[-._][a-z0-9]+)*"))
+                || (tnfd && tnfdCode.matches("c2\\.[14](?:[-._][a-z0-9]+)*"))) return true;
+        // 고객사가 요약표·조치의 연결 대상으로 정한 코드는 안내문의 배출량 언급과 구분한다.
+        if (gri && griCode.matches("101[-._]?7[-._]?[ab](?:[-._][a-z0-9]+)*")) return false;
+        return compact.contains("배출량") || compact.contains("배출질량")
+                || quantity.matches("(?s).*\\bemissions?\\b.*\\b(?:mass|amount|quantity)\\b.*")
+                || quantity.matches("(?s).*\\b(?:mass|amount|quantity)\\b.*\\bemissions?\\b.*");
     }
 
     public static List<Finding> validate(Request request,Result result) {
@@ -77,9 +109,12 @@ public final class CompanyReviewRules {
             } else if(f.assessment()==Assessment.SUPPORT_FOUND && f.sourceRefs().stream()
                     .map(ref -> input.sources().stream().filter(s -> s.ref().equals(ref)).findFirst().orElseThrow())
                     .noneMatch(s -> s.current() && !"VISUAL_UNVERIFIED".equals(s.verification())
+                            && !Set.of("SITE_MATERIAL","SURVEY_SUMMARY").contains(s.kind())
                             && (!"SITE_REGISTRATION".equals(s.kind()) || "site".equals(input.evidenceRule()))
                             && !Set.of("NEGATIVE","PLANNED","NOT_MEASURED").contains(Objects.toString(s.state(),"")))) {
-                safe.add(fallback(input,"인용한 자료만으로는 이 항목의 현재 근거를 확인할 수 없습니다.",TaskKind.VERIFY_EVIDENCE));
+                var fallback=fallback(input,"인용한 자료만으로는 이 항목의 현재 근거를 확인할 수 없습니다.",TaskKind.VERIFY_EVIDENCE);
+                safe.add(new Finding(fallback.indicatorId(),fallback.siteId(),fallback.assessment(),fallback.summary(),
+                        fallback.missingFacts(),f.sourceRefs(),fallback.task()));
             } else if(f.assessment()==Assessment.EXPLAINED && input.sources().stream().noneMatch(s ->
                     f.sourceRefs().contains(s.ref()) && s.current() && "EXPLANATION".equals(s.kind()) && s.direct())) {
                 safe.add(fallback(input,"적용 가능한 기존 설명인지 먼저 확인해 주세요.",TaskKind.REVIEW_EXPLANATION));

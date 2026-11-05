@@ -45,6 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ReportItemQueryService {
+    private final kr.terre.domain.evidence.application.MaterialAccessService materialAccess;
 
 	// 공시 기준에 속한 지금 쓰는 지표를 읽는 공시 도메인 공개 서비스
 	private final IndicatorInputService indicatorInputService;
@@ -201,10 +202,16 @@ public class ReportItemQueryService {
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
 				frameworkCode);
 
-		return activeIndicators.stream()
+		List<Item> items = activeIndicators.stream()
 				.map(indicator -> toItem(indicator, byIndicator.getOrDefault(indicator.id(), List.of()),
 						explanations.getOrDefault(indicator.id(), Map.of()), sites, siteId))
 				.toList();
+		// 실제 조회 범위에 포함된 비공개 근거는 거절하되 다른 사업장·과거 근거로 정상 조회를 막지 않는다.
+		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
+				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
+				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
+		if (privateEvidence) throw new CustomException(ErrorCode.FORBIDDEN);
+		return items;
 	}
 
 	private List<EvidenceItem> maskLockedIssueNames(Actor actor, List<SiteRef> sites, List<EvidenceItem> evidence) {
