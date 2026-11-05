@@ -2,17 +2,23 @@ package kr.terre.global.storage.infrastructure;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import kr.terre.global.storage.StorageKeys;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +33,20 @@ import lombok.extern.slf4j.Slf4j;
  * <p>키로 주소를 잡는다. 저장소 키가 UUID 라 이미 고유하고 덮어쓰지 않으므로, 내용 해시로
  * 주소를 잡아도 더 얻는 것이 없다.
  *
- * <p>용량이 상한을 넘으면 오래 안 쓴 파일부터 지운다. 지워져도 다음 호출이 다시 받으면 되므로
- * 정리 실패는 요청을 실패시키지 않는다.
+ * <h2>왜 한 자물쇠로 묶는가</h2>
+ *
+ * 사용자 수를 세는 것만으로는 부족하다. "쓰는 사람이 있나" 를 보고 나서 지우면, 그 사이에 다른
+ * 요청이 사본을 집어갈 수 있다. 확인과 행동이 떨어져 있으면 자료구조가 thread-safe 여도 소용없다.
+ * 그래서 <b>얻기 · 놓기 · 지우기 · 공개 · 정리</b>가 모두 {@code state} 하나를 잡고 판단한다.
+ *
+ * <p>자물쇠를 잡은 동안에는 내려받기 같은 긴 작업을 하지 않는다. 받는 일은 밖에서 하고,
+ * 공개(이름 바꾸기)와 상태 변경만 안에서 한다.
+ *
+ * <h2>지운 뒤</h2>
+ *
+ * 지울 때 쓰는 사람이 있으면 바로 지우지 않고 표식만 남긴다. 새로 여는 것은 막고, 마지막 사용자가
+ * 놓아 줄 때 실제로 지운다. 받는 중이던 요청도 공개 직전에 표식을 보고 그만둔다. 표식은 사용자와
+ * 받는 중인 작업이 모두 끝나면 치워서 쌓이지 않는다.
  */
 @Slf4j
 class LocalFileCache {
@@ -44,10 +62,15 @@ class LocalFileCache {
 
 	private final Path root;
 	private final long maxBytes;
-	/** 지금 쓰고 있는 사본과 사용자 수. 여기 있는 동안에는 용량 정리가 건드리지 않는다. */
-	private final ConcurrentHashMap<Path, Integer> inUse = new ConcurrentHashMap<>();
-	// 정리는 한 번에 하나만 돈다. 여러 요청이 동시에 같은 파일을 지우려 들지 않게 한다
-	private final Object sweepLock = new Object();
+
+	/** 얻기 · 놓기 · 지우기 · 공개 · 정리가 모두 이 자물쇠 안에서 판단한다. */
+	private final Object state = new Object();
+	/** 지금 쓰고 있는 사본과 사용자 수 */
+	private final Map<Path, Integer> readers = new HashMap<>();
+	/** 받는 중인 사본과 그 수. 공개 전이라 아직 파일이 없다 */
+	private final Map<Path, Integer> loading = new HashMap<>();
+	/** 지워진 사본. 새로 여는 것을 막고, 마지막 사용자가 놓아 줄 때 실제로 지운다 */
+	private final Set<Path> deleted = new HashSet<>();
 
 	LocalFileCache(Path root, long maxBytes) {
 		this.root = root.toAbsolutePath().normalize();
@@ -55,42 +78,127 @@ class LocalFileCache {
 	}
 
 	/**
-	 * 캐시에 있으면 그 위치. 없으면 빈 값이다.
+	 * 캐시에 있으면 그것을 쥐고 위치를 돌려준다. 다 쓰면 {@link #release(Path)} 로 놓아 준다.
 	 *
-	 * <p>키 규칙({@link StorageKeys})은 글자만 보므로 심볼릭 링크를 막지 못한다. 링크 자체를 거절하고
-	 * (부모가 링크인 경우까지) 실제 경로가 캐시 안인지 한 번 더 본다.
+	 * <p>"있는지 보고" 와 "쥐기" 가 한 자물쇠 안에서 일어난다. 떨어져 있으면 그 사이에 정리가
+	 * 지워 버릴 수 있다.
+	 *
+	 * @return 없거나 지워졌거나 캐시 밖을 가리키면 빈 값
 	 */
-	Optional<Path> find(String storageKey) {
-		return StorageKeys.resolve(root, storageKey)
-				.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-				.filter(this::insideRoot)
-				.map(path -> {
-					touch(path);
-					return path;
-				});
+	Optional<Path> acquire(String storageKey) {
+		Optional<Path> resolved = StorageKeys.resolve(root, storageKey);
+		if (resolved.isEmpty()) {
+			return Optional.empty();
+		}
+		Path path = resolved.get();
+		synchronized (state) {
+			if (deleted.contains(path) || !usable(path)) {
+				return Optional.empty();
+			}
+			readers.merge(path, 1, Integer::sum);
+		}
+		touch(path);
+		return Optional.of(path);
 	}
 
 	/**
-	 * 사본을 쓰는 동안 정리 대상에서 뺀다. 다 쓰면 {@link #release(Path)} 로 놓아 준다.
+	 * 내용을 캐시에 담고, 공개와 동시에 쥔 채로 돌려준다. 다 쓰면 {@link #release(Path)} 로 놓아 준다.
 	 *
-	 * <p>시간(마지막 사용 시각)으로는 "쓰는 중"을 표현할 수 없다. 분석은 900초까지 걸릴 수 있어
-	 * 어떤 유예를 두어도 그보다 오래 쓰는 경우가 생긴다. 쓰는 사람이 있는지로 판단한다.
+	 * <p>받는 동안에는 자물쇠를 잡지 않는다. 임시 파일에 다 받은 뒤 공개(이름 바꾸기)만 자물쇠 안에서
+	 * 한다. 받다가 끊긴 파일을 다른 요청이 온전한 것으로 보면 안 되고, 받는 사이에 지워졌다면
+	 * 공개하면 안 되기 때문이다.
+	 *
+	 * @throws NoSuchFileException 받는 사이에 그 키가 지워졌을 때
 	 */
-	void acquire(Path path) {
-		inUse.merge(path, 1, Integer::sum);
+	Path putAndAcquire(String storageKey, InputStream content) throws IOException {
+		Path target = StorageKeys.resolve(root, storageKey)
+				.orElseThrow(() -> new IOException("캐시에 쓸 수 없는 키입니다 key=" + storageKey));
+		synchronized (state) {
+			if (deleted.contains(target)) {
+				throw new NoSuchFileException("이미 지워진 키입니다 key=" + storageKey);
+			}
+			loading.merge(target, 1, Integer::sum);
+		}
+		Path partial = null;
+		try {
+			Path parent = safeParent(target, storageKey);
+			partial = parent.resolve(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
+			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
+			synchronized (state) {
+				if (deleted.contains(target)) {
+					throw new NoSuchFileException("받는 사이에 지워졌습니다 key=" + storageKey);
+				}
+				move(partial, target);
+				partial = null;
+				readers.merge(target, 1, Integer::sum);
+			}
+			sweep();
+			return target;
+		} finally {
+			deleteQuietly(partial);
+			synchronized (state) {
+				decrement(loading, target);
+				forgetIfIdle(target);
+			}
+		}
 	}
 
-	/** 다 썼다고 알린다. 마지막 사용자가 놓아 주면 그때부터 정리 대상이 된다. */
+	/** 다 썼다고 알린다. 마지막 사용자가 놓아 줄 때, 지워진 사본이면 그때 실제로 지운다. */
 	void release(Path path) {
-		inUse.computeIfPresent(path, (key, count) -> count == 1 ? null : count - 1);
+		synchronized (state) {
+			if (!decrement(readers, path)) {
+				return;
+			}
+			if (deleted.contains(path)) {
+				// 쓰는 사람이 있어 미뤄 둔 삭제를 지금 한다
+				deleteQuietly(path);
+			}
+			forgetIfIdle(path);
+		}
 	}
 
-	/** 캐시에 둔 사본을 치운다. 원본이 저장소에서 사라졌을 때 쓴다. */
+	/**
+	 * 캐시에 둔 사본을 치운다. 원본이 저장소에서 사라졌을 때 쓴다.
+	 *
+	 * <p>쓰는 사람이 있으면 바로 지우지 않는다. 표식만 남겨 새로 여는 것을 막고, 마지막 사용자가
+	 * 놓아 줄 때 지운다. 쓰는 중에 경로를 없애면 그 요청이 멀쩡한 원본을 두고 실패한다.
+	 */
 	void evict(String storageKey) {
-		StorageKeys.resolve(root, storageKey)
-				.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-				.filter(this::insideRoot)
-				.ifPresent(LocalFileCache::deleteQuietly);
+		StorageKeys.resolve(root, storageKey).ifPresent(path -> {
+			synchronized (state) {
+				deleted.add(path);
+				if (!readers.containsKey(path)) {
+					deleteQuietly(path);
+				}
+				forgetIfIdle(path);
+			}
+		});
+	}
+
+	/** 쓰는 사람도 받는 작업도 없으면 표식을 치운다. 상태가 무한히 쌓이지 않게 한다. */
+	private void forgetIfIdle(Path path) {
+		if (!readers.containsKey(path) && !loading.containsKey(path)) {
+			deleted.remove(path);
+		}
+	}
+
+	/** 수를 하나 줄이고, 0 이 되어 항목을 지웠으면 true */
+	private static boolean decrement(Map<Path, Integer> counts, Path path) {
+		Integer count = counts.get(path);
+		if (count == null) {
+			return false;
+		}
+		if (count > 1) {
+			counts.put(path, count - 1);
+			return false;
+		}
+		counts.remove(path);
+		return true;
+	}
+
+	/** 읽을 수 있는 일반 파일이고 캐시 안인지. 심볼릭 링크는 따라가지 않는다. */
+	private boolean usable(Path path) {
+		return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && insideRoot(path);
 	}
 
 	/**
@@ -107,38 +215,39 @@ class LocalFileCache {
 	}
 
 	/**
-	 * 내용을 캐시에 담고 그 위치를 돌려준다.
+	 * 받아 둘 폴더. 캐시 안임을 확인한 뒤에만 만든다.
 	 *
-	 * <p>임시 파일에 다 받은 뒤 옮긴다. 받다가 끊긴 파일을 다른 요청이 온전한 것으로 보면 안 된다.
+	 * <p>먼저 만들고 나중에 확인하면, 부모가 밖을 가리키는 링크일 때 거절하기 전에 이미 바깥에
+	 * 폴더가 생긴다. 한 칸씩 내려가며 링크가 아닌지 보고 그때그때 만든다.
 	 */
-	Path put(String storageKey, InputStream content) throws IOException {
-		Path target = StorageKeys.resolve(root, storageKey)
-				.orElseThrow(() -> new IOException("캐시에 쓸 수 없는 키입니다 key=" + storageKey));
+	private Path safeParent(Path target, String storageKey) throws IOException {
 		Path parent = target.getParent();
-		Files.createDirectories(parent);
-		// 만든(또는 이미 있던) 폴더가 심볼릭 링크로 밖을 가리키면 거기에 쓰면 안 된다.
-		// 쓰기 전에 막는다. 쓴 뒤에 확인하면 이미 저장소 밖에 파일이 생긴 뒤다
-		if (!insideRoot(parent)) {
+		Path current = root;
+		for (Path name : root.relativize(parent)) {
+			Path next = current.resolve(name);
+			if (Files.isSymbolicLink(next)) {
+				throw new IOException("캐시 폴더가 저장소 밖을 가리킵니다 key=" + storageKey);
+			}
+			if (!Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
+				Files.createDirectory(next);
+			} else if (!Files.isDirectory(next, LinkOption.NOFOLLOW_LINKS)) {
+				throw new IOException("캐시 폴더 자리에 파일이 있습니다 key=" + storageKey);
+			}
+			current = next;
+		}
+		if (!insideRoot(current)) {
 			throw new IOException("캐시 폴더가 저장소 밖을 가리킵니다 key=" + storageKey);
 		}
 		if (Files.isSymbolicLink(target)) {
 			throw new IOException("캐시 자리에 심볼릭 링크가 있습니다 key=" + storageKey);
 		}
-		Path partial = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
-		try {
-			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
-			move(partial, target);
-		} finally {
-			deleteQuietly(partial);
-		}
-		sweep();
-		return target;
+		return current;
 	}
 
 	private static void move(Path partial, Path target) throws IOException {
 		try {
 			Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-		} catch (java.nio.file.AtomicMoveNotSupportedException e) {
+		} catch (AtomicMoveNotSupportedException e) {
 			// 같은 파일시스템이 아니면 원자적 이동을 못 한다. 그때는 그냥 옮긴다
 			Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
 		}
@@ -149,63 +258,67 @@ class LocalFileCache {
 	 *
 	 * <p>상한의 {@value #SWEEP_TARGET_PERCENT}% 아래까지 내린다. 상한에 딱 맞춰 멈추면 다음 한 건만
 	 * 받아도 다시 넘어서, 캐시를 쓸 때마다 전체 순회가 돈다.
+	 *
+	 * <p>훑는 일은 자물쇠 밖에서 하고, 지울지 말지는 파일마다 자물쇠를 잡고 정한다. 훑는 동안
+	 * 누가 사본을 집어가도 그 판단은 자물쇠 안에서 다시 하므로 쓰는 중인 사본이 사라지지 않는다.
 	 */
 	private void sweep() {
-		synchronized (sweepLock) {
-			List<Entry> entries = new ArrayList<>();
-			long total = 0;
-			long now = System.currentTimeMillis();
-			try (Stream<Path> files = Files.walk(root)) {
-				for (Path path : files.filter(Files::isRegularFile).toList()) {
-					// 받는 중인 임시 파일은 세지도, 지우지도 않는다.
-					// 지우면 그 요청의 move 가 깨져 멀쩡한 파일이 "없음"이 된다
-					// 받는 중인 임시 파일과 심볼릭 링크는 세지도 지우지도 않는다
-					if (path.getFileName().toString().endsWith(PART_SUFFIX) || Files.isSymbolicLink(path)) {
-						continue;
-					}
-					try {
-						BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
-						entries.add(new Entry(path, attributes.size(), lastUsed(attributes)));
-						total += attributes.size();
-					} catch (IOException e) {
-						// 세는 도중 사라진 파일은 그냥 넘어간다
-					}
-				}
-			} catch (IOException e) {
-				log.warn("캐시 용량을 세지 못했습니다 dir={}", root, e);
-				return;
-			}
-			if (total <= maxBytes) {
-				return;
-			}
-			// 곱하기를 먼저 한다. 나누기를 먼저 하면 상한이 100 미만일 때 목표가 0 이 되어 다 지운다
-			long target = maxBytes * SWEEP_TARGET_PERCENT / 100;
-			entries.sort(Comparator.comparingLong(Entry::lastUsed));
-			for (Entry entry : entries) {
-				if (total <= target) {
-					break;
-				}
-				// 지금 쓰고 있는 사본은 지우지 않는다. 분석은 900초까지 걸릴 수 있어
-				// 시간 유예로는 사용 기간을 보장할 수 없다(S15P31C107-143 리뷰)
-				if (inUse.containsKey(entry.path())) {
+		List<Entry> entries = new ArrayList<>();
+		long total = 0;
+		long now = System.currentTimeMillis();
+		try (Stream<Path> files = Files.walk(root)) {
+			for (Path path : files.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
+				// 받는 중인 임시 파일은 세지도 지우지도 않는다. 지우면 그 요청의 공개가 깨진다
+				if (path.getFileName().toString().endsWith(PART_SUFFIX)) {
 					continue;
 				}
-				// 방금 쓴 파일은 남긴다. 지금 이 요청이 막 넣은 것을 도로 지우지 않기 위해서다
-				if (now - entry.lastUsed() < RECENT_MILLIS) {
-					continue;
-				}
-				if (deleteQuietly(entry.path())) {
-					total -= entry.size();
+				try {
+					BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class,
+							LinkOption.NOFOLLOW_LINKS);
+					entries.add(new Entry(path, attributes.size(), lastUsed(attributes)));
+					total += attributes.size();
+				} catch (IOException e) {
+					// 세는 도중 사라진 파일은 그냥 넘어간다
 				}
 			}
-			if (total > maxBytes) {
-				// 지울 수 있는 것이 없는데 상한을 넘은 상태다(방금 받은 파일만 가득한 경우).
-				// 이 줄이 자주 보이면 캐시 상한이 작거나 한꺼번에 너무 많이 받고 있다는 뜻이다
-				log.warn("캐시가 상한을 넘었지만 지울 수 있는 파일이 없습니다 dir={} 크기={}바이트 상한={}바이트",
-						root, total, maxBytes);
-				return;
+		} catch (IOException e) {
+			log.warn("캐시 용량을 세지 못했습니다 dir={}", root, e);
+			return;
+		}
+		if (total <= maxBytes) {
+			return;
+		}
+		long target = maxBytes * SWEEP_TARGET_PERCENT / 100;
+		entries.sort(Comparator.comparingLong(Entry::lastUsed));
+		for (Entry entry : entries) {
+			if (total <= target) {
+				break;
 			}
-			log.info("캐시를 정리했습니다 dir={} 남은크기={}바이트 상한={}바이트", root, total, maxBytes);
+			// 방금 쓴 파일은 남긴다. 지금 이 요청이 막 넣은 것을 도로 지우지 않기 위해서다
+			if (now - entry.lastUsed() < RECENT_MILLIS) {
+				continue;
+			}
+			if (deleteIfUnused(entry.path())) {
+				total -= entry.size();
+			}
+		}
+		if (total > maxBytes) {
+			// 지울 수 있는 것이 없는데 상한을 넘은 상태다(쓰는 중이거나 방금 받은 파일만 가득한 경우).
+			// 이 줄이 자주 보이면 캐시 상한이 작거나 한꺼번에 너무 많이 받고 있다는 뜻이다
+			log.warn("캐시가 상한을 넘었지만 지울 수 있는 파일이 없습니다 dir={} 크기={}바이트 상한={}바이트",
+					root, total, maxBytes);
+			return;
+		}
+		log.info("캐시를 정리했습니다 dir={} 남은크기={}바이트 상한={}바이트", root, total, maxBytes);
+	}
+
+	/** 쓰는 사람도 받는 작업도 없을 때만 지운다. 확인과 삭제가 한 자물쇠 안이라 그 사이가 없다. */
+	private boolean deleteIfUnused(Path path) {
+		synchronized (state) {
+			if (readers.containsKey(path) || loading.containsKey(path)) {
+				return false;
+			}
+			return deleteQuietly(path);
 		}
 	}
 
@@ -217,13 +330,16 @@ class LocalFileCache {
 	/** LRU 가 최근에 쓴 파일을 지우지 않도록 접근 시각을 올린다. */
 	private static void touch(Path path) {
 		try {
-			Files.setLastModifiedTime(path, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
+			Files.setLastModifiedTime(path, FileTime.fromMillis(System.currentTimeMillis()));
 		} catch (IOException e) {
 			// 시각을 못 올려도 내용은 멀쩡하다. 정리 순서만 조금 불리해진다
 		}
 	}
 
 	private static boolean deleteQuietly(Path path) {
+		if (path == null) {
+			return false;
+		}
 		try {
 			return Files.deleteIfExists(path);
 		} catch (IOException e) {

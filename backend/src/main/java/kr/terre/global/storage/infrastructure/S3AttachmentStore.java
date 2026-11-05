@@ -3,6 +3,7 @@ package kr.terre.global.storage.infrastructure;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -28,7 +29,6 @@ import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
-import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -151,41 +151,25 @@ class S3AttachmentStore implements AttachmentStore {
 		if (!StorageKeys.isValid(storageKey)) {
 			return Optional.empty();
 		}
-		Optional<Path> cached = cache.find(storageKey);
+		// 캐시에 있으면 쥔 채로 받는다. "있는지 보고 나서 쥐기" 를 캐시가 한 번에 한다
+		Optional<Path> cached = cache.acquire(storageKey);
 		if (cached.isPresent()) {
 			return cached.map(this::copyOf);
 		}
 		try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
 				GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {
-			Path path = cache.put(storageKey, object);
-			// 내려받는 사이에 지워졌을 수 있다. 그대로 두면 지운 파일이 캐시에서 계속 열린다.
-			// 받은 뒤 한 번 더 확인하면 "삭제가 먼저 끝난" 경우와 "삭제가 나중에 오는" 경우가 모두 막힌다
-			// (나중에 오는 삭제는 delete() 가 이 사본을 치운다)
-			if (!existsRemote(storageKey)) {
-				cache.evict(storageKey);
-				return Optional.empty();
-			}
-			return Optional.of(copyOf(path));
+			// 공개와 동시에 쥔다. 받는 사이에 지워졌으면 캐시가 공개를 거절한다
+			return Optional.of(copyOf(cache.putAndAcquire(storageKey, object)));
 		} catch (NoSuchKeyException e) {
 			cache.evict(storageKey);
+			return Optional.empty();
+		} catch (NoSuchFileException e) {
+			// 받는 사이에 지워졌다. 지운 내용을 돌려주지 않는다
 			return Optional.empty();
 		} catch (IOException | RuntimeException e) {
 			// 열지 못하면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
 			log.warn("첨부 파일을 열지 못했습니다 key={}", storageKey, e);
 			return Optional.empty();
-		}
-	}
-
-	/** 저장소에 객체가 아직 있는지. 내용은 받지 않고 머리만 본다. */
-	private boolean existsRemote(String storageKey) {
-		try {
-			s3.headObject(HeadObjectRequest.builder().bucket(bucket).key(storageKey).build());
-			return true;
-		} catch (NoSuchKeyException e) {
-			return false;
-		} catch (S3Exception e) {
-			// 404 는 NoSuchKey 로 오지 않는 구현도 있다
-			return e.statusCode() != 404;
 		}
 	}
 
@@ -198,7 +182,6 @@ class S3AttachmentStore implements AttachmentStore {
 	 * <p>여러 번 닫아도 한 번만 놓아 준다. 호출부가 try-with-resources 와 finally 를 겹쳐 쓸 수 있다.
 	 */
 	private LocalCopy copyOf(Path path) {
-		cache.acquire(path);
 		AtomicBoolean released = new AtomicBoolean();
 		return new LocalCopy() {
 
