@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfScreener;
+import kr.terre.global.http.BoundedHttpExchange;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
