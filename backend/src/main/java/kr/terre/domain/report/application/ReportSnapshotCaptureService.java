@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.DataSourceQueryService;

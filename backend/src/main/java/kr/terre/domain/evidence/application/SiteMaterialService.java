@@ -1,14 +1,14 @@
 package kr.terre.domain.evidence.application;
 
 import java.util.List;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.MaterialPdfReader;
 import kr.terre.domain.evidence.model.MaterialTransactionFailure;
 import kr.terre.domain.evidence.model.SiteMaterial;
 import kr.terre.domain.evidence.model.SiteMaterialRepository;
 import kr.terre.domain.evidence.model.SurveySummary;
 import kr.terre.domain.evidence.model.UploadFileType;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -29,16 +29,24 @@ public class SiteMaterialService {
     private final UploadService uploads;
     private final SiteMaterialRepository materials;
     private final SiteAccess sites;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final MaterialPdfReader pdf;
     private final TransactionTemplate transaction;
     private final MaterialTransactionFailure transactionFailure;
 
     public SiteMaterialService(UploadService uploads, SiteMaterialRepository materials, SiteAccess sites,
-            FileStore files, MaterialPdfReader pdf, PlatformTransactionManager transactions,MaterialTransactionFailure transactionFailure) {
+            AttachmentStore files, MaterialPdfReader pdf, PlatformTransactionManager transactions,MaterialTransactionFailure transactionFailure) {
         this.uploads=uploads;this.materials=materials;this.sites=sites;this.files=files;this.pdf=pdf;
         this.transaction=new TransactionTemplate(transactions);
         this.transactionFailure=transactionFailure;
+    }
+
+    /** PDF 쪽수. 세는 동안만 사본을 쥔다(오브젝트 저장에서는 캐시 사본이라 닫아야 정리된다). */
+    private int pageCountOf(String storageKey) {
+        try(var opened=files.open(storageKey)
+                .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND))) {
+            return pdf.pageCount(opened.path());
+        }
     }
 
     @Transactional(propagation=Propagation.NOT_SUPPORTED)
@@ -55,8 +63,7 @@ public class SiteMaterialService {
         boolean[] writesComplete={false};
         long[] newUploadId={0};
         try {
-            Integer pageCount=extension.equals("pdf")?pdf.pageCount(files.find(prepared.stored().storagePath())
-                    .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND))):null;
+            Integer pageCount=extension.equals("pdf")?pageCountOf(prepared.stored().storagePath()):null;
             // execute는 커밋을 마친 뒤 반환한다. 실패는 확정 롤백과 결과 불명을 구분한다.
             var material=transaction.execute(status -> {
                 if(!sites.belongsToOrg(siteId,orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);

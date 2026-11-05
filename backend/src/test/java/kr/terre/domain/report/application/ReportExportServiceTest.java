@@ -25,7 +25,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import kr.terre.domain.evidence.application.MaterialAccessService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.report.model.ExportJob;
 import kr.terre.domain.report.model.ReportExporter;

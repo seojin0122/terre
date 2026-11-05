@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.report.model.ReportSnapshotSource;
 import kr.terre.domain.report.model.ReportFormat;

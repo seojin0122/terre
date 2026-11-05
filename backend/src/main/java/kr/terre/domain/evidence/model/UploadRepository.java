@@ -2,6 +2,7 @@ package kr.terre.domain.evidence.model;
 
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import kr.terre.global.storage.AttachmentStore;
 
 /** 근거 첨부 파일(upload) 표 저장소 포트. 파일 자체는 AttachmentStore 가 맡는다. */
 public interface UploadRepository {
