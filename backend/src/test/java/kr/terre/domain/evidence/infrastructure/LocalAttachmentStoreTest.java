@@ -114,6 +114,24 @@ class LocalAttachmentStoreTest {
 	}
 
 	@Test
+	void 저장소_안의_심볼릭_링크가_밖을_가리키면_열리지_않는다() throws Exception {
+		Path outside = Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
+				"바깥 파일".getBytes(StandardCharsets.UTF_8));
+		Path dir = Files.createDirectories(root.resolve("7"));
+		Path link = dir.resolve("link.pdf");
+		try {
+			Files.createSymbolicLink(link, outside);
+		} catch (IOException | UnsupportedOperationException e) {
+			// 윈도우는 권한이 없으면 심링크를 못 만든다. 그 환경에서는 이 검사를 건너뛴다
+			org.junit.jupiter.api.Assumptions.abort("심볼릭 링크를 만들 수 없는 환경입니다: " + e);
+			return;
+		}
+
+		// 키 모양은 멀쩡하고 파일도 있지만, 실제 경로가 저장소 밖이라 열어 주면 안 된다
+		assertThat(store().open("7/link.pdf")).isEmpty();
+	}
+
+	@Test
 	void 없는_키나_폴더를_가리키는_키는_빈_값이다() throws Exception {
 		Files.createDirectories(root.resolve("7"));
 		LocalAttachmentStore store = store();
