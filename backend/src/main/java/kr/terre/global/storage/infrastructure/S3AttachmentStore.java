@@ -77,10 +77,12 @@ class S3AttachmentStore implements AttachmentStore {
 		String key = orgId + "/" + UUID.randomUUID() + "." + extension;
 		MessageDigest digest = FileDigest.newDigest();
 
-		// 1) 작은 버퍼로 먼저 읽어 본다. 거기서 끝나면 멀티파트도, 큰 버퍼도 쓰지 않는다
-		byte[] small = new byte[SMALL_BUFFER];
+		// 1) 작은 버퍼로 먼저 읽어 본다. 거기서 끝나면 멀티파트도, 큰 버퍼도 쓰지 않는다.
+		//    조각보다 크게 잡지 않는다. 설정이 바뀌어 조각이 1MiB 보다 작아져도 아래 복사가 넘치지 않게 한다
+		int headSize = Math.min(SMALL_BUFFER, partSize);
+		byte[] small = new byte[headSize];
 		int head = fill(content, small);
-		if (head < SMALL_BUFFER) {
+		if (head < headSize) {
 			digest.update(small, 0, head);
 			s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentLength((long) head).build(),
 					RequestBody.fromInputStream(new ByteArrayInputStream(small, 0, head), head));

@@ -53,8 +53,8 @@ class CompanyReviewIntegrationTest {
     private long org,other,member,item,upload;
     private String framework,region,industry;
     private Path file;
-    /** 저장소 키(upload-dir 기준 상대 위치). 절대경로는 저장소가 거절한다 */
-    private String key() { return file.getFileName().toString(); }
+    /** 저장소 키. 실제 저장 모양과 같게 "<기업번호>/<이름>" 으로 둔다(절대경로는 저장소가 거절한다) */
+    private String key() { return org+"/"+file.getFileName(); }
     private ActorAuthenticationToken staff,owner,outsider;
     private final Criteria criteria=new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31));
     @BeforeEach void setup() throws Exception {
@@ -65,7 +65,8 @@ class CompanyReviewIntegrationTest {
         jdbc.update("INSERT INTO framework(code,name,sort) VALUES(?,'synthetic',999)",framework);
         jdbc.update("INSERT INTO org_framework VALUES(?,?)",org,framework);
         item=item("A",false);
-        file=dir.resolve(UUID.randomUUID()+".pdf");Files.writeString(file,"%PDF-1.7 synthetic");
+        Files.createDirectories(dir.resolve(String.valueOf(org)));
+        file=dir.resolve(String.valueOf(org)).resolve(UUID.randomUUID()+".pdf");Files.writeString(file,"%PDF-1.7 synthetic");
         upload=jdbc.queryForObject("INSERT INTO upload(org_id,file_name,storage_path,uploaded_at,uploaded_by) VALUES(?,'report.pdf',?,now(),?) RETURNING id",Long.class,org,key(),member);
         when(screener.version()).thenReturn("gms-responses:gpt-6-luna:pdf-evidence-v3");
         when(screener.analyze(any(),anyString(),anyList())).thenAnswer(inv -> {

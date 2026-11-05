@@ -1,7 +1,5 @@
 package kr.terre.domain.evidence.infrastructure.repository;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -11,11 +9,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.global.storage.AttachmentStore;
+import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
@@ -23,16 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** 자료를 같은 읽기 시점으로 모으고, 원본 경로는 외부 응답·분석 요청 본문에 포함하지 않는다. */
+/**
+ * 자료를 같은 읽기 시점으로 모은다. 저장소 키만 다루고 파일을 어디서 어떻게 여는지는 저장소가 정한다.
+ * 저장 위치는 외부 응답·분석 요청 본문에 포함하지 않는다.
+ */
 @Repository
+@RequiredArgsConstructor
 public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    private final Path root;
     private final AttachmentStore files;
-    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,AttachmentStore files) {
-        this.jdbc=jdbc;this.json=json;this.files=files;root=Path.of(properties.uploadDir()).toAbsolutePath().normalize();
-    }
 
     @Override
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)

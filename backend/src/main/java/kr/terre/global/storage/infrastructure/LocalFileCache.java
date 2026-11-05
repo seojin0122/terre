@@ -120,7 +120,8 @@ class LocalFileCache {
 			if (total <= maxBytes) {
 				return;
 			}
-			long target = maxBytes / 100 * SWEEP_TARGET_PERCENT;
+			// 곱하기를 먼저 한다. 나누기를 먼저 하면 상한이 100 미만일 때 목표가 0 이 되어 다 지운다
+			long target = maxBytes * SWEEP_TARGET_PERCENT / 100;
 			entries.sort(Comparator.comparingLong(Entry::lastUsed));
 			for (Entry entry : entries) {
 				if (total <= target) {
@@ -133,6 +134,13 @@ class LocalFileCache {
 				if (deleteQuietly(entry.path())) {
 					total -= entry.size();
 				}
+			}
+			if (total > maxBytes) {
+				// 지울 수 있는 것이 없는데 상한을 넘은 상태다(방금 받은 파일만 가득한 경우).
+				// 이 줄이 자주 보이면 캐시 상한이 작거나 한꺼번에 너무 많이 받고 있다는 뜻이다
+				log.warn("캐시가 상한을 넘었지만 지울 수 있는 파일이 없습니다 dir={} 크기={}바이트 상한={}바이트",
+						root, total, maxBytes);
+				return;
 			}
 			log.info("캐시를 정리했습니다 dir={} 남은크기={}바이트 상한={}바이트", root, total, maxBytes);
 		}
