@@ -3,6 +3,7 @@ package kr.terre.global.storage.infrastructure;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -50,12 +51,41 @@ class LocalFileCache {
 		this.maxBytes = maxBytes;
 	}
 
-	/** 캐시에 있으면 그 위치. 없으면 빈 값이다. */
+	/**
+	 * 캐시에 있으면 그 위치. 없으면 빈 값이다.
+	 *
+	 * <p>키 규칙({@link StorageKeys})은 글자만 보므로 심볼릭 링크를 막지 못한다. 링크 자체를 거절하고
+	 * (부모가 링크인 경우까지) 실제 경로가 캐시 안인지 한 번 더 본다.
+	 */
 	Optional<Path> find(String storageKey) {
-		return StorageKeys.resolve(root, storageKey).filter(Files::isRegularFile).map(path -> {
-			touch(path);
-			return path;
-		});
+		return StorageKeys.resolve(root, storageKey)
+				.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+				.filter(this::insideRoot)
+				.map(path -> {
+					touch(path);
+					return path;
+				});
+	}
+
+	/** 캐시에 둔 사본을 치운다. 원본이 저장소에서 사라졌을 때 쓴다. */
+	void evict(String storageKey) {
+		StorageKeys.resolve(root, storageKey)
+				.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+				.filter(this::insideRoot)
+				.ifPresent(LocalFileCache::deleteQuietly);
+	}
+
+	/**
+	 * 실제 경로가 캐시 안인지. 어휘적 검사만으로는 심볼릭 링크로 밖을 가리키는 것을 막을 수 없다.
+	 *
+	 * @param path 이미 존재하는 파일 또는 폴더
+	 */
+	private boolean insideRoot(Path path) {
+		try {
+			return path.toRealPath().startsWith(root.toRealPath());
+		} catch (IOException | SecurityException e) {
+			return false;
+		}
 	}
 
 	/**
@@ -66,7 +96,16 @@ class LocalFileCache {
 	Path put(String storageKey, InputStream content) throws IOException {
 		Path target = StorageKeys.resolve(root, storageKey)
 				.orElseThrow(() -> new IOException("캐시에 쓸 수 없는 키입니다 key=" + storageKey));
-		Files.createDirectories(target.getParent());
+		Path parent = target.getParent();
+		Files.createDirectories(parent);
+		// 만든(또는 이미 있던) 폴더가 심볼릭 링크로 밖을 가리키면 거기에 쓰면 안 된다.
+		// 쓰기 전에 막는다. 쓴 뒤에 확인하면 이미 저장소 밖에 파일이 생긴 뒤다
+		if (!insideRoot(parent)) {
+			throw new IOException("캐시 폴더가 저장소 밖을 가리킵니다 key=" + storageKey);
+		}
+		if (Files.isSymbolicLink(target)) {
+			throw new IOException("캐시 자리에 심볼릭 링크가 있습니다 key=" + storageKey);
+		}
 		Path partial = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
 		try {
 			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
@@ -102,7 +141,7 @@ class LocalFileCache {
 				for (Path path : files.filter(Files::isRegularFile).toList()) {
 					// 받는 중인 임시 파일은 세지도, 지우지도 않는다.
 					// 지우면 그 요청의 move 가 깨져 멀쩡한 파일이 "없음"이 된다
-					if (path.getFileName().toString().endsWith(PART_SUFFIX)) {
+					if (path.getFileName().toString().endsWith(PART_SUFFIX) || Files.isSymbolicLink(path)) {
 						continue;
 					}
 					try {

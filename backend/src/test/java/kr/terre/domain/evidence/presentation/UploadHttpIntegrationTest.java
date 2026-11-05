@@ -287,7 +287,8 @@ class UploadHttpIntegrationTest {
 		// 준비(Given): 올린 뒤 디스크에서 파일이 사라졌다
 		long id = json(올린다(corpA, "근거.pdf", "application/pdf", pdf())).get("id").asLong();
 		String storagePath = jdbc.queryForObject("select storage_path from upload where id = ?", String.class, id);
-		Files.delete(Path.of(storagePath));
+		// storagePath 는 저장소 키(상대 위치)다. 실제 파일은 저장소 폴더에서 키로 찾아 지운다
+		Files.delete(uploadDir.toAbsolutePath().normalize().resolve(storagePath));
 
 		// 실행(When)+검증(Then): 표에 줄이 있어도 404 이고, 응답에 내부 저장 위치가 없다
 		HttpResponse<byte[]> gone = 내려받는다(corpA, id);

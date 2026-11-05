@@ -62,6 +62,10 @@ class PdfAnalysisIntegrationTest {
     @MockitoBean PdfScreener screener;
     private long org, member, otherOrg, otherMember, upload, item, otherItem;
     private Path file;
+    /** 저장소 키. 실제 저장 모양과 같게 "<기업번호>/<이름>" 으로 둔다(절대 경로는 저장소가 거절한다) */
+    private String storageKey() { return org+"/"+file.getFileName(); }
+    /** 저장소가 열어 주는 실제 경로. 임시 폴더가 링크일 수 있어 toRealPath 로 맞춘다 */
+    private Path realFile() throws java.io.IOException { return file.toRealPath(); }
     private ActorAuthenticationToken owner, outsider;
     private final String version = "gms-responses:gpt-6-luna:pdf-evidence-v3";
 
@@ -71,12 +75,13 @@ class PdfAnalysisIntegrationTest {
         owner = token(member,org);
         outsider = token(otherMember,otherOrg);
         item = item("number"); otherItem = item("text");
-        file = dir.resolve(UUID.randomUUID()+".pdf");
+        Files.createDirectories(dir.resolve(String.valueOf(org)));
+        file = dir.resolve(String.valueOf(org)).resolve(UUID.randomUUID()+".pdf");
         Files.writeString(file,"%PDF-1.7 synthetic");
         upload = jdbc.queryForObject("""
                 INSERT INTO upload(org_id,file_name,mime,storage_path,uploaded_by,uploaded_at)
                 VALUES(?,'report.pdf','application/pdf',?,?,now()) RETURNING id
-                """,Long.class,org,file.toString(),member);
+                """,Long.class,org,storageKey(),member);
         when(screener.version()).thenReturn(version);
         when(screener.analyze(any(),anyString(),anyList())).thenAnswer(invocation -> success());
     }
@@ -115,14 +120,14 @@ class PdfAnalysisIntegrationTest {
                 new PdfAnalysis.Result(PdfAnalysis.Status.SUCCEEDED,version,1,List.of(candidate),List.of(),null));
         byte[] oldImage={(byte)0xff,(byte)0xd8,1},newImage={(byte)0xff,(byte)0xd8,2};
         String original=Files.readString(file);
-        when(screener.renderPage(eq(file),eq("report.pdf"),eq(1),nullable(String.class))).thenAnswer(inv ->
+        when(screener.renderPage(eq(realFile()),eq("report.pdf"),eq(1),nullable(String.class))).thenAnswer(inv ->
                 java.util.Optional.of(Files.readString(file).equals(original)?oldImage:newImage));
         var first=analyze(owner,upload,item);
         String firstUrl=first.at("/candidates/0/visualEvidence/0/previewUrl").asString();
         assertThat(firstUrl).isEqualTo("/api/v1/screenings/"+first.get("id").asLong()+"/pages/1");
         mvc.perform(get(firstUrl).with(authentication(owner))).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(oldImage));
-        verify(screener).renderPage(file,"report.pdf",1,first.get("fileSha256").asString());
+        verify(screener).renderPage(realFile(),"report.pdf",1,first.get("fileSha256").asString());
         mvc.perform(get(firstUrl).with(authentication(outsider))).andExpect(status().isNotFound());
         mvc.perform(get(firstUrl)).andExpect(status().isUnauthorized());
         mvc.perform(get(firstUrl.replace("/pages/1","/pages/0")).with(authentication(owner))).andExpect(status().isBadRequest());

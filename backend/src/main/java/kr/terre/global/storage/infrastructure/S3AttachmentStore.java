@@ -27,6 +27,7 @@ import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -136,6 +137,8 @@ class S3AttachmentStore implements AttachmentStore {
 		}
 		try {
 			s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(storageKey).build());
+			// 원본을 지웠으면 사본도 치운다. 안 그러면 지운 파일이 캐시에서 계속 열린다
+			cache.evict(storageKey);
 		} catch (S3Exception e) {
 			// 지우지 못해도 요청 결과는 바꾸지 않는다. 남은 객체는 로그로 알 수 있게 한다
 			log.warn("첨부 파일을 지우지 못했습니다 key={}", storageKey, e);
@@ -153,13 +156,35 @@ class S3AttachmentStore implements AttachmentStore {
 		}
 		try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
 				GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {
-			return Optional.of(copyOf(cache.put(storageKey, object)));
+			Path path = cache.put(storageKey, object);
+			// 내려받는 사이에 지워졌을 수 있다. 그대로 두면 지운 파일이 캐시에서 계속 열린다.
+			// 받은 뒤 한 번 더 확인하면 "삭제가 먼저 끝난" 경우와 "삭제가 나중에 오는" 경우가 모두 막힌다
+			// (나중에 오는 삭제는 delete() 가 이 사본을 치운다)
+			if (!existsRemote(storageKey)) {
+				cache.evict(storageKey);
+				return Optional.empty();
+			}
+			return Optional.of(copyOf(path));
 		} catch (NoSuchKeyException e) {
+			cache.evict(storageKey);
 			return Optional.empty();
 		} catch (IOException | RuntimeException e) {
 			// 열지 못하면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
 			log.warn("첨부 파일을 열지 못했습니다 key={}", storageKey, e);
 			return Optional.empty();
+		}
+	}
+
+	/** 저장소에 객체가 아직 있는지. 내용은 받지 않고 머리만 본다. */
+	private boolean existsRemote(String storageKey) {
+		try {
+			s3.headObject(HeadObjectRequest.builder().bucket(bucket).key(storageKey).build());
+			return true;
+		} catch (NoSuchKeyException e) {
+			return false;
+		} catch (S3Exception e) {
+			// 404 는 NoSuchKey 로 오지 않는 구현도 있다
+			return e.statusCode() != 404;
 		}
 	}
 

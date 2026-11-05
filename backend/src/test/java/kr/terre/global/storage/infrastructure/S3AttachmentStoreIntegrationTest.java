@@ -150,6 +150,39 @@ class S3AttachmentStoreIntegrationTest {
 	}
 
 	@Test
+	void 지운_뒤에는_캐시를_치우지_않아도_열리지_않는다() throws Exception {
+		// 캐시를 테스트가 직접 청소하면 "삭제가 캐시를 무효화하는가"를 확인할 수 없다.
+		// save -> open(캐시에 사본 생김) -> delete -> open 이 빈 값이어야 한다
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
+		byte[] content = "%PDF-1.7 지운 뒤 확인".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		var saved = store.save(13L, "pdf", new ByteArrayInputStream(content));
+
+		try (var opened = store.open(saved.storagePath()).orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
+		store.delete(saved.storagePath());
+
+		assertThat(store.open(saved.storagePath())).isEmpty();
+		// 다른 키의 사본까지 날리면 안 된다
+		var other = store.save(13L, "pdf", new ByteArrayInputStream(content));
+		try (var opened = store.open(other.storagePath()).orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
+		store.delete(other.storagePath());
+	}
+
+	@Test
+	void 없는_키를_여러_번_지워도_문제가_없다() {
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
+		String missing = "14/" + java.util.UUID.randomUUID() + ".pdf";
+
+		store.delete(missing);
+		store.delete(missing);
+
+		assertThat(store.open(missing)).isEmpty();
+	}
+
+	@Test
 	void 없는_키와_저장소_밖을_가리키는_키는_빈_값이다() {
 		AttachmentStore store = store(DataSize.ofMegabytes(5));
 

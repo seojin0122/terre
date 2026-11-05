@@ -41,6 +41,43 @@ class LocalFileCacheTest {
 	}
 
 	@Test
+	void 캐시_안의_심볼릭_링크가_밖을_가리키면_읽지_않는다() throws Exception {
+		Path outside = Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
+				"바깥 파일".getBytes(StandardCharsets.UTF_8));
+		Path dir = Files.createDirectories(root.resolve("7"));
+		if (!link(dir.resolve("a.pdf"), outside)) {
+			return;
+		}
+
+		// 키 모양은 멀쩡하고 파일도 있지만, 실제 경로가 캐시 밖이라 내용을 내주면 안 된다
+		assertThat(cache(1024 * 1024).find("7/a.pdf")).isEmpty();
+	}
+
+	@Test
+	void 부모_폴더가_밖을_가리키면_그곳에_쓰지_않는다() throws Exception {
+		Path outsideDir = Files.createDirectories(root.getParent().resolve("바깥폴더"));
+		if (!link(root.resolve("8"), outsideDir)) {
+			return;
+		}
+
+		assertThatThrownBy(() -> cache(1024 * 1024).put("8/a.pdf", new ByteArrayInputStream(new byte[] { 1 })))
+				.isInstanceOf(IOException.class);
+		// 저장소 밖에 파일이 생기면 안 된다
+		assertThat(filesUnder(outsideDir)).isEmpty();
+	}
+
+	/** 심볼릭 링크를 만든다. 윈도우는 권한이 없으면 못 만들어서 그때는 검사를 건너뛴다. */
+	private static boolean link(Path link, Path target) {
+		try {
+			Files.createSymbolicLink(link, target);
+			return true;
+		} catch (IOException | UnsupportedOperationException e) {
+			org.junit.jupiter.api.Assumptions.abort("심볼릭 링크를 만들 수 없는 환경입니다: " + e);
+			return false;
+		}
+	}
+
+	@Test
 	void 받을_수_없는_키는_거절한다() {
 		LocalFileCache cache = cache(1024 * 1024);
 
