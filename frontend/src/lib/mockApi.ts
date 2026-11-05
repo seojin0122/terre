@@ -610,6 +610,12 @@ function reportItems(framework: string): ReportItem[] {
       // 숫자 근거가 있는 항목은 숫자 입력으로 둔다(근거 입력 창의 숫자 · 단위 칸 확인용)
       inputType: evidenceClass === 'SECURED' ? 'auto' : base.num ? 'number' : evidenceClass === 'CORP_INPUT' ? 'text' : 'file',
       requiredData: base.requiredData,
+      rule: evidenceClass === 'SECURED' ? 'map' : evidenceClass === 'OBTAINABLE' ? 'monitor' : 'corp',
+      mvpScope: 'MVP',
+      supplyChannel: null,
+      siteScoped: false,
+      // 이 합성 목록에는 사업장별 근거가 없다. 기업 전체 충족을 각 사업장에 복사하지 않는다.
+      sites: [],
       status,
       evidence: status === 'met' ? {
         valueText: base.num && base.value ? null : base.value, valueNum: base.num?.value ?? null, unit: base.num?.unit ?? null,

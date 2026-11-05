@@ -62,6 +62,20 @@ class IndicatorInputServiceTest {
 	}
 
 	@Test
+	void 활동_준비에_필요한_원본_자료경로와_구현범위를_그대로_공개한다() {
+		when(indicatorRepository.findAllActiveByFramework("TNFD")).thenReturn(List.of(
+				new IndicatorSummary(1L, "TNFD", "S-D", "위치 근거", "전략", "map", "SECURED", "위치 확인",
+						"S-D", "위치 근거", "L", "map", false, "Terre 위치 분석", "MVP · 지도")));
+
+		ActiveIndicator row = new IndicatorInputService(indicatorRepository).listActive("TNFD").get(0);
+
+		assertThat(row.evidenceRule()).isEqualTo("map");
+		assertThat(row.supplyChannel()).isEqualTo("Terre 위치 분석");
+		assertThat(row.mvpScope()).isEqualTo("MVP · 지도");
+		assertThat(row.siteScoped()).isFalse();
+	}
+
+	@Test
 	void 지표_분류가_비어_있으면_채우는_방법의_기본_분류를_공개한다() {
 		List<IndicatorSummary> rows = List.of(
 				new IndicatorSummary(1L, "TNFD", "M", "지도", null, "map", null, null, null, null, null, null, false),

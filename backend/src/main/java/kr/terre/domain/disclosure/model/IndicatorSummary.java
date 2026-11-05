@@ -19,5 +19,12 @@ package kr.terre.domain.disclosure.model;
  */
 public record IndicatorSummary(long id, String frameworkCode, String code, String name, String pillar,
 		String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
-		String leapStage, String inputType, boolean siteScoped) {
+		String leapStage, String inputType, boolean siteScoped, String supplyChannel, String mvpScope) {
+	/** 기존 조회 호출은 유지하고 준비 자료 메타가 없는 경우에만 null로 둔다. */
+	public IndicatorSummary(long id, String frameworkCode, String code, String name, String pillar,
+			String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
+			String leapStage, String inputType, boolean siteScoped) {
+		this(id, frameworkCode, code, name, pillar, evidenceRule, evidenceClass, guide, disclosureCode,
+				disclosureName, leapStage, inputType, siteScoped, null, null);
+	}
 }

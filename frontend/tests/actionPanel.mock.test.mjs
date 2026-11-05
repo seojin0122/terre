@@ -72,11 +72,13 @@ test('활동 스냅샷이 없는 과거 기록을 현재 활동으로 대체하�
 
 test('공시 준비는 기준·기업 범위를 사용하며 활동 선택으로 근거 상태를 바꾸지 않는다', async () => {
   const before = await actionApi.preparation('TNFD');
-  assert.ok(before.indicators.every(i => i.status === 'OPEN'));
-  assert.equal(before.indicators[0].sites.find(s => s.siteId === site.id).status, 'OPEN');
+  const items = await api.get('/report/items?framework=TNFD');
+  assert.deepEqual(before.indicators.map(i => i.indicatorId), items.map(i => i.id));
+  assert.ok(before.indicators.every(i => ['FULFILLED', 'EXPLAINED', 'OPEN'].includes(i.status)));
+  assert.equal(before.indicators[0].sites.length, 0, '합성 API에 없는 사업장 상태를 기업 전체 상태로 만들지 않는다');
   await actionApi.plan(assessment.id, 'priority');
   assert.deepEqual(await actionApi.preparation('TNFD'), before);
-  assert.deepEqual((await actionApi.preparation('CDSB')).indicators, []);
+  assert.equal((await actionApi.preparation('CDSB')).framework, 'CDSB');
   await reject(actionApi.preparation('BAD'), 404);
   await reject(actionApi.preparation('TNFD', 9999), 403);
 });

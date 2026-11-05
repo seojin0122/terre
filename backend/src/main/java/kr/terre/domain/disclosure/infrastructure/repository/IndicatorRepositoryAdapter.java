@@ -64,6 +64,6 @@ class IndicatorRepositoryAdapter implements IndicatorRepository {
 		// 위에서 정리한 값들로 보고서 화면용 레코드를 만들어 돌려준다
 		return new IndicatorSummary(e.getId(), e.getFrameworkCode(), e.getCode(), e.getName(), e.getPillar(),
 				e.getEvidenceRule(), e.getEvidenceClass(), guide, disclosureCode, disclosureName, e.getLeapStage(),
-				e.getInputType(), e.isSiteScoped());
+				e.getInputType(), e.isSiteScoped(), e.getSupplyChannel(), e.getMvpScope());
 	}
 }

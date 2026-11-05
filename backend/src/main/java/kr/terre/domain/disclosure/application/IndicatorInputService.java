@@ -47,7 +47,13 @@ public class IndicatorInputService {
 	/** report 도메인이 읽는 지표(근거항목) 한 줄의 공개 값. model.IndicatorSummary 대신 이 값만 다른 도메인에 보인다. */
 	public record ActiveIndicator(long id, String frameworkCode, String code, String name, String pillar,
 			String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
-			String leapStage, String inputType, boolean siteScoped) {
+			String leapStage, String inputType, boolean siteScoped, String supplyChannel, String mvpScope) {
+		public ActiveIndicator(long id, String frameworkCode, String code, String name, String pillar,
+				String evidenceRule, String evidenceClass, String guide, String disclosureCode, String disclosureName,
+				String leapStage, String inputType, boolean siteScoped) {
+			this(id, frameworkCode, code, name, pillar, evidenceRule, evidenceClass, guide, disclosureCode,
+					disclosureName, leapStage, inputType, siteScoped, null, null);
+		}
 	}
 
 	/** 공시 기준 하나에 속한 지금 쓰는 지표 전체(대조표 순서). report 도메인이 보고서 화면 목록에 쓴다. */
@@ -56,7 +62,7 @@ public class IndicatorInputService {
 		return indicatorRepository.findAllActiveByFramework(frameworkCode).stream()
 				.map(i -> new ActiveIndicator(i.id(), i.frameworkCode(), i.code(), i.name(), i.pillar(),
 						i.evidenceRule(), EvidenceClassDefault.of(i.evidenceRule(), i.evidenceClass()), i.guide(), i.disclosureCode(), i.disclosureName(),
-						i.leapStage(), i.inputType(), i.siteScoped()))
+						i.leapStage(), i.inputType(), i.siteScoped(), i.supplyChannel(), i.mvpScope()))
 				.toList();
 	}
 
