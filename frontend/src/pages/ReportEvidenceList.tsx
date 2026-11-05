@@ -297,8 +297,11 @@ function ItemDetail({ it }: { it: ReportItem }) {
     if (x.assumption) rows.push({ label: EXPLANATION_FIELDS.assumption.label, value: x.assumption });
   }
   if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
-  if (!rows.length) return null;
+  const sites = it.sites ?? [];
+  if (!rows.length && !sites.length) return null;
   return (
+    <>
+    {rows.length > 0 && (
     <dl className="item-detail">
       {rows.map(r => (
         <div key={r.label}>
@@ -307,5 +310,14 @@ function ItemDetail({ it }: { it: ReportItem }) {
         </div>
       ))}
     </dl>
+    )}
+    {sites.length > 0 && <div className="report-site-evidence" aria-label="사업장별 근거">
+      {sites.map(site => <section key={site.siteId} className="report-site-evidence-row">
+        <h4>{site.siteName} <small>{STATUS_NAME[site.status]}</small></h4>
+        <ItemDetail it={{ ...it, requiredData: null, sites: [], status: site.status, evidence: site.evidence ?? null, explanation: site.explanation ?? null }} />
+        {!site.evidence && !site.explanation && <p className="report-meta">아직 입력한 근거가 없습니다.</p>}
+      </section>)}
+    </div>}
+    </>
   );
 }

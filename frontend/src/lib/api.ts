@@ -180,19 +180,19 @@ export const reportApi = {
   // TODO(API 협의): PUT /me/frameworks → 200 Framework[](바뀐 목록, sort 순). 기업 단위(org_framework)로 저장, 첫 설정과 같은 규칙(#101)
   //                 CORP 만 바꾼다(컨설턴트 · 관리자 403). 하나 이상 필수, 없는 코드면 400, 겹치는 코드는 한 번만 저장
   changeFrameworks: (body: FrameworksRequest) => api.put<Framework[]>('/me/frameworks', body),
-  // TODO(API 협의): GET /report/summary?framework= → ReportSummary. 이번에는 기업 전체 한 가지(사업장별은 나중에 site 쿼리)
+  // 사업장별 대응률은 site를 명시한다. 기존 보고서의 기업 전체 호출은 site를 보내지 않는다.
   summary: (framework: string, scope: ReportScope = {}) =>
-    api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org })}`),
+    api.get<ReportSummary>(`/report/summary${query({ framework, org: scope.org, site: scope.site })}`),
   // TODO(API 협의): GET /report/items?framework= → ReportItem[] (indicator.sort 순). 상태 거르기는 화면이 한다(서버 쿼리로 할지 미정)
   items: (framework: string, scope: ReportScope = {}) =>
     api.get<ReportItem[]>(`/report/items${query({ framework, org: scope.org })}`),
   // TODO(API 협의): PUT /report/items/{id}/evidence → 200 ReportItem(서버가 판정한 상태). {id} 는 ReportItem.id(지금은 indicator.id 로 가정)
   //                 기업 전체(site_id null)로 저장. 저장하면 그 근거항목의 못 채운 이유는 지우는지(가짜 API 는 지운다)
   saveEvidence: (id: number, body: EvidenceInput, scope: ReportScope = {}) =>
-    api.put<ReportItem>(`/report/items/${id}/evidence${query({ org: scope.org })}`, body),
+      api.put<ReportItem>(`/report/items/${id}/evidence${query({ org: scope.org, site: scope.site })}`, body),
   // TODO(API 협의): PUT /report/items/{id}/explanation → 200 ReportItem. 종류별 필수 칸이 비면 400. 저장하면 근거는 지우는지(가짜 API 는 지운다)
   saveExplanation: (id: number, body: ExplanationInput, scope: ReportScope = {}) =>
-    api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org })}`, body),
+      api.put<ReportItem>(`/report/items/${id}/explanation${query({ org: scope.org, site: scope.site })}`, body),
   // TODO(API 협의): POST /report/exports → 202 ReportExport(status QUEUED). report_snapshot 한 줄을 만든다(#71 · #85)
   //                 같은 범위 · 공시 기준 · 형식이 아직 QUEUED · RUNNING 이면 409. 권한이 없으면 403, 없는 공시 기준 · 사업장이면 404
   // TODO(API 협의): 컨설턴트도 내보낼 수 있는지(명세에 없음). 지금은 기업 담당자 · 컨설턴트(?org=) 둘 다 된다고 가정
@@ -609,6 +609,8 @@ export type FrameworkUpdateRequest = Omit<FrameworkRegisterRequest, 'code'>;
 /** 보고서를 볼 범위. 사업장별로 볼 때 site 를 더한다 */
 export interface ReportScope {
   org?: number | null;
+  /** 대응률을 사업장 하나로 좁혀 볼 때만 지정한다. 생략하면 기업 전체다. */
+  site?: number | null;
 }
 
 /** 근거 3분류(evidence_class). 근거항목 정의에서 정해져 기업이 아무것도 넣지 않아도 나온다 */
@@ -667,6 +669,19 @@ export interface ReportItem {
   inputType: string | null;
   /** 필요한 자료. 미충족일 때 무엇을 넣으면 되는지 보여 준다 */
   requiredData: string | null;
+  /** 준비 자료 안내용 판정 기준과 공급 경로. 과거 응답에는 없을 수 있다. */
+  rule?: string;
+  mvpScope?: string | null;
+  supplyChannel?: string | null;
+  siteScoped?: boolean;
+  /** 사업장별 항목의 개별 상태. 기업 전체 요약과 구분해 입력 대상을 고른다. */
+  sites?: {
+    siteId: number;
+    siteName: string;
+    status: ItemStatus;
+    evidence?: ItemEvidence | null;
+    explanation?: ItemExplanation | null;
+  }[];
   status: ItemStatus;
   /** 충족이면 근거. 아니면 null */
   evidence: ItemEvidence | null;

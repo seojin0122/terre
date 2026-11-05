@@ -17,6 +17,7 @@ import { useMapView } from '../analysis/scene';
 import { DiagnosisActivity } from './DiagnosisActivity';
 import { DiagnosisPressures } from './DiagnosisPressures';
 import { DiagnosisIssues } from './DiagnosisIssues';
+import { DiagnosisCoverage } from './DiagnosisCoverage';
 import { usePageTitle } from './usePageTitle';
 import '../styles/diagnosis.css';
 
@@ -114,6 +115,8 @@ function DiagnosisFor() {
         <div className="empty-note">{T.notYet}</div>
       )}
       <HexCard siteId={site.id} scopeKey={`${version}:${detail?.lat}:${detail?.lng}:${a?.id}:${a?.stale}`} />
+      <DiagnosisCoverage site={site} revision={version} assessmentLoading={latest.loading} assessmentError={latest.error}
+        stale={!!a && a.stale !== false} />
     </>
   );
 }

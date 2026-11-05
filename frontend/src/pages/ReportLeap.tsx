@@ -6,6 +6,7 @@
 import { reportApi, type ReportItem } from '../lib/api';
 import { useKeep } from '../lib/useKeep';
 import { useLoad } from '../lib/useLoad';
+import { includesLeapStage, leapEvidenceRows } from '../lib/reportLeap';
 import { LoadError } from '../components/LoadError';
 import { LEAP_STAGES, REPORT_TEXT as T } from '../copy/report';
 import { evidenceValue } from './reportValue';
@@ -30,7 +31,7 @@ export function ReportLeap({ org, rev = 0 }: { org: number | null; rev?: number 
         <LoadError message={items.error ?? T.loadError} retryLabel={T.retry} onRetry={items.retry} />
       ) : (
         <div className="leap-list">
-          {LEAP_STAGES.map(s => <LeapStage key={s.key} stage={s} items={data.filter(it => it.leapStage === s.key)} />)}
+          {LEAP_STAGES.map(s => <LeapStage key={s.key} stage={s} items={data.filter(it => includesLeapStage(it.leapStage, s.key))} />)}
         </div>
       )}
       <p className="report-meta">{T.leapNote}</p>
@@ -43,10 +44,10 @@ function LeapStage({ stage, items }: { stage: (typeof LEAP_STAGES)[number]; item
   const disclosures = [...new Set(items.map(it => it.disclosureCode ?? it.disclosureName).filter((c): c is string => !!c))];
   const met = items.filter(it => it.status === 'met');
   const explained = items.filter(it => it.status === 'explained').length;
-  const values = met
-    .map(it => {
-      const v = it.evidence && evidenceValue(it.evidence.valueText, it.evidence.valueNum, it.evidence.unit);
-      return v ? `${it.name}: ${v}` : null;
+  const values = leapEvidenceRows(items)
+    .map(row => {
+      const v = evidenceValue(row.evidence.valueText, row.evidence.valueNum, row.evidence.unit);
+      return v ? `${row.name}: ${v}` : null;
     })
     .filter((v): v is string => !!v);
   const hId = `leap-${stage.key}-h`;
