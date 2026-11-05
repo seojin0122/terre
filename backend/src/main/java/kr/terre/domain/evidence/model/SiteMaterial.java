@@ -15,7 +15,9 @@ public record SiteMaterial(long id, long orgId, long siteId, long uploadId, Type
             if (type == null || reportYear != null && (reportYear < 1 || reportYear > 9999)
                     || referenceDate != null && (referenceDate.getYear() < 1 || referenceDate.getYear() > 9999)
                     || surveyYearLabel != null && surveyYearLabel.length() > 300
-                    || reportScope != null && reportScope.length() > 3000)
+                    || reportScope != null && reportScope.length() > 3000
+                    || java.util.stream.Stream.of(surveyYearLabel, reportScope)
+                            .anyMatch(value -> value != null && value.indexOf('\0') >= 0))
                 throw new IllegalArgumentException("자료 유형·보고 연도·보고서 범위를 확인해 주세요.");
             if (type == Type.POST_SURVEY && (reportYear == null || reportScope == null || reportScope.isBlank()))
                 throw new IllegalArgumentException("사후조사의 보고 연도와 보고서 범위를 적어 주세요.");

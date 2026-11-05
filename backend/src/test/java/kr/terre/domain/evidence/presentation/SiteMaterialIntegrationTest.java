@@ -33,6 +33,7 @@ import kr.terre.domain.evidence.model.PdfScreener;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -176,6 +177,49 @@ class SiteMaterialIntegrationTest {
                 .andExpect(jsonPath("$.rows[0].currentValue").value("1~2"));
     }
 
+    @Test void 요약표_천행을_보존하고_상한초과_수정은_기존자료를_바꾸지_않는다() throws Exception {
+        long id=register("POST_SURVEY").get("id").asLong();
+        List<Map<String,Object>> rows=new ArrayList<>();
+        for(int index=0;index<1000;index++) rows.add(row("항목 "+index,Integer.toString(index),1));
+        JsonNode saved=replace(id,0,rows);
+        assertThat(saved.get("rows").size()).isEqualTo(1000);
+        assertThat(saved.at("/rows/999/currentValue").asString()).isEqualTo("999");
+        rows.add(row("상한 초과","1000",2));
+        mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(summary(1,rows)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rows.length()").value(1000))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("0"))
+                .andExpect(jsonPath("$.rows[999].currentValue").value("999"));
+    }
+
+    @Test void NUL은_원문에서_삭제하지_않고_등록과_요약수정을_사백으로_거절한다() throws Exception {
+        long before=filesCount();
+        for(String field:List.of("surveyYearLabel","reportScope")) {
+            var invalid=metadata("POST_SURVEY");
+            invalid.put(field,"원문\0문자");
+            mvc.perform(multipart("/api/v1/sites/"+site+"/materials")
+                    .file(new MockMultipartFile("file","synthetic.pdf","application/pdf",original))
+                    .file(new MockMultipartFile("metadata","metadata.json","application/json",json.writeValueAsBytes(invalid)))
+                    .with(authentication(owner))).andExpect(status().isBadRequest());
+        }
+        assertThat(count("upload")).isZero();
+        assertThat(count("site_material")).isZero();
+        assertThat(filesCount()).isEqualTo(before);
+        long id=register("POST_SURVEY").get("id").asLong();
+        replace(id,0,List.of(row("원래 항목","0",1)));
+        mvc.perform(put("/api/v1/materials/"+id+"/summary").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(summary(1,List.of(row("BOD","1\0~2",1)))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.rows.length()").value(1))
+                .andExpect(jsonPath("$.rows[0].item").value("원래 항목"))
+                .andExpect(jsonPath("$.rows[0].currentValue").value("0"));
+    }
+
     @Test void 두번째_행의_DB_오류는_앞선_행과_revision도_롤백한다() throws Exception {
         long id=register("POST_SURVEY").get("id").asLong();
         replace(id,0,List.of(row("원래 항목","0",1)));
@@ -258,6 +302,38 @@ class SiteMaterialIntegrationTest {
         verify(screener,never()).analyze(any(),anyString(),anyList(),any());
         mvc.perform(get("/api/v1/uploads/"+upload+"/file").with(authentication(owner)))
                 .andExpect(status().isOk()).andExpect(content().bytes(original));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"IBAT","WWF_BRF"})
+    void 엑셀_원본도_등록조회다운로드하고_PDF분석으로_전달하지_않는다(String type) throws Exception {
+        byte[] spreadsheet;
+        try(var workbook=new XSSFWorkbook();var output=new ByteArrayOutputStream()) {
+            workbook.createSheet("synthetic").createRow(0).createCell(0).setCellValue("원문 합성 자료");
+            workbook.write(output); spreadsheet=output.toByteArray();
+        }
+        JsonNode registered=json.readTree(mvc.perform(multipart("/api/v1/sites/"+site+"/materials")
+                .file(new MockMultipartFile("file","synthetic.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",spreadsheet))
+                .file(new MockMultipartFile("metadata","metadata.json","application/json",json.writeValueAsBytes(metadata(type))))
+                .with(authentication(owner))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        long id=registered.get("id").asLong(),upload=registered.get("uploadId").asLong();
+        assertThat(registered.get("pageCount").isNull()).isTrue();
+        assertThat(registered.get("rows").isEmpty()).isTrue();
+        mvc.perform(get("/api/v1/materials/"+id).with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.referenceDate").value("2025-06-30"));
+        mvc.perform(get("/api/v1/uploads/"+upload+"/file").with(authentication(owner)))
+                .andExpect(status().isOk()).andExpect(content().bytes(spreadsheet));
+        for(var actor:List.of(consultant,outsider)) {
+            mvc.perform(get("/api/v1/materials/"+id).with(authentication(actor))).andExpect(status().isNotFound());
+            mvc.perform(get("/api/v1/uploads/"+upload+"/file").with(authentication(actor))).andExpect(status().isNotFound());
+        }
+        mvc.perform(post("/api/v1/uploads/"+upload+"/screenings").with(authentication(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("indicatorIds",List.of(item)))))
+                .andExpect(status().isBadRequest());
+        assertThat(sources.capture(org,criteria,"synthetic").snapshot().documents()).isEmpty();
+        assertThat(review(admin).get("status").asString()).isEqualTo("SUCCEEDED");
+        verify(screener,never()).analyze(any(),anyString(),anyList());
+        verify(screener,never()).analyze(any(),anyString(),anyList(),any());
     }
 
     @Test void 사후조사는_명시한_분석만_실행하고_후보를_요약표와_분리한다() throws Exception {

@@ -36,4 +36,20 @@ class SurveySummaryTest {
         assertThatThrownBy(()->new SiteMaterial.Metadata(SiteMaterial.Type.IBAT,null,null,null,null)).isInstanceOf(IllegalArgumentException.class);
         assertThat(new SiteMaterial.Metadata(SiteMaterial.Type.WWF_BRF,null,null,LocalDate.of(2025,1,1),null).reportYear()).isNull();
     }
+
+    @ParameterizedTest @ValueSource(ints={0,1,2,3,4,5,6,7})
+    void 요약표의_모든_문자열에서_DB에_저장할수없는_NUL을_거절한다(int field) {
+        String[] values={"BOD","2025년","불검출","1~2","mg/L","기준 만족","저감시설 운영","공정시험"};
+        values[field]+="\0";
+        assertThatThrownBy(()->new SurveySummary(values[0],values[1],2020,values[2],values[3],values[4],
+                values[5],values[6],values[7],1)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest @ValueSource(ints={0,1})
+    void 등록정보의_문자열에서도_NUL을_거절한다(int field) {
+        String[] values={"2차년도","사업지구 전체"};
+        values[field]+="\0";
+        assertThatThrownBy(()->new SiteMaterial.Metadata(SiteMaterial.Type.POST_SURVEY,2025,values[0],null,values[1]))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }
