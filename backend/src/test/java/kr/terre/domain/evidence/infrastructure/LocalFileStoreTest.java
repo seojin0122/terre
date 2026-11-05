@@ -86,6 +86,40 @@ class LocalFileStoreTest {
 		}
 	}
 
+	@Test
+	void 상대_키로_저장한_파일을_열어_읽을_수_있다() throws Exception {
+		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
+		Files.createDirectories(root.resolve("7"));
+		Files.write(root.resolve("7").resolve("a1b2.pdf"), content);
+
+		try (var opened = store().open("7/a1b2.pdf").orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
+	}
+
+	@Test
+	void 저장소_밖을_가리키는_키는_열리지_않는다() throws Exception {
+		Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
+				"바깥 파일".getBytes(StandardCharsets.UTF_8));
+		Files.createDirectories(root.resolve("7"));
+		LocalFileStore store = store();
+
+		assertThat(store.open("../바깥/비밀.pdf")).isEmpty();
+		assertThat(store.open("7/../../바깥/비밀.pdf")).isEmpty();
+		assertThat(store.open("7\\..\\..\\바깥\\비밀.pdf")).isEmpty();
+		assertThat(store.open(root.getParent().resolve("바깥").resolve("비밀.pdf").toString())).isEmpty();
+	}
+
+	@Test
+	void 없는_키나_폴더를_가리키는_키는_빈_값이다() throws Exception {
+		Files.createDirectories(root.resolve("7"));
+		LocalFileStore store = store();
+
+		assertThat(store.open("7/없는파일.pdf")).isEmpty();
+		assertThat(store.open("7")).isEmpty();
+		assertThat(store.open("")).isEmpty();
+	}
+
 	private LocalFileStore store() {
 		return new LocalFileStore(new TerreProperties("unused-test-key", 30, 14, false,
 				null, null, root.toString(), null, null, null));
