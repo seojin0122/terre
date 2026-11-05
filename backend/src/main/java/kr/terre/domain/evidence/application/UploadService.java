@@ -39,8 +39,23 @@ public class UploadService {
 	public record Uploaded(long id, String fileName, long sizeBytes, OffsetDateTime uploadedAt) {
 	}
 
-	/** 내려받을 파일: 저장 위치(응답으로 내보내지 않는다) · 원래 파일 이름 · 파일 형식 */
-	public record Download(Path path, String fileName, String mime) {
+	/**
+	 * 내려받을 파일: 저장소가 열어 준 사본(응답으로 내보내지 않는다) · 원래 파일 이름 · 파일 형식.
+	 *
+	 * <p>다 쓰면 닫아야 한다. 오브젝트 저장에서는 캐시 사본이라, 닫기 전까지는 용량 정리가 건드리지
+	 * 않는다. 닫지 않으면 그 사본이 영영 정리되지 않는다.
+	 */
+	public record Download(AttachmentStore.LocalCopy file, String fileName, String mime) implements AutoCloseable {
+
+		/** 읽을 수 있는 실제 파일 위치 */
+		public Path path() {
+			return file.path();
+		}
+
+		@Override
+		public void close() {
+			file.close();
+		}
 	}
 
 	/**
@@ -56,11 +71,9 @@ public class UploadService {
 		// 2) 저장소에 파일이 남아 있어야 한다. 키로만 열어 호출부가 경로를 다루지 않게 한다
 		AttachmentStore.LocalCopy file = fileStore.open(upload.storagePath())
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
-		// 3) 위치와 원래 이름 · 형식을 돌려준다
-		//    사본을 여기서 닫지 않는다. 응답 본문을 쓰는 것은 이 메서드가 끝난 뒤라, 여기서 닫으면
-		//    너무 이르다. 수거는 저장소가 맡는다(서버 디스크는 원본이라 지우지 않고,
-		//    오브젝트 스토리지는 키로 주소를 잡은 캐시라 용량 정리가 치운다)
-		return new Download(file.path(), upload.fileName(), upload.mime());
+		// 3) 사본과 원래 이름 · 형식을 돌려준다. 닫는 책임은 받는 쪽에 있다
+		//    (컨트롤러는 응답을 다 보낸 뒤, 분석은 다 쓴 뒤 닫는다)
+		return new Download(file, upload.fileName(), upload.mime());
 	}
 
 	/** 기업 담당자는 자기 기업 것만, 직원(컨설턴트 · 관리자)은 모든 기업 것을 볼 수 있다. */
