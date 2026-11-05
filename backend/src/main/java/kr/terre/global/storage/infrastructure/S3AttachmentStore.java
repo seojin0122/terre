@@ -1,4 +1,4 @@
-package kr.terre.global.storage;
+package kr.terre.global.storage.infrastructure;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -9,6 +9,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import kr.terre.global.storage.AttachmentStore;
+import kr.terre.global.storage.FileDigest;
+import kr.terre.global.storage.ObjectStorageProperties;
+import kr.terre.global.storage.StorageKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;

@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.infrastructure;
+package kr.terre.global.storage.infrastructure;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,7 +15,6 @@ import kr.terre.global.storage.FileDigest;
 import kr.terre.global.storage.AttachmentStore;
 import kr.terre.global.storage.StorageKeys;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import kr.terre.domain.evidence.model.UploadFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

@@ -1,5 +1,7 @@
-package kr.terre.global.storage;
+package kr.terre.global.storage.infrastructure;
 
+import kr.terre.global.storage.AttachmentStore;
+import kr.terre.global.storage.ObjectStorageProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayInputStream;

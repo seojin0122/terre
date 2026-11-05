@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.infrastructure;
+package kr.terre.global.storage.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

@@ -1,6 +1,7 @@
-package kr.terre.global.storage;
+package kr.terre.global.storage.infrastructure;
 
 import java.net.URI;
+import kr.terre.global.storage.ObjectStorageProperties;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;

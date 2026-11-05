@@ -1,4 +1,4 @@
-package kr.terre.global.storage;
+package kr.terre.global.storage.infrastructure;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
+import kr.terre.global.storage.StorageKeys;
 import lombok.extern.slf4j.Slf4j;
 
 /**
