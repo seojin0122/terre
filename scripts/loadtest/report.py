@@ -78,10 +78,10 @@ def load_summary(path):
 LOG_RE = re.compile(r"^(\S+)\s+(WARN|ERROR)\s+\d+\s+---\s+\[[^\]]*\]\s+\[[^\]]*\]\s+(\S+)\s*:\s*(.*)$")
 # 아는 메시지의 뜻. (정규화한 메시지의 앞부분, 설명)
 ERROR_MEANING = [
-    ("HikariPool-1 - Connection is not available", "DB 연결 풀(10개)이 다 쓰여 30초 기다리다 포기 → 그 요청은 500 응답"),
-    ("저장소 접근 실패", "위 DB 연결 실패를 GlobalExceptionHandler 가 받아 사용자에게 돌려준 기록(같은 사건)"),
-    ("Could not open JPA EntityManager", "트랜잭션 시작에 DB 연결을 못 받음(같은 사건의 ERROR 쪽 기록)"),
-    ("Servlet.service() for servlet", "요청 처리 중 예외(대부분 위 DB 연결 실패의 스택)"),
+    ("HikariPool-1 - Connection is not available", "DB 연결 풀(10개)이 다 쓰여 30초 기다리다 포기 → 그 요청은 503 또는 500 응답"),
+    ("저장소 접근 실패", "위 DB 연결 실패를 GlobalExceptionHandler 가 받아 503 으로 돌려준 기록(같은 사건)"),
+    ("Could not open JPA EntityManager", "트랜잭션 시작 단계에서 DB 연결을 못 받음. 핸들러가 못 잡아 500 으로 나감(같은 사건)"),
+    ("Servlet.service() for servlet", "요청 처리 중 예외(대부분 위 DB 연결 실패의 스택) → 500"),
     ("Could not write JSON","응답을 쓰기 전에 클라이언트가 끊음(k6 60초 타임아웃·브라우저 취소)"),
     ("Health contributor", "docker 헬스체크의 DB 핑까지 느려짐(수 초). 연속 실패하면 unhealthy"),
     ("DataSource health check failed", "헬스체크가 DB 연결을 못 받아 실패. 3번 연속이면 컨테이너가 unhealthy 로 표시됨"),
@@ -353,7 +353,50 @@ def main(folder):
     L.append("실패 요청 = k6 가 센 http_req_failed(4xx·5xx·타임아웃·연결 오류). 이름별 실패율은 lib.js thresholds() 가 넣는 `http_req_failed{name}` 이 있을 때만 채워짐. "
              "체크 실패 = 스크립트의 check() 가 틀린 횟수(로그인·응답 모양). backend 줄 수는 그 단계 시간 창(UTC) 안의 WARN/ERROR 로그")
     L.append("")
-    L.append("### 7-2. backend 메시지 종류별 (전체 측정 시간)")
+    # nginx 접근 로그 집계(run.ps1 이 nginx-status.txt / nginx-total.txt 로 수거)
+    STATUS_MEANING = {
+        "499": "클라이언트가 먼저 끊음(k6 60초 타임아웃·단계 끝 정리). 서버 잘못 아님",
+        "500": "서버 내부 오류(트랜잭션 시작에 DB 연결 못 받음 등)",
+        "503": "저장소 접근 실패 — GlobalExceptionHandler 가 DB 연결 실패를 503 으로 답함",
+        "502": "backend 가 응답 안 함(죽었거나 재시작 중)",
+        "504": "nginx 가 backend 응답을 기다리다 포기",
+        "401": "인증 실패(테스트 계정 준비 때 '로그인 → 없으면 가입' 순서라 처음 10건은 정상)",
+        "404": "없는 주소",
+    }
+    ngx = (out / "nginx-status.txt")
+    if ngx.exists():
+        total = {}
+        for ln in (out / "nginx-total.txt").read_text(encoding="utf-8-sig", errors="replace").splitlines() if (out / "nginx-total.txt").exists() else []:
+            p = ln.split(None, 1)
+            if len(p) == 2 and p[0].isdigit():
+                total[p[1].strip()] = int(p[0])
+        per_api = defaultdict(lambda: defaultdict(int))
+        for ln in ngx.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            p = ln.split(None, 2)
+            if len(p) == 3 and p[0].isdigit():
+                per_api[p[2].strip()][p[1]] += int(p[0])
+        L.append("### 7-2. API 별 실패 응답 (nginx 접근 로그, 전체 측정 시간)")
+        L.append("")
+        L.append("| API | 전체 요청 | 실패(4xx·5xx) | 실패율 | 상태 코드별 | 끊김(499) |")
+        L.append("|---|---|---|---|---|---|")
+        def api_key(kv):
+            api, codes = kv
+            return -sum(n for c, n in codes.items() if c != "499")
+        for api, codes in sorted(per_api.items(), key=api_key):
+            tot = total.get(api, 0)
+            fail = sum(n for c, n in codes.items() if c != "499")
+            codes_txt = ", ".join(f"{c} {n}" for c, n in sorted(codes.items()) if c != "499") or "-"
+            rate = f"{fail / tot * 100:.1f}%" if tot else "-"
+            L.append(f"| `{api}` | {tot:,} | {fail} | {rate} | {codes_txt} | {codes.get('499', 0)} |")
+        L.append("")
+        L.append("| 코드 | 뜻 |")
+        L.append("|---|---|")
+        for c in sorted({c for codes in per_api.values() for c in codes}):
+            L.append(f"| {c} | {STATUS_MEANING.get(c, '')} |")
+        L.append("")
+        L.append("499 는 k6 의 실패 집계에 타임아웃으로만 일부 들어가고, 단계가 끝나며 끊긴 요청은 들어가지 않음. 전체 요청에는 setup·회복 측정 요청도 포함")
+        L.append("")
+    L.append("### 7-3. backend 메시지 종류별 (전체 측정 시간)")
     L.append("")
     if parsed:
         kinds = defaultdict(lambda: {"n": 0, "first": None, "first_step": "", "level": "", "raw": ""})
@@ -368,7 +411,7 @@ def main(folder):
         for msg, k in sorted(kinds.items(), key=lambda kv: -kv[1]["n"]):
             L.append(f"| {k['n']} | {k['level']} | `{msg.replace('|', '¦')}` | {k['first']} ({k['first_step']}) | {meaning_of(msg)} |")
         L.append("")
-        L.append("### 7-3. 분 단위 타임라인 (backend WARN+ERROR 수, 에러가 있던 분만)")
+        L.append("### 7-4. 분 단위 타임라인 (backend WARN+ERROR 수, 에러가 있던 분만)")
         L.append("")
         per_min = defaultdict(int)
         for utc, _level, _msg, _raw in parsed:
@@ -381,7 +424,7 @@ def main(folder):
             step_label = next((f"{NAMES.get(r['scen'], r['scen'])[:1]} {r['step']}명" for r in rows if in_window(t, *r["window"])), "회복·사이")
             L.append(f"| {minute} | {step_label} | {n} | {'█' * min(40, max(1, n // 5))} |")
         L.append("")
-        L.append("### 7-4. 원문 보기")
+        L.append("### 7-5. 원문 보기")
         L.append("")
         L.append("`backend-errors.txt` 에 전체 줄이 있음(시각은 서버 시간 KST). 찾는 법:")
         L.append("")
@@ -400,7 +443,7 @@ def main(folder):
     else:
         L.append("backend 로그에 WARN/ERROR 없음")
     L.append("")
-    L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `*-k6.err.log`(k6 쪽 실패), `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`")
+    L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `*-k6.err.log`(k6 쪽 실패), `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`, `nginx-status.txt`·`nginx-total.txt`(API 별 상태 코드)")
     (out / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"보고서: {out / 'report.md'}")
     print("\n".join(L[:12]))

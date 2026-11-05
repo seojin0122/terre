@@ -178,6 +178,12 @@ finally {
     ssh $Server "docker logs --since $StartedAt terre-service-backend-1 2>&1 | grep -E '^[0-9]{4}-' | grep -E ' (WARN|ERROR) ' | grep -v HHH000247 | cut -c1-400" |
       Out-File "$Out\backend-errors.txt" -Encoding utf8
     ssh $Server "docker ps --format '{{.Names}} {{.Status}}'" | Out-File "$Out\after-ps.txt" -Encoding utf8
+    # nginx 접근 로그 → API 별 상태 코드 집계(어느 API 가 몇 번 4xx/5xx/499 였는지). 숫자 경로는 N 으로
+    $sedPath = 's#^.*"(GET|POST|PUT|DELETE) ([^ ?]+)[^"]*" ([0-9]{3}) .*#\3 \1 \2#; s#/[0-9]+#/N#g'
+    ssh $Server "docker logs --since $StartedAt terre-service-web-1 2>&1 | grep -E '\"\" (4|5)[0-9]{2} ' | sed -E '$sedPath' | sort | uniq -c | sort -rn | sed -E 's/^ +//'" |
+      Out-File "$Out\nginx-status.txt" -Encoding utf8
+    ssh $Server "docker logs --since $StartedAt terre-service-web-1 2>&1 | grep -E '\"\" [0-9]{3} ' | sed -E '$sedPath' | cut -d' ' -f2- | sort | uniq -c | sort -rn | sed -E 's/^ +//'" |
+      Out-File "$Out\nginx-total.txt" -Encoding utf8
     Log '서버 기록 수거 완료'
   }
   # 6) 보고서 초안 (results/<시각>/report.md)
