@@ -47,24 +47,37 @@ docker run --rm -it --pull never --name terre-gms-check --network bridge \
   --entrypoint python "$screening_image" -c 'import getpass, os, sys; os.environ["LLM_API_KEY"] = getpass.getpass("GMS key: "); os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"])'
 ~~~
 
-3. 서버 기동을 확인하고 다른 터미널에서 아래 요청을 한 번 실행한다. 출력은 합성 자료의 검증에 필요한 항목으로 한정한다.
+3. 서버 기동을 확인하고 다른 터미널에서 아래 요청을 한 번 실행한다. 출력은 합성 자료의 검증에 필요한 항목으로 한정한다. 현재 전체 분석 예산은 `MAX_ANALYSIS_SECONDS=840`이며 Backend의 `HttpPdfScreener`는 900초를 기다린다. 합성 검증 클라이언트는 결과 수신 여유를 포함해 930초를 기다린다. 개별 GMS 호출은 최대 120초이며 사실 추출과 지표 연결을 순차 실행하므로 전체 요청은 120초를 넘길 수 있다.
 
 ~~~sh
 docker exec -i terre-gms-check python - <<'PY'
 import json
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 indicators = json.loads(Path('/test-input/indicators.json').read_text(encoding='utf-8'))
 payload = {'filePath': 'synthetic-report.pdf', 'fileName': 'synthetic-report.pdf', 'indicators': indicators}
 request = Request('http://127.0.0.1:8000/screen', data=json.dumps(payload).encode('utf-8'),
                   headers={'Content-Type': 'application/json'}, method='POST')
-with urlopen(request, timeout=130) as response:
-    result = json.load(response)
-    print('http=', response.status)
-    print({key: result.get(key) for key in ('status', 'extractor', 'pageCount', 'errorCode')})
-    for candidate in result.get('candidates', []):
-        print({key: candidate[key] for key in ('indicatorId', 'page', 'quote', 'measurements')})
+try:
+    with urlopen(request, timeout=930) as response:
+        result = json.load(response)
+        print('http=', response.status)
+except TimeoutError:
+    raise SystemExit('CLIENT_WAIT_TIMEOUT')
+except HTTPError as error:
+    raise SystemExit(f'HTTP_ERROR status={error.code}')
+except URLError as error:
+    if isinstance(error.reason, TimeoutError):
+        raise SystemExit('CLIENT_WAIT_TIMEOUT')
+    raise SystemExit('TRANSPORT_ERROR')
+
+print({key: result.get(key) for key in ('status', 'extractor', 'pageCount', 'errorCode')})
+if result.get('status') != 'SUCCEEDED':
+    raise SystemExit('SCREENING_NOT_SUCCEEDED')
+for candidate in result.get('candidates', []):
+    print({key: candidate[key] for key in ('indicatorId', 'page', 'quote', 'measurements')})
 PY
 ~~~
 
@@ -72,9 +85,11 @@ PY
 
 | 결과 또는 `errorCode` | 먼저 확인할 곳 |
 |---|---|
+| `CLIENT_WAIT_TIMEOUT` | 검증 클라이언트의 응답 대기 시간이 만료됐다. 이 결과만으로 서버의 분석 성공·실패를 판단하지 않고 합성 시험의 처리 상태·로그를 확인한다. |
+| `TRANSPORT_ERROR` / `HTTP_ERROR` | 시험 컨테이너의 기동, 접속 주소, HTTP 상태를 확인한다. 분석 결과 JSON의 수신 여부를 구분한다. |
 | `ANALYZER_NOT_CONFIGURED` | 시험 프로세스의 모드·키·기본 주소 |
 | `UPSTREAM_REJECTED` | 키와 모델 사용 권한, GMS 응답 상태 |
-| `ANALYZER_UNAVAILABLE` / `ANALYSIS_TIMEOUT` | DNS·HTTPS 연결, GMS 응답 시간 |
+| `ANALYZER_UNAVAILABLE` / `ANALYSIS_TIMEOUT` | 서버가 반환한 분석 실패다. DNS·HTTPS 연결, 개별 GMS 호출과 전체 분석의 시간 예산을 확인한다. 클라이언트 자체의 대기 만료와 구분한다. |
 | `NO_EVIDENCE` / `INVALID_ANALYZER_OUTPUT` | 합성 자료의 항목 정의, 응답 구조, 근거 인용과 원문 대조 |
 
 ## 운영 활성화와 복귀
