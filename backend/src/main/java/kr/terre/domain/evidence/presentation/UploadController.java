@@ -1,10 +1,6 @@
 package kr.terre.domain.evidence.presentation;
 
-import java.io.FilterInputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.time.OffsetDateTime;
 import kr.terre.domain.evidence.application.UploadService;
 import kr.terre.global.exception.CustomException;
@@ -12,7 +8,7 @@ import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.CurrentActor;
 import lombok.RequiredArgsConstructor;
-import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -26,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.multipart.MultipartFile;
 
 /** 근거 파일 첨부 API(#60). 올린 뒤 받은 번호를 근거 입력의 uploadId 로 연결하고, 같은 번호로 내려받는다. */
@@ -63,44 +61,39 @@ public class UploadController {
 	public ResponseEntity<Resource> file(@CurrentActor Actor actor, @PathVariable("id") long id) {
 		// 1) 권한을 확인하고 파일을 연다(없거나 볼 수 없으면 404)
 		UploadService.Download download = uploadService.download(actor, id);
-		try {
-			// 2) 본문을 다 쓴 뒤에 사본을 놓아 주도록, 닫으면 함께 놓아 주는 스트림으로 감싼다.
-			//    본문을 쓰는 것은 이 메서드가 끝난 뒤라 여기서 닫으면 너무 이르고,
-			//    안 닫으면 그 사본이 영영 정리되지 않는다. 스프링은 성공 · 예외 · 클라이언트 중단
-			//    어느 쪽이든 본문 스트림을 닫아 준다
-			long length = Files.size(download.path());
-			InputStream body = releasing(Files.newInputStream(download.path()), download);
-			// 3) 한글 이름도 그대로 받도록 UTF-8 로 이름을 싣고, 파일 형식과 함께 내용을 돌려준다
-			return ResponseEntity.ok()
-					.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-							.filename(download.fileName(), StandardCharsets.UTF_8).build().toString())
-					.contentType(mediaTypeOf(download.mime()))
-					// 길이를 직접 싣는다. 없으면 브라우저 진행률과 이어받기가 안 된다
-					.contentLength(length)
-					.body(new InputStreamResource(body));
-		} catch (IOException | RuntimeException e) {
-			// 본문을 넘기기 전에 실패했으면 여기서 놓아 준다(스프링이 닫아 줄 스트림이 없다)
+		// 2) 요청이 끝날 때 사본을 놓아 준다. 본문을 쓰는 것은 이 메서드가 끝난 뒤라 여기서 닫으면
+		//    너무 이르고, 안 닫으면 그 사본이 영영 정리되지 않는다. 스프링은 성공 · 예외 ·
+		//    클라이언트 중단 어느 쪽이든 요청을 끝내면서 이 콜백을 부른다
+		if (!releaseWhenRequestEnds(download, id)) {
 			download.close();
-			if (e instanceof RuntimeException runtime) {
-				throw runtime;
-			}
-			throw new CustomException(ErrorCode.UPLOAD_NOT_FOUND);
+			throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
 		}
+		// 3) 파일 자원 그대로 돌려준다. 스프링이 Range 머리를 보고 부분 응답(206)을 만들어 준다.
+		//    스트림으로 감싸면 길이를 알 수 없어 이어받기가 막힌다(500MiB PDF 가 이 길을 쓴다)
+		return ResponseEntity.ok()
+				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+						.filename(download.fileName(), StandardCharsets.UTF_8).build().toString())
+				.contentType(mediaTypeOf(download.mime()))
+				.body(new FileSystemResource(download.path()));
 	}
 
-	/** 닫으면 사본까지 놓아 주는 스트림. 스프링이 본문을 다 쓴 뒤 닫는다. */
-	private static InputStream releasing(InputStream content, UploadService.Download download) {
-		return new FilterInputStream(content) {
-
-			@Override
-			public void close() throws IOException {
-				try {
-					super.close();
-				} finally {
-					download.close();
-				}
-			}
-		};
+	/**
+	 * 요청이 끝날 때 사본을 놓아 주도록 등록한다.
+	 *
+	 * <p>본문을 다 쓴 뒤에 불린다. 스트림 close 에 걸면 범위 응답에서 자원을 여러 번 열어 수가
+	 * 어긋나므로, 요청 단위로 한 번만 놓아 준다.
+	 *
+	 * @return 등록하지 못했으면 false(요청 바깥에서 불린 경우)
+	 */
+	private static boolean releaseWhenRequestEnds(UploadService.Download download, long id) {
+		try {
+			RequestContextHolder.currentRequestAttributes().registerDestructionCallback(
+					"upload-file-" + id + "-" + System.identityHashCode(download),
+					download::close, RequestAttributes.SCOPE_REQUEST);
+			return true;
+		} catch (IllegalStateException e) {
+			return false;
+		}
 	}
 
 	/** 저장된 형식. 비어 있거나 읽을 수 없으면 일반 파일(application/octet-stream)로 준다. */
