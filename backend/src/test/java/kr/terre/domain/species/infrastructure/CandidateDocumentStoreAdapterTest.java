@@ -8,14 +8,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** 후보 첨부 읽기 규칙. 저장소 밖을 막는 일은 FileStore 가 하므로 여기서는 확장자 · 크기만 본다. */
+/** 후보 첨부 읽기 규칙. 저장소 밖을 막는 일은 AttachmentStore 가 하므로 여기서는 확장자 · 크기만 본다. */
 class CandidateDocumentStoreAdapterTest {
 
 	@TempDir
@@ -54,8 +54,8 @@ class CandidateDocumentStoreAdapterTest {
 	}
 
 	/** 임시 폴더를 저장소로 보는 대역. 키를 그대로 상대 위치로 쓴다. */
-	private FileStore store() {
-		return new FileStore() {
+	private AttachmentStore store() {
+		return new AttachmentStore() {
 
 			@Override
 			public String fingerprint(Path path) {

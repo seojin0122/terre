@@ -15,7 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
 import kr.terre.domain.evidence.model.PdfScreener;
@@ -37,7 +37,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class PdfAnalysisServiceTest {
     @Mock UploadService uploads;
-    @Mock FileStore files;
+    @Mock AttachmentStore files;
     @Mock UploadRepository uploadRepository;
     @Mock IndicatorInputService indicators;
     @Mock PdfAnalysisRepository analyses;

@@ -15,6 +15,7 @@ import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
 import kr.terre.domain.evidence.model.PdfAnalysis;
+import kr.terre.global.storage.AttachmentStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
@@ -28,8 +29,8 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final Path root;
-    private final kr.terre.global.storage.FileStore files;
-    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,kr.terre.global.storage.FileStore files) {
+    private final AttachmentStore files;
+    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,AttachmentStore files) {
         this.jdbc=jdbc;this.json=json;this.files=files;root=Path.of(properties.uploadDir()).toAbsolutePath().normalize();
     }
 

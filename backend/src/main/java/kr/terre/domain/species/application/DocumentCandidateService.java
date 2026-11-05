@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.ProjectRepository;
@@ -42,7 +42,7 @@ public class DocumentCandidateService {
 
     private final ProjectRepository projects;
     private final CandidateRepository candidates;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final DocumentSpeciesScreener screener;
 
     @RequireRole({MemberRole.CONSULTANT, MemberRole.ADMIN})
@@ -54,7 +54,7 @@ public class DocumentCandidateService {
         String displayName = name.length() <= 300 && !name.isEmpty() && !containsLocation(name)
                 ? name : "후보 문서" + (extension.equals("pdf") || extension.equals("docx") ? "." + extension : "");
         var attempt = new DocumentUpload(projectId, project.regionCode(), actor.memberId(), displayName, size, null, null);
-        FileStore.Stored stored = null;
+        AttachmentStore.Stored stored = null;
         boolean retained = false;
         try {
             if (size <= 0 || name.length() > 300) throw new CustomException(ErrorCode.INVALID_REQUEST, "파일 이름과 내용을 확인해 주세요.");

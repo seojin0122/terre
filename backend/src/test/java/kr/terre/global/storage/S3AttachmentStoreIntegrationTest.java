@@ -34,7 +34,7 @@ import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
  * {@code ./gradlew integrationTest} 로 돈다.
  */
 @Tag("integration")
-class S3FileStoreIntegrationTest {
+class S3AttachmentStoreIntegrationTest {
 
 	private static final String BUCKET = "terre-test-" + System.currentTimeMillis();
 	private static S3Client s3;
@@ -69,7 +69,7 @@ class S3FileStoreIntegrationTest {
 
 	@Test
 	void 조각보다_작은_파일을_올리고_열고_지운다() throws Exception {
-		FileStore store = store(DataSize.ofMegabytes(5));
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
 		byte[] content = "%PDF-1.7\n작은 합성 근거".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
 		var saved = store.save(7L, "pdf", new ByteArrayInputStream(content));
@@ -86,14 +86,14 @@ class S3FileStoreIntegrationTest {
 
 		store.delete(saved.storagePath());
 		// 캐시에 남은 사본을 지워야 저장소에서 사라진 것을 확인할 수 있다
-		Files.walk(cacheDir).filter(Files::isRegularFile).forEach(S3FileStoreIntegrationTest::delete);
+		Files.walk(cacheDir).filter(Files::isRegularFile).forEach(S3AttachmentStoreIntegrationTest::delete);
 		assertThat(store.open(saved.storagePath())).isEmpty();
 	}
 
 	@Test
 	void 조각_여러_개로_나뉘는_파일도_내용과_지문이_그대로다() throws Exception {
 		// 조각 5MiB × 2 보다 크게 만들어 멀티파트 경로를 지나게 한다
-		FileStore store = store(DataSize.ofMegabytes(5));
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
 		byte[] content = new byte[12 * 1024 * 1024];
 		new Random(42).nextBytes(content);
 
@@ -109,7 +109,7 @@ class S3FileStoreIntegrationTest {
 
 	@Test
 	void 없는_키와_저장소_밖을_가리키는_키는_빈_값이다() {
-		FileStore store = store(DataSize.ofMegabytes(5));
+		AttachmentStore store = store(DataSize.ofMegabytes(5));
 
 		assertThat(store.open("7/" + java.util.UUID.randomUUID() + ".pdf")).isEmpty();
 		assertThat(store.open("../바깥.pdf")).isEmpty();
@@ -117,8 +117,8 @@ class S3FileStoreIntegrationTest {
 		assertThat(store.open("")).isEmpty();
 	}
 
-	private FileStore store(DataSize partSize) {
-		return new S3FileStore(s3, new ObjectStorageProperties(null, null, BUCKET, null, null, true,
+	private AttachmentStore store(DataSize partSize) {
+		return new S3AttachmentStore(s3, new ObjectStorageProperties(null, null, BUCKET, null, null, true,
 				cacheDir, DataSize.ofGigabytes(1), partSize));
 	}
 

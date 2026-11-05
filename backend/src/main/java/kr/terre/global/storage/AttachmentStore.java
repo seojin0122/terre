@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /** 근거 첨부 파일을 저장소에 두는 포트. 구현은 infrastructure 가 맡는다(서버 디스크 또는 오브젝트 스토리지). */
-public interface FileStore {
+public interface AttachmentStore {
 
     /** 분석 중복 판정에 쓰는 실제 파일 지문. 파일 내용을 응답에 싣지 않는다. */
     String fingerprint(Path path) throws IOException;

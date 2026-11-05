@@ -40,14 +40,14 @@ import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "terre.storage.kind", havingValue = "object")
-class S3FileStore implements FileStore {
+class S3AttachmentStore implements AttachmentStore {
 
 	private final S3Client s3;
 	private final String bucket;
 	private final int partSize;
 	private final LocalFileCache cache;
 
-	S3FileStore(S3Client s3, ObjectStorageProperties properties) {
+	S3AttachmentStore(S3Client s3, ObjectStorageProperties properties) {
 		this.s3 = s3;
 		this.bucket = properties.bucket();
 		this.partSize = (int) properties.partSize().toBytes();
@@ -123,7 +123,7 @@ class S3FileStore implements FileStore {
 		}
 		Optional<Path> cached = cache.find(storageKey);
 		if (cached.isPresent()) {
-			return cached.map(S3FileStore::copyOf);
+			return cached.map(S3AttachmentStore::copyOf);
 		}
 		try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
 				GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {

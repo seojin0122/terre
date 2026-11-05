@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
-class LocalFileStoreTest {
+class LocalAttachmentStoreTest {
 
 	@TempDir
 	Path root;
@@ -28,7 +28,7 @@ class LocalFileStoreTest {
 	@Test
 	void 정상_저장하면_상대_키와_바이트_크기_SHA256_을_유지한다() throws Exception {
 		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
-		LocalFileStore store = store();
+		LocalAttachmentStore store = store();
 
 		var saved = store.save(7L, "pdf", new ByteArrayInputStream(content));
 
@@ -105,7 +105,7 @@ class LocalFileStoreTest {
 		Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
 				"바깥 파일".getBytes(StandardCharsets.UTF_8));
 		Files.createDirectories(root.resolve("7"));
-		LocalFileStore store = store();
+		LocalAttachmentStore store = store();
 
 		assertThat(store.open("../바깥/비밀.pdf")).isEmpty();
 		assertThat(store.open("7/../../바깥/비밀.pdf")).isEmpty();
@@ -116,15 +116,15 @@ class LocalFileStoreTest {
 	@Test
 	void 없는_키나_폴더를_가리키는_키는_빈_값이다() throws Exception {
 		Files.createDirectories(root.resolve("7"));
-		LocalFileStore store = store();
+		LocalAttachmentStore store = store();
 
 		assertThat(store.open("7/없는파일.pdf")).isEmpty();
 		assertThat(store.open("7")).isEmpty();
 		assertThat(store.open("")).isEmpty();
 	}
 
-	private LocalFileStore store() {
-		return new LocalFileStore(new TerreProperties("unused-test-key", 30, 14, false,
+	private LocalAttachmentStore store() {
+		return new LocalAttachmentStore(new TerreProperties("unused-test-key", 30, 14, false,
 				null, null, root.toString(), null, null, null));
 	}
 

@@ -15,7 +15,7 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
 import kr.terre.global.security.actor.MemberRole;
@@ -35,7 +35,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 class UploadServiceTest {
 
 	@Mock UploadRepository uploadRepository;
-	@Mock FileStore fileStore;
+	@Mock AttachmentStore fileStore;
 	@Mock MaterialAccessService materialAccess;
 	@InjectMocks UploadService service;
 
@@ -47,8 +47,8 @@ class UploadServiceTest {
 	}
 
 	/** 저장소가 열어 준 로컬 파일 대역. 로컬 구현은 원본이라 close 가 아무것도 하지 않는다. */
-	private static FileStore.LocalCopy copy(Path path) {
-		return new FileStore.LocalCopy() {
+	private static AttachmentStore.LocalCopy copy(Path path) {
+		return new AttachmentStore.LocalCopy() {
 
 			@Override
 			public Path path() {
@@ -63,7 +63,7 @@ class UploadServiceTest {
 
 	@Test
 	void 기업_담당자가_올리면_기업_폴더에_저장하고_표에_원래_이름과_지문을_남긴다() throws Exception {
-		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new FileStore.Stored("/up/3/a.pdf", "ab12", 13));
+		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new AttachmentStore.Stored("/up/3/a.pdf", "ab12", 13));
 		when(uploadRepository.insert(3L, "근거.pdf", "application/pdf", 13, "/up/3/a.pdf", 10L, "ab12"))
 				.thenReturn(new UploadRepository.Saved(7L, OffsetDateTime.parse("2026-11-01T10:00:00+09:00")));
 
@@ -101,7 +101,7 @@ class UploadServiceTest {
 
 	@Test
 	void 표에_넣다가_실패하면_저장한_파일을_지우고_실패를_그대로_알린다() throws Exception {
-		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new FileStore.Stored("/up/3/a.pdf", "ab12", 13));
+		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new AttachmentStore.Stored("/up/3/a.pdf", "ab12", 13));
 		when(uploadRepository.insert(anyLong(), anyString(), anyString(), anyLong(), anyString(), anyLong(), anyString()))
 				.thenThrow(new DataIntegrityViolationException("db down"));
 

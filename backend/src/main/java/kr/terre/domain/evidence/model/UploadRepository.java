@@ -3,7 +3,7 @@ package kr.terre.domain.evidence.model;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 
-/** 근거 첨부 파일(upload) 표 저장소 포트. 파일 자체는 FileStore 가 맡는다. */
+/** 근거 첨부 파일(upload) 표 저장소 포트. 파일 자체는 AttachmentStore 가 맡는다. */
 public interface UploadRepository {
 
 	/** 첨부 파일이 그 기업 것인지. 없는 번호이거나 다른 기업 것이면 false 다. */

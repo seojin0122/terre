@@ -8,7 +8,7 @@ import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +20,7 @@ public class CompanyReviewWorker {
     private final CompanyEvidenceSources sources;
     private final PdfAnalysisService pdfs;
     private final PdfScreener screener;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final CompanyEvidenceAnalyzer analyzer;
     private final CompanyReviewSourceChunks sourceChunks;
     private final MaterialAccessService materials;

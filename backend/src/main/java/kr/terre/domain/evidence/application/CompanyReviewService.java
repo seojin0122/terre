@@ -9,7 +9,7 @@ import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -24,10 +24,10 @@ public class CompanyReviewService {
     private final OrganizationService organizations;
     private final CompanyReviewWorker worker;
     private final Executor executor;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final MaterialAccessService materials;
     public CompanyReviewService(CompanyReviewRepository reviews,CompanyEvidenceSources sources,PdfScreener screener,
-            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,FileStore files,
+            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,AttachmentStore files,
             MaterialAccessService materials) {
         this.reviews=reviews;this.sources=sources;this.screener=screener;this.organizations=organizations;
         this.worker=worker;this.executor=executor;this.files=files;

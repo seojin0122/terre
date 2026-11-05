@@ -12,7 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import kr.terre.TerreProperties;
 import kr.terre.global.storage.FileDigest;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.global.storage.StorageKeys;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import kr.terre.domain.evidence.model.UploadFileType;
@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name = "terre.storage.kind", havingValue = "local", matchIfMissing = true)
 @RequiredArgsConstructor
-class LocalFileStore implements FileStore {
+class LocalAttachmentStore implements AttachmentStore {
 
     @Override
     public String fingerprint(Path path) throws IOException {

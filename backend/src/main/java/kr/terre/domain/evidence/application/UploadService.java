@@ -5,7 +5,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
-import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
 import kr.terre.global.security.actor.MemberRole;
@@ -32,7 +32,7 @@ public class UploadService {
 	// 첨부 파일 표 저장소 포트
 	private final UploadRepository uploadRepository;
 	// 파일을 디스크에 두는 포트
-	private final FileStore fileStore;
+	private final AttachmentStore fileStore;
 	private final MaterialAccessService materialAccess;
 
 	/** 올린 결과: 번호 · 원래 파일 이름 · 크기 · 올린 시각 */
@@ -54,7 +54,7 @@ public class UploadService {
 				.filter(found -> canSee(actor, found.orgId()))
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
 		// 2) 저장소에 파일이 남아 있어야 한다. 키로만 열어 호출부가 경로를 다루지 않게 한다
-		FileStore.LocalCopy file = fileStore.open(upload.storagePath())
+		AttachmentStore.LocalCopy file = fileStore.open(upload.storagePath())
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
 		// 3) 위치와 원래 이름 · 형식을 돌려준다
 		//    사본을 여기서 닫지 않는다. 서버 디스크는 원본이라 닫을 것이 없고, 오브젝트 스토리지는
@@ -108,7 +108,7 @@ public class UploadService {
 			throw new CustomException(ErrorCode.UPLOAD_TYPE_INVALID, "파일 내용이 확장자와 맞지 않습니다.");
 		}
 		// 5) 기업별 폴더에 새 이름으로 저장한다
-		FileStore.Stored stored = store(actor.orgId(), extension, content);
+		AttachmentStore.Stored stored = store(actor.orgId(), extension, content);
 		Prepared prepared = new Prepared(fileName, mime, stored);
 		if (stored.sizeBytes() <= 0 || stored.sizeBytes() > maxBytes) {
 			discard(prepared);
@@ -129,7 +129,7 @@ public class UploadService {
 		catch (RuntimeException cleanupFailure) { log.warn("실패한 신규 첨부 파일 정리 실패"); }
 	}
 
-	record Prepared(String fileName, String mime, FileStore.Stored stored) {}
+	record Prepared(String fileName, String mime, AttachmentStore.Stored stored) {}
 
 	/** 폴더 부분을 뺀 파일 이름. 이름이 없으면 "file", 너무 길면 400 */
 	private static String fileNameOf(String originalName) {
@@ -156,7 +156,7 @@ public class UploadService {
 	}
 
 	/** 파일을 저장소에 둔다 */
-	private FileStore.Stored store(long orgId, String extension, InputStreamSource content) {
+	private AttachmentStore.Stored store(long orgId, String extension, InputStreamSource content) {
 		try (InputStream in = content.getInputStream()) {
 			return fileStore.save(orgId, extension, in);
 		} catch (IOException e) {

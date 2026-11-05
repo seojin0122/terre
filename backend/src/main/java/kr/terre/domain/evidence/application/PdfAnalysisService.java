@@ -17,6 +17,7 @@ import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -25,7 +26,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PdfAnalysisService {
     private final UploadService uploads;
-    private final kr.terre.global.storage.FileStore files;
+    private final AttachmentStore files;
     private final UploadRepository uploadRepository;
     private final IndicatorInputService indicators;
     private final PdfAnalysisRepository analyses;
