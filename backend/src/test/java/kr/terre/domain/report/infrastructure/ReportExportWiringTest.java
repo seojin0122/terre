@@ -45,6 +45,8 @@ class ReportExportWiringTest {
                 .withBean(OrganizationService.class, () -> organizations)
                 .withBean(SiteAccess.class, () -> mock(SiteAccess.class))
                 .withBean(IssueAccessService.class, () -> access)
+                .withBean(kr.terre.domain.evidence.application.MaterialAccessService.class,
+                        () -> mock(kr.terre.domain.evidence.application.MaterialAccessService.class))
                 .withBean(ObjectMapper.class, () -> JsonMapper.builder().build())
                 .run(context -> {
                     assertThat(context).hasNotFailed();

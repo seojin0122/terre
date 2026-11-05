@@ -85,6 +85,83 @@ class ReportItemQueryServiceTest {
 			"SECURED", "사업장 정보", "SITE-1", "사업장 정보", null, "auto", false);
 
 	@Test
+	void 다른_사업장의_비공개_첨부는_선택한_사업장의_정상_근거_조회와_대응률을_막지_않는다() {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		var privateA = new EvidenceItem(2L, 10L, "MANUAL", "기업 입력", "CORP_INPUT", "PREDICTED",
+				"비공개 조사", null, null, 71L, "사후조사.pdf", true, NOW, "manual");
+		var legacyB = new EvidenceItem(2L, 20L, "MANUAL", "기업 입력", "CORP_INPUT", "VERIFIED",
+				"기존 일반 근거", null, null, 72L, "기존.pdf", true, NOW, "manual");
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(privateA, legacyB));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+		lenient().when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+
+		var result = service.items(consultant, "TNFD", 3L, 20L, null);
+		assertThat(result).singleElement().satisfies(item -> {
+			assertThat(item.status()).isEqualTo(Status.FULFILLED);
+			assertThat(item.evidence().uploadId()).isEqualTo(72L);
+			assertThat(item.sites()).extracting(ReportItemQueryService.SiteView::siteId).containsExactly(20L);
+		});
+		assertThat(service.summary(consultant, "TNFD", 3L, 20L).met()).isEqualTo(1L);
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void 실제_비공개_근거가_포함되는_기업전체와_사업장_조회는_403을_유지한다(boolean wholeOrg) {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		var privateA = new EvidenceItem(2L, 10L, "MANUAL", "기업 입력", "CORP_INPUT", "PREDICTED",
+				"비공개 조사", null, null, 71L, "사후조사.pdf", true, NOW, "manual");
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(privateA));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장")));
+		if (!wholeOrg) when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+		when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+		Long selected = wholeOrg ? null : 10L;
+
+		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, selected, null))
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+		assertThatThrownBy(() -> service.summary(consultant, "TNFD", 3L, selected))
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+	}
+
+	@Test
+	void 사업장을_선택해도_기업공통_비공개_첨부는_함께_보이므로_403이다() {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		var privateCommon = new EvidenceItem(1L, null, "MANUAL", "기업 입력", "CORP_INPUT", "PREDICTED",
+				"과거 비공개 연결", null, null, 71L, "사후조사.pdf", true, NOW, "manual");
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(privateCommon));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(20L, "B공장")));
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
+		when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+
+		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, 20L, null))
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+	}
+
+	@Test
+	void 삭제된_사업장의_비공개_과거근거는_현재_사업장의_기업전체_판정을_막지_않는다() {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		var deletedA = new EvidenceItem(2L, 10L, "MANUAL", "기업 입력", "CORP_INPUT", "PREDICTED",
+				"삭제 사업장의 비공개 조사", null, null, 71L, "사후조사.pdf", true, NOW, "manual");
+		var legacyB = new EvidenceItem(2L, 20L, "MANUAL", "기업 입력", "CORP_INPUT", "VERIFIED",
+				"기존 일반 근거", null, null, 72L, "기존.pdf", true, NOW, "manual");
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(SITE_SCOPED));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(deletedA, legacyB));
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(20L, "B공장")));
+		lenient().when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+
+		assertThat(service.items(consultant, "TNFD", 3L, null, null)).singleElement()
+				.satisfies(item -> assertThat(item.sites()).extracting(ReportItemQueryService.SiteView::siteId).containsExactly(20L));
+		assertThat(service.summary(consultant, "TNFD", 3L, null).met()).isEqualTo(1L);
+	}
+
+	@Test
 	void 기업_담당자는_org_파라미터와_무관하게_자기_기업_것만_본다() {
 		// 준비(Given): 3번 기업에 공통 근거항목 한 건, 근거 · 설명 없음
 		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON));

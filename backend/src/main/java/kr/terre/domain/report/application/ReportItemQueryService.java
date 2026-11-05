@@ -196,19 +196,22 @@ public class ReportItemQueryService {
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
 		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
-        // 비공개 근거를 없다고 판정하지 않고, 해당 조회 자체를 권한 오류로 구분한다.
-        if(evidence.stream().anyMatch(e -> e.uploadId()!=null && !materialAccess.canReadUpload(actor,e.uploadId())))
-            throw new CustomException(ErrorCode.FORBIDDEN);
 		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
 		Map<Long, List<EvidenceItem>> byIndicator = maskLockedIssueNames(actor, sites, evidence)
 				.stream().collect(Collectors.groupingBy(EvidenceItem::indicatorId));
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
 				frameworkCode);
 
-		return activeIndicators.stream()
+		List<Item> items = activeIndicators.stream()
 				.map(indicator -> toItem(indicator, byIndicator.getOrDefault(indicator.id(), List.of()),
 						explanations.getOrDefault(indicator.id(), Map.of()), sites, siteId))
 				.toList();
+		// 실제 조회 범위에 포함된 비공개 근거는 거절하되 다른 사업장·과거 근거로 정상 조회를 막지 않는다.
+		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
+				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
+				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
+		if (privateEvidence) throw new CustomException(ErrorCode.FORBIDDEN);
+		return items;
 	}
 
 	private List<EvidenceItem> maskLockedIssueNames(Actor actor, List<SiteRef> sites, List<EvidenceItem> evidence) {
