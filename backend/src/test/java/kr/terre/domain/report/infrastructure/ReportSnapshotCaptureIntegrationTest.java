@@ -27,10 +27,13 @@ import java.util.concurrent.Executor;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.report.model.ReportSnapshotSource;
+import kr.terre.domain.report.model.ReportFormat;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -52,7 +55,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * #59/#84, 실제 스냅샷 수집기, DB 작업 저장, XLSX 생성과 HTTP 다운로드를 한 흐름으로 검사한다.
+ * #59/#84, 실제 스냅샷 수집기, DB 작업 저장, XLSX/PDF 생성과 HTTP 다운로드를 한 흐름으로 검사한다.
  * 인증 토큰 저장소와 작업 실행 시점만 대역이며 ReportSnapshotSource와 업무 서비스는 대체하지 않는다.
  * 지정한 시험 DB의 UUID 스키마와 이 클래스의 임시 폴더만 사용한다.
  */
@@ -173,7 +176,10 @@ class ReportSnapshotCaptureIntegrationTest {
     @Test
     void otherFrameworkStillUsesTnfdLeapAndKeepsNineteenAssessmentCandidates() throws Exception {
         long id = create(OTHER_FRAMEWORK, null);
+        long pdfId = create(ReportFormat.PDF, OTHER_FRAMEWORK, null);
         JsonNode data = snapshot(id);
+        JsonNode pdfData = snapshot(pdfId);
+        assertSameCapturedContent(data, pdfData);
         assertThat(data.at("/framework/code").asString()).isEqualTo(OTHER_FRAMEWORK);
         assertThat(data.at("/leap/stages").size()).isEqualTo(4);
         assertThat(data.at("/leap/stages").toString()).contains("TNFD-L", "TNFD-E", "TNFD-A", "TNFD-P")
@@ -182,12 +188,53 @@ class ReportSnapshotCaptureIntegrationTest {
         drain();
         String text = workbookText(download(id));
         assertThat(text).contains("다른 공시 기준", "TNFD LEAP", "과거 후보 01", "과거 후보 19", "진단 당시 후보19");
+        String pdf = pdfText(download(pdfId));
+        assertThat(pdf).contains("다른 공시 기준", "TNFD LEAP", "TNFD-L", "TNFD-E", "TNFD-A", "TNFD-P",
+                "진단 당시 후보19", "이해상충 고지");
+        for (int candidate = 1; candidate <= 19; candidate++) {
+            assertThat(pdf).contains(String.format("과거 후보 %02d", candidate));
+        }
+    }
+
+    @Test
+    void actualPdfAndExcelUseTheSameEvidencePopulationLeapAndFrozenNotice() throws Exception {
+        long xlsxId = create("TNFD", 4101L);
+        long pdfId = create(ReportFormat.PDF, "TNFD", 4101L);
+        JsonNode xlsxData = snapshot(xlsxId);
+        JsonNode pdfData = snapshot(pdfId);
+        assertSameCapturedContent(xlsxData, pdfData);
+        assertThat(pdfData.at("/coverage/total").asLong()).isEqualTo(4);
+        assertThat(pdfData.at("/coverage/fulfilled").asLong()).isEqualTo(2);
+        assertThat(pdfData.at("/coverage/explained").asLong()).isEqualTo(1);
+        assertThat(pdfData.at("/coverage/pct").asDouble()).isEqualTo(50);
+        assertThat(pdfData.at("/conflictNotice/title").asString()).isEqualTo("이해상충 고지");
+        assertThat(pdfData.at("/conflictNotice/body").isArray()).isTrue();
+        assertThat(pdfData.at("/conflictNotice/body").size()).isGreaterThan(0);
+        assertThat(indicator(pdfData, "CAP71-number").path("evidence").get(0).path("valueNum").decimalValue())
+                .isEqualByComparingTo("0");
+        drain();
+        String pdf = pdfText(download(pdfId));
+        String xlsx = workbookText(download(xlsxId));
+        for (String value : List.of("첫 사업장", "두 번째 사업장", "처음 정책 문장", "아직 측정하지 않음", "다음 분기 측정",
+                "현재 진단 근거", "합성 행정경계")) {
+            assertThat(pdf.replaceAll("\\s+", "")).contains(value.replaceAll("\\s+", ""));
+            assertThat(xlsx).contains(value);
+        }
+        assertThat(pdf).containsPattern("(?<![0-9.])0(?:[.]0+)?\\s*m3(?![A-Za-z0-9])").contains("이해상충 고지")
+                .doesNotContain("만료된 진단 문장 제외", "타 기업 비공개 사업장");
+        for (JsonNode paragraph : pdfData.at("/conflictNotice/body")) {
+            assertThat(pdf.replaceAll("\\s+", "")).contains(paragraph.asString().replaceAll("\\s+", ""));
+        }
     }
 
     @Test
     void changesAfterCaptureCannotChangeFrozenDataOrDelayedWorkerOutputOrPastDownloadBytes() throws Exception {
         long id = create("TNFD", null);
+        long pdfId = create(ReportFormat.PDF, "TNFD", null);
         String frozen = snapshot(id).toString();
+        String frozenPdf = snapshot(pdfId).toString();
+        List<String> notice = new ArrayList<>();
+        for (JsonNode paragraph : snapshot(pdfId).at("/conflictNotice/body")) notice.add(paragraph.asString());
         // 생성 요청은 커밋됐지만 큐를 아직 실행하지 않았다. 현재 DB를 바꾼 뒤에도 저장한 값만 파일로 만들어야 한다.
         evidence(tnfd.get("text"), "{\"valueText\":\"나중 정책 문장\",\"uploadId\":null}");
         db.update("update site set name='나중 사업장 이름',process_text='나중 공정' where id=4101");
@@ -198,8 +245,17 @@ class ReportSnapshotCaptureIntegrationTest {
         assertThat(workbookText(before)).contains("처음 정책 문장", "첫 사업장", "합성 TNFD", "합성 행정경계", "당시 기준")
                 .doesNotContain("나중 정책 문장", "나중 사업장 이름", "나중 공시 이름", "나중 출처 이름", "나중 기준");
         assertThat(snapshot(id).toString()).isEqualTo(frozen);
+        byte[] pdfBefore = download(pdfId);
+        String pdf = pdfText(pdfBefore);
+        assertThat(pdf).contains("처음 정책 문장", "첫 사업장", "합성 TNFD", "합성 행정경계", "당시 기준", "이해상충 고지")
+                .doesNotContain("나중 정책 문장", "나중 사업장 이름", "나중 공시 이름", "나중 출처 이름", "나중 기준");
+        for (String paragraph : notice) {
+            assertThat(pdf.replaceAll("\\s+", "")).contains(paragraph.replaceAll("\\s+", ""));
+        }
+        assertThat(snapshot(pdfId).toString()).isEqualTo(frozenPdf);
         db.update("update organization set name='다시 바뀐 기업' where id=1000");
         assertThat(download(id)).containsExactly(before);
+        assertThat(download(pdfId)).containsExactly(pdfBefore);
     }
 
     private void indicators(String framework, Map<String, Long> ids, String disclosurePrefix) {
@@ -243,7 +299,10 @@ class ReportSnapshotCaptureIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
     }
     private long create(String framework, Long siteId) throws Exception {
-        String body = json.writeValueAsString(Map.of("format", "XLSX", "framework", framework));
+        return create(ReportFormat.XLSX, framework, siteId);
+    }
+    private long create(ReportFormat format, String framework, Long siteId) throws Exception {
+        String body = json.writeValueAsString(Map.of("format", format.name(), "framework", framework));
         if (siteId != null) body = body.substring(0, body.length() - 1) + ",\"siteId\":" + siteId + "}";
         var response = mvc.perform(post("/api/v1/report/exports").with(authentication(auth()))
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isAccepted()).andReturn().getResponse();
@@ -274,6 +333,26 @@ class ReportSnapshotCaptureIntegrationTest {
             workbook.forEach(sheet -> sheet.forEach(row -> row.forEach(cell -> text.append(format.formatCellValue(cell)).append('\n'))));
         }
         return text.toString();
+    }
+    /** 생성 시각과 작업 번호는 달라도, 두 형식이 고정한 업무 내용은 같아야 한다. */
+    private static void assertSameCapturedContent(JsonNode xlsx, JsonNode pdf) {
+        for (String key : List.of("org", "framework", "coverage", "indicators", "sites", "tableVersions", "leap",
+                "sources", "referenceSourcesAtExport", "conflictNotice")) {
+            assertThat(pdf.path(key)).as("동일 생성 입력의 %s", key).isEqualTo(xlsx.path(key));
+        }
+    }
+    private static String pdfText(byte[] content) throws IOException {
+        PdfReader reader = new PdfReader(content);
+        try {
+            StringBuilder text = new StringBuilder();
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                text.append(extractor.getTextFromPage(page)).append('\n');
+            }
+            return text.toString();
+        } finally {
+            reader.close();
+        }
     }
     private static Path temporaryDirectory() {
         try { return Files.createTempDirectory("terre-capture71-").toAbsolutePath().normalize(); }

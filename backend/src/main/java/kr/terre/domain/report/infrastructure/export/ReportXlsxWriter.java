@@ -88,7 +88,7 @@ public class ReportXlsxWriter implements ReportExporter {
             r = kv(s1, r, hs, wrap, "TNFD LEAP 요약", leap.get("basis") + " · 값은 위치 · 면적처럼 확인되는 것만 채웁니다");
             for (Map<String, Object> st : ReportLabels.maps(leap.get("stages"))) {
                 r = kv(s1, r, hs, wrap, String.valueOf(st.get("name")), ReportLabels.list(st.get("disclosures")).stream()
-                        .map(String::valueOf).collect(java.util.stream.Collectors.joining(", "))
+                        .map(ReportLabels::nz).collect(java.util.stream.Collectors.joining(", "))
                         + " · " + st.get("fulfilled") + " / " + st.get("total") + "개 충족" + (st.get("value") == null ? "" : " · " + st.get("value")));
             }
             s1.setColumnWidth(0, 18 * 256);
@@ -238,6 +238,12 @@ public class ReportXlsxWriter implements ReportExporter {
             }
             for (Map<String, Object> v : ReportLabels.maps(d.get("tableVersions"))) {
                 fill(s4.createRow(q++), wrap, "보고서 생성 시점 활성 대조표 " + ReportLabels.of(ReportLabels.TABLE_KIND, v.get("kind")) + ": " + ReportLabels.nz(v.get("label")));
+            }
+            // PDF와 같은 생성 시점의 고지를 출력한다. 고지가 없는 과거 저장본에 현재 문구를 소급하지 않는다.
+            Map<String, Object> notice = ReportLabels.map(d.get("conflictNotice"));
+            if (!notice.isEmpty()) {
+                fill(s4.createRow(q++), wrap, ReportLabels.nz(notice.get("title")));
+                for (Object paragraph : ReportLabels.list(notice.get("body"))) fill(s4.createRow(q++), wrap, paragraph);
             }
             s4.setColumnWidth(0, 120 * 256);
             wb.setForceFormulaRecalculation(true);

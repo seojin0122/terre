@@ -104,6 +104,9 @@ class ReportSnapshotCaptureServiceTest {
         Map<String, Object> snapshot = service.capture(ORG, "GRI", null, viewer(CORP));
 
         assertThat(map(snapshot.get("framework")).get("code")).isEqualTo("GRI");
+        assertThat(map(snapshot.get("conflictNotice"))).containsEntry("title", "이해상충 고지");
+        assertThat(map(snapshot.get("conflictNotice")).get("body").toString())
+                .contains("프로젝트도 판매합니다", "기업이 자유롭게 고를 수 있습니다");
         assertThat(rows(snapshot.get("indicators"))).extracting(i -> i.get("code")).containsExactly("GRI-only");
         List<Map<String, Object>> stages = rows(map(snapshot.get("leap")).get("stages"));
         assertThat(stages.get(0)).containsEntry("total", 1).containsEntry("fulfilled", 1)
@@ -151,7 +154,8 @@ class ReportSnapshotCaptureServiceTest {
                 row("versionId", 1L, "label", "진단 당시 분류판"));
         Map<String, Object> inputFallback = row("edition", "ISIC Rev.5", "mappedCode", "0001");
         when(assessments.latest(CORP, 100L)).thenReturn(Optional.of(assessment(100L,
-                row("industryMapping", inputFallback), row("industry", row("industryMapping", atAssessment)))));
+                row("industryMapping", inputFallback), row("industry", row("industryMapping", atAssessment),
+                        "issues", row("first", 2, "check", 0)))));
         when(assessments.latest(CORP, 200L)).thenReturn(Optional.of(assessment(200L,
                 row("industryMapping", inputFallback), Map.of())));
         when(species.exportView(CORP, 1100L, 5000)).thenReturn(new ExportView("UNRECORDED", null));
@@ -161,6 +165,7 @@ class ReportSnapshotCaptureServiceTest {
 
         assertThat(output.get(0)).containsEntry("region", null).containsEntry("industry", "현재 업종명")
                 .containsEntry("industryMappingAtAssessment", atAssessment).containsEntry("species", null)
+                .containsEntry("priority_first", 2).containsEntry("priority_check", 0)
                 .containsEntry("protectedAreas", null).containsEntry("nearestSensitiveAreaM", new BigDecimal("12.345"));
         assertThat(map(output.get(0).get("industryMappingAtExport"))).containsEntry("mappedCode", "2222");
         assertThat(map(map(output.get(0).get("industryMappingAtExport")).get("provenance")))

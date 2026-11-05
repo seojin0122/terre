@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -34,6 +35,7 @@ import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.report.application.ReportExportService;
 import kr.terre.domain.report.application.ReportExportWorker;
+import kr.terre.domain.report.infrastructure.export.ReportPdfWriter;
 import kr.terre.domain.report.model.ReportExportStore;
 import kr.terre.domain.report.model.ReportFileStorage;
 import kr.terre.domain.report.model.ReportFormat;
@@ -43,6 +45,8 @@ import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -70,7 +74,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * 전용 PostGIS DB의 임시 스키마·임시 파일만 사용한다.
  * #59/#84의 수집기는 합성 스냅샷으로 대체하며 실제 공시 판정·대응률 연결을 검증했다고 주장하지 않는다.
- * 나머지 HTTP·권한·DB 커밋·작업 상태·XLSX 파일 보존 경로는 실제 구현을 사용한다.
+ * 나머지 HTTP·권한·DB 커밋·작업 상태·XLSX/PDF 파일 보존 경로는 실제 구현을 사용한다.
  */
 @Tag("integration")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -93,6 +97,7 @@ class ReportExportIntegrationTest {
     @MockitoBean(name = "reportExportExecutor") Executor executor;
     @MockitoSpyBean ReportFileStorage files;
     @MockitoSpyBean ReportExportStore store;
+    @MockitoSpyBean ReportPdfWriter pdf;
     private final Deque<Runnable> tasks = new ArrayDeque<>();
     private Map<String, Object> captured;
 
@@ -213,6 +218,83 @@ class ReportExportIntegrationTest {
     }
 
     @Test
+    void pdfCreationUsesTheSameQueuedWorkflowAndEnforcesDownloadAccess() throws Exception {
+        mvc.perform(post("/api/v1/report/exports").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(ReportFormat.PDF, null)))
+                .andExpect(status().isUnauthorized());
+        long id = create(ReportFormat.PDF, 4101L);
+        assertThat(exports.get(actor(1000), id).status()).isEqualTo(ReportStatus.QUEUED);
+        mvc.perform(get(path(id) + "/file").with(authentication(auth(1000))))
+                .andExpect(status().isConflict());
+        mvc.perform(get(path(id))).andExpect(status().isUnauthorized());
+        mvc.perform(get(path(id) + "/file")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path(id)).with(authentication(auth(2000)))).andExpect(status().isNotFound());
+        mvc.perform(get(path(id) + "/file").with(authentication(auth(2000))))
+                .andExpect(status().isNotFound());
+        assertThat(tasks).hasSize(1);
+        drain();
+
+        mvc.perform(get(path(id)).with(authentication(auth(1000))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"))
+                .andExpect(jsonPath("$.format").value("PDF"))
+                .andExpect(jsonPath("$.downloadUrl").value(path(id) + "/file"));
+        var response = mvc.perform(get(path(id) + "/file").with(authentication(auth(1000))))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(response.getContentType()).isEqualTo("application/pdf");
+        assertThat(response.getHeader("Content-Disposition")).contains("attachment", ".pdf");
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("private, no-store");
+        byte[] content = response.getContentAsByteArray();
+        assertThat(new String(content, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+        assertThat(pdfText(content)).contains("합성 기업 A", "첫 사업장", "두 번째 사업장", "처음 정책",
+                "이해상충 고지", "처음 이해상충 안내", "합성 출처");
+        mvc.perform(get(path(id) + "/file").with(authentication(auth(2000))))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(path(id) + "/file")).andExpect(status().isUnauthorized());
+
+        db.update("update app_setting set value='true' where key='plan.paywall_enabled'");
+        mvc.perform(get(path(id) + "/file").with(authentication(auth(1000))))
+                .andExpect(status().isPaymentRequired());
+    }
+
+    @Test
+    void pdfWorkerAndRepeatedDownloadsKeepTheOriginalDataAndConflictNotice() throws Exception {
+        long id = create(ReportFormat.PDF, 4101L);
+        String frozen = data(id);
+        assertThat(frozen).contains("처음 이해상충 안내");
+        captured.put("org", Map.of("id", 1000, "name", "나중 기업 이름"));
+        captured.put("sites", List.of(Map.of("id", 4101, "name", "나중 사업장")));
+        captured.put("indicators", List.of());
+        captured.put("conflictNotice", Map.of("title", "바뀐 고지 제목", "body", List.of("나중 고지 안내")));
+        db.update("update organization set name='DB에서 바꾼 기업' where id=1000");
+        db.update("update site set name='DB에서 바꾼 사업장' where id=4101");
+        drain();
+        byte[] first = exports.download(actor(1000), id).content();
+        assertThat(pdfText(first)).contains("합성 기업 A", "첫 사업장", "두 번째 사업장", "처음 정책", "처음 이해상충 안내")
+                .doesNotContain("나중 기업 이름", "나중 사업장", "DB에서 바꾼 기업", "DB에서 바꾼 사업장", "나중 고지 안내");
+        assertThat(data(id)).isEqualTo(frozen);
+        worker.build(id);
+        assertThat(exports.download(actor(1000), id).content()).containsExactly(first);
+        verify(source).capture(1000, FRAMEWORK, 4101L, new ReportSnapshotSource.Viewer(10001, "CORP", 1000L));
+    }
+
+    @Test
+    void pdfWriterFailureFinishesAsFailedWithoutLeakingOrServingAPartialFile() throws Exception {
+        doThrow(new IOException("synthetic/private/pdf/font-path")).when(pdf).export(any());
+        long id = create(ReportFormat.PDF, null);
+        drain();
+        var failed = exports.get(actor(1000), id);
+        assertThat(failed.status()).isEqualTo(ReportStatus.FAILED);
+        assertThat(failed.filePath()).isNull();
+        assertThat(failed.message()).doesNotContain("font-path", "IOException", "synthetic/private");
+        assertThat(Files.exists(expectedFile(id, ReportFormat.PDF))).isFalse();
+        mvc.perform(get(path(id)).with(authentication(auth(1000))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.downloadUrl").doesNotExist());
+        mvc.perform(get(path(id) + "/file").with(authentication(auth(1000))))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void rollbackNeverLeavesAJobOrStartsWorker() {
         var outer = new TransactionTemplate(transactionManager);
         outer.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
@@ -295,16 +377,18 @@ class ReportExportIntegrationTest {
     }
 
     @Test
-    void planPolicyAndUnsupportedFormatAreRejectedWithoutSnapshotJobs() throws Exception {
+    void planPolicyForBothFormatsAndUnknownFormatAreRejectedWithoutSnapshotJobs() throws Exception {
         db.update("update app_setting set value='true' where key='plan.paywall_enabled'");
-        mvc.perform(post("/api/v1/report/exports").with(authentication(auth(1000)))
-                        .contentType(MediaType.APPLICATION_JSON).content(request(null)))
-                .andExpect(status().isPaymentRequired());
+        for (ReportFormat format : ReportFormat.values()) {
+            mvc.perform(post("/api/v1/report/exports").with(authentication(auth(1000)))
+                            .contentType(MediaType.APPLICATION_JSON).content(request(format, null)))
+                    .andExpect(status().isPaymentRequired());
+        }
         verify(source, never()).capture(anyLong(), any(), any(), any());
         db.update("update app_setting set value='false' where key='plan.paywall_enabled'");
         mvc.perform(post("/api/v1/report/exports").with(authentication(auth(1000)))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"PDF\",\"framework\":\"IT71\"}"))
-                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("REPORT_EXPORT_FORMAT_NOT_READY"));
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"DOCX\",\"framework\":\"IT71\"}"))
+                .andExpect(status().isBadRequest());
         assertThat(db.queryForObject("select count(*) from report_snapshot", Integer.class)).isZero();
     }
 
@@ -329,8 +413,12 @@ class ReportExportIntegrationTest {
     }
 
     private long create(Long site) throws Exception {
+        return create(ReportFormat.XLSX, site);
+    }
+
+    private long create(ReportFormat format, Long site) throws Exception {
         var response = mvc.perform(post("/api/v1/report/exports").param("org", "2000")
-                        .with(authentication(auth(1000))).contentType(MediaType.APPLICATION_JSON).content(request(site)))
+                        .with(authentication(auth(1000))).contentType(MediaType.APPLICATION_JSON).content(request(format, site)))
                 .andExpect(status().isAccepted()).andReturn().getResponse();
         JsonNode body = json.readTree(response.getContentAsString());
         assertThat(body.path("status").asString()).isEqualTo("QUEUED");
@@ -338,7 +426,11 @@ class ReportExportIntegrationTest {
     }
 
     private static String request(Long site) {
-        return "{\"format\":\"XLSX\",\"framework\":\"IT71\",\"siteId\":" + site + "}";
+        return request(ReportFormat.XLSX, site);
+    }
+
+    private static String request(ReportFormat format, Long site) {
+        return "{\"format\":\"" + format + "\",\"framework\":\"IT71\",\"siteId\":" + site + "}";
     }
 
     private static Path temporaryDirectory() {
@@ -350,7 +442,10 @@ class ReportExportIntegrationTest {
     }
     private static String path(long id) { return "/api/v1/report/exports/" + id; }
     private String data(long id) { return db.queryForObject("select data::text from report_snapshot where id=?", String.class, id); }
-    private Path expectedFile(long id) { return filesRoot.resolve("uploads/report-exports/1000/" + id + ".xlsx"); }
+    private Path expectedFile(long id) { return expectedFile(id, ReportFormat.XLSX); }
+    private Path expectedFile(long id, ReportFormat format) {
+        return filesRoot.resolve("uploads/report-exports/1000/" + id + "." + format.name().toLowerCase(java.util.Locale.ROOT));
+    }
     private void drain() { while (!tasks.isEmpty()) tasks.removeFirst().run(); }
     private static Actor actor(long org) { return new Actor(org == 1000 ? 10001 : 20001, MemberRole.CORP, org); }
     private static ActorAuthenticationToken auth(long org) {
@@ -364,7 +459,7 @@ class ReportExportIntegrationTest {
         data.put("generatedAt", "2026-11-03 12:00");
         data.put("org", Map.of("id", 1000, "name", "합성 기업 A", "plan", "FREE"));
         data.put("framework", Map.of("code", FRAMEWORK, "name", "합성 공시 기준", "version", "2026"));
-        data.put("coverage", Map.of("total", 1, "pct", 100,
+        data.put("coverage", Map.of("total", 1, "fulfilled", 1, "explained", 0, "pct", 100,
                 "counts", Map.of("SECURED", 1, "OBTAINABLE", 0, "CORP_INPUT", 0)));
         data.put("leap", Map.of("basis", "합성 TNFD 요약", "stages", List.of()));
         data.put("indicators", List.of(Map.of("code", "GOV-A", "name", "합성 감독 체계", "pillar", "거버넌스",
@@ -377,7 +472,22 @@ class ReportExportIntegrationTest {
         data.put("site", sites.get(0));
         data.put("tableVersions", List.of(Map.of("kind", "INDUSTRY_PRESSURE", "label", "합성 기준표 v1")));
         data.put("sources", List.of("합성 출처"));
+        data.put("conflictNotice", Map.of("title", "이해상충 고지", "body", List.of("처음 이해상충 안내")));
         return data;
+    }
+
+    private static String pdfText(byte[] bytes) throws IOException {
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            StringBuilder text = new StringBuilder();
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                text.append(extractor.getTextFromPage(page)).append('\n');
+            }
+            return text.toString();
+        } finally {
+            reader.close();
+        }
     }
 
     private static String workbookText(byte[] bytes) throws IOException {

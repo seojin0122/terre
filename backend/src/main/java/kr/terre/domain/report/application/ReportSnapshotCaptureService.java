@@ -18,6 +18,7 @@ import kr.terre.domain.reference.application.IndustryClassificationView;
 import kr.terre.domain.reference.application.IndustryQueryService;
 import kr.terre.domain.region.application.RegionReferenceService;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
+import kr.terre.domain.report.model.ReportConflictNotice;
 import kr.terre.domain.report.model.ReportLeapSummary;
 import kr.terre.domain.report.model.ReportSnapshotSource;
 import kr.terre.domain.site.application.SiteAccess;
@@ -81,6 +82,7 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
                         i.leapStage(), i.disclosureCode(), i.status() == Status.FULFILLED)).toList(),
                         profiles.stream().map(SiteAccess.ExportProfile::areaHa).toList()));
         if (siteId != null) snapshot.put("site", siteRows.stream().filter(s -> Objects.equals(s.get("id"), siteId)).findFirst().orElseThrow());
+        snapshot.put("conflictNotice", ReportConflictNotice.snapshot());
         var sources = new LinkedHashSet<String>();
         collectSources(snapshot, sources);
         // 생성 시점의 출처 목록이며 과거 진단에 실제 적용된 판본을 소급해서 주장하지 않는다.
@@ -120,7 +122,8 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
         out.putAll(row("assessmentId", a.id(), "assessedAt", a.createdAt().toString(), "assessmentInput", a.input(),
                 "summary", a.summary(), "spatial", a.spatial(), "industryMappingAtAssessment", mappingAtAssessment,
                 "assessmentTableVersions", result.get("tableVersions"), "location_level", spatial.get("locationLevel"),
-                "priority_first", issueSummary.get("first"), "protectedLayer", spatial.get("protectedLayerAvailable"),
+                "priority_first", issueSummary.get("first"), "priority_check", issueSummary.get("check"),
+                "protectedLayer", spatial.get("protectedLayerAvailable"),
                 "nearestSensitiveAreaM", spatial.get("nearestSensitiveAreaM"), "protectedAreas", null));
         // 압력·이슈를 새로 계산하지 않고, 보존되지 않은 당시 결과는 null로 남긴다.
         out.put("pressures", result.get("pressures"));
