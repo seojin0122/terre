@@ -517,7 +517,8 @@ class SiteMaterialIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.siteId").value(site));
     }
 
-    @ParameterizedTest @ValueSource(strings={"GRI 101-6-c","TNFD C2.1","TNFD C2.4"})
+    @ParameterizedTest @ValueSource(strings={"GRI 101-6-c","TNFD C2.1","TNFD C2.4",
+            "GRI-101-6-c-1","TNFD-C2.1-1","TNFD-C2.4-1"})
     void 사후조사_농도_원본은_배출량_근거에_수동첨부하지_않는다(String code) throws Exception {
         long upload=register("POST_SURVEY").get("uploadId").asLong();
         long emissions=indicator(code,true);
@@ -527,7 +528,7 @@ class SiteMaterialIntegrationTest {
         assertThat(count("evidence")).isZero();
     }
 
-    @ParameterizedTest @ValueSource(strings={"GRI 101-7-a","GRI 101-7-b"})
+    @ParameterizedTest @ValueSource(strings={"GRI 101-7-a","GRI 101-7-b","GRI-101-7-a-1","GRI-101-7-b-1"})
     void 환경상태_지표는_배출량_금지_안내가_있어도_원본첨부와_요약검토를_허용한다(String code) throws Exception {
         var material=register("POST_SURVEY");
         long upload=material.get("uploadId").asLong();
@@ -543,6 +544,32 @@ class SiteMaterialIntegrationTest {
         var matching=requests.getValue().items().stream().filter(i -> i.indicator().id()==target).findFirst().orElseThrow();
         assertThat(matching.sources()).extracting(Source::kind).contains("SURVEY_SUMMARY","SURVEY_EVIDENCE");
         assertThat(count("evidence")).isEqualTo(1L);
+    }
+
+    @ParameterizedTest @CsvSource({"TNFD-C2.1-1,true","TNFD-C2.4-1,true","GRI-101-6-c-1,true",
+            "GRI-101-7-a-1,false","GRI-101-7-b-1,false","TNFD-C2.10-1,false"})
+    void 수동연결과_범위승인은_같은_세부코드_정책을_따르고_거절시_기존근거를_보존한다(String code,boolean emission) throws Exception {
+        jdbc.update("UPDATE indicator SET code=?,name='정의 항목',site_scoped=true,required_data=? WHERE id=?",code,
+                code.startsWith("GRI-101-7")?"주변 환경 농도이며 오염물질 배출량 지표로 사용하지 않음":"연간 자료",item);
+        long legacy=legacyUpload();
+        String manualUrl="/api/v1/report/items/"+item+"/evidence?site="+site;
+        mvc.perform(put(manualUrl).with(authentication(owner)).contentType(MediaType.APPLICATION_JSON).content(manual(legacy)))
+                .andExpect(status().isOk());
+        String previous=jdbc.queryForObject("SELECT to_jsonb(e)::text FROM evidence e WHERE org_id=?",String.class,org);
+        long upload=register("POST_SURVEY").get("uploadId").asLong();
+        long analysis=analyze(owner,upload).get("id").asLong();
+        mvc.perform(put(manualUrl).with(authentication(owner)).contentType(MediaType.APPLICATION_JSON).content(manual(upload)))
+                .andExpect(emission?status().isBadRequest():status().isOk());
+        mvc.perform(post("/api/v1/screenings/"+analysis+"/candidates/0/range-evidence").with(authentication(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("siteId",site,"rangeOrdinals",List.of(0)))))
+                .andExpect(emission?status().isBadRequest():status().isOk());
+        if(emission) {
+            assertThat(jdbc.queryForObject("SELECT to_jsonb(e)::text FROM evidence e WHERE org_id=?",String.class,org)).isEqualTo(previous);
+        } else {
+            String approval=jdbc.queryForObject("SELECT pdf_range_details::text FROM evidence WHERE org_id=? AND pdf_range_details IS NOT NULL",String.class,org);
+            assertThat(approval).contains("DOCUMENTED","BOD 1~2 mg/L");
+        }
+        assertThat(count("pdf_analysis")).isEqualTo(1L);
     }
 
     @Test void 기존_미분류_원본은_종전처럼_같은_기업의_다른_사업장에_연결할_수_있다() throws Exception {

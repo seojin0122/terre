@@ -206,6 +206,48 @@ class CompanyReviewRulesTest {
         assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","101-7-a","오염물질 배출량",null)).isTrue();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "TNFD,C2.1,true", "TNFD,C2.4-1,true", "TNFD,C2.1-1-2,true",
+            "custom,TNFD-C2.1-1,true", "custom,TNFD-C2.4-1,true", "TNFD,ＴＮＦＤ－Ｃ２．１－１,true",
+            "GRI,101-6-c,true", "GRI,101-6-c-1,true", "custom,GRI-101-6-c-1,true",
+            "TNFD,C2.10,false", "TNFD,TNFD-C2.10-1,false", "TNFD,C2.40-1,false",
+            "TNFD,C2.11,false", "custom,C2.1-1,false", "GRI,101-6-ca-1,false"
+    })
+    void 공식_배출량_세부코드는_중립_명칭에서도_구분하고_이웃코드와_섞지_않는다(
+            String framework,String code,boolean expected) {
+        assertThat(CompanyReviewRules.requiresEmissionQuantity(framework,code,"정의 항목","연간 자료"))
+                .isEqualTo(expected);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "GRI,101-7-a", "GRI,101-7-b-1", "GRI,101-7-a-1-2",
+            "custom,GRI-101-7-a-1", "custom,GRI-101-7-b-1", "GRI,ＧＲＩ－１０１－７－ａ－１"
+    })
+    void 공식_환경상태_세부코드도_부정형_배출량_안내문보다_우선한다(String framework,String code) {
+        assertThat(CompanyReviewRules.requiresEmissionQuantity(framework,code,"환경 상태와 조치",
+                "주변 환경 농도이며 오염물질 배출량 지표로 사용하지 않음")).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "TNFD-C2.1-1,true", "TNFD-C2.4-1,true", "GRI-101-6-c-1,true",
+            "GRI-101-7-a-1,false", "GRI-101-7-b-1,false", "TNFD-C2.10-1,false"
+    })
+    void 세부코드의_요약_근거_보고서_필터는_동일하고_일반근거와_원본은_유지한다(String code,boolean emission) {
+        var definition=new PdfAnalysis.Definition(71,"custom",code,"정의 항목","연간 자료","file",true);
+        var mass=source("mass",true,"VERIFIED","DOCUMENTED",9L);
+        var survey=List.of("SURVEY_SUMMARY","SURVEY_EVIDENCE","SURVEY_REPORT").stream()
+                .map(kind -> new Source(kind,kind,"BOD 2 mg/L",true,"USER_RECORDED",9L,"DOCUMENTED",71L,true)).toList();
+        var original=new java.util.ArrayList<>(survey); original.add(mass);
+        var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                List.of(new Target(definition,"corp")),List.of(new Site(9,"A",0)),List.of(),List.copyOf(original),"v");
+        assertThat(CompanyReviewRules.items(snapshot,List.of()).get(0).sources())
+                .extracting(Source::ref).containsExactlyElementsOf(emission?List.of("mass"):original.stream().map(Source::ref).toList());
+        assertThat(snapshot.sources()).containsExactlyElementsOf(original);
+    }
+
     @Test void 사후조사_수동입력과_승인근거도_다른_배출량_지표로_재활용하지_않는다() {
         var state=new PdfAnalysis.Definition(70,"GRI","101-7-a","환경 상태 변화","기준값과 현재값","file",true);
         for(var emission:List.of(
