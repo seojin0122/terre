@@ -24,14 +24,18 @@ public class CompanyReviewService {
     private final CompanyReviewWorker worker;
     private final Executor executor;
     private final FileStore files;
+    private final MaterialAccessService materials;
     public CompanyReviewService(CompanyReviewRepository reviews,CompanyEvidenceSources sources,PdfScreener screener,
-            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,FileStore files) {
+            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,FileStore files,
+            MaterialAccessService materials) {
         this.reviews=reviews;this.sources=sources;this.screener=screener;this.organizations=organizations;
         this.worker=worker;this.executor=executor;this.files=files;
+        this.materials=materials;
     }
     public View start(Actor actor,long orgId,Criteria criteria,boolean retry) {
         if(actor.role()==MemberRole.CORP) throw new CustomException(ErrorCode.FORBIDDEN);
         access(actor,orgId);
+        materials.checkCompanyStart(actor,orgId);
         Captured input;
         try { input=sources.capture(orgId,criteria,version()); }
         catch(CompanyEvidenceSources.InputTooLarge e) { throw new CustomException(ErrorCode.INVALID_REQUEST,e.getMessage()); }
@@ -48,6 +52,7 @@ public class CompanyReviewService {
             }
         }
         var result=reviews.find(claim.review().id()).orElseThrow();
+        materials.checkReviewRead(actor,result);
         boolean changed="SOURCE_CHANGED".equals(result.errorCode()) || result.issues().contains("SOURCE_CHANGED");
         return new View(result,result.status()==Status.PROCESSING?null:changed);
     }
@@ -73,6 +78,7 @@ public class CompanyReviewService {
         var review=authorizedReview(actor,id);
         var document=review.snapshot().documents().stream().filter(d -> d.kind()==kind && d.id()==documentId)
                 .findFirst().orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
+        if(kind==DocumentKind.UPLOAD) materials.checkUploadRead(actor,documentId);
         if(page<1 || page>PdfAnalysis.MAX_PAGE_COUNT) throw new CustomException(ErrorCode.INVALID_REQUEST);
         var path=sources.open(review.orgId(),document)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
@@ -88,9 +94,10 @@ public class CompanyReviewService {
     private CompanyEvidenceReview authorizedReview(Actor actor,long id) {
         var review=reviews.find(id).orElseThrow(() -> new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND));
         access(actor,review.orgId());
+        materials.checkReviewRead(actor,review);
         return review;
     }
-    private String version() { return screener.version()+":company-review-v3"; }
+    private String version() { return screener.version()+":company-review-v4"; }
     private void access(Actor actor,long org) {
         if(actor.role()==MemberRole.CORP && (actor.orgId()==null || actor.orgId()!=org)
                 || organizations.nameOf(org).isEmpty()) throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);

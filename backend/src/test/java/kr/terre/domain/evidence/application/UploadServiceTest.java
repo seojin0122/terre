@@ -36,6 +36,7 @@ class UploadServiceTest {
 
 	@Mock UploadRepository uploadRepository;
 	@Mock FileStore fileStore;
+	@Mock MaterialAccessService materialAccess;
 	@InjectMocks UploadService service;
 
 	private final Actor corp = new Actor(10L, MemberRole.CORP, 3L);

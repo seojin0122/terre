@@ -39,6 +39,7 @@ public class EvidenceInputService {
 	private final EvidenceInputRepository evidenceInputRepository;
 	// 첨부 파일 표 저장소 포트(그 기업의 파일인지 확인)
 	private final UploadRepository uploadRepository;
+	private final MaterialAccessService materialAccess;
 
 	/** 근거 입력 요청 값 */
 	public record EvidenceCommand(String valueText, BigDecimal valueNum, String unit, Long uploadId) {
@@ -76,13 +77,14 @@ public class EvidenceInputService {
 		if (command.uploadId() != null && !uploadRepository.belongsTo(command.uploadId(), orgId)) {
 			throw new CustomException(ErrorCode.INVALID_REQUEST, "첨부한 파일을 찾을 수 없습니다. 파일을 다시 골라 주세요.");
 		}
+		if(command.uploadId()!=null) materialAccess.checkEvidenceLink(actor,command.uploadId(),siteId,indicatorId);
 		// 6) 입력 방식에 맞게 검사한다. 파일 번호가 없으면 붙여 둔 파일을 뗀다(팀 계약: uploadId null = 첨부 해제)
 		Long currentUpload = evidenceInputRepository.currentUploadId(orgId, siteId, indicatorId).orElse(null);
 		CorpEvidence evidence = validated(() -> CorpEvidence.of(definition.inputType(), command.valueText(),
 				command.valueNum(), command.unit(), command.uploadId(), command.uploadId() == null, currentUpload));
 		// 7) 한 줄로 넣거나 바꾸고, 저장된 값을 다시 읽어 돌려준다
 		evidenceInputRepository.upsertManual(orgId, siteId, indicatorId, evidence, MANUAL_LABEL);
-		return view(orgId, siteId, indicatorId);
+		return view(actor, orgId, siteId, indicatorId);
 	}
 
 	/**
@@ -104,7 +106,7 @@ public class EvidenceInputService {
 				command.estimateValue(), command.method(), command.assumption()));
 		// 5) 한 줄로 넣거나 바꾸고, 저장된 값을 다시 읽어 돌려준다
 		evidenceInputRepository.upsertExplanation(orgId, siteId, indicatorId, explanation, actor.memberId());
-		return view(orgId, siteId, indicatorId);
+		return view(actor, orgId, siteId, indicatorId);
 	}
 
 	/** 다룰 기업 번호. 기업 담당자는 받은 org 를 쓰지 않고 자기 기업, 직원은 org 로 고른 기업(있는 기업)이다. */
@@ -152,9 +154,11 @@ public class EvidenceInputService {
 	}
 
 	/** 저장한 근거항목의 입력 상태를 다시 읽는다 */
-	private ItemInputView view(long orgId, Long siteId, long indicatorId) {
+	private ItemInputView view(Actor actor, long orgId, Long siteId, long indicatorId) {
+		var manual=evidenceInputRepository.findManual(orgId,siteId,indicatorId).orElse(null);
+		if(manual!=null && manual.uploadId()!=null && !materialAccess.canReadUpload(actor,manual.uploadId())) manual=null;
 		return new ItemInputView(indicatorId, siteId,
-				evidenceInputRepository.findManual(orgId, siteId, indicatorId).orElse(null),
+				manual,
 				evidenceInputRepository.findExplanation(orgId, siteId, indicatorId).orElse(null));
 	}
 

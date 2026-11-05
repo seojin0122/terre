@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import kr.terre.domain.evidence.application.MaterialAccessService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.report.model.ExportJob;
@@ -61,6 +62,7 @@ class ReportExportServiceTest {
     private final ReportExportWorker worker = mock(ReportExportWorker.class);
     private final Executor executor = mock(Executor.class);
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
+    private final MaterialAccessService materialAccess = mock(MaterialAccessService.class);
     private final Actor corp = new Actor(11, MemberRole.CORP, 101L);
     private final Actor staff = new Actor(12, MemberRole.CONSULTANT, null);
     private ReportExportService service;
@@ -234,6 +236,77 @@ class ReportExportServiceTest {
     }
 
     @Test
+    void privateAttachmentInsideFrozenReportBlocksConsultantGetListAndDownload() {
+        var done=job(ReportStatus.DONE,"synthetic/private/71.xlsx");
+        var frozen=snapshot();
+        var privateRow=Map.of("uploadId",444L,"valueText","synthetic private survey value");
+        frozen.put("indicators",List.of(Map.of("sites",List.of(Map.of("evidence",List.of(privateRow))))));
+        when(store.find(71)).thenReturn(Optional.of(done));
+        when(store.list(101)).thenReturn(List.of(done));
+        when(store.snapshot(71)).thenReturn(frozen);
+        when(materialAccess.canReadUpload(staff,444)).thenReturn(false);
+
+        expect(ErrorCode.REPORT_EXPORT_NOT_FOUND,()->service.get(staff,71));
+        expect(ErrorCode.REPORT_EXPORT_NOT_FOUND,()->service.download(staff,71));
+        assertThat(service.list(staff,101L)).isEmpty();
+        assertThat(frozen.get("indicators")).isEqualTo(List.of(Map.of("sites",List.of(Map.of("evidence",List.of(privateRow))))));
+        verifyNoInteractions(files,worker,executor);
+    }
+
+    @Test
+    void ownerAndAdministratorStillReadTheSameStoredPrivateReport() throws Exception {
+        var done=job(ReportStatus.DONE,"synthetic/private/71.xlsx");
+        when(store.find(71)).thenReturn(Optional.of(done));
+        when(files.read(101,71,ReportFormat.XLSX,"synthetic/private/71.xlsx")).thenReturn(new byte[]{1,2});
+        for(var actor:List.of(corp,new Actor(13,MemberRole.ADMIN,null))) {
+            assertThat(service.get(actor,71)).isEqualTo(done);
+            assertThat(service.download(actor,71).content()).containsExactly(1,2);
+        }
+        verify(store,never()).snapshot(anyLong());
+        verifyNoInteractions(materialAccess);
+    }
+
+    @Test
+    void consultantKeepsAccessToLegacyReportsAndLegacyAttachments() throws Exception {
+        var done=job(ReportStatus.DONE,"synthetic/71.xlsx");
+        var frozen=snapshot();
+        frozen.put("indicators",List.of(Map.of("evidence",List.of(Map.of("uploadId",444L,"valueText","legacy")))));
+        when(store.find(71)).thenReturn(Optional.of(done));
+        when(store.list(101)).thenReturn(List.of(done));
+        when(store.snapshot(71)).thenReturn(frozen);
+        when(materialAccess.canReadUpload(staff,444)).thenReturn(true);
+        when(files.read(101,71,ReportFormat.XLSX,"synthetic/71.xlsx")).thenReturn(new byte[]{1,2});
+        assertThat(service.get(staff,71)).isEqualTo(done);
+        assertThat(service.list(staff,101L)).containsExactly(done);
+        assertThat(service.download(staff,71).content()).containsExactly(1,2);
+        frozen.put("indicators",List.of());
+        assertThat(service.get(staff,71)).isEqualTo(done);
+    }
+
+    @Test
+    void consultantListOnlyExcludesJobsContainingPrivateReferences() {
+        var privateJob=job(ReportStatus.DONE,"synthetic/private.xlsx");
+        var publicJob=job(ReportStatus.DONE,"synthetic/public.xlsx");
+        when(publicJob.id()).thenReturn(72L);
+        when(store.list(101)).thenReturn(List.of(privateJob,publicJob));
+        when(store.snapshot(71)).thenReturn(Map.of("nested",List.of(Map.of("uploadId",444L))));
+        when(store.snapshot(72)).thenReturn(snapshot());
+        when(materialAccess.canReadUpload(staff,444)).thenReturn(false);
+        assertThat(service.list(staff,101L)).containsExactly(publicJob);
+    }
+
+    @Test
+    void missingOrUnreadableSnapshotNeverReturnsStoredBytesToConsultant() {
+        var done=job(ReportStatus.DONE,"synthetic/private.xlsx");
+        when(store.find(71)).thenReturn(Optional.of(done));
+        when(store.snapshot(71)).thenReturn(null);
+        expect(ErrorCode.REPORT_EXPORT_NOT_FOUND,()->service.download(staff,71));
+        when(store.snapshot(71)).thenThrow(new IllegalStateException("synthetic snapshot unavailable"));
+        assertThatThrownBy(()->service.download(staff,71)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(files);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void storageFailureDoesNotDeleteAnUnownedExistingFileAndPersistsSafeFailureMessage() throws Exception {
         var tx = mock(TransactionTemplate.class);
@@ -301,7 +374,7 @@ class ReportExportServiceTest {
 
     private ReportExportService service(List<ReportSnapshotSource> sources) {
         return new ReportExportService(store, files, sources, List.of(exporter), organizations, sites,
-                access, JsonMapper.builder().build(), worker, executor, transactions);
+                access, JsonMapper.builder().build(), worker, executor, transactions,materialAccess);
     }
 
     @SuppressWarnings("unchecked")

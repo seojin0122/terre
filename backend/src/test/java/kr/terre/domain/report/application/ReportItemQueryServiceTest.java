@@ -44,6 +44,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 /** report 도메인의 조회 창구가 다른 도메인의 공개 값들을 모아 근거항목마다 충족 · 설명 완료 · 미충족을 판정하는지 확인한다. */
 @ExtendWith(MockitoExtension.class)
 class ReportItemQueryServiceTest {
+    @Mock kr.terre.domain.evidence.application.MaterialAccessService materialAccess;
 
 	@Mock IndicatorInputService indicatorInputService;
 	@Mock EvidenceReportQueryService evidenceReportQueryService;
@@ -55,6 +56,7 @@ class ReportItemQueryServiceTest {
 
 	@BeforeEach
 	void 시험에_쓰는_공시_기준은_있다() {
+        lenient().when(materialAccess.canReadUpload(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
 		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
 		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
 		lenient().when(frameworkService.find("TNFD"))

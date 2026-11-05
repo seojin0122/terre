@@ -105,4 +105,94 @@ class CompanyReviewRulesTest {
             assertThat(CompanyReviewRules.items(snap,List.of())).extracting(ReviewItem::siteId).containsExactly(9L,10L);
         }
     }
+
+    @Test void 자료_등록과_요약표만으로_사업장_근거를_확정하지_않고_원출처를_유지한다() {
+        for(String kind:List.of("SITE_MATERIAL","SURVEY_SUMMARY")) {
+            var summary=new Source("survey:1:0",kind,"{\"reportScope\":\"사업지구 전체\",\"sourcePage\":37}",
+                    true,"USER_RECORDED",9L,"REVIEW_REQUIRED",null,false);
+            var req=request(List.of(summary),true);
+            var reviewed=CompanyReviewRules.validate(req,new Result(
+                    List.of(finding(Assessment.SUPPORT_FOUND,List.of(summary.ref()))),null)).get(0);
+            assertThat(reviewed.assessment()).isEqualTo(Assessment.UNCLEAR);
+            assertThat(reviewed.task().kind()).isEqualTo(TaskKind.VERIFY_EVIDENCE);
+            assertThat(reviewed.sourceRefs()).containsExactly(summary.ref());
+            assertThat(req.items().get(0).sources().get(0).content()).contains("사업지구 전체","37");
+        }
+    }
+
+    @Test void 농도_요약표는_배출량_지표의_모델_입력에서_제외하고_정상_배출량_출처는_유지한다() {
+        var definitions=List.of(
+                new PdfAnalysis.Definition(71,"GRI","101-6-c","합성 항목","근거","file",true),
+                new PdfAnalysis.Definition(71,"gri 101"," 101 – 6 – C ","합성 항목","근거","file",true),
+                new PdfAnalysis.Definition(71,"TNFD","C2.1","합성 항목","근거","file",true),
+                new PdfAnalysis.Definition(71,"tnfd"," c 2 . 4 ","합성 항목","근거","file",true),
+                new PdfAnalysis.Definition(71,"TEST","CUSTOM","오염물질 배출량","연간 톤","file",true));
+        for(var definition:definitions) for(String unit:List.of("mg/L","µg/m³","μg / m3","ppm","개/100mL")) {
+            var concentration=new Source("survey:1:0","SURVEY_SUMMARY","{\"item\":\"주변 환경\",\"unit\":\""+unit+"\"}",
+                    true,"USER_RECORDED",9L,"REVIEW_REQUIRED",null,false);
+            var mass=source("mass",true,"VERIFIED","DOCUMENTED",9L);
+            var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                    List.of(new Target(definition,"corp")),List.of(new Site(9,"A",0)),List.of(),List.of(concentration,mass),"v");
+            var item=CompanyReviewRules.items(snapshot,List.of()).get(0);
+            assertThat(item.sources()).as("%s %s",definition.code(),unit).extracting(Source::ref).containsExactly("mass");
+            assertThat(snapshot.sources()).hasSize(2);
+        }
+    }
+
+    @Test void 환경_상태_지표에서는_농도_요약과_불검출_미측정_원문을_그대로_검토한다() {
+        var definition=new PdfAnalysis.Definition(71,"GRI","101-7-a","환경 상태 변화","기준연도와 현재 조사값","file",true);
+        var summary=new Source("survey:1:0","SURVEY_SUMMARY",
+                "{\"period\":\"2026년 상반기\",\"baselineValue\":\"불검출\",\"currentValue\":\"미측정\",\"unit\":\"mg/L\",\"sourcePage\":3}",
+                true,"USER_RECORDED",9L,"REVIEW_REQUIRED",null,false);
+        var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                List.of(new Target(definition,"corp")),List.of(new Site(9,"A",0)),List.of(),List.of(summary),"v");
+        var item=CompanyReviewRules.items(snapshot,List.of()).get(0);
+        assertThat(item.sources()).containsExactly(summary);
+        var partial=CompanyReviewRules.validate(new Request("2026-01-01","2026-12-31",List.of(item),true),
+                new Result(List.of(finding(Assessment.PARTIAL,List.of(summary.ref()))),null)).get(0);
+        assertThat(partial.assessment()).isEqualTo(Assessment.PARTIAL);
+        assertThat(partial.sourceRefs()).containsExactly(summary.ref());
+    }
+
+    @Test void 단위칸이_비어도_원문값의_농도와_붙여쓴_단위를_배출량으로_연결하지_않는다() {
+        var definition=new PdfAnalysis.Definition(71,"GRI","101-6-c","오염물질 배출량","연간 배출 질량","file",true);
+        for(String value:List.of("1~3 mg/L","200ppm","3 µg/m³","2 mg·L−1","4 mg L⁻¹","주변 환경 농도 미측정")) {
+            var summary=new Source("survey:1:0","SURVEY_SUMMARY",
+                    "{\"unit\":null,\"currentValue\":\""+value+"\"}",
+                    true,"USER_RECORDED",9L,"REVIEW_REQUIRED",null,false);
+            var mass=new Source("registered:1","REGISTERED_EVIDENCE","연간 오염물질 배출량 2 t",true,
+                    "VERIFIED",9L,"DOCUMENTED",71L,true);
+            var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                    List.of(new Target(definition,"corp")),List.of(new Site(9,"A",0)),List.of(),List.of(summary,mass),"v");
+            assertThat(CompanyReviewRules.items(snapshot,List.of()).get(0).sources())
+                    .as(value).containsExactly(mass);
+        }
+    }
+
+    @Test void 자유표기_요약은_단위를_추측하지_않고_배출량에서_제외하되_환경상태에는_남긴다() {
+        var emissions=new PdfAnalysis.Definition(71,"GRI","101-6-c","합성 항목","연간 자료","file",true);
+        var environmentalState=new PdfAnalysis.Definition(72,"GRI","101-7-a","환경 상태 변화","기준값과 현재값","file",true);
+        for(String unit:List.of("mg/dm³","ng/mL","밀리그램/리터","미확정 원문 단위","kg")) {
+            var summary=new Source("survey:1:0","SURVEY_SUMMARY",
+                    "{\"item\":\"BOD\",\"currentValue\":\"1~3\",\"unit\":\""+unit+"\"}",
+                    true,"USER_RECORDED",9L,"REVIEW_REQUIRED",null,false);
+            var mass=source("mass",true,"VERIFIED","DOCUMENTED",9L);
+            var snapshot=new Snapshot(new Criteria(LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)),
+                    List.of(new Target(emissions,"corp"),new Target(environmentalState,"corp")),
+                    List.of(new Site(9,"A",0)),List.of(),List.of(summary,mass),"v");
+            var items=CompanyReviewRules.items(snapshot,List.of());
+            assertThat(items.get(0).sources()).as(unit).extracting(Source::ref).containsExactly("mass");
+            assertThat(items.get(1).sources()).as(unit).extracting(Source::ref).containsExactly(summary.ref(),"mass");
+        }
+    }
+
+    @Test void 배출량_요구_공통규칙은_코드와_한영_의미를_같이_확인한다() {
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("GRI","101 - 6 - C",null,null)).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("TNFD","C 2 . 1",null,null)).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A","배 출 량",null)).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A","Annual amount of pollutant emissions",null)).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A",null,"Emission mass by year")).isTrue();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("GRI","101-7-a","환경 상태 변화","수질 농도")).isFalse();
+        assertThat(CompanyReviewRules.requiresEmissionQuantity("custom","A","Emission control measures",null)).isFalse();
+    }
 }

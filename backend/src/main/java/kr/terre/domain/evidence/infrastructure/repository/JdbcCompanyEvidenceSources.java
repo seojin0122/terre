@@ -5,9 +5,11 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
@@ -18,6 +20,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** 자료를 같은 읽기 시점으로 모으고, 원본 경로는 외부 응답·분석 요청 본문에 포함하지 않는다. */
 @Repository
@@ -60,22 +63,55 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                         r.getString("facts")),orgId);
         List<Site> sites=registeredSites.stream().map(RegisteredSite::site).toList();
         List<Document> docs=new ArrayList<>(jdbc.query("""
-                SELECT id,file_name,coalesce(sha256,md5(storage_path||uploaded_at::text)) AS fingerprint
-                FROM upload WHERE org_id=? ORDER BY id
+                SELECT u.id,u.file_name,coalesce(u.sha256,md5(u.storage_path||u.uploaded_at::text)) AS fingerprint
+                FROM upload u WHERE u.org_id=?
+                  AND NOT EXISTS (SELECT 1 FROM site_material m WHERE m.upload_id=u.id)
+                ORDER BY u.id
                 """,(r,n) -> new Document(r.getLong(1),DocumentKind.UPLOAD,r.getString(2),r.getString(3)),orgId));
         docs.addAll(jdbc.query("""
                 SELECT min(c.id) AS id,md5(c.file_path) AS fingerprint,
                     CASE WHEN lower(c.file_path) LIKE '%.pdf' THEN '.pdf' ELSE '.unsupported' END AS extension
                 FROM species_candidate c JOIN customer_project p ON p.id=c.project_id
-                WHERE p.org_id=? AND c.file_path IS NOT NULL GROUP BY c.file_path ORDER BY min(c.id)
+                WHERE p.org_id=? AND c.file_path IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM site_material m JOIN upload u ON u.id=m.upload_id
+                      WHERE m.org_id=p.org_id AND u.org_id=p.org_id AND u.storage_path=c.file_path)
+                GROUP BY c.file_path ORDER BY min(c.id)
                 """,(r,n) -> new Document(r.getLong(1),DocumentKind.PROJECT_DOCUMENT,
                 "project-document-"+r.getLong(1)+r.getString(3),r.getString(2)),orgId));
         List<Source> sources=new ArrayList<>();
+        Map<Long,String> materialFingerprints=new HashMap<>();
         for(var registered:registeredSites) {
             long id=registered.site().id();
             sources.add(new Source("site:"+id,"SITE_REGISTRATION",registered.facts(),true,
                     "USER_RECORDED",id,"REGISTERED_FACTS",null,false));
         }
+        sources.addAll(jdbc.query("""
+                SELECT m.id,m.site_id,m.upload_id,jsonb_build_object(
+                    'materialId',m.id,'type',m.type,'uploadId',m.upload_id,'fileName',u.file_name,
+                    'fileSha256',u.sha256,'reportYear',m.report_year,'surveyYearLabel',m.survey_year_label,
+                    'referenceDate',m.reference_date,'reportScope',m.report_scope,'revision',m.revision)::text AS content
+                FROM site_material m JOIN upload u ON u.id=m.upload_id AND u.org_id=m.org_id
+                JOIN site s ON s.id=m.site_id AND s.org_id=m.org_id AND s.deleted_at IS NULL
+                WHERE m.org_id=? ORDER BY m.id
+                """,(r,n) -> new Source("material:"+r.getLong("id"),"SITE_MATERIAL",
+                materialContent(r.getString("content"),orgId,r.getLong("upload_id"),materialFingerprints),true,
+                "USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));
+        sources.addAll(jdbc.query("""
+                SELECT m.id,m.site_id,m.upload_id,q.ordinal,jsonb_build_object(
+                    'materialId',m.id,'type',m.type,'uploadId',m.upload_id,'fileName',u.file_name,
+                    'fileSha256',u.sha256,'reportYear',m.report_year,'surveyYearLabel',m.survey_year_label,
+                    'referenceDate',m.reference_date,'reportScope',m.report_scope,'revision',m.revision,
+                    'item',q.item,'period',q.period,'baselineYear',q.baseline_year,
+                    'baselineValue',q.baseline_value,'currentValue',q.current_value,'unit',q.unit,
+                    'compliance',q.compliance,'measures',q.measures,'method',q.method,
+                    'sourcePage',q.source_page)::text AS content
+                FROM survey_summary q JOIN site_material m ON m.id=q.material_id AND m.type='POST_SURVEY'
+                JOIN upload u ON u.id=m.upload_id AND u.org_id=m.org_id
+                JOIN site s ON s.id=m.site_id AND s.org_id=m.org_id AND s.deleted_at IS NULL
+                WHERE m.org_id=? ORDER BY m.id,q.ordinal
+                """,(r,n) -> new Source("survey:"+r.getLong("id")+":"+r.getInt("ordinal"),"SURVEY_SUMMARY",
+                materialContent(r.getString("content"),orgId,r.getLong("upload_id"),materialFingerprints),
+                true,"USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
                     CASE WHEN e.pdf_range_details IS NOT NULL THEN
@@ -144,6 +180,14 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     }
 
     private record RegisteredSite(Site site,String facts) {}
+
+    private String materialContent(String content,long orgId,long uploadId,Map<Long,String> fingerprints) {
+        String current=fingerprints.computeIfAbsent(uploadId,id -> fingerprint(orgId,
+                new Document(id,DocumentKind.UPLOAD,"",null)));
+        var facts=(ObjectNode)json.readTree(content);
+        facts.put("currentFileFingerprint",current);
+        return json.writeValueAsString(facts);
+    }
 
     private String fingerprint(long org,Document document) {
         try {

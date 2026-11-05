@@ -44,7 +44,12 @@ class EvidenceInputServiceTest {
 	@Mock OrganizationService organizationService;
 	@Mock EvidenceInputRepository evidenceInputRepository;
 	@Mock UploadRepository uploadRepository;
+	@Mock MaterialAccessService materialAccess;
 	@InjectMocks EvidenceInputService service;
+
+    @org.junit.jupiter.api.BeforeEach void legacyFilesRemainVisible() {
+        when(materialAccess.canReadUpload(any(),anyLong())).thenReturn(true);
+    }
 
 	// 3번 기업의 기업 담당자(회원 10)
 	private final Actor corp = new Actor(10L, MemberRole.CORP, 3L);

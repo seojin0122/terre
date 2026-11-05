@@ -31,12 +31,14 @@ public class PdfAnalysisService {
     private final PdfAnalysisRepository analyses;
     private final PdfScreener screener;
     private final SiteAccess sites;
+    private final MaterialAccessService materials;
 
     public PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids) {
         return analyze(actor, uploadId, ids, false);
     }
 
     public PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids, boolean retry) {
+        materials.checkAnalysis(actor, uploadId);
         var file = uploads.download(actor, uploadId);
         var upload = uploadRepository.find(uploadId)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
@@ -130,6 +132,7 @@ public class PdfAnalysisService {
 
     public PdfAnalysis read(Actor actor, long id) {
         PdfAnalysis analysis = analyses.find(id).orElseThrow(() -> new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND));
+        materials.checkUploadRead(actor, analysis.uploadId());
         if (actor.role() == MemberRole.CORP && (actor.orgId() == null || actor.orgId() != analysis.orgId())) {
             throw new CustomException(ErrorCode.PDF_ANALYSIS_NOT_FOUND);
         }
@@ -161,6 +164,8 @@ public class PdfAnalysisService {
             throw new CustomException(ErrorCode.INVALID_REQUEST, "기업 입력 지표와 해당 사업장 범위를 확인해 주세요.");
         }
         checkSite(analysis, siteId);
+        materials.checkAnalysis(actor, analysis.uploadId());
+        materials.checkEvidenceLink(actor,analysis.uploadId(),siteId,candidate.indicatorId());
         if (rangeOrdinals == null || rangeOrdinals.isEmpty() || rangeOrdinals.size() > 50
                 || rangeOrdinals.stream().anyMatch(n -> n == null || n < 0 || n >= candidate.visualRanges().size())
                 || rangeOrdinals.stream().distinct().count() != rangeOrdinals.size()) {

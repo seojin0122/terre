@@ -33,6 +33,7 @@ public class UploadService {
 	private final UploadRepository uploadRepository;
 	// 파일을 디스크에 두는 포트
 	private final FileStore fileStore;
+	private final MaterialAccessService materialAccess;
 
 	/** 올린 결과: 번호 · 원래 파일 이름 · 크기 · 올린 시각 */
 	public record Uploaded(long id, String fileName, long sizeBytes, OffsetDateTime uploadedAt) {
@@ -47,6 +48,7 @@ public class UploadService {
 	 * 없는 번호 · 다른 기업 파일 · 디스크에서 사라진 파일은 구분하지 않고 404 다(다른 기업 파일이 있는지 알려 주지 않는다).
 	 */
 	public Download download(Actor actor, long uploadId) {
+		materialAccess.checkUploadRead(actor, uploadId);
 		// 1) 표에서 찾고, 볼 수 있는 기업의 파일인지 본다
 		UploadRepository.StoredUpload upload = uploadRepository.find(uploadId)
 				.filter(found -> canSee(actor, found.orgId()))
@@ -72,6 +74,17 @@ public class UploadService {
 	 * @param content      파일 내용(앞부분 확인과 저장에 두 번 연다)
 	 */
 	public Uploaded upload(Actor actor, String originalName, long sizeBytes, InputStreamSource content) {
+		Prepared prepared = stage(actor, originalName, sizeBytes, content);
+		try {
+			return persist(actor, prepared);
+		} catch (RuntimeException e) {
+			discard(prepared);
+			throw e;
+		}
+	}
+
+	/** 원본 전송은 DB 트랜잭션 밖에서 끝내고 신규 등록과 같은 파일 검사를 재사용한다. */
+	Prepared stage(Actor actor, String originalName, long sizeBytes, InputStreamSource content) {
 		// 1) 기업 담당자이면서 소속 기업이 있어야 한다
 		if (actor.role() != MemberRole.CORP || actor.orgId() == null) {
 			throw new CustomException(ErrorCode.FORBIDDEN, "기업 담당자만 근거 파일을 올릴 수 있습니다.");
@@ -94,18 +107,27 @@ public class UploadService {
 		}
 		// 5) 기업별 폴더에 새 이름으로 저장한다
 		FileStore.Stored stored = store(actor.orgId(), extension, content);
-		try {
-			// 6) 표에 한 줄 넣는다(원래 이름 · 형식 · 크기 · 위치 · 올린 사람 · 지문)
-			UploadRepository.Saved saved = uploadRepository.insert(actor.orgId(), fileName, mime, stored.sizeBytes(),
-					stored.storagePath(), actor.memberId(), stored.sha256());
-			log.info("근거 파일 첨부 id={} 종류={} 크기={}", saved.id(), extension, stored.sizeBytes());
-			return new Uploaded(saved.id(), fileName, stored.sizeBytes(), saved.uploadedAt());
-		} catch (RuntimeException e) {
-			// 7) 표에 넣지 못했으면 저장한 파일을 지운다(표에 없는 파일이 디스크에 남지 않게)
-			fileStore.delete(stored.storagePath());
-			throw e;
+		Prepared prepared = new Prepared(fileName, mime, stored);
+		if (stored.sizeBytes() <= 0 || stored.sizeBytes() > maxBytes) {
+			discard(prepared);
+			throw new CustomException(stored.sizeBytes() <= 0 ? ErrorCode.INVALID_REQUEST : ErrorCode.UPLOAD_TOO_LARGE);
 		}
+		return prepared;
 	}
+
+	Uploaded persist(Actor actor, Prepared prepared) {
+		var stored = prepared.stored();
+		UploadRepository.Saved saved = uploadRepository.insert(actor.orgId(), prepared.fileName(), prepared.mime(),
+				stored.sizeBytes(), stored.storagePath(), actor.memberId(), stored.sha256());
+		return new Uploaded(saved.id(), prepared.fileName(), stored.sizeBytes(), saved.uploadedAt());
+	}
+
+	void discard(Prepared prepared) {
+		try { fileStore.delete(prepared.stored().storagePath()); }
+		catch (RuntimeException cleanupFailure) { log.warn("실패한 신규 첨부 파일 정리 실패"); }
+	}
+
+	record Prepared(String fileName, String mime, FileStore.Stored stored) {}
 
 	/** 폴더 부분을 뺀 파일 이름. 이름이 없으면 "file", 너무 길면 400 */
 	private static String fileNameOf(String originalName) {

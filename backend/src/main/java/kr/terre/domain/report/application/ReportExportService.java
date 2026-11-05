@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import kr.terre.domain.evidence.application.MaterialAccessService;
 import kr.terre.domain.member.model.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.report.model.ExportJob;
@@ -43,12 +44,14 @@ public class ReportExportService {
     private final ReportExportWorker worker;
     private final Executor executor;
     private final TransactionTemplate transactions;
+    private final MaterialAccessService materialAccess;
 
     public ReportExportService(ReportExportStore store, ReportFileStorage files, List<ReportSnapshotSource> sources,
             List<ReportExporter> exporters, OrganizationService organizations, SiteAccess sites,
             IssueAccessService issueAccess, ObjectMapper json, ReportExportWorker worker,
             @Qualifier("reportExportExecutor") Executor executor,
-            @Qualifier("reportExportTransactions") TransactionTemplate transactions) {
+            @Qualifier("reportExportTransactions") TransactionTemplate transactions,
+            MaterialAccessService materialAccess) {
         this.store = store;
         this.files = files;
         this.sources = sources;
@@ -60,6 +63,7 @@ public class ReportExportService {
         this.worker = worker;
         this.executor = executor;
         this.transactions = transactions;
+        this.materialAccess = materialAccess;
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -93,7 +97,9 @@ public class ReportExportService {
     public ExportJob get(Actor actor, long id) { return visible(actor, id); }
 
     @Transactional(readOnly = true)
-    public List<ExportJob> list(Actor actor, Long org) { return store.list(targetOrg(actor, org)); }
+    public List<ExportJob> list(Actor actor, Long org) {
+        return store.list(targetOrg(actor, org)).stream().filter(job -> canReadSnapshot(actor,job)).toList();
+    }
 
     @Transactional(readOnly = true)
     public ExportFile download(Actor actor, long id) {
@@ -121,7 +127,29 @@ public class ReportExportService {
         requireActor(actor);
         return store.find(id).filter(job -> actor.role() != MemberRole.CORP
                 || (actor.orgId() != null && actor.orgId() == job.orgId()))
+                .filter(job -> canReadSnapshot(actor,job))
                 .orElseThrow(() -> new CustomException(ErrorCode.REPORT_EXPORT_NOT_FOUND));
+    }
+
+    private boolean canReadSnapshot(Actor actor, ExportJob job) {
+        if(actor.role()!=MemberRole.CONSULTANT) return true;
+        var snapshot=store.snapshot(job.id());
+        // 저장된 보고서를 다시 만들지 않고 당시 첨부 참조의 현재 열람 권한만 확인한다.
+        return snapshot!=null && readableUploads(actor,snapshot);
+    }
+
+    private boolean readableUploads(Actor actor,Object value) {
+        if(value instanceof Map<?,?> map) {
+            Object uploadId=map.get("uploadId");
+            if(uploadId!=null) {
+                try {
+                    long id=new java.math.BigDecimal(uploadId.toString()).longValueExact();
+                    if(id<=0 || !materialAccess.canReadUpload(actor,id)) return false;
+                } catch(NumberFormatException | ArithmeticException invalid) { return false; }
+            }
+            return map.values().stream().allMatch(item -> readableUploads(actor,item));
+        }
+        return !(value instanceof List<?> list) || list.stream().allMatch(item -> readableUploads(actor,item));
     }
 
     private long targetOrg(Actor actor, Long org) {
