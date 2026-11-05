@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.global.security.actor.Actor;

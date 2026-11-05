@@ -4,7 +4,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 
 /** 값에 적은 역할 중 하나라도 가진 로그인 사용자만 부를 수 있는 메서드에 붙인다. 예: @RequireRole({CORP, CONSULTANT}) */
 // 메서드에만 붙일 수 있다.

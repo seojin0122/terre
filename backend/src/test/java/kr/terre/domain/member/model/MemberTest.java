@@ -1,5 +1,6 @@
 package kr.terre.domain.member.model;
 
+import kr.terre.global.security.actor.MemberRole;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;

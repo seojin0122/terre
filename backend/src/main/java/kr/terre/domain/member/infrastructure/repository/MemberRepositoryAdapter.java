@@ -7,7 +7,7 @@ import kr.terre.domain.member.infrastructure.entity.MemberEntity;
 import kr.terre.domain.member.model.DuplicateEmailException;
 import kr.terre.domain.member.model.Member;
 import kr.terre.domain.member.model.MemberRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;

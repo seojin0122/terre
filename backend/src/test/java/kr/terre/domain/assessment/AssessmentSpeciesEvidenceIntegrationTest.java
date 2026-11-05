@@ -23,7 +23,7 @@ import java.util.function.Consumer;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService.Prepared;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService.View;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.domain.species.model.DocumentSpeciesScreener;
 import kr.terre.global.exception.CustomException;

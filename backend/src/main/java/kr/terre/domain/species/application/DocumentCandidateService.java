@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.FileStore;
 import kr.terre.domain.evidence.model.UploadFileType;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.ProjectRepository;
 import kr.terre.domain.species.model.CandidateRepository;
 import kr.terre.domain.species.model.CandidateRepository.DocumentUpload;

@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.region.application.RegionReference;
 import kr.terre.domain.region.application.RegionReferenceService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.site.model.EnergyMode;
 import kr.terre.domain.site.model.EnergySourceCatalog;

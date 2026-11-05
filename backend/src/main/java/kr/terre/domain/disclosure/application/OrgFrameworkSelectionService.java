@@ -1,7 +1,7 @@
 package kr.terre.domain.disclosure.application;
 
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;

@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import kr.terre.domain.assessment.model.SpeciesEvidence;
 import kr.terre.domain.assessment.model.SpeciesEvidenceRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.species.application.CandidateApprovalService;
 import kr.terre.global.exception.CustomException;

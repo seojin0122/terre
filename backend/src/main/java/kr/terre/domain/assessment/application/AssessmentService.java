@@ -20,7 +20,7 @@ import kr.terre.domain.assessment.model.IssuePriorityRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules;
 import kr.terre.domain.assessment.model.PressureAssessmentRules.PressureResult;
 import kr.terre.domain.evidence.application.EvidenceAssessmentService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.ActivityRecommendationCatalog;
 import kr.terre.domain.reference.application.IndustryClassificationView;

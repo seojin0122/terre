@@ -3,7 +3,7 @@ package kr.terre.domain.site.application;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.species.application.NearbySpeciesService;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
 import kr.terre.domain.site.model.AreaHit;

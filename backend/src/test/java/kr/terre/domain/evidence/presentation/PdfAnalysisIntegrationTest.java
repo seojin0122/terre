@@ -22,7 +22,7 @@ import kr.terre.domain.evidence.model.CompanyReviewRules;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
 import kr.terre.domain.evidence.model.PdfScreener;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.*;

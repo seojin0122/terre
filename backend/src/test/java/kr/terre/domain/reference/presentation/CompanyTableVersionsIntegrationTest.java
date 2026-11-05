@@ -12,7 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import kr.terre.domain.assessment.application.AssessmentReferenceService;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.reference.application.AdminCompanyTablesService;
 import kr.terre.domain.reference.application.ApplyCompanyWorkbookService;
 import kr.terre.domain.reference.application.ValidateCompanyWorkbookService;

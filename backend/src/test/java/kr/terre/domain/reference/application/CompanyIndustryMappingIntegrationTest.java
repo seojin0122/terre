@@ -12,7 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.LegacyLinks;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures.MappingRow;

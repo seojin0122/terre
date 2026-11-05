@@ -6,7 +6,7 @@ import static org.mockito.BDDMockito.given;
 import java.util.Optional;
 import kr.terre.domain.member.model.Member;
 import kr.terre.domain.member.model.MemberRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.domain.member.infrastructure.MemberUserDetailsService;
 import org.junit.jupiter.api.BeforeEach;

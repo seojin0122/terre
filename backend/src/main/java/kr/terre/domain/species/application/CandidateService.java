@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.species.model.Candidate;
 import kr.terre.domain.species.model.CandidateDocumentStore;
 import kr.terre.domain.species.model.CandidateHistory;

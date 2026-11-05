@@ -1,6 +1,7 @@
 package kr.terre.domain.member.model;
 
 import java.util.Optional;
+import kr.terre.global.security.actor.MemberRole;
 
 /** 회원 저장소 포트. 구현은 infrastructure 가 맡는다. */
 public interface MemberRepository {

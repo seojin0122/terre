@@ -1,4 +1,4 @@
-package kr.terre.domain.member.model;
+package kr.terre.global.security.actor;
 
 /**
  * 회원 역할.

@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 import kr.terre.TerreProperties;
 import kr.terre.domain.member.model.MemberRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteNearbyService;
 import kr.terre.domain.site.application.SiteNearbyView;
 import kr.terre.global.exception.CustomException;

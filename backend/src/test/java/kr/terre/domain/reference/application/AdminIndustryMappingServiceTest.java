@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.reference.infrastructure.workbook.CompanyIndustryMappingFixtures;
 import kr.terre.domain.reference.infrastructure.workbook.PoiIndustryMappingWorkbookReader;
 import kr.terre.domain.reference.model.CompanyIndustryMappingReader;

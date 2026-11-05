@@ -14,7 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteNearbyService;
 import kr.terre.domain.site.application.SiteNearbyView;
 import kr.terre.domain.site.model.AreaHit;

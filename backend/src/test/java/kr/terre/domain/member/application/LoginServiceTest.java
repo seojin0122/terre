@@ -7,7 +7,7 @@ import static org.mockito.BDDMockito.given;
 import java.util.Optional;
 import kr.terre.domain.member.model.CredentialsAuthenticator;
 import kr.terre.domain.member.model.Member;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;

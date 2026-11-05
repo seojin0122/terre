@@ -11,7 +11,7 @@ import kr.terre.domain.assessment.model.HexMapRepository;
 import kr.terre.domain.assessment.model.HexMapRepository.Square;
 import kr.terre.domain.assessment.model.HexMapRules;
 import kr.terre.domain.assessment.model.HexSettings;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.permission.RequireRole;

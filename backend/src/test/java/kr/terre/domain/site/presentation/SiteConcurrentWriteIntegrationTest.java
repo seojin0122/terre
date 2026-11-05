@@ -20,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.model.GeometryMetrics;
 import kr.terre.domain.site.model.SiteBoundary;
 import kr.terre.domain.site.model.SiteGeometryCalculator;

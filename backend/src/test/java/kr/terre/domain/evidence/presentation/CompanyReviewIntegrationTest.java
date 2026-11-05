@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.Executor;
 import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.security.actor.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;

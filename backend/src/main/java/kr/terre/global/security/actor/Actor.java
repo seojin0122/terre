@@ -1,6 +1,5 @@
 package kr.terre.global.security.actor;
 
-import kr.terre.domain.member.model.MemberRole;
 
 /**
  * 요청한 사람(로그인한 회원).

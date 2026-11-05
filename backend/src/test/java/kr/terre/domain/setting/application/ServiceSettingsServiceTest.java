@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import java.util.List;
 import java.util.Map;
 import java.math.BigDecimal;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.model.ServiceSettingsRepository;
 import kr.terre.domain.species.application.SpeciesDisplaySettings;
 import kr.terre.global.exception.CustomException;

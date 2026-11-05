@@ -1,6 +1,6 @@
 package kr.terre.global.security.permission;
 
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.aspectj.lang.ProceedingJoinPoint;

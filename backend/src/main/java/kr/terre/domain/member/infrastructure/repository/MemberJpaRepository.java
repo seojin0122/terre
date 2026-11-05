@@ -3,7 +3,7 @@ package kr.terre.domain.member.infrastructure.repository;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import kr.terre.domain.member.infrastructure.entity.MemberEntity;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
