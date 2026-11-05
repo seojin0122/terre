@@ -14,15 +14,12 @@ public interface FileStore {
 	/**
 	 * 파일을 기업별 폴더에 새 이름으로 저장한다(원래 이름은 DB 에 둔다).
 	 *
-	 * @return 저장 위치와 내용의 SHA-256 · 실제 크기
+	 * @return 저장소 키와 내용의 SHA-256 · 실제 크기
 	 */
 	Stored save(long orgId, String extension, InputStream content) throws IOException;
 
 	/** 저장한 파일을 지운다. 없으면 아무것도 하지 않는다(DB 저장이 실패했을 때 남은 파일을 치울 때 쓴다). */
-	void delete(String storagePath);
-
-	/** 저장한 파일의 위치. 파일이 사라졌으면(또는 파일이 아니면) 빈 Optional 이다. */
-	Optional<Path> find(String storagePath);
+	void delete(String storageKey);
 
 	/**
 	 * 저장한 파일을 로컬에서 읽을 수 있게 연다.
@@ -36,7 +33,11 @@ public interface FileStore {
 		throw new UnsupportedOperationException("open 을 아직 구현하지 않았습니다");
 	}
 
-	/** 저장한 파일의 위치 · 지문 · 크기 */
+	/**
+	 * 저장한 파일의 키 · 지문 · 크기.
+	 *
+	 * @param storagePath 저장소 안의 상대 키(예: {@code "7/a1b2.pdf"}). 서버 디스크 경로가 아니다
+	 */
 	record Stored(String storagePath, String sha256, long sizeBytes) {
 	}
 

@@ -53,11 +53,13 @@ public class UploadService {
 		UploadRepository.StoredUpload upload = uploadRepository.find(uploadId)
 				.filter(found -> canSee(actor, found.orgId()))
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
-		// 2) 디스크에 파일이 남아 있어야 한다
-		Path path = fileStore.find(upload.storagePath())
+		// 2) 저장소에 파일이 남아 있어야 한다. 키로만 열어 호출부가 경로를 다루지 않게 한다
+		FileStore.LocalCopy file = fileStore.open(upload.storagePath())
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
 		// 3) 위치와 원래 이름 · 형식을 돌려준다
-		return new Download(path, upload.fileName(), upload.mime());
+		//    사본을 여기서 닫지 않는다. 서버 디스크는 원본이라 닫을 것이 없고, 오브젝트 스토리지는
+		//    내용 주소(sha256) 캐시라 응답을 다 보낸 뒤 캐시 정리가 맡는다
+		return new Download(file.path(), upload.fileName(), upload.mime());
 	}
 
 	/** 기업 담당자는 자기 기업 것만, 직원(컨설턴트 · 관리자)은 모든 기업 것을 볼 수 있다. */

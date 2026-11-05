@@ -50,10 +50,13 @@ class LocalFileStore implements FileStore {
 	@Override
 	public Stored save(long orgId, String extension, InputStream content) throws IOException {
 		// 1) 기업별 폴더를 만든다. 예: ./uploads/3
-		Path dir = Path.of(properties.uploadDir()).toAbsolutePath().normalize().resolve(String.valueOf(orgId));
+		Path dir = root().resolve(String.valueOf(orgId));
 		Files.createDirectories(dir);
 		// 2) 겹치지 않는 새 이름으로 내용을 옮겨 적으면서 SHA-256 을 함께 센다
-		Path target = dir.resolve(UUID.randomUUID() + "." + extension);
+		String name = UUID.randomUUID() + "." + extension;
+		// DB 에는 서버 디스크 경로가 아니라 저장소 안의 상대 키를 남긴다(오브젝트 스토리지도 같은 값을 쓴다)
+		String key = orgId + "/" + name;
+		Path target = dir.resolve(name);
 		MessageDigest digest = sha256();
 		boolean created = false;
 		try {
@@ -66,7 +69,7 @@ class LocalFileStore implements FileStore {
 					size = in.transferTo(out);
 				}
 			}
-			return new Stored(target.toString(), HexFormat.of().formatHex(digest.digest()), size);
+			return new Stored(key, HexFormat.of().formatHex(digest.digest()), size);
 		} catch (IOException | RuntimeException failure) {
 			if (created) {
 				try {
@@ -82,24 +85,23 @@ class LocalFileStore implements FileStore {
 	}
 
 	@Override
-	public void delete(String storagePath) {
+	public void delete(String storageKey) {
 		try {
-			Files.deleteIfExists(Path.of(storagePath));
+			Path path = resolve(storageKey).orElse(null);
+			if (path != null) {
+				Files.deleteIfExists(path);
+			}
 		} catch (IOException e) {
 			// 지우지 못해도 요청 결과(실패)는 바꾸지 않는다. 남은 파일은 로그로 알 수 있게 한다
-			log.warn("첨부 파일을 지우지 못했습니다 path={}", storagePath, e);
+			log.warn("첨부 파일을 지우지 못했습니다 key={}", storageKey, e);
 		}
 	}
 
-	@Override
-	public Optional<Path> find(String storagePath) {
-		// 저장 위치에 일반 파일이 있을 때만 돌려준다(사라졌거나 폴더면 빈 값)
-		Path path = Path.of(storagePath);
-		return Files.isRegularFile(path) ? Optional.of(path) : Optional.empty();
-	}
-
-	@Override
-	public Optional<LocalCopy> open(String storageKey) {
+	/**
+	 * 저장소 키를 실제 파일 위치로 바꾼다. 저장소 밖을 가리키거나 파일이 없으면 빈 값이다.
+	 * 경로 조작 차단을 이 한 곳에 모아 둔다(호출부가 각자 검사하지 않게).
+	 */
+	private Optional<Path> resolve(String storageKey) {
 		// 1) 키는 저장소 안의 상대 위치다. 빈 값 · 역슬래시 · 절대 경로는 받지 않는다
 		//    (우리가 짓는 키는 "<기업번호>/<UUID>.<확장자>" 뿐이라 역슬래시가 들어갈 일이 없다)
 		if (storageKey == null || storageKey.isBlank() || storageKey.indexOf('\\') >= 0
@@ -107,7 +109,7 @@ class LocalFileStore implements FileStore {
 			return Optional.empty();
 		}
 		try {
-			Path root = Path.of(properties.uploadDir()).toAbsolutePath().normalize();
+			Path root = root();
 			Path relative = Path.of(storageKey);
 			if (relative.isAbsolute()) {
 				return Optional.empty();
@@ -119,11 +121,22 @@ class LocalFileStore implements FileStore {
 			}
 			// 3) 심볼릭 링크로 밖을 가리키는 것도 막는다(실제 경로로 한 번 더 본다)
 			Path real = path.toRealPath();
-			if (!real.startsWith(root.toRealPath())) {
-				return Optional.empty();
-			}
-			// 4) 서버 디스크라 원본을 그대로 준다. 내려받은 사본이 아니므로 닫아도 지우지 않는다
-			return Optional.of(new LocalCopy() {
+			return real.startsWith(root.toRealPath()) ? Optional.of(real) : Optional.empty();
+		} catch (IOException | InvalidPathException | SecurityException e) {
+			// 열 수 없으면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
+			return Optional.empty();
+		}
+	}
+
+	private Path root() {
+		return Path.of(properties.uploadDir()).toAbsolutePath().normalize();
+	}
+
+	@Override
+	public Optional<LocalCopy> open(String storageKey) {
+		return resolve(storageKey).map(real ->
+			// 서버 디스크라 원본을 그대로 준다. 내려받은 사본이 아니므로 닫아도 지우지 않는다
+			new LocalCopy() {
 
 				@Override
 				public Path path() {
@@ -135,10 +148,6 @@ class LocalFileStore implements FileStore {
 					// 원본 파일이라 치울 것이 없다(오브젝트 스토리지 구현에서는 사본을 지운다)
 				}
 			});
-		} catch (IOException | InvalidPathException | SecurityException e) {
-			// 열 수 없으면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
-			return Optional.empty();
-		}
 	}
 
 	private static MessageDigest sha256() {
