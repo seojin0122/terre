@@ -90,14 +90,16 @@ services:
       redis:
         condition: service_healthy
     # backend 가 살아 있는지 Docker 가 직접 확인한다 (-130). 이미지에 curl 이 없어 bash 의 /dev/tcp 로 HTTP 를 친다.
-    # 응답 본문에 "status" 가 있으면(UP 이든 DOWN 이든) 스프링이 떠서 요청을 받는 상태로 본다.
-    # 200 만 인정하면 screening 이 잠깐 늦게 뜰 때 backend 까지 unhealthy 가 돼 web 이 못 뜬다.
+    # /actuator/health/readiness 는 "요청을 받을 준비가 됐는지" 만 답한다 (-154). 기동 때 도는 작업(대조표 읽기 등)이 끝나면 UP 이 되고,
+    # DB·Redis 는 보지 않는다. 전에는 /actuator/health 를 써서 DB 핑이 포함됐고, 11/5 부하 테스트 때 DB 가 바쁘자 핑이 30초 걸려 5번 실패했다.
+    # DB 가 느린 것과 backend 가 죽은 것은 다른 문제라, DB 지연이 backend unhealthy → web 차단으로 번지지 않게 한다.
+    # 본문에 "UP" 이 있을 때만 통과. readiness 의 DOWN 은 "아직 준비 안 됨" 이라 기다리는 게 맞다 (start_period 60s 동안은 세지 않음).
     healthcheck:
       test:
         - CMD
         - bash
         - -c
-        - 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf ''GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && grep -q ''"status"'' <&3'
+        - 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf ''GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && grep -q ''"UP"'' <&3'
       interval: 15s
       timeout: 5s
       retries: 4

@@ -78,13 +78,19 @@ docker-compose.yml 에만 있는 설정. 데이터 볼륨엔 영향 없음. 머�
 | 설정 | 값 | 이유 |
 | --- | --- | --- |
 | 로그 상한 (`x-logging` 앵커, 5개 공통) | json-file, 10MB × 5개 = 컨테이너당 최대 50MB | 평소엔 하루 1MB 미만이지만 부하 테스트(-126) 땐 시간당 수십 MB. 상한이 없으면 `docker logs` 파일이 디스크를 계속 먹는다 |
-| backend healthcheck | `/actuator/health` 를 bash `/dev/tcp` 로 요청, 본문에 `"status"` 가 있으면 통과. 15초마다, 4번 연속 실패면 unhealthy, 처음 60초는 안 센다 | JRE 이미지에 curl 이 없어 bash 로 HTTP 를 친다. 200 만 인정하지 않는 이유: health 에 screening 연결 상태가 포함돼 screening 이 늦게 뜨면 503 이 나는데, 그때도 backend 자체는 요청을 받는 상태다 |
+| backend healthcheck | `/actuator/health/readiness` 를 bash `/dev/tcp` 로 요청, 본문에 `"UP"` 이 있을 때만 통과. 15초마다, 4번 연속 실패면 unhealthy, 처음 60초는 안 센다 | JRE 이미지에 curl 이 없어 bash 로 HTTP 를 친다. 기동 작업이 끝나 요청을 받을 준비가 됐는지 검사하며 DB·Redis·screening 상태는 readiness 기본 그룹에 포함하지 않는다 (S15P31C107-154) |
 | web `depends_on: backend: service_healthy` | web 은 backend 헬스체크 통과 뒤에 뜬다 | 전에는 backend 가 켜지기만 하면 web 이 떠서 배포 직후 JVM 기동 중 짧은 502 가 날 수 있었다 |
 | mem_limit | backend 2g · db 2g · screening 1g · redis 512m · web 256m | 컨테이너별 메모리 사용을 제한해 호스트 메모리 고갈 위험을 줄인다. 상한을 넘어 컨테이너가 종료되면 restart: unless-stopped 정책이 적용된다. DB·Redis 등 의존 서비스가 중단·재시작되는 동안 API 에 영향이 있을 수 있다. 실측(backend 450~935MB, db 180MB, screening 45MB, redis 20MB, web 12MB)의 2~10 배 여유. backend JVM 은 Dockerfile 의 `-XX:MaxRAMPercentage=60` 으로 2g 의 60%(약 1.2GB)까지만 힙으로 쓴다 |
 
 주의: unhealthy 가 돼도 Docker 는 컨테이너를 자동 재시작하지 않는다(재시작은 프로세스가 죽었을 때만). unhealthy 는 `docker ps` 의 STATUS 에서 보이므로 확인 뒤 `docker compose ... restart backend` 로 살린다.
 
-로컬 검증 (2026-10-30, Docker Desktop 29.7.2, `docker compose --env-file .env --profile app up -d --build`):
+readiness 변경 확인 (S15P31C107-154):
+
+- Spring Boot 4.1.1은 `management.endpoint.health.probes.enabled` 기본값이 `true`여서 별도 활성화 설정 없이 readiness 주소를 제공한다. readiness가 `UP`이 아닌 상태(`OUT_OF_SERVICE` 등)이거나 HTTP 연결이 안 되면 헬스체크는 실패한다.
+- Docker의 backend 기동 판정과 배포 job의 전체 상태 확인을 구분한다. `.gitlab-ci.yml`의 배포·롤백 검사는 기존 `/actuator/health` UP과 web 200을 계속 확인하므로, 컨테이너가 healthy여도 DB 등 외부 의존성이 정상이라는 뜻은 아니다.
+- 로컬 격리 검증: 같은 Boot 4.1.1 의존성의 최소 HTTP 앱에 합성 DB health `DOWN`을 주면 전체 health는 503/DOWN, readiness는 200/UP이며 compose의 bash 명령은 성공했다. 이는 운영 DB를 중단한 시험이나 실제 서비스의 부하·배포 검증을 대신하지 않는다. 배포 후 동작과 부하 중 DB 지연은 별도 QA·재측정에서 확인한다.
+
+이전 설정의 로컬 검증 기록 (2026-10-30, Docker Desktop 29.7.2, `docker compose --env-file .env --profile app up -d --build`; 아래 헬스체크 결과는 readiness 변경 전 기록):
 
 | 확인 | 결과 |
 | --- | --- |
