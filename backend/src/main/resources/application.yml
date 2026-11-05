@@ -58,6 +58,9 @@ terre:
   # 첨부 파일 오브젝트 스토리지(S3 호환). 지금은 RustFS 를 가리킨다.
   # 관리형 S3 로 옮길 때는 endpoint · region · 자격증명만 바꾸면 되고 코드는 그대로다
   storage:
+    # local = 서버 디스크(terre.upload-dir), object = S3 호환 저장소.
+    # 전환 기간 동안만 둔다. 오브젝트 저장이 자리를 잡으면 local 구현과 함께 없앤다
+    kind: ${STORAGE_KIND:local}
     endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
     region: ${STORAGE_REGION:us-east-1}
     bucket: ${STORAGE_BUCKET:terre-uploads}

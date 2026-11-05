@@ -4,17 +4,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 import kr.terre.TerreProperties;
+import kr.terre.global.storage.FileDigest;
 import kr.terre.global.storage.FileStore;
+import kr.terre.global.storage.StorageKeys;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import kr.terre.domain.evidence.model.UploadFileType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,23 +26,13 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "terre.storage.kind", havingValue = "local", matchIfMissing = true)
 @RequiredArgsConstructor
 class LocalFileStore implements FileStore {
 
     @Override
     public String fingerprint(Path path) throws IOException {
-        MessageDigest digest = sha256();
-        try (InputStream in = Files.newInputStream(path)) {
-            byte[] block = new byte[8192];
-            long size = 0;
-            int read;
-            while ((read = in.read(block)) != -1) {
-                size += read;
-                if (size > UploadFileType.PDF_MAX_BYTES) throw new IOException("파일 크기 제한 초과");
-                digest.update(block, 0, read);
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest());
+        return FileDigest.sha256(path, UploadFileType.PDF_MAX_BYTES);
     }
 
 	private final TerreProperties properties;
@@ -57,7 +47,7 @@ class LocalFileStore implements FileStore {
 		// DB 에는 서버 디스크 경로가 아니라 저장소 안의 상대 키를 남긴다(오브젝트 스토리지도 같은 값을 쓴다)
 		String key = orgId + "/" + name;
 		Path target = dir.resolve(name);
-		MessageDigest digest = sha256();
+		MessageDigest digest = FileDigest.newDigest();
 		boolean created = false;
 		try {
 			long size;
@@ -69,7 +59,7 @@ class LocalFileStore implements FileStore {
 					size = in.transferTo(out);
 				}
 			}
-			return new Stored(key, HexFormat.of().formatHex(digest.digest()), size);
+			return new Stored(key, FileDigest.hex(digest), size);
 		} catch (IOException | RuntimeException failure) {
 			if (created) {
 				try {
@@ -102,27 +92,17 @@ class LocalFileStore implements FileStore {
 	 * 경로 조작 차단을 이 한 곳에 모아 둔다(호출부가 각자 검사하지 않게).
 	 */
 	private Optional<Path> resolve(String storageKey) {
-		// 1) 키는 저장소 안의 상대 위치다. 빈 값 · 역슬래시 · 절대 경로는 받지 않는다
-		//    (우리가 짓는 키는 "<기업번호>/<UUID>.<확장자>" 뿐이라 역슬래시가 들어갈 일이 없다)
-		if (storageKey == null || storageKey.isBlank() || storageKey.indexOf('\\') >= 0
-				|| storageKey.indexOf('\0') >= 0) {
+		// 1) 키 규칙(빈 값 · 역슬래시 · 절대 경로 · ".." 로 올라가기)은 StorageKeys 가 본다
+		Path root = root();
+		Optional<Path> candidate = StorageKeys.resolve(root, storageKey);
+		if (candidate.isEmpty() || !Files.isRegularFile(candidate.get())) {
 			return Optional.empty();
 		}
 		try {
-			Path root = root();
-			Path relative = Path.of(storageKey);
-			if (relative.isAbsolute()) {
-				return Optional.empty();
-			}
-			// 2) ".." 를 정리한 뒤에도 저장소 안이어야 하고, 일반 파일이어야 한다
-			Path path = root.resolve(relative).normalize();
-			if (!path.startsWith(root) || !Files.isRegularFile(path)) {
-				return Optional.empty();
-			}
-			// 3) 심볼릭 링크로 밖을 가리키는 것도 막는다(실제 경로로 한 번 더 본다)
-			Path real = path.toRealPath();
+			// 2) 심볼릭 링크로 밖을 가리키는 것도 막는다(실제 경로로 한 번 더 본다)
+			Path real = candidate.get().toRealPath();
 			return real.startsWith(root.toRealPath()) ? Optional.of(real) : Optional.empty();
-		} catch (IOException | InvalidPathException | SecurityException e) {
+		} catch (IOException | SecurityException e) {
 			// 열 수 없으면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
 			return Optional.empty();
 		}
@@ -150,11 +130,4 @@ class LocalFileStore implements FileStore {
 			});
 	}
 
-	private static MessageDigest sha256() {
-		try {
-			return MessageDigest.getInstance("SHA-256");
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException(e);
-		}
-	}
 }
