@@ -117,4 +117,77 @@ class ReportCrosswalkServiceTest {
         assertThat(service.reuse(corp,1,List.of(2L),null).get(0).ok()).isFalse();
         verifyNoInteractions(inputs);
     }
+    @Test void numberTargetRejectsTextWithoutStructuredNumberIncludingLegacyNumericText() {
+        for (String text : List.of("총 사용량은 대략 123입니다", "123", "123 ㎥", "0")) {
+            reset(inputs);
+            var textOnly = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", text,
+                    null, null, 50L, "원본.pdf", true, null, "manual");
+            when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(textOnly));
+            var result = service.reuse(corp,1,List.of(2L),999L);
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).ok()).isFalse();
+            assertThat(result.get(0).message()).contains("저장된 숫자 값이 없어").contains("직접 입력");
+            verifyNoInteractions(inputs);
+            verify(evidence,never()).evidenceOf(999,"TNFD");
+        }
+    }
+    @Test void numericOnlySourceKeepsExactValueAndStoredUnitWhenReusedAsText() {
+        var textTarget = new Definition(2,"ESRS_E4","E1","대상","E4-1","corp","text",false,null,null);
+        when(catalog.definitions()).thenReturn(List.of(source,textTarget));
+        for (String number : List.of("0", "0.0004", "12345678901234.1234", "-12.3400")) {
+            reset(inputs);
+            var numericOnly = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", null,
+                    new BigDecimal(number), "㎥", null, null, true, null, "manual");
+            var existing = new EvidenceItem(2, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "대상 기존 내용",
+                    null, null, 80L, "대상기존.pdf", true, null, "manual");
+            when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(numericOnly));
+            when(evidence.evidenceOf(3,"ESRS_E4")).thenReturn(List.of(existing));
+            assertThat(service.reuse(corp,1,List.of(2L),999L).get(0).ok()).isTrue();
+            verify(inputs).saveEvidence(eq(corp),eq(2L),eq(new EvidenceInputService.EvidenceCommand(number + " ㎥",null,null,80L)),eq(3L),isNull());
+        }
+    }
+    @Test void structuredZeroAndPreciseNumbersStillReuseAsNumbersWithoutParsingText() {
+        for (String number : List.of("0", "-12.3400", "0.0004", "12345678901234.1234")) {
+            reset(inputs);
+            var numericOnly = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", null,
+                    new BigDecimal(number), "㎥", 50L, "원본.pdf", true, null, "manual");
+            when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(numericOnly));
+            assertThat(service.reuse(corp,1,List.of(2L),null).get(0).ok()).isTrue();
+            verify(inputs).saveEvidence(eq(corp),eq(2L),eq(new EvidenceInputService.EvidenceCommand(null,new BigDecimal(number),"㎥",50L)),eq(3L),isNull());
+        }
+    }
+    @Test void numericOnlySourceDoesNotGuessUnitAndKeepsExistingTextWhenPresent() {
+        var textTarget = new Definition(2,"ESRS_E4","E1","대상","E4-1","corp","text",false,null,null);
+        when(catalog.definitions()).thenReturn(List.of(source,textTarget));
+        var noUnit = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "  ",
+                new BigDecimal("12.3400"), null, 50L, "원본.pdf", true, null, "manual");
+        when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(noUnit));
+        assertThat(service.reuse(corp,1,List.of(2L),null).get(0).ok()).isTrue();
+        verify(inputs).saveEvidence(eq(corp),eq(2L),eq(new EvidenceInputService.EvidenceCommand("12.3400",null,null,50L)),eq(3L),isNull());
+        reset(inputs);
+        when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(manual(null)));
+        assertThat(service.reuse(corp,1,List.of(2L),null).get(0).ok()).isTrue();
+        verify(inputs).saveEvidence(eq(corp),eq(2L),eq(new EvidenceInputService.EvidenceCommand("0.125 ha",null,null,50L)),eq(3L),isNull());
+    }
+    @Test void numericOnlySourceAlsoKeepsValueWhenReusedAsFileDescription() {
+        var fileTarget = new Definition(2,"ESRS_E4","E1","대상","E4-1","corp","file",false,null,null);
+        when(catalog.definitions()).thenReturn(List.of(source,fileTarget));
+        var numericOnly = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", null,
+                BigDecimal.ZERO, "ha", 50L, "원본.pdf", true, null, "manual");
+        when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(numericOnly));
+        assertThat(service.reuse(corp,1,List.of(2L),null).get(0).ok()).isTrue();
+        verify(inputs).saveEvidence(eq(corp),eq(2L),eq(new EvidenceInputService.EvidenceCommand("0 ha",null,null,50L)),eq(3L),isNull());
+    }
+    @Test void incompatibleNumericTargetFailsIndividuallyWhileCompatibleTextTargetSucceeds() {
+        var textTarget = new Definition(3,"ESRS_E4","E2","다른 대상","E4-1","corp","text",false,null,null);
+        var textSource = new Definition(1,"TNFD","T1","원본","Strategy A","corp","text",false,null,"E4-1");
+        when(catalog.definitions()).thenReturn(List.of(textSource,target,textTarget));
+        var textOnly = new EvidenceItem(1, null, "MANUAL", "기업 입력", "SECURED", "VERIFIED", "123 ㎥",
+                null, null, 50L, "원본.pdf", true, null, "manual");
+        when(evidence.evidenceOf(3,"TNFD")).thenReturn(List.of(textOnly));
+        var result = service.reuse(corp,1,List.of(2L,3L),999L);
+        assertThat(result).extracting(ReportCrosswalkService.Reuse::ok).containsExactly(false,true);
+        verify(inputs,never()).saveEvidence(any(),eq(2L),any(),any(),any());
+        verify(inputs).saveEvidence(eq(corp),eq(3L),eq(new EvidenceInputService.EvidenceCommand("123 ㎥",null,null,50L)),eq(3L),isNull());
+    }
 }

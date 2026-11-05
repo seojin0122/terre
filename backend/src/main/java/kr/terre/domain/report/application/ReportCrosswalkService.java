@@ -99,12 +99,13 @@ public class ReportCrosswalkService {
                         .filter(e -> e.indicatorId() == id && manual(e) && e.uploadId() != null)
                         .map(EvidenceItem::uploadId).findFirst().orElse(null);
             error = "file".equals(target.inputType()) && effectiveUploadId == null ? "파일 근거항목에 넣을 첨부 파일이 없습니다."
+                    // 재사용에서는 글을 숫자로 해석하거나 단위를 추측하지 않는다. 직접 입력의 옛 숫자 문자열 호환은 그대로 둔다.
                     : "number".equals(target.inputType()) && original.valueNum() == null
-                        && (original.valueText() == null || original.valueText().isBlank()) ? "숫자 근거항목에 넣을 숫자 값이 없습니다." : null;
+                        ? "원본에 저장된 숫자 값이 없어 숫자 근거항목에 재사용할 수 없습니다. 해당 항목에 직접 입력해 주세요." : null;
             if (error != null) { out.add(new Reuse(id, target.code(), false, error)); continue; }
             try {
                 boolean number = "number".equals(target.inputType());
-                inputs.saveEvidence(actor, id, new EvidenceCommand(original.valueText(), number ? original.valueNum() : null,
+                inputs.saveEvidence(actor, id, new EvidenceCommand(number ? original.valueText() : reusableText(original), number ? original.valueNum() : null,
                         number ? original.unit() : null, effectiveUploadId), orgId, null);
                 out.add(new Reuse(id, target.code(), true, source.code() + "의 근거를 넣었습니다."));
             } catch (CustomException ex) { out.add(new Reuse(id, target.code(), false, ex.getMessage())); }
@@ -120,6 +121,13 @@ public class ReportCrosswalkService {
     private static boolean manual(EvidenceItem item) {
         return item.siteId() == null && "manual".equals(item.originKey())
                 && ((item.valueText() != null && !item.valueText().isBlank()) || item.valueNum() != null || item.uploadId() != null);
+    }
+    /** 글 원문을 먼저 보존한다. 숫자만 저장된 근거는 직접 입력과 같은 표기로 값과 이미 저장된 단위를 함께 옮긴다. */
+    private static String reusableText(EvidenceItem item) {
+        if (item.valueText() != null && !item.valueText().isBlank()) return item.valueText();
+        if (item.valueNum() == null) return null;
+        return item.valueNum().toPlainString()
+                + (item.unit() == null || item.unit().isBlank() ? "" : " " + item.unit().trim());
     }
     private static CrosswalkLinks.Definition linkDef(Definition d) {
         return new CrosswalkLinks.Definition(d.id(), d.framework(), d.disclosure(), d.crossTnfd(), d.crossEsrs());
