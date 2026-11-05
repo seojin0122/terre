@@ -9,18 +9,21 @@ const MAX_VUS = 200;
 
 /**
  * 부하 단계. -e STEPS=50,100,200 처럼 바꾼다(기본 50,100,200).
- * 데우기 5명 2분 → 단계마다 30초 올리고 HOLD(기본 3분) 유지 → 단계 사이 1분은 절반으로 낮춰 회복 확인 → 0명으로 내림.
+ * 데우기 5명(WARMUP, 기본 2분. 0s 면 생략) → 단계마다 30초 올리고 HOLD(기본 3분) 유지 → 단계 사이 1분은 절반으로 낮춰 회복 확인 → 30초에 0명으로.
+ * run.ps1 은 단계를 하나씩 따로 돌린다(-e STEPS=100 -e WARMUP=0s). 그래야 단계별 수치가 나오고, 무너진 단계 다음을 건너뛸 수 있다.
  */
 export function stages() {
   const steps = (__ENV.STEPS || '50,100,200').split(',').map(Number).filter(n => n > 0)
     .map(n => Math.min(n, MAX_VUS));
   const hold = __ENV.HOLD || '3m';
-  const out = [{ duration: '30s', target: 5 }, { duration: __ENV.WARMUP || '2m', target: 5 }];
+  const warm = __ENV.WARMUP || '2m';
+  const out = [];
+  if (!/^0+(s|m)?$/.test(warm)) out.push({ duration: '30s', target: 5 }, { duration: warm, target: 5 });
   steps.forEach((n, i) => {
     out.push({ duration: '30s', target: n }, { duration: hold, target: n });
     if (i < steps.length - 1) out.push({ duration: '1m', target: Math.ceil(n / 2) });
   });
-  out.push({ duration: '1m', target: 0 });
+  out.push({ duration: '30s', target: 0 });
   return out;
 }
 

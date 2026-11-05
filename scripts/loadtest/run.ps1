@@ -1,15 +1,18 @@
 ﻿# 부하 테스트 한 번에 실행 (S15P31C107-126). 저장소 루트에서:
-#   powershell -File scripts/loadtest/run.ps1                 # 배포 서버, A → B, 50·100·200명
-#   powershell -File scripts/loadtest/run.ps1 -Local -Steps 5 -Hold 30s -Warmup 10s   # 로컬 연습
-# 순서: 사전 확인 → 서버 관찰 시작 → 테스트 계정 준비 → A → 2분 회복 → B → 관찰 종료·기록 수거
+#   powershell -File scripts/loadtest/run.ps1                          # 배포 서버, B → A, 단계 50·100·200명을 하나씩
+#   powershell -File scripts/loadtest/run.ps1 -Local -Steps 5 -Hold 20s  # 로컬 연습
+# 순서: 사전 확인 → 서버 관찰 시작 → 테스트 계정 준비 → 시나리오마다 [데우기 → 단계 → 회복 측정 → 다음 단계] → 기록 수거 → 보고서
+# 단계는 k6 를 따로 돌려서 단계별 수치가 그대로 남는다. 한 단계의 에러율이 SkipAt(기본 5%) 이상이면 그 시나리오의 더 큰 단계는 건너뛴다.
 # 결과: scripts/loadtest/results/<시각>/ (커밋하지 않음). -Live 를 주면 실시간 그래프 http://localhost:5665
 param(
   [switch]$Local,
   [switch]$Live,
-  [ValidateSet('all', 'a', 'b')][string]$Scenario = 'all',
+  [string]$Order = 'b,a',          # 실행 순서. 무거운 A(지도)를 뒤에 둬 B(사용자 흐름) 결과를 먼저 확보한다
   [string]$Steps = '50,100,200',
-  [string]$Hold = '3m',
-  [string]$Warmup = '2m',
+  [string]$Hold = '2m',
+  [string]$Warmup = '1m',
+  [double]$SkipAt = 0.05,          # 이 에러율 이상이면 다음 단계 생략
+  [int]$RecoverMax = 180,          # 회복 대기 최대 초
   [int]$Accounts = 10,
   [switch]$SkipSetup,
   [switch]$Yes
@@ -21,6 +24,8 @@ $Base = if ($Local) { 'http://localhost:8088' } else { 'http://k15c107.p.ssafy.i
 $K6 = (Get-Command k6 -ErrorAction SilentlyContinue).Source
 if (-not $K6) { $K6 = 'C:\Program Files\k6\k6.exe' }
 if (-not (Test-Path $K6)) { throw 'k6 가 없습니다. winget install GrafanaLabs.k6' }
+$Scripts = @{ a = 'a-tiles.js'; b = 'b-flow.js' }
+$Names = @{ a = 'A 지도 열기'; b = 'B 사업장 분석' }
 
 # 테스트 계정 비밀번호: 저장소 루트 .env(커밋 안 됨)의 LOADTEST_PASSWORD. 없으면 만들어 적는다(화면에 출력하지 않음)
 $envFile = Join-Path $Root '.env'
@@ -36,31 +41,92 @@ $Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $Out = Join-Path $PSScriptRoot "results\$Stamp"
 New-Item -ItemType Directory -Force $Out | Out-Null
 function Log($msg) { $t = Get-Date -Format 'HH:mm:ss'; Add-Content -Path "$Out\run.log" -Value "$t $msg" -Encoding utf8; Write-Host "$t $msg" }
+function Utc() { (Get-Date).ToUniversalTime().ToString('HH:mm:ss') }
+function Csv($file, $line) { Add-Content -Path "$Out\$file" -Value $line -Encoding utf8 }
 
 # k6 를 PowerShell 파이프 없이 실행한다(파이프로 받으면 테스트가 끝나도 k6 가 종료되지 않는 경우가 있었음).
-# -q 로 진행 막대는 끄고(실시간 상황은 대시보드), 마지막 요약표만 파일에 받아 화면에 보여 준다.
 function K6($logName, [string[]]$k6Args) {
   $quoted = $k6Args | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
   $p = Start-Process -FilePath $K6 -ArgumentList (@('run', '-q') + $quoted) -NoNewWindow -Wait -PassThru `
     -RedirectStandardOutput "$Out\$logName.log" -RedirectStandardError "$Out\$logName.err.log"
-  Get-Content "$Out\$logName.log" -Encoding utf8 | Write-Host
   return $p.ExitCode
 }
 
+# backend·DB 를 거치는 요청으로 상태를 본다. 첫 화면 "/" 은 nginx 가 파일만 주므로 backend 가 죽어도 200 이라 쓰지 않는다
+function Probe() {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try { $code = (Invoke-WebRequest -UseBasicParsing -Uri "$Base/api/v1/layers" -TimeoutSec 10).StatusCode } catch { $code = 0 }
+  return @{ code = $code; ms = [int]$sw.ElapsedMilliseconds }
+}
+
+# 부하가 끝난 뒤 정상으로 돌아오기까지 걸린 시간. 5초마다 확인해 3번 연속 200 이고 기준(baseline×3, 최소 500ms) 안이면 회복으로 본다
+function WaitRecover($scen, $step) {
+  $limit = [Math]::Max(500, $script:Baseline * 3)
+  $ok = 0; $sw = [Diagnostics.Stopwatch]::StartNew(); $last = $null
+  while ($sw.Elapsed.TotalSeconds -lt $RecoverMax) {
+    $r = Probe; $last = $r
+    Csv 'recovery-probes.csv' "$scen,$step,$([int]$sw.Elapsed.TotalSeconds),$($r.code),$($r.ms)"
+    if ($r.code -eq 200 -and $r.ms -le $limit) { $ok++ } else { $ok = 0 }
+    if ($ok -ge 3) { break }
+    Start-Sleep -Seconds 5
+  }
+  $secs = [int]$sw.Elapsed.TotalSeconds; $recovered = ($ok -ge 3)
+  Csv 'recovery.csv' "$scen,$step,$secs,$recovered,$($last.code),$($last.ms)"
+  Log ("  회복: {0} ({1}초, 마지막 {2} {3}ms, 기준 {4}ms)" -f $(if ($recovered) { '됨' } else { '안 됨' }), $secs, $last.code, $last.ms, $limit)
+  return $recovered
+}
+
+function ServerHealth() {
+  if ($Local) { return '' }
+  return (ssh $Server "docker ps --format '{{.Names}}={{.Status}}' | sed 's/terre-service-//' | tr '\n' ' '")
+}
+
+function RunStep($scen, $step, $hold, $warm, $label) {
+  $name = "$scen-$step"
+  $env:K6_WEB_DASHBOARD = 'true'
+  $env:K6_WEB_DASHBOARD_EXPORT = "$Out\$name-report.html"
+  $env:K6_WEB_DASHBOARD_OPEN = 'false'
+  $env:K6_WEB_DASHBOARD_PORT = if ($Live) { '5665' } else { '-1' }
+  $start = Utc
+  Log "$($Names[$scen]) $label 시작"
+  $exit = K6 "$name-k6" @('--summary-export', "$Out\$name-summary.json",
+    '-e', "BASE=$Base", '-e', "STEPS=$step", '-e', "HOLD=$hold", '-e', "WARMUP=$warm", '-e', "ACCOUNTS=$Accounts",
+    '-e', "LOADTEST_PASSWORD=$Password", "$PSScriptRoot\$($Scripts[$scen])")
+  $end = Utc
+  $failed = 0; $reqs = 0
+  try {
+    $m = (Get-Content "$Out\$name-summary.json" -Raw | ConvertFrom-Json).metrics
+    $failed = $m.http_req_failed.value; $reqs = $m.http_reqs.count
+  } catch {}
+  Csv 'steps.csv' "$scen,$step,$start,$end,$exit,$failed,$reqs"
+  # 종료 코드 0 이 아니면 판정 기준(p95·에러율) 중 하나 이상을 넘은 것. 한계를 찾는 테스트라 실패가 아니다
+  Log ("  끝: 요청 {0}건, 에러율 {1:P2}, 종료 코드 {2}" -f $reqs, $failed, $exit)
+  return $failed
+}
+
 # 1) 사전 확인
-Log "대상 $Base, 시나리오 $Scenario, 단계 $Steps (유지 $Hold)"
-$code = (Invoke-WebRequest -UseBasicParsing -Uri "$Base/" -TimeoutSec 10).StatusCode
-if ($code -ne 200) { throw "첫 화면 응답 $code. 서버 상태를 먼저 확인하세요" }
+Log "대상 $Base, 순서 $Order, 단계 $Steps (유지 $Hold, 데우기 $Warmup, 생략 기준 $($SkipAt*100)%)"
+$p = Probe
+if ($p.code -ne 200) { throw "layers 응답 $($p.code). 서버 상태를 먼저 확인하세요" }
 if (-not $Local) {
   $ps = ssh $Server "docker ps --format '{{.Names}} {{.Status}} {{.Image}}'"
   $ps | Out-File "$Out\before-ps.txt" -Encoding utf8
   $ps | ForEach-Object { Log "  $_" }
   if (($ps | Measure-Object).Count -lt 5 -or ($ps -match 'unhealthy|Restarting')) { throw '컨테이너 5개가 정상이 아닙니다' }
-  ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -q)" |
-    Out-File "$Out\before-restarts.txt" -Encoding utf8
+  ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -q); echo; nproc; free -m | sed -n 2p; cat /sys/fs/cgroup/cpu.stat 2>/dev/null | head -3" |
+    Out-File "$Out\before-server.txt" -Encoding utf8
   Log '확인: GitLab 에 도는 파이프라인이 없고, 팀에 측정 시작을 알렸나요? (MR·push·develop 머지 금지)'
   if (-not $Yes) { if ((Read-Host '시작하려면 y') -ne 'y') { throw '중단' } }
 }
+
+# 기준 응답시간(한가할 때): 5번 재서 중앙값
+$samples = 1..5 | ForEach-Object { (Probe).ms; Start-Sleep -Milliseconds 300 }
+$script:Baseline = ($samples | Sort-Object)[2]
+Log "기준 응답시간(layers): $($script:Baseline)ms (표본 $($samples -join '/'))"
+Csv 'meta.csv' "base,$Base"; Csv 'meta.csv' "baseline_ms,$($script:Baseline)"; Csv 'meta.csv' "hold,$Hold"; Csv 'meta.csv' "steps,$Steps"; Csv 'meta.csv' "order,$Order"
+Csv 'steps.csv' 'scenario,step,start_utc,end_utc,exit,failed_rate,requests'
+Csv 'recovery.csv' 'scenario,step,seconds,recovered,last_code,last_ms'
+Csv 'recovery-probes.csv' 'scenario,step,elapsed_s,code,ms'
 
 # 2) 서버 관찰 시작
 $Remote = "~/loadtest/$Stamp"
@@ -70,58 +136,50 @@ if (-not $Local) {
   Log "서버 관찰 시작 ($Remote)"
 }
 $StartedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+Csv 'meta.csv' "started_utc,$StartedAt"
+if (-not $Local) { Csv 'meta.csv' "image,$(ssh $Server "docker inspect -f '{{.Config.Image}}' terre-service-backend-1")" }
 
-function RunK6($name, $script) {
-  Log "$name 시작"
-  # 그래프 보고서(HTML)는 항상 남긴다. 실시간 화면(-Live)은 브라우저 탭이 열려 있는 동안 k6 가 끝나지 않으므로
-  # 기본은 끄고, 켰을 때는 테스트가 끝나면 탭을 닫아야 다음 단계로 넘어간다.
-  $env:K6_WEB_DASHBOARD = 'true'
-  $env:K6_WEB_DASHBOARD_EXPORT = "$Out\$name-report.html"
-  $env:K6_WEB_DASHBOARD_OPEN = 'false'
-  $env:K6_WEB_DASHBOARD_PORT = if ($Live) { '5665' } else { '-1' }
-  if ($Live) { Log '실시간 화면: http://localhost:5665 (테스트가 끝나면 탭을 닫아 주세요)' }
-  $exit = K6 "$name-k6" @('--summary-export', "$Out\$name-summary.json",
-    '-e', "BASE=$Base", '-e', "STEPS=$Steps", '-e', "HOLD=$Hold", '-e', "WARMUP=$Warmup", '-e', "ACCOUNTS=$Accounts",
-    '-e', "LOADTEST_PASSWORD=$Password", "$PSScriptRoot\$script")
-  # 종료 코드 0 이 아니면 판정 기준(p95·에러율) 중 하나 이상을 넘은 것. 한계를 찾는 테스트라 실패가 아니다
-  $failed = 0
-  try { $failed = (Get-Content "$Out\$name-summary.json" -Raw | ConvertFrom-Json).metrics.http_req_failed.value } catch {}
-  Log ("$name 끝 (종료 코드 $exit, 에러율 {0:P2})" -f $failed)
-  return $failed
-}
-
+$stepList = $Steps.Split(',') | ForEach-Object { [int]$_ } | Where-Object { $_ -gt 0 }
+$stopAll = $false
 try {
   # 3) 테스트 계정 준비 (이미 있으면 건너뜀)
-  if (-not $SkipSetup -and $Scenario -ne 'a') {
-    Remove-Item Env:K6_WEB_DASHBOARD -ErrorAction SilentlyContinue
-    $exit = K6 'setup' @('-e', "BASE=$Base", '-e', "ACCOUNTS=$Accounts", '-e', "LOADTEST_PASSWORD=$Password",
-      "$PSScriptRoot\setup-accounts.js")
+  if (-not $SkipSetup -and $Order -match 'b') {
+    $exit = K6 'setup' @('-e', "BASE=$Base", '-e', "ACCOUNTS=$Accounts", '-e', "LOADTEST_PASSWORD=$Password", "$PSScriptRoot\setup-accounts.js")
     Get-Content "$Out\setup.err.log" -Encoding utf8 | Select-String '준비됨|실패' | ForEach-Object { Log "  $($_.Line)" }
     if ($exit -ne 0) { throw '테스트 계정 준비 실패 (setup.err.log 확인)' }
   }
 
-  # 4) A → 회복 → B
-  if ($Scenario -in 'all', 'a') { $a = RunK6 'a-tiles' 'a-tiles.js' }
-  if ($Scenario -eq 'all') {
-    if ($a -ge 0.10) { Log 'A 에러율이 10% 이상이에요. B 는 실행하지 않아요(docs/09 복구 절차)'; return }
-    Log '회복 대기 2분'
-    Start-Sleep -Seconds 120
-    $code = (Invoke-WebRequest -UseBasicParsing -Uri "$Base/" -TimeoutSec 10).StatusCode
-    if ($code -ne 200) { Log "회복 안 됨 (첫 화면 $code). B 는 실행하지 않아요"; return }
+  # 4) 시나리오마다: 데우기 → 단계 하나씩 → 회복 측정
+  foreach ($scen in $Order.Split(',')) {
+    if ($stopAll) { break }
+    if (-not $Scripts.ContainsKey($scen)) { Log "모르는 시나리오 '$scen' 건너뜀"; continue }
+    Log "=== $($Names[$scen]) ==="
+    RunStep $scen 5 $Warmup '0s' "데우기 5명 $Warmup" | Out-Null
+    WaitRecover $scen 'warmup' | Out-Null
+    foreach ($n in $stepList) {
+      $failed = RunStep $scen $n $Hold '0s' "$n명 $Hold"
+      $rec = WaitRecover $scen $n
+      $h = ServerHealth; if ($h) { Log "  컨테이너: $h"; Csv 'health.csv' "$scen,$n,$h" }
+      if (-not $rec) { Log "회복되지 않아 여기서 멈춥니다 (docs/09 복구 절차)"; $stopAll = $true; break }
+      if ($h -match 'unhealthy|Restarting') { Log "컨테이너 이상으로 여기서 멈춥니다"; $stopAll = $true; break }
+      if ($failed -ge $SkipAt) { Log ("  에러율 {0:P1} ≥ {1:P0}: 이 시나리오의 더 큰 단계는 건너뜁니다" -f $failed, $SkipAt); break }
+    }
   }
-  if ($Scenario -in 'all', 'b') { RunK6 'b-flow' 'b-flow.js' | Out-Null }
 }
 finally {
   # 5) 관찰 종료·기록 수거
   if (-not $Local) {
     ssh $Server "pkill -f 'loadtest/monitor.sh'; true"
     scp -q "${Server}:$Remote/stats.csv" "${Server}:$Remote/db.csv" "$Out\" 2>$null
-    ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -aq --filter name=terre-service)" |
-      Out-File "$Out\after-restarts.txt" -Encoding utf8
+    ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -aq --filter name=terre-service); echo; cat /sys/fs/cgroup/cpu.stat 2>/dev/null | head -3" |
+      Out-File "$Out\after-server.txt" -Encoding utf8
     ssh $Server "docker logs --since $StartedAt terre-service-backend-1 2>&1 | grep -iE 'timeout|HikariPool|Connection is not available|OutOfMemory|ERROR' | tail -200" |
       Out-File "$Out\backend-errors.txt" -Encoding utf8
     ssh $Server "docker ps --format '{{.Names}} {{.Status}}'" | Out-File "$Out\after-ps.txt" -Encoding utf8
     Log '서버 기록 수거 완료'
   }
+  # 6) 보고서 초안 (results/<시각>/report.md)
+  $py = (Get-Command python -ErrorAction SilentlyContinue).Source
+  if ($py) { & $py -X utf8 -I "$PSScriptRoot\report.py" "$Out" | Out-Host } else { Log 'python 이 없어 보고서는 나중에: python scripts/loadtest/report.py <결과 폴더>' }
   Log "결과 폴더: $Out"
 }
