@@ -444,6 +444,10 @@ def main(folder):
         L.append("backend 로그에 WARN/ERROR 없음")
     L.append("")
     L.append("원자료: 단계별 `<시나리오>-<단계>-report.html`(k6 그래프), `*-summary.json`, `*-k6.err.log`(k6 쪽 실패), `stats.csv`, `db.csv`, `recovery-probes.csv`, `backend-errors.txt`, `nginx-status.txt`·`nginx-total.txt`(API 별 상태 코드)")
+    # 사람이 쓴 문제 목록(triage.md)이 결과 폴더에 있으면 제목 바로 아래, 맨 위에 끼워 넣는다
+    triage = out / "triage.md"
+    if triage.exists():
+        L[2:2] = triage.read_text(encoding="utf-8-sig").rstrip("\n").splitlines() + [""]
     (out / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"보고서: {out / 'report.md'}")
     print("\n".join(L[:12]))
