@@ -22,6 +22,31 @@ class ReportXlsxWriterTest {
     private final ReportXlsxWriter writer = new ReportXlsxWriter();
 
     @Test
+    void LEAP의_공시코드가_없으면_null_문자열을_출력하지_않는다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        snapshot.put("leap", row("basis", "저장 당시 TNFD", "stages", List.of(
+                row("name", "Locate", "disclosures", java.util.Arrays.asList(null, "STR-D"),
+                        "fulfilled", 0, "total", 2, "value", null))));
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            assertThat(text(workbook)).contains("데이터 없음, STR-D").doesNotContain("null, STR-D");
+        }
+    }
+
+    @Test
+    void 고지는_저장된_문구만_출력하고_현재_문구로_채우지_않는다() throws Exception {
+        Map<String, Object> snapshot = snapshot();
+        snapshot.put("conflictNotice", Map.of("title", "당시 고지 제목", "body", List.of("당시 고지 첫 문단", "당시 고지 둘째 문단")));
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            assertThat(text(workbook)).contains("당시 고지 제목", "당시 고지 첫 문단", "당시 고지 둘째 문단")
+                    .doesNotContain("프로젝트도 판매합니다");
+        }
+        snapshot.remove("conflictNotice");
+        try (XSSFWorkbook workbook = open(snapshot)) {
+            assertThat(text(workbook)).doesNotContain("당시 고지 제목", "프로젝트도 판매합니다");
+        }
+    }
+
+    @Test
     void Excel만_지원하고_기업전체_스냅샷과_LEAP을_출력한다() throws Exception {
         Map<String, Object> snapshot = snapshot();
         snapshot.put("sites", List.of(site("광주 북구 사업장", 0), site("광주 광산구 사업장", 12.4)));
