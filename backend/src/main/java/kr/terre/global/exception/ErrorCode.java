@@ -46,6 +46,11 @@ public enum ErrorCode {
 	INDICATOR_NOT_FOUND(HttpStatus.NOT_FOUND, "찾는 근거항목이 없습니다."),
 	// 근거 첨부 파일(#60): 없는 번호 · 볼 수 없는 기업의 파일 · 디스크에서 사라진 파일
 	UPLOAD_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없습니다."),
+	REPORT_EXPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "보고서를 찾을 수 없습니다."),
+	REPORT_EXPORT_NOT_READY(HttpStatus.CONFLICT, "아직 내려받을 수 없는 보고서입니다."),
+	REPORT_EXPORT_SOURCE_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "보고서 근거와 대응률을 준비하고 있습니다. 잠시 뒤 다시 시도해 주세요."),
+	REPORT_EXPORT_FORMAT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "이 보고서 형식은 준비 중입니다."),
+	REPORT_EXPORT_PAYMENT_REQUIRED(HttpStatus.PAYMENT_REQUIRED, "유료 플랜에서 보고서를 내보낼 수 있습니다."),
     PDF_ANALYSIS_NOT_FOUND(HttpStatus.NOT_FOUND, "분석 결과를 찾을 수 없습니다."),
     PDF_RANGE_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이 후보에서 이미 다른 범위를 공시 근거로 등록했습니다."),
     PDF_ANALYSIS_DEFINITION_CHANGED(HttpStatus.CONFLICT, "공시 지표 정의가 바뀌었습니다. 현재 정의로 다시 분석한 뒤 등록해 주세요."),
