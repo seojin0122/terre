@@ -23,19 +23,19 @@ export function ReportLeap({ org, rev = 0 }: { org: number | null; rev?: number 
   const items = useLoad(`${scope}:${rev}`, () => reportApi.items(LEAP_FRAMEWORK, { org }), T.loadError);
   const data = useKeep(scope, items.data, items.loading);
   return (
-    <section className="report-card" aria-labelledby="report-leap-h">
-      <h2 id="report-leap-h" className="report-h">{T.leapTitle}</h2>
+    <details className="report-leap" open>
+      <summary id="report-leap-h">TNFD LEAP 요약</summary>
       {items.loading && !data ? (
         <div className="empty-note">{T.leapLoading}</div>
       ) : items.error || !data ? (
         <LoadError message={items.error ?? T.loadError} retryLabel={T.retry} onRetry={items.retry} />
       ) : (
-        <div className="leap-list">
+        <dl>
           {LEAP_STAGES.map(s => <LeapStage key={s.key} stage={s} items={data.filter(it => includesLeapStage(it.leapStage, s.key))} />)}
-        </div>
+        </dl>
       )}
       <p className="report-meta">{T.leapNote}</p>
-    </section>
+    </details>
   );
 }
 
@@ -52,25 +52,16 @@ function LeapStage({ stage, items }: { stage: (typeof LEAP_STAGES)[number]; item
     .filter((v): v is string => !!v);
   const hId = `leap-${stage.key}-h`;
   return (
-    <article className="leap-stage" aria-labelledby={hId}>
-      <h3 id={hId}>
-        <span className="leap-key" aria-hidden="true">{stage.key}</span> {stage.en} <small>{stage.name}</small>
-      </h3>
-      <dl className="leap-rows">
-        <div>
-          <dt>{T.leapDisclosures}</dt>
-          <dd>{disclosures.length ? disclosures.join(', ') : T.leapNoDisclosure}</dd>
-        </div>
-        <div>
-          <dt>{T.leapReadiness}</dt>
+    <div className="leap-stage" aria-labelledby={hId}>
+      <dt id={hId}><b>{stage.key}</b> {stage.name}</dt>
+          <dd><span>{T.leapDisclosures}</span>{disclosures.length ? disclosures.join(', ') : T.leapNoDisclosure}</dd>
           <dd>
+            <span>{T.leapReadiness}</span>
             {T.leapMet(met.length, items.length)}
             {explained > 0 && <small> · {T.leapExplained(explained)}</small>}
           </dd>
-        </div>
-        <div>
-          <dt>{T.leapValues}</dt>
           <dd>
+            <span>{T.leapValues}</span>
             {values.length ? (
               <>
                 {values.slice(0, MAX_VALUES).join(' · ')}
@@ -78,8 +69,6 @@ function LeapStage({ stage, items }: { stage: (typeof LEAP_STAGES)[number]; item
               </>
             ) : T.leapNoValue}
           </dd>
-        </div>
-      </dl>
-    </article>
+    </div>
   );
 }

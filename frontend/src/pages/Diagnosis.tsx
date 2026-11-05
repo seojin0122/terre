@@ -18,8 +18,10 @@ import { DiagnosisActivity } from './DiagnosisActivity';
 import { DiagnosisPressures } from './DiagnosisPressures';
 import { DiagnosisIssues } from './DiagnosisIssues';
 import { DiagnosisCoverage } from './DiagnosisCoverage';
+import { DiagnosisLocation, DiagnosisSummary, type DiagnosisAssessment } from './DiagnosisReference';
 import { usePageTitle } from './usePageTitle';
 import '../styles/diagnosis.css';
+import '../styles/diagnosisReference.css';
 
 export function Diagnosis() {
   usePageTitle(T.title);
@@ -51,9 +53,8 @@ export function Diagnosis() {
   }
 
   return (
-    <section className="page diagnosis">
-      <h1 className="page-title">{T.title}{st.site && <small>{st.site.name}</small>}</h1>
-      <p className="page-desc">{T.desc}</p>
+    <section className="page diagnosis diagnosis-page">
+      <div className="page-h"><h1>{T.title}</h1></div>
       {body}
     </section>
   );
@@ -67,7 +68,7 @@ function DiagnosisFor() {
   // 이 값을 올리면 최근 진단을 다시 받는다
   const [version, setVersion] = useState(0);
   const latest = useLoad(`assessment:${site.id}:${version}`, () => diagnosisApi.latest(site.id), T.loadError);
-  const a = latest.data;
+  const a = latest.data as DiagnosisAssessment | undefined;
   const canContinue = canUseActions(a, site.id, site.orgId);
   const detail = st.detail.data;
   // 저장은 됐는데 진단이 실패한 이유. 저장 뒤 상세를 다시 받으며 입력 카드가 새로 그려져도 남게 여기에 둔다
@@ -82,6 +83,10 @@ function DiagnosisFor() {
 
   return (
     <>
+      <nav className="section-nav" aria-label="진단 내용 바로가기">
+        {(a ? [['diagnosis-summary', '요약'], ['diagnosis-map', '3D 지도'], ['diagnosis-issues', '이슈'], ['diagnosis-basis', '진단 근거'], ['diagnosis-coverage', '공시 준비']]
+          : [['diagnosis-map', '3D 지도'], ['diagnosis-coverage', '공시 준비']]).map(([id, label]) => <button type="button" key={id} onClick={() => document.getElementById(id)?.scrollIntoView({ block: 'start' })}>{label}</button>)}
+      </nav>
       {/* #57 완료 조건: 예전 진단 안내는 한 화면에 한 번만 */}
       {a && !canContinue && (
         <div className="notebox warn" role="status">
@@ -105,16 +110,21 @@ function DiagnosisFor() {
         <LoadError message={latest.error} retryLabel={T.retry} onRetry={latest.retry} />
       ) : a ? (
         <>
-          <DiagnosisPressures a={a} />
-          <DiagnosisIssues issues={a.issues} detailLocked={a.issueLimit != null}
+          <DiagnosisSummary a={a} />
+          <div id="diagnosis-map"><HexCard siteId={site.id} assessment={a} scopeKey={`${version}:${detail?.lat}:${detail?.lng}:${a.id}:${a.stale}`} /></div>
+          <DiagnosisIssues title="확인할 이슈" issues={a.issues} detailLocked={a.issueLimit != null}
             renderAction={canContinue ? issue => <Link className="linkbtn" to={journeyUrl('/action', {
               siteId: site.id, orgId: site.orgId, assessmentId: a.id, issueCode: issue.code!,
             })}>{issue.name} · 대응 활동과 준비 자료 보기 →</Link> : undefined} />
+          <details className="card fold-card" id="diagnosis-basis">
+            <summary><strong>{a.stale === false ? '진단 근거 자세히 보기' : '저장된 진단 근거 자세히 보기'}</strong><span>업종의 잠재 압력 · 위치 민감도</span></summary>
+            <div className="grid2 fold-body"><DiagnosisPressures a={a} inBasis /><DiagnosisLocation a={a} /></div>
+          </details>
         </>
       ) : (
         <div className="empty-note">{T.notYet}</div>
       )}
-      <HexCard siteId={site.id} scopeKey={`${version}:${detail?.lat}:${detail?.lng}:${a?.id}:${a?.stale}`} />
+      {!a && <div id="diagnosis-map"><HexCard siteId={site.id} scopeKey={`${version}:${detail?.lat}:${detail?.lng}`} /></div>}
       <DiagnosisCoverage site={site} revision={version} assessmentLoading={latest.loading} assessmentError={latest.error}
         stale={!!a && a.stale !== false} />
     </>

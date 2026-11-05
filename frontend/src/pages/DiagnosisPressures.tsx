@@ -20,7 +20,7 @@ function Level({ p }: { p: Pick<Pressure, 'level' | 'levelLabel'> }) {
   return <span className={`lvb ${TONE[p.level] ?? 'nd'}`}>{p.levelLabel ?? PRESSURE_LEVEL_NAME[p.level] ?? p.level}</span>;
 }
 
-export function DiagnosisPressures({ a }: { a: Assessment }) {
+export function DiagnosisPressures({ a, inBasis = false }: { a: Assessment; inBasis?: boolean }) {
   const ind = a.summary.industry;
   // 발전원은 코드로 오므로 이름을 찾아 보여 준다(못 찾으면 코드)
   const ref = useLoad(`energy:${ind.energySource ?? ''}`, () => (ind.energySource ? api.get<DiagnosisReference>('/reference/diagnosis') : Promise.resolve(null)), '');
@@ -35,15 +35,15 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
   });
 
   return (
-    <section className="dg-card dg-result">
-      <div className="dg-head">
-        <b>{T.pressuresTitle(a.pressures.length)}</b>
-        <small><time dateTime={a.createdAt}>{when(a.createdAt)}</time> {T.assessedAt}</small>
+    <section className="card dg-card dg-result">
+      <div className="card-h dg-head">
+        <h2>{T.pressuresTitle(a.pressures.length)}</h2>
+        {!inBasis && <small><time dateTime={a.createdAt}>{when(a.createdAt)}</time> {T.assessedAt}</small>}
       </div>
-      <p className="dg-ind">
+      {!inBasis && <p className="dg-ind">
         {T.industry} <b>{ind.code} · {ind.name}</b>
         {ind.isicCodes && <small> · 압력 산정 근거(ISIC Rev.4) {ind.isicCodes}</small>}
-      </p>
+      </p>}
       {(ind.multiIsic || ind.multiActivity || energyName) && (
         <div className="chips">
           {ind.multiIsic && <span className="chip" title={T.multiIsicHelp}>{T.multiIsic}</span>}
@@ -69,9 +69,9 @@ export function DiagnosisPressures({ a }: { a: Assessment }) {
       <div className="prs-legend" aria-label="압력 수준">
         {LEVELS.map(l => <Level key={l} p={{ level: l, levelLabel: null }} />)}
       </div>
-      <p className="hint">{T.noRank}</p>
-      <p className="hint">{T.legendNa}</p>
-      <p className="hint">{T.legendNd}</p>
+      {!inBasis && <><p className="hint">{T.noRank}</p>
+        <p className="hint">{T.legendNa}</p>
+        <p className="hint">{T.legendNd}</p></>}
       {/* 압력마다의 출처(대조표 버전이 들어 있다). 없으면 대조표 버전 이름. 같은 것은 한 번만 */}
       <p className="src-line">
         {T.source}: {[...new Set(a.pressures.map(p => p.source).filter(Boolean))].join(' · ') || [...new Set(a.tableVersions.map(v => v.label))].join(' · ')}

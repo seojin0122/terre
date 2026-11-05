@@ -10,7 +10,7 @@
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "npm run test:scale && npm run test:isic && npm run test:diagnosis && npm run test:map && npm run test:projects && npm run test:hex && npm run test:action && npm run test:isic5 && npm run test:journey && npm run test:frameworks && npm run test:settings && npm run test:report",
-    "test:report": "node --experimental-strip-types --test tests/reportLeap.test.mjs",
+    "test:report": "node --experimental-strip-types --test tests/reportLeap.test.mjs tests/reportDownload.test.mjs tests/reportCrosswalk.render.test.mjs",
     "test:journey": "node --experimental-strip-types --test tests/journey*.test.mjs",
     "test:action": "node --experimental-strip-types --test tests/actionPanel*.test.mjs",
     "test:scale": "node --experimental-strip-types --test tests/activityScale.test.mjs tests/activityScale.mock.test.mjs",

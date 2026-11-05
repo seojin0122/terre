@@ -143,7 +143,7 @@ const assertCleared = params => {
 test('등록 저장 콜백은 목록 갱신 전 서버 응답의 새 사업장·기업을 선택하고 이전 흐름을 지운다', async () => {
   const h = await harness(context, [site(1)]);
   h.renderSection();
-  h.find(node => node.type === 'button' && textOf(node) === '＋ 사업장 등록').props.onClick();
+  h.find(node => node.type === 'button' && /사업장 등록$/.test(textOf(node))).props.onClick();
   h.renderSection();
   const modal = h.find(node => typeof node.type === 'function' && node.type.name === 'SiteModal');
   const saved = site(9);

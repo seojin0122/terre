@@ -142,9 +142,12 @@ test('ND·NA는 낮음과 구분하고 알 수 없는 수준을 낮음으로 바
     row('데이터 없음', { pressureLevel: 'ND' }), row('연관 없음', { pressureLevel: 'NA' }),
     row('불명', { pressureLevel: 'NEW_LEVEL', pressureLevelLabel: '낮음', evidence: [] }),
   ]);
-  assert.ok(html.includes('압력 수준: <b>데이터 없음</b>'));
-  assert.ok(html.includes('압력 수준: <b>연관 없음</b>'));
-  assert.ok(html.includes('압력 수준: <b>수준 정보 없음</b>'));
+  const pressureBadges = [...html.matchAll(/<b class="lvb ([^"]+)">([^<]*)<\/b>/g)].map(([, tone, label]) => ({ tone, label }));
+  assert.deepEqual(pressureBadges, [
+    { tone: 'nd', label: '데이터 없음' },
+    { tone: 'na', label: '연관 없음' },
+    { tone: 'nd', label: '수준 정보 없음' },
+  ]);
   const noDetails = render([row('근거 없는 열린 이슈', { evidence: [], pressureLevel: null })]);
   assert.ok(!noDetails.includes('연결 압력 · 위치 근거'));
   assert.ok(!noDetails.includes('무료 열람 범위'));

@@ -18,8 +18,9 @@ export function ReportItemAction({ item, scope, onSaved }: { item: ReportItem; s
   const [sp] = useSearchParams();
   const [chosenSite, setChosenSite] = useState<number | null | undefined>(undefined);
   const needsSite = needsEvidenceSite(item);
+  const fixedSite = needsSite && scope.site != null;
   const requestedSite = scope.site ?? Number(sp.get('site'));
-  const selectedSite = chosenSite === undefined
+  const selectedSite = fixedSite ? scope.site! : chosenSite === undefined
     ? (item.sites?.some(row => row.siteId === requestedSite) ? requestedSite : null) : chosenSite;
   const target = reportInputTarget(item, scope, selectedSite);
   const saved = () => {
@@ -29,7 +30,7 @@ export function ReportItemAction({ item, scope, onSaved }: { item: ReportItem; s
   const canEvidence = item.rule != null ? item.rule === 'corp' : !AUTO_INPUT.has(item.inputType ?? '');
   return (
     <>
-      {needsSite && <label className="report-input-site" htmlFor={`report-input-site-${item.id}`}>
+      {needsSite && !fixedSite && <label className="report-input-site" htmlFor={`report-input-site-${item.id}`}>
         입력할 사업장
         <select className="inp" id={`report-input-site-${item.id}`} value={selectedSite ?? ''} disabled={open !== null}
           onChange={e => setChosenSite(e.target.value ? Number(e.target.value) : null)}>
@@ -38,9 +39,9 @@ export function ReportItemAction({ item, scope, onSaved }: { item: ReportItem; s
         </select>
       </label>}
       {canEvidence && (
-        <button type="button" className="btn" disabled={!target} onClick={() => setOpen('evidence')}>{T.actionEvidence}</button>
+        <button type="button" className="mini" disabled={!target} onClick={() => setOpen('evidence')}>{target?.item.status === 'met' ? '근거 고치기' : T.actionEvidence}</button>
       )}
-      <button type="button" className="btn" disabled={!target} onClick={() => setOpen('explanation')}>{T.actionExplain}</button>
+      {target?.item.status !== 'met' && <button type="button" className="mini ghost" disabled={!target} onClick={() => setOpen('explanation')}>{target?.item.explanation ? '설명 고치기' : T.actionExplain}</button>}
       {open === 'evidence' && target && <EvidenceModal key={`${item.id}:${target.scope.site ?? 'org'}`} item={target.item} scope={target.scope} onClose={() => setOpen(null)} onSaved={saved} />}
       {open === 'explanation' && target && <ExplanationModal key={`${item.id}:${target.scope.site ?? 'org'}`} item={target.item} scope={target.scope} onClose={() => setOpen(null)} onSaved={saved} />}
     </>

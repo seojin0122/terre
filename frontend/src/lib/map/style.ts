@@ -68,6 +68,10 @@ export function addTileLayers(m: MlMap) {
     paint: { 'line-color': '#374151', 'line-width': 1.4, 'line-opacity': 0.55 } });
 
   // 고른 지역(검색하거나 누른 시군구 · 읍면동) 강조: 같은 타일에서 코드로 골라 굵은 선으로
+  m.addLayer({ id: 'sel-sgg-fill', type: 'fill', source: 'sgg', 'source-layer': 'sgg', filter: ['==', ['get', 'code'], ''],
+    paint: { 'fill-color': '#1e80fd', 'fill-opacity': 0.07 } });
+  m.addLayer({ id: 'sel-emd-fill', type: 'fill', source: 'emd', 'source-layer': 'emd', filter: ['==', ['get', 'code'], ''],
+    paint: { 'fill-color': '#1e80fd', 'fill-opacity': 0.07 } });
   m.addLayer({ id: 'sel-sgg', type: 'line', source: 'sgg', 'source-layer': 'sgg', filter: ['==', ['get', 'code'], ''],
     paint: { 'line-color': '#1e80fd', 'line-width': 2.6 } });
   m.addLayer({ id: 'sel-emd', type: 'line', source: 'emd', 'source-layer': 'emd', filter: ['==', ['get', 'code'], ''],

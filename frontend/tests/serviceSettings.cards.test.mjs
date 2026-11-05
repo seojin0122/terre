@@ -55,7 +55,7 @@ test('기본 4개: 종 번호 · 국명 · 학명 · 분류군을 라벨과 값�
   const out = html(await cardsAs('corp@terre.dev'));
   assert.deepEqual(infoRows(firstCard(out)), [['종 번호', 's1'], ['국명', '수달'], ['학명', 'Lutra lutra'], ['분류군', '포유류']]);
   assert.ok(firstCard(out).includes('<b title="수달">수달</b>'));
-  assert.ok(firstCard(out).includes('멸종위기 Ⅰ급'));
+  assert.ok(firstCard(out).includes('멸종위기 야생생물 Ⅰ급'));
 });
 
 test('국명 · 종 번호를 숨기고 학명 · 원본 "과" 를 고르면 그 둘만 보이고, 이름 칸은 대체 표제를 쓴다. 숨긴 값은 되살리지 않는다', async () => {
@@ -81,7 +81,7 @@ test('정상 선택 0개: 카드는 남고(사진 · 등급) 분류 정보 목�
   const out = html(cards);
   assert.equal(out.split('class="sp"').length - 1, 5);
   assert.ok(!out.includes('<dl'));
-  assert.ok(out.includes('멸종위기 Ⅰ급'));
+  assert.ok(out.includes('멸종위기 야생생물 Ⅰ급'));
   assert.ok(!out.includes('표시 설정을 확인하지 못해'));
 });
 
@@ -110,5 +110,5 @@ test('국명 없는 카드의 사진 대체문구 · 사진 출처도 대체 표
   const out = html([{ grade: 'II', photoUrl: 'https://example.org/syn.jpg', photoCredit: '합성 저작자', photoPage: null, displayFields: [] }]);
   assert.ok(out.includes('alt="보호종 사진"'));
   assert.ok(out.includes('<li>보호종 사진: 합성 저작자</li>'));
-  assert.ok(out.includes('멸종위기 Ⅱ급'));
+  assert.ok(out.includes('멸종위기 야생생물 Ⅱ급'));
 });

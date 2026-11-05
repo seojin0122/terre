@@ -14,6 +14,7 @@ export interface HexResult {
 }
 export interface HexLegend { title: string; rows: { label: string; color?: string; dashed?: boolean }[] }
 
+
 const object = (x: unknown): Record<string, unknown> => {
   if (x === null || typeof x !== 'object' || Array.isArray(x)) throw new Error('지도 응답을 확인하지 못했습니다. 다시 시도해 주세요.');
   return x as Record<string, unknown>;

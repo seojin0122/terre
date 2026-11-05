@@ -18,7 +18,7 @@ export interface Layers {
 }
 
 /** 지도에 찍는 사업장 */
-export type SitePin = Pick<Site, 'id' | 'name' | 'lat' | 'lng' | 'industryName'>;
+export type SitePin = Pick<Site, 'id' | 'name' | 'lat' | 'lng' | 'industryName' | 'locationLevel' | 'priorityFirst' | 'priorityCheck'>;
 
 /** 지도에서 고른 지역. bbox 가 있으면 그 범위로 옮긴다([서, 남, 동, 북]) */
 export interface PickedRegion {
@@ -58,6 +58,7 @@ export class MapCtl {
   private siteMks: Marker[] = [];
   private ringMks: Marker[] = [];
   private moved = false;
+  private tagHidden = false;
   private hexShown: FeatureCollection | null = null;
   private hexAnimation = 0;
   private hexVersion = 0;
@@ -230,7 +231,7 @@ export class MapCtl {
 
   private applyLayers() {
     const L = this.layers;
-    ['emd-line', 'emd-hover', 'sgg-line', 'sel-sgg', 'sel-emd'].forEach(id => this.setVis(id, L.admin));
+    ['emd-line', 'emd-hover', 'sgg-line', 'sel-sgg', 'sel-emd', 'sel-sgg-fill', 'sel-emd-fill'].forEach(id => this.setVis(id, L.admin));
     // 켠 레이어만. 경계선만 점선인 레이어(국립공원 주변 3km)는 pa-3km 로 따로 그린다
     const reg = this.registry.layers;
     // 레이어 설정을 받기 전(또는 못 받으면)에는 보호지역을 그리지 않는다. 토글 · 범례 없이 그림만 보이지 않게
@@ -269,7 +270,9 @@ export class MapCtl {
     this.whenReady(() => {
       if (this.map.getLayer('sel-sgg')) {
         this.map.setFilter('sel-sgg', ['==', ['get', 'code'], r?.level === 'SGG' ? r.code : '']);
+        this.map.setFilter('sel-sgg-fill', ['==', ['get', 'code'], r?.level === 'SGG' ? r.code : '']);
         this.map.setFilter('sel-emd', ['in', ['get', 'code'], ['literal', r?.level === 'EMD' ? (r.codes ?? [r.code]) : []]]);
+        this.map.setFilter('sel-emd-fill', ['in', ['get', 'code'], ['literal', r?.level === 'EMD' ? (r.codes ?? [r.code]) : []]]);
       }
       const mk = this.regionMk;
       if (mk) {
@@ -293,17 +296,26 @@ export class MapCtl {
       this.siteMks = sites.map(s => {
         const el = document.createElement('div');
         if (s.id === currentId) {
-          el.className = 'site-mk';
+          el.className = `site-mk${this.tagHidden ? ' tag-off' : ''}`;
           const tag = document.createElement('div');
+          tag.className = 'tag';
+          tag.title = '눌러서 이름표 접기';
           const name = document.createElement('b');
           const kind = document.createElement('span');
           name.textContent = s.name;
           kind.textContent = s.industryName ?? '사업장';
-          tag.append(name, kind);
-          el.append(document.createElement('i'), tag);
+          const close = document.createElement('em'); close.textContent = '×'; close.setAttribute('aria-hidden', 'true');
+          tag.append(name, kind, close);
+          const core = document.createElement('i'); core.className = 'core'; core.title = '눌러서 이름표 펴기 · 접기';
+          tag.addEventListener('click', ev => { ev.stopPropagation(); this.tagHidden = true; el.classList.add('tag-off'); });
+          core.addEventListener('click', ev => { ev.stopPropagation(); this.tagHidden = !this.tagHidden; el.classList.toggle('tag-off', this.tagHidden); });
+          el.append(core, tag);
         } else {
           el.className = 'site-dot';
-          el.title = s.name;
+          const first = s.priorityFirst, check = s.priorityCheck;
+          const color = first == null ? '#8b929c' : first > 0 ? '#e5484d' : (check ?? 0) > 0 ? '#f08c00' : '#1e80fd';
+          el.style.borderColor = color;
+          el.title = `${s.name} · ${first == null ? '진단 상태 확인 필요' : first > 0 ? '우선 확인 있음' : (check ?? 0) > 0 ? '확인 있음' : '참고만'}`;
           el.addEventListener('click', ev => {
             ev.stopPropagation(); // 아래의 읍면동까지 고르지 않게
             this.handlers.onSiteClick?.(s.id);
@@ -340,9 +352,9 @@ export class MapCtl {
   flyToSite(center: LngLat, radiusM: number, padding: Padding) {
     this.moved = true;
     this.whenReady(() => {
-      const r = radiusM / 1000 + 0.3;
+      const r = radiusM / 1000 + 0.6;
       const cam = this.map.cameraForBounds([off(center, -r, -r), off(center, r, r)], { padding });
-      this.map.easeTo({ center: cam?.center ?? center, zoom: Math.min(cam?.zoom ?? 12, 14), pitch: 0, bearing: 0, duration: 700 });
+      this.map.easeTo({ center: cam?.center ?? center, zoom: Math.min(cam?.zoom ?? 11.5, 13.5), pitch: 0, bearing: 0, duration: 700 });
     });
   }
 

@@ -26,6 +26,8 @@ export const ITEMS_SECTION_ID = 'report-items';
 
 const STATUS_NAME = Object.fromEntries(ITEM_STATUSES.map(s => [s.key, s.name])) as Record<ItemStatus, string>;
 const CLASS_NAME = Object.fromEntries(EVIDENCE_CLASSES.map(c => [c.key, c.name])) as Record<EvidenceClass, string>;
+const STATUS_STYLE = { met: 'ok', explained: 'ex', unmet: 'open' };
+const CLASS_STYLE = { SECURED: 'done', OBTAINABLE: 'can', CORP_INPUT: 'corp' };
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { dateStyle: 'medium' });
 
 
@@ -43,7 +45,7 @@ export function ReportEvidenceList({
   /** 바뀌면(근거 · 이유를 저장하면) 다시 받는다. 다시 받는 동안에는 받아 둔 목록을 그대로 보여 줘서 펼친 항목이 접히지 않는다 */
   rev?: number;
   /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
-  renderAction?: (item: ReportItem) => ReactNode;
+  renderAction?: (item: ReportItem, siteId?: number) => ReactNode;
   /** 같은 공시 기준·유효한 단계 연결을 확인한 뒤 전달하는 근거항목 ID */
   preparingEvidence?: number | null;
   focusReady?: boolean;
@@ -77,12 +79,11 @@ export function ReportEvidenceList({
     }, { replace: true });
 
   return (
-    <section id={ITEMS_SECTION_ID} className="report-card" aria-labelledby="report-items-h">
-      <h2 id="report-items-h" className="report-h">
+    <section id={ITEMS_SECTION_ID} className="report-card card report-evidence" aria-labelledby="report-items-h">
+      <div className="card-h"><h2 id="report-items-h" className="report-h">
         {T.itemsTitle}
         {data && <small className="report-h-count"> · {T.count(data.length)}</small>}
-      </h2>
-      <p className="report-meta">{T.itemsNote}</p>
+      </h2></div>
       {focusReady && !items.loading && !items.error && evidenceRequested && !selected && <p className="notebox" role="status">
         고른 근거항목이 이 공시 기준에는 없습니다.{' '}
         <button type="button" className="linkbtn" onClick={() => setSp(prev => { const next = new URLSearchParams(prev); next.delete('evidence'); return next; }, { replace: true })}>항목 선택 해제</button>
@@ -124,7 +125,7 @@ function ItemBrowser({
   cls: EvidenceClass | null;
   onStatus: (v: ItemStatus | null) => void;
   onClass: (v: EvidenceClass | null) => void;
-  renderAction?: (item: ReportItem) => ReactNode;
+  renderAction?: (item: ReportItem, siteId?: number) => ReactNode;
   preparingEvidence?: number;
   focusReady: boolean;
 }) {
@@ -136,7 +137,7 @@ function ItemBrowser({
 
   return (
     <>
-      <div className="item-filter" role="group" aria-label={T.filterLabel}>
+      <div className="item-filter report-status-filter" role="group" aria-label={T.filterLabel}>
         <FilterButton on={!status} label={T.filterAll} n={inClass.length} onClick={() => onStatus(null)} />
         {ITEM_STATUSES.map(s => (
           <FilterButton key={s.key} on={status === s.key} label={s.name} n={inClass.filter(it => it.status === s.key).length}
@@ -145,11 +146,11 @@ function ItemBrowser({
       </div>
 
       {/* 근거 분류로 좁히기: 골라 둔 값이 있으면 처음부터 펼친다 */}
-      <details className="item-class-filter" open={classOpen} onToggle={e => setClassOpen(e.currentTarget.open)}>
+      <details className="item-class-filter report-classification" open={classOpen} onToggle={e => setClassOpen(e.currentTarget.open)}>
         <summary>
           {T.classFilter} · {cls ? CLASS_NAME[cls] : T.filterAll}
         </summary>
-        <div className="item-filter" role="group" aria-label={T.classFilterLabel}>
+        <div className="item-filter report-class-filters" role="group" aria-label={T.classFilterLabel}>
           <FilterButton on={!cls} label={T.filterAll} n={inStatus.length} onClick={() => onClass(null)} />
           {EVIDENCE_CLASSES.map(c => (
             <FilterButton key={c.key} on={cls === c.key} label={c.name} n={inStatus.filter(it => it.evidenceClass === c.key).length}
@@ -158,7 +159,7 @@ function ItemBrowser({
         </div>
       </details>
 
-      <p className="report-meta item-shown" aria-live="polite">
+      <p className="report-meta item-shown report-filter-result" aria-live="polite">
         {status ? STATUS_NAME[status] : T.anyStatus} · {cls ? CLASS_NAME[cls] : T.anyClass} · {T.shown(shown.length)}
       </p>
 
@@ -167,16 +168,17 @@ function ItemBrowser({
       ) : (
         <div className="item-groups">
           {groupByDisclosure(all, shown).map(g => (
-            <section key={g.key} className="item-group" aria-label={g.title}>
-              <h3 className="item-group-h">
-                <span>
-                  {g.code && <b>{g.code}</b>} {g.name}
-                </span>
-                <small>{T.groupMet(g.met, g.total)}</small>
+            <section key={g.key} className="item-group disc" aria-label={g.title}>
+              <h3 className="item-group-h disc-h">
+                <b>{g.code}</b><span>{g.name}</span>
+                <span className="muted">{T.groupMet(g.met, g.total)}</span>
               </h3>
-              <ul className="item-list">
+              <ul className="item-list ind-table">
                 {g.items.map(it => (
-                  <ReportEvidenceCard key={`${it.id}:${preparingEvidence === it.id}`} it={it} action={renderAction?.(it)} preparing={preparingEvidence === it.id} focusReady={focusReady} />
+                  <ReportEvidenceCard key={`${it.id}:${preparingEvidence === it.id}`} it={it}
+                    action={it.rule === 'corp' && it.siteScoped ? undefined : renderAction?.(it)}
+                    renderSiteAction={it.rule === 'corp' && it.siteScoped && renderAction ? siteId => renderAction(it, siteId) : undefined}
+                    preparing={preparingEvidence === it.id} focusReady={focusReady} />
                 ))}
               </ul>
             </section>
@@ -189,7 +191,7 @@ function ItemBrowser({
 
 function FilterButton({ on, label, n, dot, onClick }: { on: boolean; label: string; n: number; dot?: string; onClick: () => void }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick}>
+    <button type="button" className={on ? 'on' : undefined} aria-pressed={on} onClick={onClick}>
       {dot && <i className={`st-dot ${dot}`} aria-hidden="true" />}
       {label} <b>{n}</b>
     </button>
@@ -229,7 +231,7 @@ function groupByDisclosure(all: ReportItem[], shown: ReportItem[]): Group[] {
 }
 
 /** 근거항목 하나. 머리(이름 · 배지)를 누르면 펼친다 */
-export function ReportEvidenceCard({ it, action, preparing = false, focusReady = true }: { it: ReportItem; action?: ReactNode; preparing?: boolean; focusReady?: boolean }) {
+export function ReportEvidenceCard({ it, action, renderSiteAction, preparing = false, focusReady = true }: { it: ReportItem; action?: ReactNode; renderSiteAction?: (siteId: number) => ReactNode; preparing?: boolean; focusReady?: boolean }) {
   const [open, setOpen] = useState(preparing);
   const card = useRef<HTMLLIElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -244,27 +246,24 @@ export function ReportEvidenceCard({ it, action, preparing = false, focusReady =
   const bodyId = `item-${it.id}-body`;
   const inputName = it.inputType ? INPUT_TYPE_NAME[it.inputType] : undefined;
   return (
-    <li ref={card} className={`item-card${open ? ' open' : ''}${preparing ? ' report-preparing' : ''}`}>
-      <button ref={button} type="button" className="item-head" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
-        <span className="item-title">
-          <b>{it.name}</b>
-          {preparing && <small className="report-preparing-label">준비 중인 근거</small>}
-          <small>{T.stateLine[it.status]}</small>
+    <li ref={card} className={`item-card ind2${open ? ' open' : ''}${preparing ? ' report-preparing' : ''}`}>
+      <button ref={button} type="button" className="item-head ind2-h" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(o => !o)}>
+        <span className="report-ind-title">
+          <span className="nm">{it.name}</span>
+          <span className="chev" aria-hidden="true">{open ? '▴' : '▾'}</span>
         </span>
-        <span className="item-badges">
-          <span className={`item-status st-${it.status}`}>{STATUS_NAME[it.status]}</span>
-          <span className="item-badge">{CLASS_NAME[it.evidenceClass]}</span>
-          {inputName && <span className="item-type">{inputName}</span>}
+        <span className="report-ind-meta">
+          {preparing && <span className="report-preparing-label">준비 중인 근거</span>}
+          <span className={`st ${STATUS_STYLE[it.status]}`}>{STATUS_NAME[it.status]}</span>
+          <span className={`st ${CLASS_STYLE[it.evidenceClass]}`}>{CLASS_NAME[it.evidenceClass]}</span>
+          {it.rule === 'corp' && inputName && <small>{inputName}</small>}
+          {it.siteScoped && <small>사업장 {(it.sites ?? []).filter(site => site.status === 'met').length}/{it.sites?.length ?? 0} 충족</small>}
         </span>
-        <i className="item-caret" aria-hidden="true" />
       </button>
       {open && (
-        <div id={bodyId} className="item-body">
-          <ItemDetail it={it} />
-          <p className="item-meta">
-            <span>{it.code}</span>
-            {it.leapStage && <span>LEAP {it.leapStage}</span>}
-          </p>
+        <div id={bodyId} className="item-body ind2-b">
+          {it.requiredData && <div className="guide"><b>무엇을 넣으면 되나요?</b>{it.requiredData}</div>}
+          <ItemDetail it={it} renderSiteAction={renderSiteAction} />
           {action && <div className="item-action">{action}</div>}
         </div>
       )}
@@ -273,51 +272,43 @@ export function ReportEvidenceCard({ it, action, preparing = false, focusReady =
 }
 
 /** 충족이면 근거 값 · 출처 · 신뢰도, 설명 완료면 이유 · 계획 · 추정값. 늘 필요한 자료를 같이 보여 준다 */
-function ItemDetail({ it }: { it: ReportItem }) {
-  const rows: { label: string; value: ReactNode }[] = [];
-  if (it.status === 'met' && it.evidence) {
-    const e = it.evidence;
-    const value = evidenceValue(e.valueText, e.valueNum, e.unit);
-    if (value) rows.push({ label: T.evidence, value });
-    if (e.fileName) rows.push({ label: T.attachedFile, value: e.fileName });
-    rows.push({ label: T.source, value: [EVIDENCE_SOURCE_NAME[e.sourceKind], e.sourceLabel, dateText(e.updatedAt)].filter(Boolean).join(' · ') });
-    // 신뢰도는 서버가 정한 값 그대로(입력했다고 화면이 Verified 로 바꾸지 않는다)
-    rows.push({ label: T.verification, value: <span className={`item-verify vf-${e.verification}`}>{VERIFICATION_NAME[e.verification]}</span> });
-  }
-  if (it.status === 'explained' && it.explanation) {
-    const x = it.explanation;
-    if (x.reason) rows.push({ label: EXPLANATION_KIND_NAME[x.kind], value: x.reason });
-    if (x.plan) rows.push({ label: T.plan, value: x.plan });
-    // TODO(API 협의): 추정값의 신뢰도를 서버가 따로 줄지. 지금은 화면명세 S-18 대로 추정값은 늘 Potential
-    if (x.estimateValue) rows.push({
-      label: EXPLANATION_FIELDS.estimateValue.label,
-      value: <>{x.estimateValue} <span className="item-verify vf-POTENTIAL">{VERIFICATION_NAME.POTENTIAL}</span></>,
-    });
-    if (x.method) rows.push({ label: EXPLANATION_FIELDS.method.label, value: x.method });
-    if (x.assumption) rows.push({ label: EXPLANATION_FIELDS.assumption.label, value: x.assumption });
-  }
-  if (it.requiredData) rows.push({ label: T.requiredData, value: it.requiredData });
+function ItemDetail({ it, renderSiteAction }: { it: ReportItem; renderSiteAction?: (siteId: number) => ReactNode }) {
   const sites = it.sites ?? [];
-  if (!rows.length && !sites.length) return null;
-  return (
-    <>
-    {rows.length > 0 && (
-    <dl className="item-detail">
-      {rows.map(r => (
-        <div key={r.label}>
-          <dt>{r.label}</dt>
-          <dd>{r.value}</dd>
-        </div>
-      ))}
-    </dl>
-    )}
-    {sites.length > 0 && <div className="report-site-evidence" aria-label="사업장별 근거">
-      {sites.map(site => <section key={site.siteId} className="report-site-evidence-row">
-        <h4>{site.siteName} <small>{STATUS_NAME[site.status]}</small></h4>
-        <ItemDetail it={{ ...it, requiredData: null, sites: [], status: site.status, evidence: site.evidence ?? null, explanation: site.explanation ?? null }} />
-        {!site.evidence && !site.explanation && <p className="report-meta">아직 입력한 근거가 없습니다.</p>}
+  return <>
+    <div className="kvs plain report-item-definition">
+      <div className="kv"><span>근거 분류</span><b>{CLASS_NAME[it.evidenceClass]}</b></div>
+      {it.rule === 'corp' && it.inputType && <div className="kv"><span>입력 방식</span><b>{INPUT_TYPE_NAME[it.inputType] ?? it.inputType}</b></div>}
+      {it.supplyChannel && <div className="kv"><span>근거 받는 곳</span><b>{it.supplyChannel}</b></div>}
+      {it.leapStage && <div className="kv"><span>TNFD LEAP 단계</span><b>{it.leapStage}</b></div>}
+    </div>
+    {sites.length > 0 ? <div className="report-site-evidence" aria-label="사업장별 근거">
+      {it.rule === 'corp' && it.siteScoped && <p className="note">사업장마다 따로 넣는 항목입니다. 모든 사업장을 채워야 기업 전체가 충족됩니다.</p>}
+      {sites.map(site => <section key={site.siteId} className="site-state">
+        <div className="ss-h"><b>{site.siteName}</b><span className={`st ${STATUS_STYLE[site.status]}`}>{STATUS_NAME[site.status]}</span></div>
+        <EvidenceDetail evidence={site.evidence ?? null} explanation={site.explanation ?? null} status={site.status} />
+        {renderSiteAction && <div className="btns left item-action">{renderSiteAction(site.siteId)}</div>}
       </section>)}
+    </div> : it.rule === 'corp' && it.siteScoped ? <p className="muted">사업장을 등록하면 사업장마다 입력할 수 있습니다.</p>
+      : <EvidenceDetail evidence={it.evidence} explanation={it.explanation} status={it.status} />}
+  </>;
+}
+
+function EvidenceDetail({ evidence, explanation, status }: Pick<ReportItem, 'evidence' | 'explanation' | 'status'>) {
+  return <>
+    {evidence && <div className="evd">
+      <div>{evidenceValue(evidence.valueText, evidence.valueNum, evidence.unit) || (evidence.fileName ? '(파일만 첨부)' : '')}
+        {evidence.fileName && <> · 파일: {evidence.uploadId ? <a href={`/api/v1/uploads/${evidence.uploadId}/file`} download>{evidence.fileName}</a> : evidence.fileName}</>}
+      </div>
+      <small className="src">{[EVIDENCE_SOURCE_NAME[evidence.sourceKind], evidence.sourceLabel, dateText(evidence.updatedAt)].filter(Boolean).join(' · ')} · {VERIFICATION_NAME[evidence.verification]}</small>
     </div>}
-    </>
-  );
+    {status === 'explained' && explanation && <div className="explain">
+      <b>설명 완료 · {EXPLANATION_KIND_NAME[explanation.kind]}</b>
+      {explanation.reason && <span>{explanation.reason}</span>}
+      {explanation.estimateValue && <span>{EXPLANATION_FIELDS.estimateValue.label}: <b>{explanation.estimateValue}</b></span>}
+      {explanation.method && <span>산출 방법: {explanation.method}</span>}
+      {explanation.assumption && <span>가정: {explanation.assumption}</span>}
+      {explanation.plan && <small>개선 계획: {explanation.plan}</small>}
+    </div>}
+    {!evidence && !explanation && <p className="muted">아직 근거가 없습니다.</p>}
+  </>;
 }

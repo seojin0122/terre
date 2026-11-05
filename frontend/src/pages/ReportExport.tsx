@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, reportApi, type Framework, type ReportExport as Snapshot, type ReportFormat } from '../lib/api';
 import { EXPORT_FORMAT_NAME, REPORT_TEXT as T } from '../copy/report';
+import { downloadReportSnapshot } from '../lib/reportDownload';
 
 const FORMATS = Object.keys(EXPORT_FORMAT_NAME) as ReportFormat[];
 /** 대기 · 만드는 중일 때 상태를 다시 묻는 간격(ms) */
@@ -48,6 +49,8 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
   // 보고서 본문·요약과 같은 기업 전체 집계다. 지도에서 검토 중인 사업장으로 범위를 바꾸지 않는다.
   const siteId = null;
   const [jobs, setJobs] = useState<Jobs>({});
+  const attemptedDownloads = useRef(new Set<number>());
+  const [downloadErrors, setDownloadErrors] = useState<Record<number, string>>({});
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -61,6 +64,18 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
   const cur = Object.fromEntries(FORMATS.map(f => [f, jobs[keyOf(f)]])) as Partial<Record<ReportFormat, Job>>;
   /** 요청할 때의 기준 · 범위로 적는다(응답이 오기 전에 탭을 바꿔도 원래 자리에 남게) */
   const setJob = (key: string, job: Job) => live.current && setJobs(j => ({ ...j, [key]: job }));
+
+  // 완료 파일은 한 번 자동으로 받고, 탭 재선택이나 같은 상태 재조회로 중복 다운로드하지 않는다.
+  useEffect(() => {
+    for (const format of FORMATS) {
+      const job = jobs[jobKey(framework.code, null, format)];
+      if (job?.phase !== 'done' || attemptedDownloads.current.has(job.exp.id)) continue;
+      attemptedDownloads.current.add(job.exp.id);
+      void downloadReportSnapshot(job.exp, () => live.current).catch(() => {
+        if (live.current) setDownloadErrors(errors => ({ ...errors, [job.exp.id]: '자동으로 내려받지 못했습니다. 아래 내려받기 버튼을 눌러 주세요.' }));
+      });
+    }
+  }, [jobs, framework.code]);
 
   // 지금 보고 있는 기준 · 범위에서 대기 · 만드는 중인 형식은 POLL_MS 마다 상태를 묻는다.
   // 다른 탭의 진행은 그동안 묻지 않고 그대로 두었다가, 돌아오면 같은 번호로 다시 묻는다. 그 사이 바뀐 진행이면 늦은 응답은 버린다
@@ -104,24 +119,21 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
 
   const scopeName = T.exportAll;
   return (
-    <section className="report-export" aria-labelledby="report-export-h">
-      <div className="export-row">
-        <h2 id="report-export-h" className="export-h">{T.exportTitle} · {scopeName}</h2>
-        <div className="export-btns">
+    <section className="report-export report-export-row" aria-label={`${framework.name} · 기업 전체 내보내기`}>
+        <span id="report-export-h">{T.exportTitle} · {scopeName}</span>
+        <div className="export-btns exports inline">
           {FORMATS.map(f => (
-            <button key={f} type="button" className="btn" disabled={busy(cur[f])} onClick={() => start(f)}>
+            <button key={f} type="button" className="dl" disabled={busy(cur[f])} onClick={() => start(f)}>
               {busy(cur[f]) ? T.exportBusyButton(EXPORT_FORMAT_NAME[f])
                 : cur[f]?.phase === 'checkError' ? T.exportRecheckButton(EXPORT_FORMAT_NAME[f]) : EXPORT_FORMAT_NAME[f]}
+              {!busy(cur[f]) && <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>}
             </button>
           ))}
         </div>
-      </div>
-      <p className="report-meta">보고서 요약과 근거 목록에 표시된 기업 전체 범위로 내보냅니다.</p>
-      <p className="report-meta">{T.exportFramework(framework.name)}</p>
       <div className="export-status" aria-live="polite">
         {FORMATS.map(f => {
           const job = cur[f];
-          return job ? <JobLine key={f} name={EXPORT_FORMAT_NAME[f]} job={job} onRetry={() => start(f)}
+          return job ? <JobLine key={f} name={EXPORT_FORMAT_NAME[f]} job={job} downloadError={job.phase === 'done' ? downloadErrors[job.exp.id] : undefined} onRetry={() => start(f)}
             onRecheck={exp => setJob(keyOf(f), { phase: 'waiting', exp })} /> : null;
         })}
       </div>
@@ -129,9 +141,10 @@ export function ReportExport({ framework, org }: { framework: Framework; org: nu
   );
 }
 
-function JobLine({ name, job, onRetry, onRecheck }: {
+function JobLine({ name, job, downloadError, onRetry, onRecheck }: {
   name: string;
   job: Job;
+  downloadError?: string;
   onRetry: () => void;
   onRecheck: (exp: Snapshot) => void;
 }) {
@@ -148,6 +161,7 @@ function JobLine({ name, job, onRetry, onRecheck }: {
             <a className="btn primary" href={job.exp.downloadUrl!} download={job.exp.fileName ?? true}>{T.exportDownload}</a>
           </p>
           <small>{T.exportFixed(timeText(job.exp.finishedAt ?? job.exp.createdAt))}</small>
+          {downloadError && <p role="alert">{downloadError}</p>}
         </div>
       );
     case 'failed':

@@ -2,17 +2,24 @@
 // 01 지도 · 02 진단 · 03 액션 · 04 보고서가 같은 지도 위 오른쪽 패널로 열린다(지도는 그대로 두고 패널만 바뀐다).
 
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router';
 import { attachMap, detachMap, type MapCtl } from '../lib/map';
 import { usePageTitle } from '../pages/usePageTitle';
 import { MapPanel } from './MapPanel';
 import { RegionSearch } from './RegionSearch';
 import { NARROW } from './layout';
 import { journeySearch } from '../lib/journey';
+import { diagnosisApi } from '../lib/api';
+import { useLoad } from '../lib/useLoad';
+import { pad } from './layout';
 import { useAuth } from '../lib/auth';
 import { MapProvider, useMapView } from './scene';
 import { JourneySiteSync } from './JourneySiteSync';
 import '../styles/map.css';
+import '../styles/reference-base.css';
+import '../styles/reference-app.css';
+import '../styles/reference-service.css';
+import '../styles/map-parity.css';
 
 /** 단계: TNFD LEAP 순서 */
 const STEPS = [
@@ -32,6 +39,7 @@ export function AnalysisPage() {
   const [map, setMap] = useState<MapCtl | null>(null);
   // 패널을 접으면 지도를 넓게 본다(넓은 화면만. 좁은 화면은 패널이 지도 아래에 깔린다)
   const [folded, setFolded] = useState(false);
+  const [reportExpanded, setReportExpanded] = useState(false);
 
   useEffect(() => {
     if (!host.current) return;
@@ -40,28 +48,41 @@ export function AnalysisPage() {
   }, []);
 
   return (
-    <div className="scene">
+    <div className="scene embedded reference-scene">
       <div ref={host} className="scene-map" />
       {map && (
         <MapProvider key={`${me?.id}:${me?.role}:${me?.org?.id ?? ''}`} map={map}>
           <div className="subbar">
             <RegionSearch />
           </div>
-          <aside id="panel" className={`panel${step > 0 ? ' wide' : ''}${folded ? ' folded' : ''}`} aria-label="단계 패널">
+          <aside id="panel" className={`panel${step > 0 ? ' wide' : ''}${step === 3 && reportExpanded ? ' report-expanded' : ''}${folded ? ' folded' : ''}`} aria-label="단계 패널">
             <StepBar step={step} />
             <JourneySiteSync enabled={step > 0} />
-            {step === 0 ? <MapPanel /> : <div className="panel-b"><Outlet /></div>}
+            {step === 3 && <div className="panel-tools"><button type="button" className="linkbtn" onClick={() => setReportExpanded(v => !v)}>{reportExpanded ? '지도와 함께 보기' : '보고서 넓게 보기'}</button></div>}
+            {step === 0 ? <MapPanel /> : <div className="panel-b in-panel"><Outlet /></div>}
+            {(step === 1 || step === 2) && <NextStep step={step} />}
           </aside>
-          <button type="button" className={`panel-fold${step > 0 ? ' wide' : ''}${folded ? ' folded' : ''}`}
+          <button type="button" className={`panel-fold${step === 3 && reportExpanded ? ' report-expanded' : step > 0 ? ' wide' : ''}${folded ? ' folded' : ''}`}
             aria-controls="panel" aria-expanded={!folded} onClick={() => setFolded(f => !f)}>
             {folded ? '◀ 패널 열기' : '▶ 접기'}
           </button>
           <Legend />
           <FoldSync folded={folded} />
+          <ResizeSync wide={step > 0} expanded={step === 3 && reportExpanded} />
         </MapProvider>
       )}
     </div>
   );
+}
+
+function NextStep({ step }: { step: number }) {
+  const [sp] = useSearchParams();
+  const { sites } = useMapView();
+  const site = sites.site;
+  const assessment = useLoad(`footer-assessment:${step}:${site?.id}:${site?.priorityFirst}:${site?.priorityCheck}`, () => step === 1 && site ? diagnosisApi.latest(site.id) : Promise.resolve(null), '진단을 확인하지 못했습니다.');
+  if (!site || (step === 1 && !assessment.data)) return null;
+  const to = step === 1 ? '/action' : '/report';
+  return <div className="panel-f workflow-footer"><Link className="primary" to={to + journeySearch(sp, to)}>{step === 1 ? '추천 활동 보기 →' : '보고서에서 근거 채우기 →'}</Link></div>;
 }
 
 /** 단계 표시. 누르면 같은 지도 위에서 그 단계 패널로(고른 사업장 · 고객사는 그대로) */
@@ -119,5 +140,19 @@ function FoldSync({ folded }: { folded: boolean }) {
     const w = document.getElementById('panel')?.offsetWidth ?? 0;
     if (innerWidth > NARROW && w) map.panX(folded ? -w / 2 : w / 2);
   }, [folded, map]);
+  return null;
+}
+
+/** 패널 폭이 달라졌을 때만 원본처럼 사업장과 기본 분석 범위를 다시 맞춘다. */
+function ResizeSync({ wide, expanded }: { wide: boolean; expanded: boolean }) {
+  const { map, sites } = useMapView();
+  const layout = `${wide}:${expanded}`;
+  const previous = useRef(layout);
+  const site = sites.site;
+  useEffect(() => {
+    if (previous.current === layout) return;
+    previous.current = layout;
+    if (site) map.flyToSite([site.lng, site.lat], 10000, pad());
+  }, [layout, map, site]);
   return null;
 }

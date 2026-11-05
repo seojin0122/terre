@@ -73,14 +73,14 @@ function Tiles({ d }: { d: RegionDetail }) {
           {d.species.endangeredCount ? (
             <>
               <b>{d.species.endangeredCount}<small>종</small></b>
-              <em>Ⅰ급 {d.species.grade1}종 · Ⅱ급 {d.species.grade2}종</em>
+              <em>멸종위기 Ⅰ급 {d.species.grade1}종</em>
             </>
           ) : (
             <><b>-</b><em>확인된 기록 없음</em></>
           )}
         </div>
       </div>
-      <p className="src-line">출처: 행정경계 {sourceName(d.boundarySource)}{e ? ` · 고도 ${e.source}` : ''}</p>
+      <div className="src"><em className="c-high">신뢰도 높음</em><em className="v">Verified</em><span className="s">행정경계: {sourceName(d.boundarySource)}{e ? ` · 고도: ${e.source}` : ''}</span></div>
     </>
   );
 }
@@ -92,7 +92,7 @@ function Protected({ d }: { d: RegionDetail }) {
   const summed = rows.reduce((a, p) => a + p.overlapKm2, 0);
   return (
     <section>
-      <div className="lbl">보호지역 <small>겹치는 면적 · 지역에서 차지하는 비율</small></div>
+      <div className="lbl">보호지역 <small>겹치는 면적</small></div>
       <div className="plist">
         {rows.slice(0, 8).map(p => (
           <div key={p.id} className="prow">
@@ -107,7 +107,7 @@ function Protected({ d }: { d: RegionDetail }) {
           같은 곳이 여러 제도로 지정된 경우가 있어, 합친 면적({km2(d.protectedTotal.overlapKm2)} km²)은 목록 면적을 더한 값({km2(summed)} km²)보다 작습니다.
         </p>
       )}
-      <p className="src-line">출처: {sourceName(rows[0].source)}{rows[0].asOf ? ` · ${rows[0].asOf} 기준` : ''}</p>
+      <div className="src"><em className="c-high">신뢰도 높음</em><em className="v">Verified</em><span className="s">{sourceName(rows[0].source)}{rows[0].asOf ? ` · ${rows[0].asOf} 기준` : ''}</span></div>
     </section>
   );
 }
@@ -141,7 +141,7 @@ export function Species({ d, cards, error }: { d: RegionDetail | null; cards: Sp
                 </span>
                 <div className="tx">
                   <b title={c.koreanName ?? NO_NAME}>{c.koreanName ?? NO_NAME}</b>
-                  {c.grade && <span>멸종위기 {gradeLabel(c.grade)}</span>}
+                  {c.grade && <span>멸종위기 야생생물 {gradeLabel(c.grade)}</span>}
                   {!!c.displayFields?.length && (
                     <dl className="sp-info">
                       {c.displayFields.map(f => (

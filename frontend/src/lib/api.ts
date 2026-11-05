@@ -175,6 +175,9 @@ function query(params: Record<string, string | number | null | undefined>): stri
 }
 
 export const reportApi = {
+  crosswalk: (scope: ReportScope = {}) => api.get<ReportCrosswalkRow[]>(`/report/crosswalk${query({ org: scope.org })}`),
+  reuse: (id: number, targetIds: number[], scope: ReportScope = {}) =>
+    api.post<ReportReuseResult[]>(`/report/items/${id}/reuse${query({ org: scope.org })}`, { targetIds }),
   // TODO(API 협의): GET /report/frameworks → Framework[]. 기업이 첫 설정에서 고른 공시 기준(org_framework), sort 순. 건너뛰었으면 []
   frameworks: (scope: ReportScope = {}) => api.get<Framework[]>(`/report/frameworks${query({ org: scope.org })}`),
   // TODO(API 협의): PUT /me/frameworks → 200 Framework[](바뀐 목록, sort 순). 기업 단위(org_framework)로 저장, 첫 설정과 같은 규칙(#101)
@@ -463,6 +466,10 @@ export interface Site {
   /** 규모 원문. 진단 화면의 새 면적 값은 "숫자 ㎡" 문자열. areaHa와 별도이며 과거 자유 입력도 올 수 있다. */
   scaleText: string | null;
   materialText: string | null;
+  /** 서버에 저장된 최근 진단 요약. 읽기 전용이며 저장 요청에는 포함하지 않는다. */
+  locationLevel?: string | null;
+  priorityFirst?: number | null;
+  priorityCheck?: number | null;
 }
 
 /** GET /sites/{id} 의 응답: 목록 한 줄 + 영역 */
@@ -649,6 +656,15 @@ export type EvidenceSource = 'MAP' | 'DIAG' | 'MANUAL';
 // TODO(API 협의): 응답 필드 이름. 근거항목이 indicator 한 줄인지, 지표 하나에 근거항목 여러 개인지(ReportSummary 위 TODO 와 같은 질문)
 // TODO(API 협의): 공시 항목(disclosure_code)별로 묶어서 줄지. 지금은 평평한 목록을 받아 화면이 disclosureCode 로 묶는다
 /** GET /report/items 의 항목. 근거항목 하나와 그 근거 · 설명 */
+export interface ReportCrosswalkLink {
+  indicatorId: number; framework: string; code: string; name: string; disclosureCode: string | null;
+  rule: string | null; inputType: string | null; siteScoped: boolean; status: ItemStatus | null;
+}
+export interface ReportCrosswalkRow extends ReportCrosswalkLink {
+  crosswalk: string | null; links: ReportCrosswalkLink[]; unresolved: string[]; hasInput: boolean;
+}
+export interface ReportReuseResult { indicatorId: number; code: string | null; ok: boolean; message: string }
+
 export interface ReportItem {
   // TODO(API 협의): 근거항목 고유 번호와 세는 단위. 지표 하나에 근거항목이 여러 개면 indicator.id 와 따로 받아야 한다
   /**

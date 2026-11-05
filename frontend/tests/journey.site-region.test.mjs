@@ -174,7 +174,7 @@ async function resolveRegion(h, site, name = site.regionName) {
 test('주변 집계를 기다리지 않고 사업장으로 이동하며 지역 요약과 종 카드를 함께 요청한다', async () => {
   const h = await harness(); h.choose(1);
   assert.equal(h.pending('/sites/1/nearby').length, 1);
-  assert.deepEqual(flights(h).at(-1).args.slice(0, 2), [[SITE_A.lng, SITE_A.lat], 2000]);
+  assert.deepEqual(flights(h).at(-1).args.slice(0, 2), [[SITE_A.lng, SITE_A.lat], 10000]);
   assert.equal(h.pending(`/regions/${SITE_A.regionCode}`).length, 1);
   assert.equal(h.pending(`/regions/species?codes=${SITE_A.regionCode}`).length, 1);
   assert.equal(h.state().info.loading, true);
