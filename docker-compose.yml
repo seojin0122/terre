@@ -116,7 +116,8 @@ services:
       STORAGE_BUCKET: ${STORAGE_BUCKET:-terre-uploads}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
-      STORAGE_CACHE_DIR: /data/cache
+      # screening 이 UPLOAD_DIR 안의 경로만 받아들여서 캐시도 그 안에 둔다
+      STORAGE_CACHE_DIR: /data/uploads/.cache
       SCREENING_URL: http://screening:8000
       DEM_DIR: /tiles/dem
       TZ: Asia/Seoul
@@ -188,7 +189,8 @@ services:
 volumes:
   dbdata:
   redisdata:
-  # backend·screening 이 함께 쓰는 공간. 오브젝트 저장으로 바뀐 뒤로는 내려받은 사본 캐시(/data/cache)가 주 용도다
+  # backend·screening 이 함께 쓰는 공간. 오브젝트 저장으로 바뀐 뒤로는 내려받은 사본 캐시
+  # (/data/uploads/.cache)가 주 용도다. screening 이 UPLOAD_DIR 안의 경로만 열어서 그 아래에 둔다
   files:
   tilecache:   # 지도 타일 nginx 캐시 (S15P31C107-153). 지워도 다시 채워지므로 백업 대상 아님
   # 첨부 파일 원본. 캐시와 달리 지우면 안 된다

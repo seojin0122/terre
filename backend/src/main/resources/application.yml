@@ -69,8 +69,10 @@ terre:
     secret-key: ${STORAGE_SECRET_KEY:}
     # 자체 호스팅은 경로 방식(<주소>/<버킷>/<키>). 관리형 S3 로 가면 false 로 바꾼다
     path-style-access: ${STORAGE_PATH_STYLE:true}
-    # 내려받은 파일을 두는 곳. screening 이 경로로 읽어야 해서 backend 와 같은 볼륨이어야 한다
-    cache-dir: ${STORAGE_CACHE_DIR:./cache}
+    # 내려받은 파일을 두는 곳. 반드시 upload-dir 안이어야 한다.
+    # screening 이 넘겨받은 경로가 UPLOAD_DIR 안인지 검사하고(pdf_screen.resolve_document),
+    # 밖이면 FILE_UNAVAILABLE 로 거절한다. 밖에 두면 PDF 분석이 전부 실패한다
+    cache-dir: ${STORAGE_CACHE_DIR:./uploads/.cache}
     cache-max-size: ${STORAGE_CACHE_MAX_SIZE:20GB}
     part-size: ${STORAGE_PART_SIZE:16MB}
   # 시작 시 읽기·검증할 대조표 폴더. 상대 경로는 서버 실행 위치를 기준으로 한다
