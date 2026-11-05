@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
@@ -95,6 +96,49 @@ class LocalFileStore implements FileStore {
 		// 저장 위치에 일반 파일이 있을 때만 돌려준다(사라졌거나 폴더면 빈 값)
 		Path path = Path.of(storagePath);
 		return Files.isRegularFile(path) ? Optional.of(path) : Optional.empty();
+	}
+
+	@Override
+	public Optional<LocalCopy> open(String storageKey) {
+		// 1) 키는 저장소 안의 상대 위치다. 빈 값 · 역슬래시 · 절대 경로는 받지 않는다
+		//    (우리가 짓는 키는 "<기업번호>/<UUID>.<확장자>" 뿐이라 역슬래시가 들어갈 일이 없다)
+		if (storageKey == null || storageKey.isBlank() || storageKey.indexOf('\\') >= 0
+				|| storageKey.indexOf('\0') >= 0) {
+			return Optional.empty();
+		}
+		try {
+			Path root = Path.of(properties.uploadDir()).toAbsolutePath().normalize();
+			Path relative = Path.of(storageKey);
+			if (relative.isAbsolute()) {
+				return Optional.empty();
+			}
+			// 2) ".." 를 정리한 뒤에도 저장소 안이어야 하고, 일반 파일이어야 한다
+			Path path = root.resolve(relative).normalize();
+			if (!path.startsWith(root) || !Files.isRegularFile(path)) {
+				return Optional.empty();
+			}
+			// 3) 심볼릭 링크로 밖을 가리키는 것도 막는다(실제 경로로 한 번 더 본다)
+			Path real = path.toRealPath();
+			if (!real.startsWith(root.toRealPath())) {
+				return Optional.empty();
+			}
+			// 4) 서버 디스크라 원본을 그대로 준다. 내려받은 사본이 아니므로 닫아도 지우지 않는다
+			return Optional.of(new LocalCopy() {
+
+				@Override
+				public Path path() {
+					return real;
+				}
+
+				@Override
+				public void close() {
+					// 원본 파일이라 치울 것이 없다(오브젝트 스토리지 구현에서는 사본을 지운다)
+				}
+			});
+		} catch (IOException | InvalidPathException | SecurityException e) {
+			// 열 수 없으면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
+			return Optional.empty();
+		}
 	}
 
 	private static MessageDigest sha256() {
