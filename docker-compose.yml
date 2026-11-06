@@ -132,6 +132,9 @@ services:
     build: ./frontend
     ports:
       - "${WEB_PORT:-8088}:80"
+    volumes:
+      # 지도 타일 서버 캐시 (S15P31C107-153). nginx.conf 의 proxy_cache_path. 볼륨이라 배포로 컨테이너가 바뀌어도 남는다 (최대 1GB)
+      - tilecache:/var/cache/nginx/tiles
     depends_on:
       # backend 헬스체크가 통과한 뒤에 뜬다 (-130). 전에는 backend 가 켜지기만 하면 떠서 배포 직후 짧은 502 가 날 수 있었다
       backend:
@@ -144,3 +147,4 @@ volumes:
   dbdata:
   redisdata:
   files:
+  tilecache:   # 지도 타일 nginx 캐시 (S15P31C107-153). 지워도 다시 채워지므로 백업 대상 아님
