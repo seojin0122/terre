@@ -22,6 +22,7 @@ import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class SiteMaterialServiceTest {
+    private final AttachmentStore.LocalCopy summaryCopy=mock(AttachmentStore.LocalCopy.class);
     private final UploadService uploads=mock(UploadService.class);
     private final SiteMaterialRepository repository=mock(SiteMaterialRepository.class);
     private final SiteAccess sites=mock(SiteAccess.class);
@@ -52,7 +53,8 @@ class SiteMaterialServiceTest {
         when(pdf.pageCount(Path.of("file.pdf"))).thenReturn(2);
         when(uploads.persist(owner,staged)).thenReturn(new UploadService.Uploaded(4,"원본.pdf",10,OffsetDateTime.now()));
         when(repository.insert(2,3,4,metadata,2,1)).thenReturn(material);
-        when(uploads.download(owner,4)).thenReturn(new UploadService.Download(copy(Path.of("file.pdf")),"원본.pdf","application/pdf"));
+        when(summaryCopy.path()).thenReturn(Path.of("file.pdf"));
+        when(uploads.download(owner,4)).thenReturn(new UploadService.Download(summaryCopy,"원본.pdf","application/pdf"));
         when(repository.originalFingerprint(5)).thenReturn(Optional.of("hash"));
         when(files.fingerprint(Path.of("file.pdf"))).thenReturn("hash");
     }
@@ -141,5 +143,31 @@ class SiteMaterialServiceTest {
         assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).hasFieldOrPropertyWithValue("errorCode",ErrorCode.UPLOAD_NOT_FOUND);
         verify(repository,never()).replaceSummaries(anyLong(),anyLong(),anyList(),anyLong());
         assertThat(service.read(owner,5).material()).isEqualTo(material);
+    }
+
+    @Test void 요약_수정_성공시_원본_사본을_반납한다() {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(repository.replaceSummaries(5,0,List.of(),1)).thenReturn(true);
+        service.replaceSummary(owner,5,0,List.of());
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_지문이_다르거나_없어도_원본_사본을_반납한다() throws Exception {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(files.fingerprint(Path.of("file.pdf"))).thenReturn("changed-hash");
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(CustomException.class);
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_지문_읽기_실패에도_원본_사본을_반납한다() throws Exception {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(files.fingerprint(Path.of("file.pdf"))).thenThrow(new java.io.IOException("synthetic read failure"));
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(CustomException.class);
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_트랜잭션_실패에도_원본_사본을_반납한다() {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        doThrow(new TransactionSystemException("synthetic commit failure")).when(tx).commit(any());
+        when(repository.replaceSummaries(5,0,List.of(),1)).thenReturn(true);
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(TransactionSystemException.class);
+        verify(summaryCopy).close();
     }
 }

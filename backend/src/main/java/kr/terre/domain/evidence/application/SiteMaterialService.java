@@ -117,8 +117,7 @@ public class SiteMaterialService {
                 || rows.stream().anyMatch(r -> r==null || material.pageCount()==null || r.sourcePage()>material.pageCount()))
             throw new CustomException(ErrorCode.INVALID_REQUEST,"사후조사 요약표와 원본 쪽을 확인해 주세요.");
         // 사라진 원본을 근거로 새 내용을 등록하지 않는다. 과거 요약·승인은 그대로 조회한다.
-        var source=uploads.download(actor,material.uploadId());
-        try {
+        try (var source=uploads.download(actor,material.uploadId())) {
             String original=materials.originalFingerprint(id).orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
             if(!original.equals(files.fingerprint(source.path()))) throw new CustomException(ErrorCode.UPLOAD_NOT_FOUND);
         } catch(java.io.IOException e) { throw new CustomException(ErrorCode.UPLOAD_NOT_FOUND); }
