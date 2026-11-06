@@ -35,6 +35,15 @@ dependencies {
 	// 보고서 내보내기: Excel(Apache POI), PDF(OpenPDF, 한글 글꼴은 나눔고딕 OFL)
 	implementation 'org.apache.poi:poi-ooxml:5.4.1'
 	implementation 'com.github.librepdf:openpdf:2.0.3'
+	// 첨부 파일 오브젝트 스토리지(S3 호환). 지금은 RustFS 를 가리키고, 나중에 엔드포인트만 바꾸면 관리형 S3 로 간다
+	implementation platform('software.amazon.awssdk:bom:2.47.5')
+	implementation('software.amazon.awssdk:s3') {
+		// 비동기(Netty) 클라이언트는 쓰지 않는다. direct buffer 가 힙 밖에서 늘어 mem_limit 2g 를 넘기면
+		// JVM OOM 이 아니라 Docker 가 컨테이너를 죽인다. 업로드는 동기 S3Client 로만 한다
+		exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+	}
+	// 동기 S3Client 가 쓰는 HTTP 구현
+	implementation 'software.amazon.awssdk:apache-client'
 	// getter·생성자·빌더 같은 반복 코드를 어노테이션으로 줄인다 (버전은 Spring Boot 가 맞춰 줘요)
 	compileOnly 'org.projectlombok:lombok'
 	annotationProcessor 'org.projectlombok:lombok'

@@ -13,10 +13,11 @@ import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.domain.evidence.model.PdfAnalysisRepository;
 import kr.terre.domain.evidence.model.PdfScreener;
 import kr.terre.domain.evidence.model.UploadRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -25,7 +26,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PdfAnalysisService {
     private final UploadService uploads;
-    private final kr.terre.domain.evidence.model.FileStore files;
+    private final AttachmentStore files;
     private final UploadRepository uploadRepository;
     private final IndicatorInputService indicators;
     private final PdfAnalysisRepository analyses;
@@ -39,7 +40,13 @@ public class PdfAnalysisService {
 
     public PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids, boolean retry) {
         materials.checkAnalysis(actor, uploadId);
-        var file = uploads.download(actor, uploadId);
+        // 사본은 분석이 끝날 때까지 쓴다. 닫아야 용량 정리가 치울 수 있다
+        try (var file = uploads.download(actor, uploadId)) {
+            return analyze(actor, uploadId, ids, retry, file);
+        }
+    }
+
+    private PdfAnalysis analyze(Actor actor, long uploadId, List<Long> ids, boolean retry, UploadService.Download file) {
         var upload = uploadRepository.find(uploadId)
                 .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
         if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(i -> i == null || i <= 0)
@@ -175,8 +182,7 @@ public class PdfAnalysisService {
         if (ranges.stream().anyMatch(range -> range.status() != PdfAnalysis.RangeStatus.OCR_MATCHED)) {
             throw new CustomException(ErrorCode.INVALID_REQUEST, "OCR에서 대조된 측정 범위만 공시 근거로 등록할 수 있습니다.");
         }
-        var file = uploads.download(actor, analysis.uploadId());
-        try {
+        try (var file = uploads.download(actor, analysis.uploadId())) {
             if (!analysis.fileSha256().equals(files.fingerprint(file.path()))) {
                 throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
             }
@@ -230,7 +236,8 @@ public class PdfAnalysisService {
     }
 
     public List<PdfAnalysis> list(Actor actor, long uploadId) {
-        uploads.download(actor, uploadId);
+        // 볼 수 있는 첨부인지만 확인한다. 파일은 읽지 않으므로 바로 놓아 준다
+        uploads.download(actor, uploadId).close();
         return analyses.findByUpload(uploadId);
     }
 
@@ -243,7 +250,9 @@ public class PdfAnalysisService {
         return render(uploads.download(actor,analysis.uploadId()),page,analysis.fileSha256());
     }
 
+    /** 넘겨받은 사본은 이 메서드가 닫는다(쪽 그림을 만들 때까지만 쓴다). */
     private byte[] render(UploadService.Download file,int page,String expectedHash) {
+        try(file) {
         if(page<1 || page>PdfAnalysis.MAX_PAGE_COUNT) throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 페이지는 1~500 사이로 골라 주세요.");
         try {
             if(expectedHash!=null && !expectedHash.equals(files.fingerprint(file.path()))) {
@@ -257,6 +266,7 @@ public class PdfAnalysisService {
             throw e;
         } catch(RuntimeException e) {
             throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
         }
     }
 

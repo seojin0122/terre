@@ -6,7 +6,7 @@ import java.util.Map;
 import kr.terre.domain.assessment.model.ActionRecommendationRepository;
 import kr.terre.domain.assessment.model.ActionRecommendations;
 import kr.terre.domain.assessment.model.ActionRecommendations.Group;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.exception.CustomException;

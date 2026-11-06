@@ -15,10 +15,10 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
@@ -35,7 +35,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 class UploadServiceTest {
 
 	@Mock UploadRepository uploadRepository;
-	@Mock FileStore fileStore;
+	@Mock AttachmentStore fileStore;
 	@Mock MaterialAccessService materialAccess;
 	@InjectMocks UploadService service;
 
@@ -46,9 +46,24 @@ class UploadServiceTest {
 		return () -> new ByteArrayInputStream(bytes);
 	}
 
+	/** 저장소가 열어 준 로컬 파일 대역. 로컬 구현은 원본이라 close 가 아무것도 하지 않는다. */
+	private static AttachmentStore.LocalCopy copy(Path path) {
+		return new AttachmentStore.LocalCopy() {
+
+			@Override
+			public Path path() {
+				return path;
+			}
+
+			@Override
+			public void close() {
+			}
+		};
+	}
+
 	@Test
 	void 기업_담당자가_올리면_기업_폴더에_저장하고_표에_원래_이름과_지문을_남긴다() throws Exception {
-		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new FileStore.Stored("/up/3/a.pdf", "ab12", 13));
+		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new AttachmentStore.Stored("/up/3/a.pdf", "ab12", 13));
 		when(uploadRepository.insert(3L, "근거.pdf", "application/pdf", 13, "/up/3/a.pdf", 10L, "ab12"))
 				.thenReturn(new UploadRepository.Saved(7L, OffsetDateTime.parse("2026-11-01T10:00:00+09:00")));
 
@@ -86,7 +101,7 @@ class UploadServiceTest {
 
 	@Test
 	void 표에_넣다가_실패하면_저장한_파일을_지우고_실패를_그대로_알린다() throws Exception {
-		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new FileStore.Stored("/up/3/a.pdf", "ab12", 13));
+		when(fileStore.save(eq(3L), eq("pdf"), any())).thenReturn(new AttachmentStore.Stored("/up/3/a.pdf", "ab12", 13));
 		when(uploadRepository.insert(anyLong(), anyString(), anyString(), anyLong(), anyString(), anyLong(), anyString()))
 				.thenThrow(new DataIntegrityViolationException("db down"));
 
@@ -101,8 +116,8 @@ class UploadServiceTest {
 		// 준비(Given): 3번 기업이 올린 파일이 표와 디스크에 있다
 		Path stored = Path.of("/up/3/a.pdf");
 		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "근거.pdf",
-				"application/pdf", "/up/3/a.pdf")));
-		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.of(stored));
+				"application/pdf", "3/a.pdf")));
+		when(fileStore.open("3/a.pdf")).thenReturn(Optional.of(copy(stored)));
 
 		// 실행(When)+검증(Then): 같은 기업 담당자 · 컨설턴트 · 관리자 모두 원래 이름과 형식으로 받는다
 		for (Actor actor : List.of(corp, new Actor(20L, MemberRole.CONSULTANT, null),
@@ -134,8 +149,8 @@ class UploadServiceTest {
 	void 없는_번호나_디스크에서_사라진_파일은_404다() {
 		when(uploadRepository.find(70L)).thenReturn(Optional.empty());
 		when(uploadRepository.find(7L)).thenReturn(Optional.of(new UploadRepository.StoredUpload(7L, 3L, "a.pdf",
-				"application/pdf", "/up/3/a.pdf")));
-		when(fileStore.find("/up/3/a.pdf")).thenReturn(Optional.empty());
+				"application/pdf", "3/a.pdf")));
+		when(fileStore.open("3/a.pdf")).thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> service.download(corp, 70L))
 				.isInstanceOf(CustomException.class)

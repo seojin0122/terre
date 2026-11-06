@@ -30,7 +30,7 @@ import kr.terre.domain.member.application.SignupRequest;
 import kr.terre.domain.member.application.SignupResult;
 import kr.terre.domain.member.application.SignupService;
 import kr.terre.domain.member.model.Member;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.domain.member.model.MyProfile;
 import kr.terre.domain.member.model.OrgRef;

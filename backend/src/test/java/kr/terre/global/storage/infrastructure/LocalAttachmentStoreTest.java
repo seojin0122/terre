@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.infrastructure;
+package kr.terre.global.storage.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,25 +20,28 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
-class LocalFileStoreTest {
+class LocalAttachmentStoreTest {
 
 	@TempDir
 	Path root;
 
 	@Test
-	void 정상_저장하면_바이트와_크기_SHA256_및_절대경로를_유지한다() throws Exception {
+	void 정상_저장하면_상대_키와_바이트_크기_SHA256_을_유지한다() throws Exception {
 		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
-		LocalFileStore store = store();
+		LocalAttachmentStore store = store();
 
 		var saved = store.save(7L, "pdf", new ByteArrayInputStream(content));
-		Path path = Path.of(saved.storagePath());
 
-		assertThat(path).isAbsolute().startsWith(root.resolve("7"));
-		assertThat(Files.readAllBytes(path)).isEqualTo(content);
+		// 서버 디스크 경로가 아니라 저장소 안의 상대 키를 돌려준다(오브젝트 스토리지로 바꿔도 같은 값)
+		assertThat(saved.storagePath()).startsWith("7/").endsWith(".pdf");
+		assertThat(Path.of(saved.storagePath())).isRelative();
 		assertThat(saved.sizeBytes()).isEqualTo(content.length);
 		assertThat(saved.sha256()).isEqualTo(HexFormat.of().formatHex(
 				MessageDigest.getInstance("SHA-256").digest(content)));
-		assertThat(store.find(saved.storagePath())).contains(path);
+		// 돌려준 키로 바로 열 수 있어야 한다
+		try (var opened = store.open(saved.storagePath()).orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
 	}
 
 	@Test
@@ -86,8 +89,60 @@ class LocalFileStoreTest {
 		}
 	}
 
-	private LocalFileStore store() {
-		return new LocalFileStore(new TerreProperties("unused-test-key", 30, 14, false,
+	@Test
+	void 상대_키로_저장한_파일을_열어_읽을_수_있다() throws Exception {
+		byte[] content = "%PDF-1.7\n합성 근거 파일".getBytes(StandardCharsets.UTF_8);
+		Files.createDirectories(root.resolve("7"));
+		Files.write(root.resolve("7").resolve("a1b2.pdf"), content);
+
+		try (var opened = store().open("7/a1b2.pdf").orElseThrow()) {
+			assertThat(Files.readAllBytes(opened.path())).isEqualTo(content);
+		}
+	}
+
+	@Test
+	void 저장소_밖을_가리키는_키는_열리지_않는다() throws Exception {
+		Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
+				"바깥 파일".getBytes(StandardCharsets.UTF_8));
+		Files.createDirectories(root.resolve("7"));
+		LocalAttachmentStore store = store();
+
+		assertThat(store.open("../바깥/비밀.pdf")).isEmpty();
+		assertThat(store.open("7/../../바깥/비밀.pdf")).isEmpty();
+		assertThat(store.open("7\\..\\..\\바깥\\비밀.pdf")).isEmpty();
+		assertThat(store.open(root.getParent().resolve("바깥").resolve("비밀.pdf").toString())).isEmpty();
+	}
+
+	@Test
+	void 저장소_안의_심볼릭_링크가_밖을_가리키면_열리지_않는다() throws Exception {
+		Path outside = Files.write(Files.createDirectories(root.getParent().resolve("바깥")).resolve("비밀.pdf"),
+				"바깥 파일".getBytes(StandardCharsets.UTF_8));
+		Path dir = Files.createDirectories(root.resolve("7"));
+		Path link = dir.resolve("link.pdf");
+		try {
+			Files.createSymbolicLink(link, outside);
+		} catch (IOException | UnsupportedOperationException e) {
+			// 윈도우는 권한이 없으면 심링크를 못 만든다. 그 환경에서는 이 검사를 건너뛴다
+			org.junit.jupiter.api.Assumptions.abort("심볼릭 링크를 만들 수 없는 환경입니다: " + e);
+			return;
+		}
+
+		// 키 모양은 멀쩡하고 파일도 있지만, 실제 경로가 저장소 밖이라 열어 주면 안 된다
+		assertThat(store().open("7/link.pdf")).isEmpty();
+	}
+
+	@Test
+	void 없는_키나_폴더를_가리키는_키는_빈_값이다() throws Exception {
+		Files.createDirectories(root.resolve("7"));
+		LocalAttachmentStore store = store();
+
+		assertThat(store.open("7/없는파일.pdf")).isEmpty();
+		assertThat(store.open("7")).isEmpty();
+		assertThat(store.open("")).isEmpty();
+	}
+
+	private LocalAttachmentStore store() {
+		return new LocalAttachmentStore(new TerreProperties("unused-test-key", 30, 14, false,
 				null, null, root.toString(), null, null, null));
 	}
 

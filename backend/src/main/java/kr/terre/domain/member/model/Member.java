@@ -1,5 +1,7 @@
 package kr.terre.domain.member.model;
 
+import kr.terre.global.security.actor.MemberRole;
+
 /** 회원 도메인 객체. 로그인 가능 여부 같은 업무 규칙을 여기에 둔다. */
 public record Member(
 		Long id,

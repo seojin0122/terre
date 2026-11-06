@@ -5,10 +5,10 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
@@ -32,15 +32,30 @@ public class UploadService {
 	// 첨부 파일 표 저장소 포트
 	private final UploadRepository uploadRepository;
 	// 파일을 디스크에 두는 포트
-	private final FileStore fileStore;
+	private final AttachmentStore fileStore;
 	private final MaterialAccessService materialAccess;
 
 	/** 올린 결과: 번호 · 원래 파일 이름 · 크기 · 올린 시각 */
 	public record Uploaded(long id, String fileName, long sizeBytes, OffsetDateTime uploadedAt) {
 	}
 
-	/** 내려받을 파일: 저장 위치(응답으로 내보내지 않는다) · 원래 파일 이름 · 파일 형식 */
-	public record Download(Path path, String fileName, String mime) {
+	/**
+	 * 내려받을 파일: 저장소가 열어 준 사본(응답으로 내보내지 않는다) · 원래 파일 이름 · 파일 형식.
+	 *
+	 * <p>다 쓰면 닫아야 한다. 오브젝트 저장에서는 캐시 사본이라, 닫기 전까지는 용량 정리가 건드리지
+	 * 않는다. 닫지 않으면 그 사본이 영영 정리되지 않는다.
+	 */
+	public record Download(AttachmentStore.LocalCopy file, String fileName, String mime) implements AutoCloseable {
+
+		/** 읽을 수 있는 실제 파일 위치 */
+		public Path path() {
+			return file.path();
+		}
+
+		@Override
+		public void close() {
+			file.close();
+		}
 	}
 
 	/**
@@ -53,11 +68,12 @@ public class UploadService {
 		UploadRepository.StoredUpload upload = uploadRepository.find(uploadId)
 				.filter(found -> canSee(actor, found.orgId()))
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
-		// 2) 디스크에 파일이 남아 있어야 한다
-		Path path = fileStore.find(upload.storagePath())
+		// 2) 저장소에 파일이 남아 있어야 한다. 키로만 열어 호출부가 경로를 다루지 않게 한다
+		AttachmentStore.LocalCopy file = fileStore.open(upload.storagePath())
 				.orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_NOT_FOUND));
-		// 3) 위치와 원래 이름 · 형식을 돌려준다
-		return new Download(path, upload.fileName(), upload.mime());
+		// 3) 사본과 원래 이름 · 형식을 돌려준다. 닫는 책임은 받는 쪽에 있다
+		//    (컨트롤러는 응답을 다 보낸 뒤, 분석은 다 쓴 뒤 닫는다)
+		return new Download(file, upload.fileName(), upload.mime());
 	}
 
 	/** 기업 담당자는 자기 기업 것만, 직원(컨설턴트 · 관리자)은 모든 기업 것을 볼 수 있다. */
@@ -106,7 +122,7 @@ public class UploadService {
 			throw new CustomException(ErrorCode.UPLOAD_TYPE_INVALID, "파일 내용이 확장자와 맞지 않습니다.");
 		}
 		// 5) 기업별 폴더에 새 이름으로 저장한다
-		FileStore.Stored stored = store(actor.orgId(), extension, content);
+		AttachmentStore.Stored stored = store(actor.orgId(), extension, content);
 		Prepared prepared = new Prepared(fileName, mime, stored);
 		if (stored.sizeBytes() <= 0 || stored.sizeBytes() > maxBytes) {
 			discard(prepared);
@@ -127,7 +143,7 @@ public class UploadService {
 		catch (RuntimeException cleanupFailure) { log.warn("실패한 신규 첨부 파일 정리 실패"); }
 	}
 
-	record Prepared(String fileName, String mime, FileStore.Stored stored) {}
+	record Prepared(String fileName, String mime, AttachmentStore.Stored stored) {}
 
 	/** 폴더 부분을 뺀 파일 이름. 이름이 없으면 "file", 너무 길면 400 */
 	private static String fileNameOf(String originalName) {
@@ -154,7 +170,7 @@ public class UploadService {
 	}
 
 	/** 파일을 저장소에 둔다 */
-	private FileStore.Stored store(long orgId, String extension, InputStreamSource content) {
+	private AttachmentStore.Stored store(long orgId, String extension, InputStreamSource content) {
 		try (InputStream in = content.getInputStream()) {
 			return fileStore.save(orgId, extension, in);
 		} catch (IOException e) {

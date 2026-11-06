@@ -1,7 +1,5 @@
 package kr.terre.domain.evidence.infrastructure.repository;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -11,10 +9,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import kr.terre.TerreProperties;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
 import kr.terre.domain.evidence.model.PdfAnalysis;
+import kr.terre.global.storage.AttachmentStore;
+import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
@@ -22,16 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** 자료를 같은 읽기 시점으로 모으고, 원본 경로는 외부 응답·분석 요청 본문에 포함하지 않는다. */
+/**
+ * 자료를 같은 읽기 시점으로 모은다. 저장소 키만 다루고 파일을 어디서 어떻게 여는지는 저장소가 정한다.
+ * 저장 위치는 외부 응답·분석 요청 본문에 포함하지 않는다.
+ */
 @Repository
+@RequiredArgsConstructor
 public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    private final Path root;
-    private final kr.terre.domain.evidence.model.FileStore files;
-    public JdbcCompanyEvidenceSources(JdbcTemplate jdbc,ObjectMapper json,TerreProperties properties,kr.terre.domain.evidence.model.FileStore files) {
-        this.jdbc=jdbc;this.json=json;this.files=files;root=Path.of(properties.uploadDir()).toAbsolutePath().normalize();
-    }
+    private final AttachmentStore files;
 
     @Override
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -199,28 +198,24 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     }
 
     private String fingerprint(long org,Document document) {
-        try {
-            var path=open(org,document);
-            return path.isPresent()?files.fingerprint(path.get()):"FILE_UNAVAILABLE";
+        try(var copy=open(org,document).orElse(null)) {
+            return copy!=null?files.fingerprint(copy.path()):"FILE_UNAVAILABLE";
         } catch(Exception e) { return "FILE_UNAVAILABLE"; }
     }
 
     @Override
-    public Optional<Path> open(long orgId,Document document) {
-        List<String> paths=document.kind()==DocumentKind.UPLOAD
+    public Optional<AttachmentStore.LocalCopy> open(long orgId,Document document) {
+        // 1) 볼 수 있는 기업의 문서인지 확인하면서 저장소 키를 얻는다
+        List<String> keys=document.kind()==DocumentKind.UPLOAD
                 ?jdbc.query("SELECT storage_path FROM upload WHERE org_id=? AND id=?",
                     (r,n)->r.getString(1),orgId,document.id())
                 :jdbc.query("""
                     SELECT c.file_path FROM species_candidate c JOIN customer_project p ON p.id=c.project_id
                     WHERE p.org_id=? AND c.id=?
                     """,(r,n)->r.getString(1),orgId,document.id());
-        if(paths.isEmpty() || paths.get(0)==null) return Optional.empty();
-        try {
-            Path raw=Path.of(paths.get(0));
-            Path path=(raw.isAbsolute()?raw:root.resolve(raw)).normalize();
-            if(!path.startsWith(root) || !Files.isRegularFile(path)) return Optional.empty();
-            Path real=path.toRealPath();
-            return real.startsWith(root.toRealPath())?Optional.of(real):Optional.empty();
-        } catch(Exception e) { return Optional.empty(); }
+        if(keys.isEmpty() || keys.get(0)==null) return Optional.empty();
+        // 2) 파일을 여는 일도, 저장소 밖을 가리키는 키를 막는 일도 저장소가 한다.
+        //    여기서 upload-dir 아래 경로로 직접 풀면 오브젝트 저장에서는 늘 "파일 없음"이 된다
+        return files.open(keys.get(0));
     }
 }

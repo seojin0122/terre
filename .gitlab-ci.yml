@@ -96,11 +96,26 @@ backend-integration-test:
       alias: postgres
     - name: redis:7-alpine
       alias: redis
+    # 첨부 파일 오브젝트 스토리지(S15P31C107-143). 버전을 고정해 CI 결과가 이미지 갱신으로 흔들리지 않게 한다.
+    # 데이터 경로는 명령 인자로 준다(공식 문서 방식).
+    - name: rustfs/rustfs:1.0.4
+      alias: rustfs
+      command: ["/data"]
   variables:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/backend/.gradle
     POSTGRES_DB: terre_tiles_test
     POSTGRES_USER: terre_test
     POSTGRES_PASSWORD: ci-only-terre-test
+    # 저장소 자격증명은 CI 안에서만 쓰는 임시 값이다. 운영 값(.env)과 절대 같게 두지 않는다.
+    RUSTFS_ACCESS_KEY: ci-only-storage-key
+    RUSTFS_SECRET_KEY: ci-only-storage-secret
+    RUSTFS_ADDRESS: ":9000"
+    RUSTFS_CONSOLE_ENABLE: "false"
+    RUSTFS_OBS_LOGGER_LEVEL: error
+    # 테스트는 서비스 alias 로 붙는다. 로컬의 localhost:9000 을 그대로 쓰면 CI 에서 접속이 안 된다.
+    STORAGE_ENDPOINT: http://rustfs:9000
+    STORAGE_ACCESS_KEY: ci-only-storage-key
+    STORAGE_SECRET_KEY: ci-only-storage-secret
     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/terre_tiles_test
     SPRING_DATASOURCE_USERNAME: terre_test
     SPRING_DATASOURCE_PASSWORD: ci-only-terre-test
@@ -118,6 +133,14 @@ backend-integration-test:
       - backend/.gradle/
     policy: pull
   script:
+    # GitLab 은 서비스가 준비됐는지 기다려 주지 않는다. 저장소가 뜨기 전에 테스트가 시작되면
+    # 접속 실패로 전부 깨지므로, 포트가 열릴 때까지 기다리고 안 열리면 여기서 실패시킨다.
+    - |
+      for i in $(seq 1 60); do
+        (exec 3<>/dev/tcp/rustfs/9000) 2>/dev/null && { echo "rustfs 준비됨 (${i}회 시도)"; break; }
+        [ "$i" = 60 ] && { echo "rustfs 가 뜨지 않았다"; exit 1; }
+        sleep 2
+      done
     - cd backend
     - chmod +x gradlew
     - ./gradlew --no-daemon integrationTest

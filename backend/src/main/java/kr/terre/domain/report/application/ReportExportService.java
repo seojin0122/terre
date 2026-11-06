@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import kr.terre.domain.evidence.application.MaterialAccessService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.domain.report.model.ExportJob;
 import kr.terre.domain.report.model.ReportExporter;

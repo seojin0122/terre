@@ -2,7 +2,7 @@ package kr.terre.domain.member.application;
 
 import kr.terre.domain.member.model.Member;
 import kr.terre.domain.member.model.MemberRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.MyProfile;
 import kr.terre.domain.member.model.OrgRef;
 import kr.terre.domain.organization.model.OrganizationRepository;

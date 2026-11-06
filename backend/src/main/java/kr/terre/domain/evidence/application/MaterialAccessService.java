@@ -3,7 +3,7 @@ package kr.terre.domain.evidence.application;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview;
 import kr.terre.domain.evidence.model.SiteMaterialRepository;
 import kr.terre.domain.evidence.model.SiteMaterial;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.global.exception.CustomException;

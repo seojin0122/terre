@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.List;
 import kr.terre.domain.evidence.model.CompanyEvidenceAnalyzer;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview;
+import kr.terre.global.http.BoundedHttpExchange;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;

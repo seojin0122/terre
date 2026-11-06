@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import kr.terre.domain.disclosure.model.OrgFrameworkRepository;
 import kr.terre.domain.member.application.OnboardingService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.UserType;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.AfterEach;

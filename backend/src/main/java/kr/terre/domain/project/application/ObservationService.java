@@ -5,7 +5,7 @@ import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.ObservationCsv;
 import kr.terre.domain.project.model.ObservationRepository;
 import kr.terre.domain.project.model.Project;

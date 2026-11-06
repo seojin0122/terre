@@ -8,6 +8,7 @@ import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -19,7 +20,7 @@ public class CompanyReviewWorker {
     private final CompanyEvidenceSources sources;
     private final PdfAnalysisService pdfs;
     private final PdfScreener screener;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final CompanyEvidenceAnalyzer analyzer;
     private final CompanyReviewSourceChunks sourceChunks;
     private final MaterialAccessService materials;
@@ -108,9 +109,9 @@ public class CompanyReviewWorker {
     private DocumentResult analyze(Actor actor,long org,Document doc,String ref,List<PdfAnalysis.Definition> definitions,boolean retry) {
         if(!doc.fileName().toLowerCase(Locale.ROOT).endsWith(".pdf"))
             return new DocumentResult(ref,"UNSUPPORTED",null,List.of(),definitions,"MANUAL_REVIEW_REQUIRED");
-        try {
-            var path=sources.open(org,doc);
-            if(path.isEmpty() || !files.fingerprint(path.get()).equals(doc.fingerprint()))
+        // 사본을 쓰는 동안만 연다(오브젝트 저장에서는 내려받은 사본이라 수명이 있다)
+        try(var copy=sources.open(org,doc).orElse(null)) {
+            if(copy==null || !files.fingerprint(copy.path()).equals(doc.fingerprint()))
                 return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"FILE_CHANGED_OR_UNAVAILABLE");
             if(doc.kind()==DocumentKind.UPLOAD) {
                 var ids=definitions.stream().map(PdfAnalysis.Definition::id).toList();
@@ -121,7 +122,7 @@ public class CompanyReviewWorker {
                     return new DocumentResult(ref,"FAILED",pdf.id(),List.of(),definitions,"INDICATORS_CHANGED");
                 return new DocumentResult(ref,pdf.status().name(),pdf.id(),pdf.candidates(),definitions,pdf.errorCode());
             }
-            var result=screener.analyze(path.get(),doc.fileName(),definitions);
+            var result=screener.analyze(copy.path(),doc.fileName(),definitions);
             return new DocumentResult(ref,result.status().name(),null,result.candidates(),definitions,result.errorCode());
         } catch(Exception e) {
             return new DocumentResult(ref,"FAILED",null,List.of(),definitions,"DOCUMENT_PROCESSING_FAILED");

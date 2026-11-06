@@ -1,7 +1,7 @@
 package kr.terre.domain.project.application;
 
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.Project;
 import kr.terre.domain.project.model.ProjectCustomer;
 import kr.terre.domain.project.model.ProjectRepository;

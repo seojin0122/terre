@@ -283,11 +283,34 @@ class UploadHttpIntegrationTest {
 		HttpResponse<byte[]> none = 내려받는다(corpA, missing);
 		assertThat(none.statusCode()).isEqualTo(404);
 		assertThat(mapper.readTree(none.body()).get("code").asString()).isEqualTo("UPLOAD_NOT_FOUND");
+	}
 
+	@Test
+	void 범위를_지정해_부분만_내려받을_수_있다() throws Exception {
+		// 500MiB PDF 의 이어받기가 이 길을 쓴다. 응답 타입을 바꾸면서 조용히 깨지기 쉽다
+		byte[] content = pdf();
+		long id = json(올린다(corpA, "근거.pdf", "application/pdf", content)).get("id").asLong();
+
+		HttpResponse<byte[]> part = 부분_내려받는다(corpA, id, "bytes=0-2");
+
+		assertThat(part.statusCode()).isEqualTo(206);
+		assertThat(part.body()).isEqualTo(java.util.Arrays.copyOfRange(content, 0, 3));
+		assertThat(part.headers().firstValue("Content-Range"))
+				.contains("bytes 0-2/" + content.length);
+
+		// 파일 크기를 넘는 범위는 416
+		assertThat(부분_내려받는다(corpA, id, "bytes=" + (content.length + 10) + "-").statusCode()).isEqualTo(416);
+		// 범위를 안 주면 그대로 200 전체
+		assertThat(내려받는다(corpA, id).statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void 디스크에서_파일이_사라지면_404다() throws Exception {
 		// 준비(Given): 올린 뒤 디스크에서 파일이 사라졌다
 		long id = json(올린다(corpA, "근거.pdf", "application/pdf", pdf())).get("id").asLong();
 		String storagePath = jdbc.queryForObject("select storage_path from upload where id = ?", String.class, id);
-		Files.delete(Path.of(storagePath));
+		// storagePath 는 저장소 키(상대 위치)다. 실제 파일은 저장소 폴더에서 키로 찾아 지운다
+		Files.delete(uploadDir.toAbsolutePath().normalize().resolve(storagePath));
 
 		// 실행(When)+검증(Then): 표에 줄이 있어도 404 이고, 응답에 내부 저장 위치가 없다
 		HttpResponse<byte[]> gone = 내려받는다(corpA, id);
@@ -335,6 +358,12 @@ class UploadHttpIntegrationTest {
 
 	private HttpResponse<byte[]> 내려받는다(String cookie, long id) throws Exception {
 		return http.send(요청("/api/v1/uploads/" + id + "/file", cookie).GET().build(), BodyHandlers.ofByteArray());
+	}
+
+	/** Range 머리를 달아 부분만 받는다(이어받기·대용량 PDF 가 쓰는 길). */
+	private HttpResponse<byte[]> 부분_내려받는다(String cookie, long id, String range) throws Exception {
+		return http.send(요청("/api/v1/uploads/" + id + "/file", cookie).header("Range", range).GET().build(),
+				BodyHandlers.ofByteArray());
 	}
 
 	/** 브라우저처럼 파일 이름을 UTF-8 그대로 싣는다. */

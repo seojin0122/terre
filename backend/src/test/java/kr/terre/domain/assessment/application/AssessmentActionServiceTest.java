@@ -18,7 +18,7 @@ import java.util.Optional;
 import kr.terre.domain.assessment.model.ActionRecommendationRepository;
 import kr.terre.domain.assessment.model.ActionRecommendationRepository.Stored;
 import kr.terre.domain.assessment.model.ActionRecommendations.Recommendation;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.domain.setting.application.IssueAccessService.Context;
 import kr.terre.domain.setting.application.IssueAccessService.Selection;

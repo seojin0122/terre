@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.UUID;
 import kr.terre.domain.assessment.model.HexCell;
 import kr.terre.domain.assessment.model.HexMapRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.AfterAll;

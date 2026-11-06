@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.infrastructure;
+package kr.terre.global.http;
 
 import java.io.ByteArrayOutputStream;
 import java.net.http.HttpClient;
@@ -15,9 +15,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /** 본문 수신·크기 제한·해석을 같은 기한에 포함하고, 중단 시 HTTP 구독도 취소한다. */
-final class BoundedHttpExchange {
+public final class BoundedHttpExchange {
     private BoundedHttpExchange() {}
-    static <T> T send(HttpClient client,HttpRequest request,Duration timeout,int maxBytes,
+    public static <T> T send(HttpClient client,HttpRequest request,Duration timeout,int maxBytes,
             Function<HttpResponse<byte[]>,T> decode) throws Exception {
         long deadline=System.nanoTime()+timeout.toNanos();
         var subscriber=new AtomicReference<Body>();
@@ -34,7 +34,7 @@ final class BoundedHttpExchange {
             var body=subscriber.get();if(body!=null) body.cancel();
         }
     }
-    static final class TooLarge extends RuntimeException {}
+    public static final class TooLarge extends RuntimeException {}
     private static final class Body implements HttpResponse.BodySubscriber<byte[]> {
         private final int limit;
         private final ByteArrayOutputStream bytes=new ByteArrayOutputStream();

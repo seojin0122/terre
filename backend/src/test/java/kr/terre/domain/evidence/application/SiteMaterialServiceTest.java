@@ -1,5 +1,6 @@
 package kr.terre.domain.evidence.application;
 
+import kr.terre.global.storage.AttachmentStore;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -8,7 +9,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.evidence.model.*;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
@@ -21,29 +22,39 @@ import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class SiteMaterialServiceTest {
+    private final AttachmentStore.LocalCopy summaryCopy=mock(AttachmentStore.LocalCopy.class);
     private final UploadService uploads=mock(UploadService.class);
     private final SiteMaterialRepository repository=mock(SiteMaterialRepository.class);
     private final SiteAccess sites=mock(SiteAccess.class);
-    private final FileStore files=mock(FileStore.class);
+    private final AttachmentStore files=mock(AttachmentStore.class);
     private final MaterialPdfReader pdf=mock(MaterialPdfReader.class);
     private final PlatformTransactionManager tx=mock(PlatformTransactionManager.class);
     private final MaterialTransactionFailure transactionFailure=mock(MaterialTransactionFailure.class);
     private final SiteMaterialService service=new SiteMaterialService(uploads,repository,sites,files,pdf,tx,transactionFailure);
     private final Actor owner=new Actor(1,MemberRole.CORP,2L);
     private final SiteMaterial.Metadata metadata=new SiteMaterial.Metadata(SiteMaterial.Type.POST_SURVEY,2025,"2차년도",null,"전체 지구");
-    private final UploadService.Prepared staged=new UploadService.Prepared("원본.pdf","application/pdf",new FileStore.Stored("file.pdf","hash",10));
+    private final UploadService.Prepared staged=new UploadService.Prepared("원본.pdf","application/pdf",new AttachmentStore.Stored("file.pdf","hash",10));
     private final SiteMaterial material=new SiteMaterial(5,2,3,4,SiteMaterial.Type.POST_SURVEY,2025,"2차년도",null,"전체 지구",2,0,OffsetDateTime.now(),OffsetDateTime.now());
+
+    /** 저장소가 열어 준 사본 대역. 닫아도 파일을 지우지 않는다. */
+    private static AttachmentStore.LocalCopy copy(Path path) {
+        return new AttachmentStore.LocalCopy() {
+            @Override public Path path() { return path; }
+            @Override public void close() { }
+        };
+    }
 
     @BeforeEach void prepare() throws Exception {
         when(tx.getTransaction(any())).thenAnswer(i->new SimpleTransactionStatus());
         when(sites.orgIdOf(owner,3)).thenReturn(2L);
         when(sites.belongsToOrg(3,2)).thenReturn(true);
         when(uploads.stage(eq(owner),anyString(),anyLong(),any())).thenReturn(staged);
-        when(files.find("file.pdf")).thenReturn(Optional.of(Path.of("file.pdf")));
+        when(files.open("file.pdf")).thenReturn(Optional.of(copy(Path.of("file.pdf"))));
         when(pdf.pageCount(Path.of("file.pdf"))).thenReturn(2);
         when(uploads.persist(owner,staged)).thenReturn(new UploadService.Uploaded(4,"원본.pdf",10,OffsetDateTime.now()));
         when(repository.insert(2,3,4,metadata,2,1)).thenReturn(material);
-        when(uploads.download(owner,4)).thenReturn(new UploadService.Download(Path.of("file.pdf"),"원본.pdf","application/pdf"));
+        when(summaryCopy.path()).thenReturn(Path.of("file.pdf"));
+        when(uploads.download(owner,4)).thenReturn(new UploadService.Download(summaryCopy,"원본.pdf","application/pdf"));
         when(repository.originalFingerprint(5)).thenReturn(Optional.of("hash"));
         when(files.fingerprint(Path.of("file.pdf"))).thenReturn("hash");
     }
@@ -132,5 +143,31 @@ class SiteMaterialServiceTest {
         assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).hasFieldOrPropertyWithValue("errorCode",ErrorCode.UPLOAD_NOT_FOUND);
         verify(repository,never()).replaceSummaries(anyLong(),anyLong(),anyList(),anyLong());
         assertThat(service.read(owner,5).material()).isEqualTo(material);
+    }
+
+    @Test void 요약_수정_성공시_원본_사본을_반납한다() {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(repository.replaceSummaries(5,0,List.of(),1)).thenReturn(true);
+        service.replaceSummary(owner,5,0,List.of());
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_지문이_다르거나_없어도_원본_사본을_반납한다() throws Exception {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(files.fingerprint(Path.of("file.pdf"))).thenReturn("changed-hash");
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(CustomException.class);
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_지문_읽기_실패에도_원본_사본을_반납한다() throws Exception {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        when(files.fingerprint(Path.of("file.pdf"))).thenThrow(new java.io.IOException("synthetic read failure"));
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(CustomException.class);
+        verify(summaryCopy).close();
+    }
+    @Test void 요약_트랜잭션_실패에도_원본_사본을_반납한다() {
+        when(repository.find(5)).thenReturn(Optional.of(material));
+        doThrow(new TransactionSystemException("synthetic commit failure")).when(tx).commit(any());
+        when(repository.replaceSummaries(5,0,List.of(),1)).thenReturn(true);
+        assertThatThrownBy(()->service.replaceSummary(owner,5,0,List.of())).isInstanceOf(TransactionSystemException.class);
+        verify(summaryCopy).close();
     }
 }

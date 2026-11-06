@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.model.AreaHit;
 import kr.terre.domain.site.model.AreaLayerSummary;
 import kr.terre.domain.site.model.EnergyMode;

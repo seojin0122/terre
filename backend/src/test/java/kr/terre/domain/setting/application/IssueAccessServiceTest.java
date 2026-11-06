@@ -2,7 +2,7 @@ package kr.terre.domain.setting.application;
 
 import static org.assertj.core.api.Assertions.*;
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.model.IssueAccessRepository;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;

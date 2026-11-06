@@ -3,7 +3,6 @@ package kr.terre.global.security.actor;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;

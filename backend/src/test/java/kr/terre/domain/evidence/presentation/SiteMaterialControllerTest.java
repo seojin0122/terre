@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import kr.terre.domain.evidence.application.SiteMaterialService;
 import kr.terre.domain.evidence.model.SiteMaterial;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import org.junit.jupiter.api.BeforeEach;

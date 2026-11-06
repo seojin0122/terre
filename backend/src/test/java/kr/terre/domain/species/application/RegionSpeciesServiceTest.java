@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 
 import java.util.Arrays;
 import java.util.List;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.application.Settings;
 import kr.terre.domain.species.model.RegionSpecies;
 import kr.terre.domain.species.model.RegionSpeciesRepository;

@@ -5,10 +5,11 @@ import java.util.concurrent.Executor;
 import kr.terre.domain.evidence.model.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.organization.application.OrganizationService;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
+import kr.terre.global.storage.AttachmentStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -23,10 +24,10 @@ public class CompanyReviewService {
     private final OrganizationService organizations;
     private final CompanyReviewWorker worker;
     private final Executor executor;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final MaterialAccessService materials;
     public CompanyReviewService(CompanyReviewRepository reviews,CompanyEvidenceSources sources,PdfScreener screener,
-            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,FileStore files,
+            OrganizationService organizations,CompanyReviewWorker worker,@Qualifier("companyReviewExecutor")Executor executor,AttachmentStore files,
             MaterialAccessService materials) {
         this.reviews=reviews;this.sources=sources;this.screener=screener;this.organizations=organizations;
         this.worker=worker;this.executor=executor;this.files=files;
@@ -80,16 +81,19 @@ public class CompanyReviewService {
                 .findFirst().orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
         if(kind==DocumentKind.UPLOAD) materials.checkUploadRead(actor,documentId);
         if(page<1 || page>PdfAnalysis.MAX_PAGE_COUNT) throw new CustomException(ErrorCode.INVALID_REQUEST);
-        var path=sources.open(review.orgId(),document)
-                .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
-        try {
-            if(!files.fingerprint(path).equals(document.fingerprint())) throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
-        } catch(java.io.IOException e) { throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND); }
-        try {
-            return screener.renderPage(path,document.fileName(),page,document.fingerprint())
-                    .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
-        } catch(CustomException e) { throw e; }
-        catch(RuntimeException e) { throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE); }
+        // 사본을 쓰는 동안만 연다(오브젝트 저장에서는 내려받은 사본이라 수명이 있다)
+        try(var copy=sources.open(review.orgId(),document)
+                .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND))) {
+            var path=copy.path();
+            try {
+                if(!files.fingerprint(path).equals(document.fingerprint())) throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND);
+            } catch(java.io.IOException e) { throw new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND); }
+            try {
+                return screener.renderPage(path,document.fileName(),page,document.fingerprint())
+                        .orElseThrow(() -> new CustomException(ErrorCode.UPLOAD_PAGE_NOT_FOUND));
+            } catch(CustomException e) { throw e; }
+            catch(RuntimeException e) { throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE); }
+        }
     }
     private CompanyEvidenceReview authorizedReview(Actor actor,long id) {
         var review=reviews.find(id).orElseThrow(() -> new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND));

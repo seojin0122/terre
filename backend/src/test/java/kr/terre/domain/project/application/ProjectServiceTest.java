@@ -9,7 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.Project;
 import kr.terre.domain.project.model.ProjectRepository;
 import kr.terre.domain.project.model.StartMonth;

@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment;
 
+import kr.terre.global.security.actor.MemberRole;
 import static org.assertj.core.api.Assertions.*;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;

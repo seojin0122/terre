@@ -10,7 +10,7 @@ import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.inquiry.model.InquiryDraft;
 import kr.terre.domain.inquiry.model.InquiryReceipt;
 import kr.terre.domain.inquiry.model.InquiryRepository;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.setting.application.IssueAccessService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;

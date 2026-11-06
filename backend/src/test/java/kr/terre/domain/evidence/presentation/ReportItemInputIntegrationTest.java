@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import kr.terre.domain.evidence.model.UploadFileType;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import org.junit.jupiter.api.AfterEach;
@@ -581,8 +581,12 @@ class ReportItemInputIntegrationTest {
 		Map<String, Object> row = jdbc.queryForMap(
 				"select org_id, file_name, mime, size_bytes, storage_path, uploaded_by, sha256 from upload where id = ?", id);
 		assertThat(row).containsEntry("org_id", orgA).containsEntry("mime", "application/pdf");
-		Path stored = Path.of((String) row.get("storage_path"));
-		// 검증(Then): 기업 A 폴더 안에 저장되고, 내용과 지문이 올린 파일과 같다
+		// 검증(Then): DB 에는 저장소 키(상대 위치)만 남는다. 서버 디스크 경로를 넣지 않는다
+		String storageKey = (String) row.get("storage_path");
+		assertThat(storageKey).startsWith(orgA + "/");
+		assertThat(Path.of(storageKey)).isRelative();
+		// 실제 파일은 저장소 폴더에서 키로 찾는다(키 검증과 파일 접근을 섞지 않는다)
+		Path stored = uploadDir.toAbsolutePath().normalize().resolve(storageKey);
 		assertThat(stored.getParent()).isEqualTo(uploadDir.toAbsolutePath().normalize().resolve(String.valueOf(orgA)));
 		assertThat(Files.readAllBytes(stored)).isEqualTo(content);
 		assertThat(row.get("sha256")).isEqualTo(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));

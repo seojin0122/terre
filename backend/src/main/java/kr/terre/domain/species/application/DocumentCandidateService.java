@@ -1,7 +1,6 @@
 package kr.terre.domain.species.application;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.text.Normalizer;
 import java.util.HashSet;
 import java.util.List;
@@ -10,10 +9,9 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import kr.terre.TerreProperties;
-import kr.terre.domain.evidence.model.FileStore;
+import kr.terre.global.storage.AttachmentStore;
 import kr.terre.domain.evidence.model.UploadFileType;
-import kr.terre.domain.member.model.MemberRole;
+import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.ProjectRepository;
 import kr.terre.domain.species.model.CandidateRepository;
 import kr.terre.domain.species.model.CandidateRepository.DocumentUpload;
@@ -44,9 +42,8 @@ public class DocumentCandidateService {
 
     private final ProjectRepository projects;
     private final CandidateRepository candidates;
-    private final FileStore files;
+    private final AttachmentStore files;
     private final DocumentSpeciesScreener screener;
-    private final TerreProperties properties;
 
     @RequireRole({MemberRole.CONSULTANT, MemberRole.ADMIN})
     public ExtractResult upload(Actor actor, long projectId, String originalName, long size, InputStreamSource content) {
@@ -57,7 +54,7 @@ public class DocumentCandidateService {
         String displayName = name.length() <= 300 && !name.isEmpty() && !containsLocation(name)
                 ? name : "후보 문서" + (extension.equals("pdf") || extension.equals("docx") ? "." + extension : "");
         var attempt = new DocumentUpload(projectId, project.regionCode(), actor.memberId(), displayName, size, null, null);
-        FileStore.Stored stored = null;
+        AttachmentStore.Stored stored = null;
         boolean retained = false;
         try {
             if (size <= 0 || name.length() > 300) throw new CustomException(ErrorCode.INVALID_REQUEST, "파일 이름과 내용을 확인해 주세요.");
@@ -70,18 +67,19 @@ public class DocumentCandidateService {
                 stored = files.save(project.orgId(), extension, input);
             }
             if (stored.sizeBytes() != size) throw new CustomException(ErrorCode.CANDIDATE_DOCUMENT_INVALID);
-            var root = Path.of(properties.uploadDir()).toAbsolutePath().normalize();
-            var path = Path.of(stored.storagePath()).toAbsolutePath().normalize();
-            if (!path.startsWith(root) || !path.toRealPath().startsWith(root.toRealPath()))
-                throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
             var dictionary = candidates.endangeredNames();
             if (dictionary.size() > 5000) throw new CustomException(ErrorCode.CANDIDATE_DOCUMENT_LIMIT);
-            var result = screener.extract(path, displayName, dictionary);
+            // 저장소가 키로 열어 준 파일만 읽는다. 경로가 저장소 밖을 가리키는지는 저장소가 판단한다
+            DocumentSpeciesScreener.Result result;
+            try (var opened = files.open(stored.storagePath())
+                    .orElseThrow(() -> new CustomException(ErrorCode.SERVICE_UNAVAILABLE))) {
+                result = screener.extract(opened.path(), displayName, dictionary);
+            }
             String fileKind = extension.toUpperCase(Locale.ROOT);
             int readUnits = validatedReadUnits(result, fileKind);
             var mentions = validateMentions(result, readUnits, dictionary);
             var upload = new DocumentUpload(projectId, project.regionCode(), actor.memberId(), displayName, size,
-                    stored.sha256(), root.relativize(path).toString().replace('\\', '/'));
+                    stored.sha256(), stored.storagePath());
             int created = candidates.insertDocument(upload, result.extractor(), mentions);
             retained = created > 0;
             var warnings = readUnits < result.units()
