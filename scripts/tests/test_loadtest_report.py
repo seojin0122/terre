@@ -46,7 +46,7 @@ A_OK = {"index": 20, "layers": 150, "tile_protected": 200, "tile_sgg": 200, "til
 def make_run(tmp_path, steps):
     """steps = [(scen, step, summary_or_None, exit, valid, reason)]"""
     out = tmp_path / "run"
-    out.mkdir()
+    out.mkdir(parents=True)
     (out / "meta.csv").write_text("base,http://x\nbaseline_ms,100\nhold,2m\nsteps,50,100\norder,b,a\nstarted_utc,2026-11-05T03:00:00Z\n", encoding="utf-8")
     lines = ["scenario,step,start_utc,end_utc,exit,failed_rate,requests,valid,reason"]
     rec = ["scenario,step,seconds,recovered,last_code,last_ms"]
@@ -134,3 +134,13 @@ def test_error_rate_2pct_is_a_limit_even_if_yellow(report, tmp_path):
     md = run(report, out)
     assert "| B 사업장 분석 | 🟢 0.0% | 🟡 2.0% |" in md
     assert "B 사업장 분석: 50명까지 여유, 100명부터 기준 초과" in md
+
+
+def test_warmup_recovery_is_shown_with_old_and_new_key(report, tmp_path):
+    """데우기 회복 기록: 예전 키 'warmup' 과 새 키 '5' 둘 다 데우기 행에 표시돼야 한다"""
+    for key in ("warmup", "5"):
+        out = make_run(tmp_path / key, [("b", "5", summary(B_OK), 0, True, ""), ("b", "50", summary(B_OK), 0, True, "")])
+        (out / "recovery.csv").write_text(f"scenario,step,seconds,recovered,last_code,last_ms\nb,{key},12,True,200,100\nb,50,10,True,200,100\n", encoding="utf-8")
+        md = run(report, out)
+        row = next(l for l in md.splitlines() if "데우기 5명" in l and l.startswith("|"))
+        assert row.rstrip().endswith("| 12초 |"), (key, row)

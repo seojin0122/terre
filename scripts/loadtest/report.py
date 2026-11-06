@@ -207,7 +207,10 @@ def main(folder):
         rows.append({
             "scen": scen, "step": step, "summ": summ, "light": lt, "worst": worst, "checks_fail": checks_fail,
             "valid": valid, "complete": complete, "missing": missing, "status": status, "over": over,
-            "window": (s["start_utc"], s["end_utc"]), "rec": recovery.get((scen, step)), "health": health.get((scen, step), ""),
+            "window": (s["start_utc"], s["end_utc"]),
+            # 데우기 회복 기록은 예전 run.ps1 이 'warmup' 키로 남겼음(!138 리뷰). 지금은 단계 키(5)와 같지만 옛 결과도 읽히게 둘 다 본다
+            "rec": recovery.get((scen, step)) or (recovery.get((scen, "warmup")) if step == "5" else None),
+            "health": health.get((scen, step), ""),
         })
 
     # 단계 창에 맞춘 컨테이너 피크·DB 최대

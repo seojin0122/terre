@@ -114,7 +114,10 @@ function RunStep($scen, $step, $hold, $warm, $label) {
 }
 
 # 1) 사전 확인
-Log "대상 $Base, 순서 $Order, 단계 $Steps (유지 $Hold, 데우기 $Warmup, 생략 기준 $($SkipAt*100)%)"
+$stepList = NormalizeSteps $Steps   # 200 상한·중복 제거. k6(lib.js)도 같은 상한이라 실제 부하·파일명·steps.csv·보고서가 같은 값
+$StepsText = $stepList -join ','
+if ($StepsText -ne (($Steps -split ',' | ForEach-Object { $_.Trim() }) -join ',')) { Log "단계 인원 정규화: $Steps → $StepsText (상한 $($script:MaxVus)명)" }
+Log "대상 $Base, 순서 $Order, 단계 $StepsText (유지 $Hold, 데우기 $Warmup, 생략 기준 $($SkipAt*100)%)"
 $p = Probe
 if ($p.code -ne 200) { throw "layers 응답 $($p.code). 서버 상태를 먼저 확인하세요" }
 if (-not $Local) {
@@ -132,7 +135,7 @@ if (-not $Local) {
 $samples = 1..5 | ForEach-Object { (Probe).ms; Start-Sleep -Milliseconds 300 }
 $script:Baseline = ($samples | Sort-Object)[2]
 Log "기준 응답시간(layers): $($script:Baseline)ms (표본 $($samples -join '/'))"
-Csv 'meta.csv' "base,$Base"; Csv 'meta.csv' "baseline_ms,$($script:Baseline)"; Csv 'meta.csv' "hold,$Hold"; Csv 'meta.csv' "steps,$Steps"; Csv 'meta.csv' "order,$Order"
+Csv 'meta.csv' "base,$Base"; Csv 'meta.csv' "baseline_ms,$($script:Baseline)"; Csv 'meta.csv' "hold,$Hold"; Csv 'meta.csv' "steps,$StepsText"; Csv 'meta.csv' "order,$Order"
 Csv 'steps.csv' 'scenario,step,start_utc,end_utc,exit,failed_rate,requests,valid,reason'
 Csv 'recovery.csv' 'scenario,step,seconds,recovered,last_code,last_ms'
 Csv 'recovery-probes.csv' 'scenario,step,elapsed_s,code,ms'
@@ -149,7 +152,6 @@ Csv 'meta.csv' "started_utc,$StartedAt"
 $script:BaseState = ContainerState   # 재시작 검출 기준
 if (-not $Local) { Csv 'meta.csv' "image,$(ssh $Server "docker inspect -f '{{.Config.Image}}' terre-service-backend-1")" }
 
-$stepList = $Steps.Split(',') | ForEach-Object { [int]$_ } | Where-Object { $_ -gt 0 }
 $stopAll = $false
 try {
   # 3) 테스트 계정 준비 (이미 있으면 건너뜀)
@@ -165,7 +167,7 @@ try {
     if (-not $Scripts.ContainsKey($scen)) { Log "모르는 시나리오 '$scen' 건너뜀"; continue }
     Log "=== $($Names[$scen]) ==="
     # 데우기(5명)도 본 단계와 같은 판정을 거친다: 무효·회복 실패·컨테이너 이상이면 전체 중단, 에러율이 높으면 더 큰 단계로 안 올라감 (!138 리뷰)
-    $plan = @(@{ n = 5; hold = $Warmup; label = "데우기 5명 $Warmup"; rec = 'warmup' })
+    $plan = @(@{ n = 5; hold = $Warmup; label = "데우기 5명 $Warmup"; rec = '5' })   # 회복 기록 키도 단계 키(5)와 같게 — report.py 가 같은 키로 찾음
     $plan += $stepList | ForEach-Object { @{ n = $_; hold = $Hold; label = "$_명 $Hold"; rec = "$_" } }
     foreach ($st in $plan) {
       $r = RunStep $scen $st.n $st.hold '0s' $st.label

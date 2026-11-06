@@ -46,6 +46,14 @@ Check '컨테이너 사라짐 → 감지' ((RestartDetected $before @('/terre-se
 Check '재시작 감지 → stop-all (healthy 문자열이어도)' ((StepVerdict @{ Valid = $true; Failed = 0 } $true 'backend-1=Up 10 seconds (healthy)' 0.05 'backend-1 재시작 0→1') -eq 'stop-all')
 Check '재시작 없음 → continue' ((StepVerdict @{ Valid = $true; Failed = 0 } $true 'backend-1=Up (healthy)' 0.05 '') -eq 'continue')
 
+Write-Host "== NormalizeSteps (200 상한, k6 의 MAX_VUS 와 같은 값)"
+Check '50,100,200 → 그대로' (((NormalizeSteps '50,100,200') -join ',') -eq '50,100,200')
+Check '300 → 200 으로 제한 (기록·보고서도 200)' (((NormalizeSteps '300') -join ',') -eq '200')
+Check '50,300,250 → 50,200 (상한 뒤 중복 제거)' (((NormalizeSteps '50,300,250') -join ',') -eq '50,200')
+Check '0·음수·빈칸·글자 제거' (((NormalizeSteps ' 0, -5, ,x, 10 ') -join ',') -eq '10')
+Check '순서 정렬' (((NormalizeSteps '100,50') -join ',') -eq '50,100')
+Check 'lib.js 의 MAX_VUS 와 같은 상한' (([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\lib.js')) -match 'MAX_VUS\s*=\s*200') -and $script:MaxVus -eq 200)
+
 Write-Host "== run.ps1 흐름: 데우기 판정이 본 단계와 같은 함수를 거치는지 (정적 확인)"
 $runPath = Join-Path $PSScriptRoot '..\run.ps1'
 $src = [IO.File]::ReadAllText($runPath)
@@ -56,6 +64,8 @@ Check 'steps.csv 에 valid·reason 열 기록' ($src -match 'requests,valid,reas
 Check 'run-lib 를 Join-Path 로 읽음(경로에 제어문자 없음)' ($src -match "\. \(Join-Path \`$PSScriptRoot 'run-lib\.ps1'\)")
 Check 'run.ps1 에 줄 끝(CRLF) 외의 외톨이 CR 제어문자 없음' (-not [regex]::IsMatch($src, $CR + '(?!' + $LF + ')'))
 Check 'run.ps1 에 탭·널 등 다른 제어문자 없음' (-not [regex]::IsMatch($src, '[\x00-\x08\x0b\x0c\x0e-\x1f]'))
+Check '실행기가 NormalizeSteps 로 단계를 정규화함' ($src -match 'NormalizeSteps \$Steps')
+Check '데우기 회복 기록 키가 단계 키(5)와 같음' ($src -match "rec = '5'" -and $src -notmatch "rec = 'warmup'")
 Check '단계마다 사전 상태와 비교해 재시작 검출' ($src -match 'RestartDetected \$script:BaseState \(ContainerState\)' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt \$restarted')
 
 Write-Host "== 실행기 스모크: run.ps1 을 실제로 띄워 run-lib 를 읽은 뒤(첫 Log) 사전 확인에서 멈추는지 (-Local, 8088 에 아무것도 없어야 함. 서버 부하 없음)"
@@ -64,6 +74,10 @@ $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $smoke = (& powershell -NoProfile -File $runPath -Local -Yes 2>&1 | Out-String)
 $ErrorActionPreference = $prevEap
 Check 'run.ps1 이 run-lib 를 읽고 사전 확인까지 진행함' ($smoke -match '대상 http://localhost:8088' -and $smoke -match 'layers 응답' -and $smoke -notmatch 'is not recognized|cmdlet')
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$smoke300 = (& powershell -NoProfile -File $runPath -Local -Yes -Steps '50,300' 2>&1 | Out-String)
+$ErrorActionPreference = $prevEap
+Check '-Steps 50,300 → 실행기가 50,200 으로 정규화해 기록·표시 (300 이 어디에도 안 남음)' ($smoke300 -match '정규화: 50,300 → 50,200' -and $smoke300 -match '단계 50,200 ' -and $smoke300 -notmatch '단계 50,300')
 
 Remove-Item -Recurse -Force $tmp
 if ($fails -gt 0) { Write-Host "실패 $fails 건"; exit 1 } else { Write-Host "모두 통과"; exit 0 }

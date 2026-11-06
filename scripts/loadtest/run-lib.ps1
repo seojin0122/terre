@@ -67,3 +67,17 @@ function RestartDetected([string[]]$before, [string[]]$after) {
   }
   return ($out -join ', ')
 }
+
+# 단계 인원 정규화. lib.js 의 MAX_VUS(200)와 같은 상한으로 잘라 실제 부하·파일명·steps.csv·보고서가 같은 값을 쓰게 한다 (!138 리뷰: -Steps 300 이면
+# k6 는 200 으로 돌면서 기록은 300 으로 남아 "300명까지 여유" 가 나올 수 있었음). 0 이하·중복은 버리고 오름차순.
+$script:MaxVus = 200
+function NormalizeSteps([string]$steps) {
+  $out = @()
+  foreach ($x in ($steps -split ',')) {
+    $n = 0; if (-not [int]::TryParse($x.Trim(), [ref]$n)) { continue }
+    if ($n -le 0) { continue }
+    if ($n -gt $script:MaxVus) { $n = $script:MaxVus }
+    if ($out -notcontains $n) { $out += $n }
+  }
+  return ,($out | Sort-Object)
+}
