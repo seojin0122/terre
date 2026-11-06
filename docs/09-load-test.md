@@ -151,6 +151,17 @@ run.ps1 이 하는 일:
 3. 그래도 안 되면 GitLab 의 `rollback` 작업으로 마지막 정상 이미지 재배포 (docs/05)
 4. 관찰 스크립트가 남았으면: `ssh k15c107 "pkill -f loadtest/monitor.sh"`
 
+### 도구 자체의 실패 처리 (!138 리뷰 반영)
+
+측정이 "잘 될 때" 만이 아니라 도구가 실패했을 때도 멈추도록 한 규칙. 각 항목은 `scripts/loadtest/tests/` 와 `scripts/tests/test_loadtest_report.py` 의 회귀 검사로 고정함.
+
+| 상황 | 동작 | 검사 |
+|---|---|---|
+| 계정 준비 실패(가입 503, 사업장 조회 비200·JSON 아님, 등록 실패) | k6 가 threshold(`setup_errors`, `setup_ready`)로 99 로 끝나고 run.ps1 이 멈춤. 비밀번호 없으면 107 | `setup-accounts.test.ps1` (가짜 backend 4경우 + 비밀번호 없음) |
+| 데우기(5명) 고오류·회복 실패·컨테이너 이상 | 본 단계와 같은 `StepVerdict`: 회복 실패·unhealthy 는 전체 중단, 에러율 ≥ 생략 기준이면 그 시나리오 큰 단계 생략 | `run-lib.test.ps1` + run.ps1 정적 확인 |
+| summary 파일 없음·손상·필수 metric 없음·요청 0건·k6 종료 코드가 0·99 외 | "측정 무효" — `steps.csv` 에 `valid=False,reason` 기록, 전체 중단(기록 수거는 함) | `run-lib.test.ps1` |
+| 기능 check 실패(빈 목록 200 등)·필수 경로 미수행 | 보고서 ⚪ 무효/불완전 또는 🔴(체크 실패 ≥10%). 결론의 "N명까지 여유" 는 🟢 단계만으로 계산 | `test_loadtest_report.py` 7건 |
+
 ## 테스트 데이터 정리
 
 - 측정이 끝나면 테스트 계정 `loadtest-01~10@example.com`, 기업 `부하테스트 기업 NN`, 사업장 `부하테스트 사업장 NN` 을 관리자 화면 또는 DB 에서 비활성화·삭제함
