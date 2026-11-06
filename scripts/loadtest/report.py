@@ -43,11 +43,21 @@ def read_kv(path):
     return out
 
 
-def light(p95_ratio, failed):
-    """신호등. p95_ratio = p95/기준 중 최대값."""
-    if failed >= 0.10 or p95_ratio > 1.0:
+# 시나리오가 "실제로 수행됐다" 고 보려면 이 경로들에 요청이 있어야 한다 (!138 리뷰: 빈 목록 200 만 받고 일찍 끝나도 "여유" 로 판정됐음)
+REQUIRED_GROUPS = {"a": ["index", "layers", "tile_protected"], "b": ["sites", "site", "nearby", "hex_eval"]}
+
+
+def light(p95_ratio, failed, checks_fail=0.0, valid=True, complete=True):
+    """신호등. p95_ratio = p95/기준 중 최대값, checks_fail = 기능 check 실패율.
+    ⚪ = 측정 무효(파일 없음·요청 0건·k6 오류) 또는 불완전(필수 경로 미수행) — 처리 가능 인원의 근거로 쓰지 않는다.
+    단, 에러율·check 실패가 기준을 넘긴 결과는 불완전해도 🔴 (한계에 닿아 일찍 끝난 것이므로 유효한 실패)."""
+    if not valid:
+        return "⚪"
+    if failed >= 0.10 or p95_ratio > 1.0 or checks_fail >= 0.10:
         return "🔴"
-    if failed >= 0.01 or p95_ratio > 0.7:
+    if not complete:
+        return "⚪"
+    if failed >= 0.01 or p95_ratio > 0.7 or checks_fail >= 0.01:
         return "🟡"
     return "🟢"
 
@@ -167,13 +177,34 @@ def main(folder):
     for s in steps:
         scen, step = s["scenario"], s["step"]
         sp = out / f"{scen}-{step}-summary.json"
-        if not sp.exists():
-            continue
-        summ = load_summary(sp)
+        # 파일이 없거나 깨져도 행을 남긴다 — 빠뜨리면 "그 단계는 없었던 것" 이 돼 무효가 숨는다 (!138 리뷰)
+        try:
+            summ = load_summary(sp) if sp.exists() else None
+        except (ValueError, KeyError, OSError):
+            summ = None
+        valid = str(s.get("valid", "True")).strip().lower() != "false" and summ is not None and summ["reqs"] > 0
+        reason = (s.get("reason") or "").strip()
+        if summ is None:
+            reason = reason or ("summary 파일 손상" if sp.exists() else "summary 파일 없음")
+            summ = {"groups": {}, "failed": 0.0, "reqs": 0, "rps": 0.0, "checks": (0, 0)}
+        elif summ["reqs"] <= 0:
+            reason = reason or "요청 0건"
+        present = {g for g, v in summ["groups"].items() if v["p95"] > 0 or v["max"] > 0}
+        missing = [g for g in REQUIRED_GROUPS.get(scen, []) if g not in present]
+        complete = not missing
+        passes, fails = summ["checks"]
+        checks_fail = fails / (passes + fails) if (passes + fails) > 0 else 0.0
         ratios = {g: v["p95"] / P95_LIMIT.get(g, DEFAULT_LIMIT) for g, v in summ["groups"].items() if g != "login"}
         worst = max(ratios.items(), key=lambda kv: kv[1]) if ratios else ("-", 0)
+        lt = light(worst[1], summ["failed"], checks_fail, valid, complete)
+        status = ""
+        if not valid:
+            status = f"무효({reason})" if reason else "무효"
+        elif lt == "⚪":
+            status = "불완전(미수행: " + ", ".join(GROUP_LABEL.get(g, g) for g in missing) + ")"
         rows.append({
-            "scen": scen, "step": step, "summ": summ, "light": light(worst[1], summ["failed"]), "worst": worst,
+            "scen": scen, "step": step, "summ": summ, "light": lt, "worst": worst, "checks_fail": checks_fail,
+            "valid": valid, "complete": complete, "missing": missing, "status": status,
             "window": (s["start_utc"], s["end_utc"]), "rec": recovery.get((scen, step)), "health": health.get((scen, step), ""),
         })
 
@@ -217,7 +248,9 @@ def main(folder):
         bad = [r for r in sr if r["light"] == "🔴"]
         last_ok = f"{ok[-1]['step']}명까지 여유" if ok else "여유 구간 없음"
         first_bad = f"{bad[0]['step']}명부터 기준 초과" if bad else "측정 범위 안에서 기준 초과 없음"
-        conclusion.append(f"{NAMES.get(scen, scen)}: {last_ok}, {first_bad}")
+        odd = [r for r in sr if r["light"] == "⚪"]
+        note = ("; " + ", ".join(f"{r['step']}명 측정 {r['status']}" for r in odd)) if odd else ""
+        conclusion.append(f"{NAMES.get(scen, scen)}: {last_ok}, {first_bad}{note}")
     bottleneck = "-"
     if stats_rows and rows:
         allpeak = peaks((rows[0]["window"][0], rows[-1]["window"][1]))
@@ -237,10 +270,17 @@ def main(folder):
         cells = []
         for st in step_order:
             r = next((x for x in rows if x["scen"] == scen and x["step"] == st), None)
-            cells.append(f"{r['light']} {r['summ']['failed']*100:.1f}%" if r else "⚪ 생략")
+            if not r:
+                cells.append("⚪ 생략")
+            elif r["light"] == "⚪":
+                cells.append(f"⚪ {r['status']}")
+            else:
+                cf = f" · 체크 실패 {r['checks_fail']*100:.0f}%" if r["checks_fail"] >= 0.01 else ""
+                cells.append(f"{r['light']} {r['summ']['failed']*100:.1f}%{cf}")
         L.append(f"| {NAMES.get(scen, scen)} | " + " | ".join(cells) + " |")
     L.append("")
-    L.append("🟢 p95 가 기준의 70% 미만·에러율 1% 미만 / 🟡 기준 이내·에러율 10% 미만 / 🔴 기준 초과 또는 에러율 10% 이상 / ⚪ 앞 단계가 무너져 생략. 칸의 숫자는 에러율")
+    L.append("🟢 p95 가 기준의 70% 미만·에러율 1% 미만·기능 체크 실패 1% 미만 / 🟡 기준 이내·에러율 10% 미만 / 🔴 기준 초과 또는 에러율·체크 실패 10% 이상 / "
+             "⚪ 생략(앞 단계가 무너짐)·무효(파일 없음·요청 0건·k6 오류)·불완전(필수 경로 미수행) — ⚪ 는 처리 가능 인원의 근거로 쓰지 않음. 칸의 숫자는 에러율")
     L.append("")
     L.append("## 2. 측정 조건")
     L.append("")
@@ -281,6 +321,8 @@ def main(folder):
             rec = r["rec"]
             rec_txt = (f"{rec['seconds']}초" + ("" if rec["recovered"].lower() == "true" else " ❌")) if rec else "-"
             label = "데우기 5명" if r["step"] == WARMUP else f"{r['step']}명"
+            if r["status"]:
+                label += f" ({r['status']})"
             L.append(f"| {r['light']} {label} | {s['reqs']:,} | {s['rps']:.1f} | {s['failed']*100:.2f}% | " + " | ".join(cells) + f" | {rec_txt} |")
         L.append("")
         L.append("굵은 글씨 = 기준 초과. `-` = 그 단계에서 요청이 한 번도 안 감(자동 중단 등). 회복 = 부하가 끝난 뒤 layers 가 3번 연속 정상(한가할 때 ×3 이내)으로 돌아오기까지 걸린 시간")

@@ -1,0 +1,47 @@
+﻿# run-lib.ps1 판정 함수 회귀 (S15P31C107-126, !138 리뷰). Pester 없이 돈다. 서버·k6 안 씀.
+#   powershell -File scripts/loadtest/tests/run-lib.test.ps1   → 실패가 있으면 종료 코드 1
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\run-lib.ps1"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("run-lib-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force $tmp | Out-Null
+$fails = 0
+function Check($name, $cond) { if ($cond) { Write-Host "  ok   $name" } else { Write-Host "  FAIL $name"; $script:fails++ } }
+function J($name, $text) { $p = Join-Path $tmp $name; [IO.File]::WriteAllText($p, $text, [Text.UTF8Encoding]::new($false)); return $p }
+
+Write-Host "== ParseStepResult"
+$good = J 'good.json' '{"metrics":{"http_req_failed":{"value":0.02},"http_reqs":{"count":120},"checks":{"passes":90,"fails":10}}}'
+$r = ParseStepResult $good 99
+Check '정상 + 기준 초과(99) → 유효, 에러율·체크 실패율 읽힘' ($r.Valid -and [math]::Abs($r.Failed - 0.02) -lt 1e-9 -and $r.Reqs -eq 120 -and [math]::Abs($r.ChecksFail - 0.1) -lt 1e-9)
+$r = ParseStepResult $good 0
+Check '정상 + 통과(0) → 유효' $r.Valid
+$r = ParseStepResult (Join-Path $tmp 'none.json') 99
+Check 'summary 없음 → 무효(예전엔 에러율 0 으로 통과)' ((-not $r.Valid) -and $r.Reason -match '없음')
+$r = ParseStepResult (J 'bad.json' '{not json') 0
+Check 'summary 손상 → 무효' ((-not $r.Valid) -and $r.Reason -match '손상')
+$r = ParseStepResult (J 'nometric.json' '{"metrics":{"vus":{"value":1}}}') 0
+Check '필수 metric 없음 → 무효' ((-not $r.Valid) -and $r.Reason -match 'metric')
+$r = ParseStepResult (J 'zero.json' '{"metrics":{"http_req_failed":{"value":0},"http_reqs":{"count":0}}}') 0
+Check '요청 0건 → 무효' ((-not $r.Valid) -and $r.Reason -match '0건')
+$r = ParseStepResult $good 107
+Check 'k6 설정·시작 오류(107) → 숫자가 있어도 무효' ((-not $r.Valid) -and $r.Reason -match '107')
+$r = ParseStepResult $good 105
+Check 'k6 중단(105) → 무효' (-not $r.Valid)
+
+Write-Host "== StepVerdict"
+$ok = @{ Valid = $true; Failed = 0.01 }
+Check '정상·회복·healthy → continue' ((StepVerdict $ok $true 'backend-1=Up (healthy)' 0.05) -eq 'continue')
+Check '데우기 에러율 99% → skip-scenario (50명으로 안 올라감)' ((StepVerdict @{ Valid = $true; Failed = 0.99 } $true 'backend-1=Up (healthy)' 0.05) -eq 'skip-scenario')
+Check '에러율 = 기준(5%) → skip-scenario' ((StepVerdict @{ Valid = $true; Failed = 0.05 } $true '' 0.05) -eq 'skip-scenario')
+Check '회복 안 됨 → stop-all' ((StepVerdict $ok $false '' 0.05) -eq 'stop-all')
+Check 'unhealthy → stop-all' ((StepVerdict $ok $true 'backend-1=Up (unhealthy)' 0.05) -eq 'stop-all')
+Check 'Restarting → stop-all' ((StepVerdict $ok $true 'db-1=Restarting (1) 5 seconds ago' 0.05) -eq 'stop-all')
+Check '측정 무효 → stop-all (에러율 0 이어도)' ((StepVerdict @{ Valid = $false; Failed = 0 } $true 'backend-1=Up (healthy)' 0.05) -eq 'stop-all')
+
+Write-Host "== run.ps1 흐름: 데우기 판정이 본 단계와 같은 함수를 거치는지 (정적 확인)"
+$src = Get-Content "$PSScriptRoot\..\run.ps1" -Raw -Encoding utf8
+Check '데우기 결과를 Out-Null 로 버리지 않음' ($src -notmatch 'RunStep \$scen 5 [^\n]*\| Out-Null')
+Check '데우기가 단계 계획($plan)에 포함돼 StepVerdict 를 거침' ($src -match '\$plan = @\(@\{ n = 5' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt')
+Check 'steps.csv 에 valid·reason 열 기록' ($src -match 'requests,valid,reason')
+
+Remove-Item -Recurse -Force $tmp
+if ($fails -gt 0) { Write-Host "실패 $fails 건"; exit 1 } else { Write-Host "모두 통과"; exit 0 }

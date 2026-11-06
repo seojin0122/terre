@@ -45,6 +45,8 @@ function Utc() { (Get-Date).ToUniversalTime().ToString('HH:mm:ss') }
 function Csv($file, $line) { Add-Content -Path "$Out\$file" -Value $line -Encoding utf8 }
 
 # k6 를 PowerShell 파이프 없이 실행한다(파이프로 받으면 테스트가 끝나도 k6 가 종료되지 않는 경우가 있었음).
+. "$PSScriptRootun-lib.ps1"   # ParseStepResult · StepVerdict (tests/run-lib.test.ps1 로 검사)
+
 function K6($logName, [string[]]$k6Args) {
   $quoted = $k6Args | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
   $p = Start-Process -FilePath $K6 -ArgumentList (@('run', '-q') + $quoted) -NoNewWindow -Wait -PassThru `
@@ -93,15 +95,16 @@ function RunStep($scen, $step, $hold, $warm, $label) {
     '-e', "BASE=$Base", '-e', "STEPS=$step", '-e', "HOLD=$hold", '-e', "WARMUP=$warm", '-e', "ACCOUNTS=$Accounts",
     '-e', "LOADTEST_PASSWORD=$Password", "$PSScriptRoot\$($Scripts[$scen])")
   $end = Utc
-  $failed = 0; $reqs = 0
-  try {
-    $m = (Get-Content "$Out\$name-summary.json" -Raw | ConvertFrom-Json).metrics
-    $failed = $m.http_req_failed.value; $reqs = $m.http_reqs.count
-  } catch {}
-  Csv 'steps.csv' "$scen,$step,$start,$end,$exit,$failed,$reqs"
-  # 종료 코드 0 이 아니면 판정 기준(p95·에러율) 중 하나 이상을 넘은 것. 한계를 찾는 테스트라 실패가 아니다
-  Log ("  끝: 요청 {0}건, 에러율 {1:P2}, 종료 코드 {2}" -f $reqs, $failed, $exit)
-  return $failed
+  # 측정 유효성과 에러율을 따로 본다. 파일 없음·손상·요청 0건·k6 설정 오류는 "측정 무효" (예전엔 에러율 0 으로 넘어갔음, !138 리뷰)
+  $r = ParseStepResult "$Out\$name-summary.json" $exit
+  Csv 'steps.csv' "$scen,$step,$start,$end,$exit,$($r.Failed),$($r.Reqs),$($r.Valid),$($r.Reason)"
+  if ($r.Valid) {
+    # 종료 코드 99 는 판정 기준(p95·에러율) 중 하나 이상을 넘은 것. 한계를 찾는 테스트라 실패가 아니다
+    Log ("  끝: 요청 {0}건, 에러율 {1:P2}, 체크 실패율 {2:P1}, 종료 코드 {3}" -f $r.Reqs, $r.Failed, $r.ChecksFail, $exit)
+  } else {
+    Log ("  끝: 측정 무효 — {0} (종료 코드 {1}, {2}-k6.err.log 확인)" -f $r.Reason, $exit, $name)
+  }
+  return $r
 }
 
 # 1) 사전 확인
@@ -124,7 +127,7 @@ $samples = 1..5 | ForEach-Object { (Probe).ms; Start-Sleep -Milliseconds 300 }
 $script:Baseline = ($samples | Sort-Object)[2]
 Log "기준 응답시간(layers): $($script:Baseline)ms (표본 $($samples -join '/'))"
 Csv 'meta.csv' "base,$Base"; Csv 'meta.csv' "baseline_ms,$($script:Baseline)"; Csv 'meta.csv' "hold,$Hold"; Csv 'meta.csv' "steps,$Steps"; Csv 'meta.csv' "order,$Order"
-Csv 'steps.csv' 'scenario,step,start_utc,end_utc,exit,failed_rate,requests'
+Csv 'steps.csv' 'scenario,step,start_utc,end_utc,exit,failed_rate,requests,valid,reason'
 Csv 'recovery.csv' 'scenario,step,seconds,recovered,last_code,last_ms'
 Csv 'recovery-probes.csv' 'scenario,step,elapsed_s,code,ms'
 
@@ -154,15 +157,21 @@ try {
     if ($stopAll) { break }
     if (-not $Scripts.ContainsKey($scen)) { Log "모르는 시나리오 '$scen' 건너뜀"; continue }
     Log "=== $($Names[$scen]) ==="
-    RunStep $scen 5 $Warmup '0s' "데우기 5명 $Warmup" | Out-Null
-    WaitRecover $scen 'warmup' | Out-Null
-    foreach ($n in $stepList) {
-      $failed = RunStep $scen $n $Hold '0s' "$n명 $Hold"
-      $rec = WaitRecover $scen $n
-      $h = ServerHealth; if ($h) { Log "  컨테이너: $h"; Csv 'health.csv' "$scen,$n,$h" }
-      if (-not $rec) { Log "회복되지 않아 여기서 멈춥니다 (docs/09 복구 절차)"; $stopAll = $true; break }
-      if ($h -match 'unhealthy|Restarting') { Log "컨테이너 이상으로 여기서 멈춥니다"; $stopAll = $true; break }
-      if ($failed -ge $SkipAt) { Log ("  에러율 {0:P1} ≥ {1:P0}: 이 시나리오의 더 큰 단계는 건너뜁니다" -f $failed, $SkipAt); break }
+    # 데우기(5명)도 본 단계와 같은 판정을 거친다: 무효·회복 실패·컨테이너 이상이면 전체 중단, 에러율이 높으면 더 큰 단계로 안 올라감 (!138 리뷰)
+    $plan = @(@{ n = 5; hold = $Warmup; label = "데우기 5명 $Warmup"; rec = 'warmup' })
+    $plan += $stepList | ForEach-Object { @{ n = $_; hold = $Hold; label = "$_명 $Hold"; rec = "$_" } }
+    foreach ($st in $plan) {
+      $r = RunStep $scen $st.n $st.hold '0s' $st.label
+      $rec = WaitRecover $scen $st.rec
+      $h = ServerHealth; if ($h) { Log "  컨테이너: $h"; Csv 'health.csv' "$scen,$($st.n),$h" }
+      $verdict = StepVerdict $r $rec $h $SkipAt
+      if ($verdict -eq 'stop-all') {
+        if (-not $r.Valid) { Log "측정 무효라 여기서 멈춥니다 (원인: $($r.Reason))" }
+        elseif (-not $rec) { Log "회복되지 않아 여기서 멈춥니다 (docs/09 복구 절차)" }
+        else { Log "컨테이너 이상으로 여기서 멈춥니다" }
+        $stopAll = $true; break
+      }
+      if ($verdict -eq 'skip-scenario') { Log ("  에러율 {0:P1} ≥ {1:P0}: 이 시나리오의 더 큰 단계는 건너뜁니다" -f $r.Failed, $SkipAt); break }
     }
   }
 }
