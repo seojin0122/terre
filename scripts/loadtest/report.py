@@ -197,6 +197,8 @@ def main(folder):
         ratios = {g: v["p95"] / P95_LIMIT.get(g, DEFAULT_LIMIT) for g, v in summ["groups"].items() if g != "login"}
         worst = max(ratios.items(), key=lambda kv: kv[1]) if ratios else ("-", 0)
         lt = light(worst[1], summ["failed"], checks_fail, valid, complete)
+        # 실제 기준 위반(lib.js thresholds 와 같은 선): 에러율 ≥1%, p95 > 기준, 체크 실패 ≥1%. 색(🟡)과 별개로 "첫 한계 단계" 계산에 쓴다 (!138 리뷰)
+        over = valid and (summ["failed"] >= 0.01 or worst[1] > 1.0 or checks_fail >= 0.01)
         status = ""
         if not valid:
             status = f"무효({reason})" if reason else "무효"
@@ -204,7 +206,7 @@ def main(folder):
             status = "불완전(미수행: " + ", ".join(GROUP_LABEL.get(g, g) for g in missing) + ")"
         rows.append({
             "scen": scen, "step": step, "summ": summ, "light": lt, "worst": worst, "checks_fail": checks_fail,
-            "valid": valid, "complete": complete, "missing": missing, "status": status,
+            "valid": valid, "complete": complete, "missing": missing, "status": status, "over": over,
             "window": (s["start_utc"], s["end_utc"]), "rec": recovery.get((scen, step)), "health": health.get((scen, step), ""),
         })
 
@@ -245,7 +247,7 @@ def main(folder):
     for scen in scen_order:
         sr = [r for r in rows if r["scen"] == scen and r["step"] != WARMUP]
         ok = [r for r in sr if r["light"] == "🟢"]
-        bad = [r for r in sr if r["light"] == "🔴"]
+        bad = [r for r in sr if r["over"]]   # 색이 아니라 실제 위반으로. 🟡(에러율 1~10%)도 기준 초과
         last_ok = f"{ok[-1]['step']}명까지 여유" if ok else "여유 구간 없음"
         first_bad = f"{bad[0]['step']}명부터 기준 초과" if bad else "측정 범위 안에서 기준 초과 없음"
         odd = [r for r in sr if r["light"] == "⚪"]

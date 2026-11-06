@@ -44,10 +44,26 @@ function ParseStepResult([string]$summaryPath, [int]$exitCode) {
 # 한 단계(데우기 포함)가 끝난 뒤 다음에 할 일. 돌려주는 값: 'continue' | 'skip-scenario' | 'stop-all'
 #   stop-all     : 측정 무효, 회복 안 됨, 컨테이너 unhealthy/Restarting → 전체 중단(기록 수거는 finally 가 함)
 #   skip-scenario: 에러율이 SkipAt 이상 → 이 시나리오의 더 큰 단계는 생략. 데우기도 같은 규칙(!138 리뷰: 데우기 실패를 버리고 50명으로 올라갔음)
-function StepVerdict($result, [bool]$recovered, [string]$health, [double]$skipAt) {
+function StepVerdict($result, [bool]$recovered, [string]$health, [double]$skipAt, [string]$restarted = '') {
   if (-not $result.Valid) { return 'stop-all' }
   if (-not $recovered) { return 'stop-all' }
   if ($health -match 'unhealthy|Restarting') { return 'stop-all' }
+  if ($restarted) { return 'stop-all' }   # 회복 대기 중에 재시작을 마쳐 지금은 healthy 여도 재시작은 재시작 (!138 리뷰)
   if ($result.Failed -ge $skipAt) { return 'skip-scenario' }
   return 'continue'
+}
+
+# 컨테이너 재시작·재생성 검출. before/after 는 "이름 ID 재시작횟수" 줄 목록(docker inspect -f '{{.Name}} {{.Id}} {{.RestartCount}}').
+# 단계가 끝난 뒤 docker ps 에 Restarting 이 없어도(이미 다시 떠서 healthy) 재시작은 있었던 것이므로, 사전 상태와 비교해 잡는다.
+# 돌려주는 값: 재시작·재생성된 컨테이너 설명(없으면 빈 문자열)
+function RestartDetected([string[]]$before, [string[]]$after) {
+  $parse = { param($lines) $h = @{}; foreach ($l in @($lines)) { $f = ("$l".Trim() -split '\s+'); if ($f.Count -ge 3) { $h[$f[0].TrimStart('/')] = @{ Id = $f[1]; Count = [int]$f[2] } } }; $h }
+  $b = & $parse $before; $a = & $parse $after
+  $out = @()
+  foreach ($name in $b.Keys) {
+    if (-not $a.ContainsKey($name)) { $out += "$name 사라짐"; continue }
+    if ($a[$name].Id -ne $b[$name].Id) { $out += "$name 재생성(컨테이너 ID 변경)"; continue }
+    if ($a[$name].Count -gt $b[$name].Count) { $out += "$name 재시작 $($b[$name].Count)→$($a[$name].Count)" }
+  }
+  return ($out -join ', ')
 }

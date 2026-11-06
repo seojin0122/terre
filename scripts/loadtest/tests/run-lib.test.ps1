@@ -37,11 +37,21 @@ Check 'unhealthy → stop-all' ((StepVerdict $ok $true 'backend-1=Up (unhealthy)
 Check 'Restarting → stop-all' ((StepVerdict $ok $true 'db-1=Restarting (1) 5 seconds ago' 0.05) -eq 'stop-all')
 Check '측정 무효 → stop-all (에러율 0 이어도)' ((StepVerdict @{ Valid = $false; Failed = 0 } $true 'backend-1=Up (healthy)' 0.05) -eq 'stop-all')
 
+Write-Host "== RestartDetected (재시작을 마쳐 healthy 로 보여도 잡는지)"
+$before = @('/terre-service-backend-1 aaa111 0', '/terre-service-db-1 bbb222 0', '/terre-service-web-1 ccc333 1')
+Check '변화 없음 → 빈 문자열' ((RestartDetected $before @('/terre-service-backend-1 aaa111 0', '/terre-service-db-1 bbb222 0', '/terre-service-web-1 ccc333 1')) -eq '')
+Check '재시작 횟수 증가 → 감지' ((RestartDetected $before @('/terre-service-backend-1 aaa111 1', '/terre-service-db-1 bbb222 0', '/terre-service-web-1 ccc333 1')) -match 'backend-1 재시작 0→1')
+Check '컨테이너 재생성(ID 변경) → 감지' ((RestartDetected $before @('/terre-service-backend-1 ddd444 0', '/terre-service-db-1 bbb222 0', '/terre-service-web-1 ccc333 1')) -match 'backend-1 재생성')
+Check '컨테이너 사라짐 → 감지' ((RestartDetected $before @('/terre-service-backend-1 aaa111 0', '/terre-service-web-1 ccc333 1')) -match 'db-1 사라짐')
+Check '재시작 감지 → stop-all (healthy 문자열이어도)' ((StepVerdict @{ Valid = $true; Failed = 0 } $true 'backend-1=Up 10 seconds (healthy)' 0.05 'backend-1 재시작 0→1') -eq 'stop-all')
+Check '재시작 없음 → continue' ((StepVerdict @{ Valid = $true; Failed = 0 } $true 'backend-1=Up (healthy)' 0.05 '') -eq 'continue')
+
 Write-Host "== run.ps1 흐름: 데우기 판정이 본 단계와 같은 함수를 거치는지 (정적 확인)"
 $src = Get-Content "$PSScriptRoot\..\run.ps1" -Raw -Encoding utf8
 Check '데우기 결과를 Out-Null 로 버리지 않음' ($src -notmatch 'RunStep \$scen 5 [^\n]*\| Out-Null')
 Check '데우기가 단계 계획($plan)에 포함돼 StepVerdict 를 거침' ($src -match '\$plan = @\(@\{ n = 5' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt')
 Check 'steps.csv 에 valid·reason 열 기록' ($src -match 'requests,valid,reason')
+Check '단계마다 사전 상태와 비교해 재시작 검출' ($src -match 'RestartDetected \$script:BaseState \(ContainerState\)' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt \$restarted')
 
 Remove-Item -Recurse -Force $tmp
 if ($fails -gt 0) { Write-Host "실패 $fails 건"; exit 1 } else { Write-Host "모두 통과"; exit 0 }

@@ -123,3 +123,14 @@ def test_threshold_abort_with_errors_stays_red(report, tmp_path):
     md = run(report, out)
     assert "| B 사업장 분석 | 🟢 0.0% | 🔴 12.0% |" in md
     assert "B 사업장 분석: 50명까지 여유, 100명부터 기준 초과" in md
+
+
+def test_error_rate_2pct_is_a_limit_even_if_yellow(report, tmp_path):
+    """p95 는 기준 안인데 에러율 2% → 🟡 이지만 1% 기준 위반이므로 '기준 초과 없음' 이면 안 된다"""
+    out = make_run(tmp_path, [
+        ("b", "50", summary(B_OK), 0, True, ""),
+        ("b", "100", summary(B_OK, failed=0.02), 99, True, ""),
+    ])
+    md = run(report, out)
+    assert "| B 사업장 분석 | 🟢 0.0% | 🟡 2.0% |" in md
+    assert "B 사업장 분석: 50명까지 여유, 100명부터 기준 초과" in md

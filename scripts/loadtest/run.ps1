@@ -45,7 +45,8 @@ function Utc() { (Get-Date).ToUniversalTime().ToString('HH:mm:ss') }
 function Csv($file, $line) { Add-Content -Path "$Out\$file" -Value $line -Encoding utf8 }
 
 # k6 를 PowerShell 파이프 없이 실행한다(파이프로 받으면 테스트가 끝나도 k6 가 종료되지 않는 경우가 있었음).
-. "$PSScriptRootun-lib.ps1"   # ParseStepResult · StepVerdict (tests/run-lib.test.ps1 로 검사)
+. "$PSScriptRoot
+un-lib.ps1"   # ParseStepResult · StepVerdict (tests/run-lib.test.ps1 로 검사)
 
 function K6($logName, [string[]]$k6Args) {
   $quoted = $k6Args | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
@@ -81,6 +82,12 @@ function WaitRecover($scen, $step) {
 function ServerHealth() {
   if ($Local) { return '' }
   return (ssh $Server "docker ps --format '{{.Names}}={{.Status}}' | sed 's/terre-service-//' | tr '\n' ' '")
+}
+
+# 컨테이너 이름·ID·재시작 횟수. 측정 시작 전 값과 비교해 재시작·재생성을 잡는다 (RestartDetected)
+function ContainerState() {
+  if ($Local) { return @() }
+  return @(ssh $Server "docker inspect -f '{{.Name}} {{.Id}} {{.RestartCount}}' `$(docker ps -aq --filter name=terre-service)")
 }
 
 function RunStep($scen, $step, $hold, $warm, $label) {
@@ -140,6 +147,7 @@ if (-not $Local) {
 }
 $StartedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 Csv 'meta.csv' "started_utc,$StartedAt"
+$script:BaseState = ContainerState   # 재시작 검출 기준
 if (-not $Local) { Csv 'meta.csv' "image,$(ssh $Server "docker inspect -f '{{.Config.Image}}' terre-service-backend-1")" }
 
 $stepList = $Steps.Split(',') | ForEach-Object { [int]$_ } | Where-Object { $_ -gt 0 }
@@ -164,10 +172,13 @@ try {
       $r = RunStep $scen $st.n $st.hold '0s' $st.label
       $rec = WaitRecover $scen $st.rec
       $h = ServerHealth; if ($h) { Log "  컨테이너: $h"; Csv 'health.csv' "$scen,$($st.n),$h" }
-      $verdict = StepVerdict $r $rec $h $SkipAt
+      $restarted = RestartDetected $script:BaseState (ContainerState)
+      if ($restarted) { Log "  재시작 감지: $restarted"; Csv 'health.csv' "$scen,$($st.n),RESTART $restarted" }
+      $verdict = StepVerdict $r $rec $h $SkipAt $restarted
       if ($verdict -eq 'stop-all') {
         if (-not $r.Valid) { Log "측정 무효라 여기서 멈춥니다 (원인: $($r.Reason))" }
         elseif (-not $rec) { Log "회복되지 않아 여기서 멈춥니다 (docs/09 복구 절차)" }
+        elseif ($restarted) { Log "컨테이너가 재시작돼 여기서 멈춥니다 (docs/09 복구 절차): $restarted" }
         else { Log "컨테이너 이상으로 여기서 멈춥니다" }
         $stopAll = $true; break
       }

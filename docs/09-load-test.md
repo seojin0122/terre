@@ -160,7 +160,9 @@ run.ps1 이 하는 일:
 | 계정 준비 실패(가입 503, 사업장 조회 비200·JSON 아님, 등록 실패) | k6 가 threshold(`setup_errors`, `setup_ready`)로 99 로 끝나고 run.ps1 이 멈춤. 비밀번호 없으면 107 | `setup-accounts.test.ps1` (가짜 backend 4경우 + 비밀번호 없음) |
 | 데우기(5명) 고오류·회복 실패·컨테이너 이상 | 본 단계와 같은 `StepVerdict`: 회복 실패·unhealthy 는 전체 중단, 에러율 ≥ 생략 기준이면 그 시나리오 큰 단계 생략 | `run-lib.test.ps1` + run.ps1 정적 확인 |
 | summary 파일 없음·손상·필수 metric 없음·요청 0건·k6 종료 코드가 0·99 외 | "측정 무효" — `steps.csv` 에 `valid=False,reason` 기록, 전체 중단(기록 수거는 함) | `run-lib.test.ps1` |
-| 기능 check 실패(빈 목록 200 등)·필수 경로 미수행 | 보고서 ⚪ 무효/불완전 또는 🔴(체크 실패 ≥10%). 결론의 "N명까지 여유" 는 🟢 단계만으로 계산 | `test_loadtest_report.py` 7건 |
+| 기능 check 실패(빈 목록 200 등)·필수 경로 미수행 | 보고서 ⚪ 무효/불완전 또는 🔴(체크 실패 ≥10%). 결론의 "N명까지 여유" 는 🟢 단계만으로 계산 | `test_loadtest_report.py` |
+| 단계 중 컨테이너가 재시작했지만 회복 대기 동안 다시 떠서 healthy 로 보임 | 측정 시작 전의 컨테이너 ID·재시작 횟수와 단계마다 비교(`RestartDetected`) → 재시작·재생성·사라짐이면 전체 중단, `health.csv` 에 `RESTART …` 기록 | `run-lib.test.ps1` |
+| 에러율 1~10%(🟡)인데 "기준 초과 없음" 으로 결론 | "첫 한계 단계" 는 색이 아니라 실제 위반(에러율 ≥1%, p95 > 기준, 체크 실패 ≥1%)으로 계산 | `test_loadtest_report.py` |
 
 ## 테스트 데이터 정리
 
