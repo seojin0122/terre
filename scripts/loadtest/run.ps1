@@ -45,8 +45,7 @@ function Utc() { (Get-Date).ToUniversalTime().ToString('HH:mm:ss') }
 function Csv($file, $line) { Add-Content -Path "$Out\$file" -Value $line -Encoding utf8 }
 
 # k6 를 PowerShell 파이프 없이 실행한다(파이프로 받으면 테스트가 끝나도 k6 가 종료되지 않는 경우가 있었음).
-. "$PSScriptRoot
-un-lib.ps1"   # ParseStepResult · StepVerdict (tests/run-lib.test.ps1 로 검사)
+. (Join-Path $PSScriptRoot 'run-lib.ps1')   # ParseStepResult · StepVerdict (tests/run-lib.test.ps1 로 검사)
 
 function K6($logName, [string[]]$k6Args) {
   $quoted = $k6Args | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }

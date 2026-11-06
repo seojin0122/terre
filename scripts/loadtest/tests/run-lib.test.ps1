@@ -1,7 +1,7 @@
 ﻿# run-lib.ps1 판정 함수 회귀 (S15P31C107-126, !138 리뷰). Pester 없이 돈다. 서버·k6 안 씀.
 #   powershell -File scripts/loadtest/tests/run-lib.test.ps1   → 실패가 있으면 종료 코드 1
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\..\run-lib.ps1"
+. (Join-Path $PSScriptRoot '..\run-lib.ps1')
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("run-lib-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $fails = 0
@@ -47,11 +47,23 @@ Check '재시작 감지 → stop-all (healthy 문자열이어도)' ((StepVerdict
 Check '재시작 없음 → continue' ((StepVerdict @{ Valid = $true; Failed = 0 } $true 'backend-1=Up (healthy)' 0.05 '') -eq 'continue')
 
 Write-Host "== run.ps1 흐름: 데우기 판정이 본 단계와 같은 함수를 거치는지 (정적 확인)"
-$src = Get-Content "$PSScriptRoot\..\run.ps1" -Raw -Encoding utf8
+$runPath = Join-Path $PSScriptRoot '..\run.ps1'
+$src = [IO.File]::ReadAllText($runPath)
+$CR = [string][char]13; $LF = [string][char]10
 Check '데우기 결과를 Out-Null 로 버리지 않음' ($src -notmatch 'RunStep \$scen 5 [^\n]*\| Out-Null')
 Check '데우기가 단계 계획($plan)에 포함돼 StepVerdict 를 거침' ($src -match '\$plan = @\(@\{ n = 5' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt')
 Check 'steps.csv 에 valid·reason 열 기록' ($src -match 'requests,valid,reason')
+Check 'run-lib 를 Join-Path 로 읽음(경로에 제어문자 없음)' ($src -match "\. \(Join-Path \`$PSScriptRoot 'run-lib\.ps1'\)")
+Check 'run.ps1 에 줄 끝(CRLF) 외의 외톨이 CR 제어문자 없음' (-not [regex]::IsMatch($src, $CR + '(?!' + $LF + ')'))
+Check 'run.ps1 에 탭·널 등 다른 제어문자 없음' (-not [regex]::IsMatch($src, '[\x00-\x08\x0b\x0c\x0e-\x1f]'))
 Check '단계마다 사전 상태와 비교해 재시작 검출' ($src -match 'RestartDetected \$script:BaseState \(ContainerState\)' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt \$restarted')
+
+Write-Host "== 실행기 스모크: run.ps1 을 실제로 띄워 run-lib 를 읽은 뒤(첫 Log) 사전 확인에서 멈추는지 (-Local, 8088 에 아무것도 없어야 함. 서버 부하 없음)"
+# run.ps1 은 여기서 throw 로 끝나는 게 정상(8088 응답 없음). 자식의 stderr 가 이 스크립트의 Stop 에 걸리지 않게 잠시 Continue
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$smoke = (& powershell -NoProfile -File $runPath -Local -Yes 2>&1 | Out-String)
+$ErrorActionPreference = $prevEap
+Check 'run.ps1 이 run-lib 를 읽고 사전 확인까지 진행함' ($smoke -match '대상 http://localhost:8088' -and $smoke -match 'layers 응답' -and $smoke -notmatch 'is not recognized|cmdlet')
 
 Remove-Item -Recurse -Force $tmp
 if ($fails -gt 0) { Write-Host "실패 $fails 건"; exit 1 } else { Write-Host "모두 통과"; exit 0 }
