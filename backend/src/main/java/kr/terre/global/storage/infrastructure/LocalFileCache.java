@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -111,6 +112,13 @@ class LocalFileCache {
 	 * @throws NoSuchFileException 받는 사이에 그 키가 지워졌을 때
 	 */
 	Path putAndAcquire(String storageKey, InputStream content) throws IOException {
+		try (Loading download = beginLoading(storageKey)) {
+			return download.putAndAcquire(content);
+		}
+	}
+
+	/** 원격 GET을 시작하기 전에 등록해야 삭제가 늦은 GET 응답까지 무효화할 수 있다. */
+	Loading beginLoading(String storageKey) throws IOException {
 		Path target = StorageKeys.resolve(root, storageKey)
 				.orElseThrow(() -> new IOException("캐시에 쓸 수 없는 키입니다 key=" + storageKey));
 		synchronized (state) {
@@ -119,27 +127,71 @@ class LocalFileCache {
 			}
 			loading.merge(target, 1, Integer::sum);
 		}
-		Path partial = null;
-		try {
-			Path parent = safeParent(target, storageKey);
-			partial = parent.resolve(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
-			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
+		return new Loading(storageKey, target);
+	}
+
+	final class Loading implements AutoCloseable {
+		private final String storageKey;
+		private final Path target;
+		private boolean closed;
+		private boolean consumed;
+
+		private Loading(String storageKey, Path target) {
+			this.storageKey = storageKey;
+			this.target = target;
+		}
+
+		Path putAndAcquire(InputStream content) throws IOException {
 			synchronized (state) {
-				if (deleted.contains(target)) {
-					throw new NoSuchFileException("받는 사이에 지워졌습니다 key=" + storageKey);
+				if (closed || consumed || deleted.contains(target)) {
+					throw new NoSuchFileException("유효하지 않은 다운로드입니다 key=" + storageKey);
 				}
-				move(partial, target);
-				partial = null;
-				readers.merge(target, 1, Integer::sum);
+				consumed = true;
 			}
-			sweep();
-			return target;
-		} finally {
-			deleteQuietly(partial);
+			return publish(this, content);
+		}
+
+		@Override public void close() {
 			synchronized (state) {
+				if (closed) return;
+				closed = true;
 				decrement(loading, target);
 				forgetIfIdle(target);
 			}
+		}
+	}
+
+	private Path publish(Loading download, InputStream content) throws IOException {
+		Path target = download.target;
+		String storageKey = download.storageKey;
+		Path partial = null;
+		boolean acquired = false;
+		try {
+			Path parent;
+			synchronized (state) {
+				parent = safeParent(target, storageKey);
+			}
+			partial = parent.resolve(target.getFileName() + "." + UUID.randomUUID() + PART_SUFFIX);
+			Files.copy(content, partial, StandardCopyOption.REPLACE_EXISTING);
+			synchronized (state) {
+				if (download.closed || deleted.contains(target)) {
+					throw new NoSuchFileException("받는 사이에 지워졌습니다 key=" + storageKey);
+				}
+				// 같은 불변 키를 동시에 받았으면 이미 사용 중인 사본을 덮어쓰지 않는다.
+				if (!usable(target)) {
+					move(partial, target);
+					partial = null;
+				}
+				readers.merge(target, 1, Integer::sum);
+				acquired = true;
+			}
+			sweep();
+			return target;
+		} catch (IOException | RuntimeException e) {
+			if (acquired) release(target);
+			throw e;
+		} finally {
+			deleteQuietly(partial);
 		}
 	}
 
@@ -221,6 +273,8 @@ class LocalFileCache {
 	 * 폴더가 생긴다. 한 칸씩 내려가며 링크가 아닌지 보고 그때그때 만든다.
 	 */
 	private Path safeParent(Path target, String storageKey) throws IOException {
+		// 새 볼륨에는 uploads/.cache 자체도 없다. 먼저 모든 구성요소를 링크 없이 준비한다.
+		createDirectoriesChecked(root);
 		Path parent = target.getParent();
 		Path current = root;
 		for (Path name : root.relativize(parent)) {
@@ -229,8 +283,12 @@ class LocalFileCache {
 				throw new IOException("캐시 폴더가 저장소 밖을 가리킵니다 key=" + storageKey);
 			}
 			if (!Files.exists(next, LinkOption.NOFOLLOW_LINKS)) {
-				Files.createDirectory(next);
-			} else if (!Files.isDirectory(next, LinkOption.NOFOLLOW_LINKS)) {
+				try { Files.createDirectory(next); }
+				catch (FileAlreadyExistsException e) {
+					// 다른 캐시 인스턴스가 먼저 만들었어도 실제 디렉터리인지 다시 검사한다.
+				}
+			}
+			if (!Files.isDirectory(next, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("캐시 폴더 자리에 파일이 있습니다 key=" + storageKey);
 			}
 			current = next;
@@ -242,6 +300,20 @@ class LocalFileCache {
 			throw new IOException("캐시 자리에 심볼릭 링크가 있습니다 key=" + storageKey);
 		}
 		return current;
+	}
+
+	private static void createDirectoriesChecked(Path directory) throws IOException {
+		Path current = directory.getRoot();
+		for (Path component : directory) {
+			current = current.resolve(component);
+			if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+				try { Files.createDirectory(current); }
+				catch (FileAlreadyExistsException e) { /* 동시에 생성됐으면 아래에서 재검사 */ }
+			}
+			if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+				throw new IOException("캐시 루트의 구성요소가 실제 디렉터리가 아닙니다: " + current);
+			}
+		}
 	}
 
 	private static void move(Path partial, Path target) throws IOException {

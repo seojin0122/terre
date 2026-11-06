@@ -196,6 +196,16 @@ class LocalFileCacheTest {
 		return new LocalFileCache(root, maxBytes);
 	}
 
+	@Test void 루트_부모가_링크면_그_밖에_캐시_폴더를_만들지_않는다() throws Exception {
+		Path outside=Files.createDirectory(root.resolve("outside"));
+		Path parent=root.resolve("linked-parent");
+		link(parent,outside);
+		var cache=new LocalFileCache(parent.resolve("missing-cache"),1024);
+		assertThatThrownBy(()->cache.putAndAcquire("7/a.pdf",new ByteArrayInputStream(new byte[]{1})))
+				.isInstanceOf(IOException.class);
+		assertThat(outside.resolve("missing-cache")).doesNotExist();
+	}
+
 	/** 정리를 돌리려고 캐시를 채운다. 넣은 사본은 바로 놓아 주고 오래된 것으로 만든다. */
 	private void fill(LocalFileCache cache, String key, int size, int minutes) throws IOException {
 		Path path = cache.putAndAcquire(key, new ByteArrayInputStream(new byte[size]));

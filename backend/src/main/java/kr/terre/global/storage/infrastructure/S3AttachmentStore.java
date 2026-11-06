@@ -156,10 +156,8 @@ class S3AttachmentStore implements AttachmentStore {
 		if (cached.isPresent()) {
 			return cached.map(this::copyOf);
 		}
-		try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
-				GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {
-			// 공개와 동시에 쥔다. 받는 사이에 지워졌으면 캐시가 공개를 거절한다
-			return Optional.of(copyOf(cache.putAndAcquire(storageKey, object)));
+		try {
+			return Optional.of(download(storageKey));
 		} catch (NoSuchKeyException e) {
 			cache.evict(storageKey);
 			return Optional.empty();
@@ -170,6 +168,22 @@ class S3AttachmentStore implements AttachmentStore {
 			// 열지 못하면 "없는 것"으로 본다. 다른 기업 파일이 있는지 알려 주지 않는다
 			log.warn("첨부 파일을 열지 못했습니다 key={}", storageKey, e);
 			return Optional.empty();
+		}
+	}
+
+	private LocalCopy download(String storageKey) throws IOException {
+		LocalCopy downloaded = null;
+		// GET 호출 전에 등록한다. 응답 헤더를 기다리는 동안 delete가 완료돼도 표식을 보존한다.
+		try (LocalFileCache.Loading download = cache.beginLoading(storageKey)) {
+			try (ResponseInputStream<GetObjectResponse> object = s3.getObject(
+					GetObjectRequest.builder().bucket(bucket).key(storageKey).build())) {
+				downloaded = copyOf(download.putAndAcquire(object));
+			}
+			return downloaded;
+		} catch (IOException | RuntimeException e) {
+			// 복사 이후 스트림 close를 포함해 반환 전 실패한 모든 경로에서 취득한 사본을 반납한다.
+			if (downloaded != null) downloaded.close();
+			throw e;
 		}
 	}
 
