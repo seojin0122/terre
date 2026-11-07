@@ -537,8 +537,17 @@ public class AssessmentService {
         HexMapRules.Location location = HexMapRules.location(
                 facts.nearestSensitiveAreaM(), species, facts.protectedLayerAvailable(), coreRadiusM);
         int locationScore = repository.locationLevelScores().getOrDefault(location.name(), 0);
-        return new LocationContext(location, locationScore, facts, species, coreRadiusM,
-                speciesSummary.datasetPresent() ? coreSpecies.map(count -> count.total()).orElse(null) : null);
+        // 보호종 수는 관측 위치를 역추적할 수 없는 넓이에서만 내보낸다(F-09). 사업장 주변 조회가 쓰는
+        // species.min_display_radius_km 를 진단도 같은 바닥으로 쓴다 — 경로마다 다르면 한쪽으로 새 나간다.
+        // 위치 민감도 판정은 그대로 둔다. 가리는 것은 내보내는 수이지 판단 근거가 아니다.
+        Long endangered = speciesSummary.datasetPresent() && coreRadiusM >= speciesMinDisplayRadiusM()
+                ? coreSpecies.map(count -> count.total()).orElse(null) : null;
+        return new LocationContext(location, locationScore, facts, species, coreRadiusM, endangered);
+    }
+
+    /** 보호종 수를 내보낼 수 있는 최소 반경(species.min_display_radius_km, m 단위). */
+    private int speciesMinDisplayRadiusM() {
+        return kmToM(appSettings.get("species.min_display_radius_km"));
     }
 
     /** 위치 민감도 판정에 쓰는 모든 값을 한곳에 묶은 값. */
