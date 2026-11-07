@@ -43,7 +43,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class AssessmentServiceTest {
@@ -93,6 +95,11 @@ class AssessmentServiceTest {
     // 반경 안 보호종을 근거로 남기는 서비스. 여기서는 호출된다는 것만 보고 내용은 통합 테스트에서 본다.
     @Mock
     AssessmentSpeciesEvidenceService speciesEvidence;
+
+    // 스냅샷 줄(record)을 Map 으로 바꾸는 데만 쓴다. 가짜로 바꾸면 변환이 실제로 되는지 볼 수 없어
+    // 진짜를 넣는다(운영에서도 Spring 이 넣어 주는 것과 같은 기본 설정이다).
+    @Spy
+    ObjectMapper json = new ObjectMapper();
 
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks

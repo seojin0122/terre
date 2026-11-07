@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.application;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,6 +38,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 /** 사업장 하나의 압력 13개 수준·이슈별 확인 우선 그룹을 계산하고, 진단으로 저장하는 유스케이스. */
 @Service
@@ -68,6 +71,8 @@ public class AssessmentService {
     private final AssessmentSpeciesEvidenceService speciesEvidence;
     private final ActivityRecommendationCatalog activityCatalog;
     private final ActionRecommendationRepository actionRecommendations;
+    // 스냅샷 줄(record)을 저장·응답이 함께 쓰는 Map 모양으로 바꾼다. rows(...) 한곳에서만 쓴다.
+    private final ObjectMapper json;
 
     /**
      * 사업장의 업종(KSIC)으로 압력 13개의 수준을 계산한다. 발전원을 골랐고(energySource != null) 그
@@ -182,15 +187,10 @@ public class AssessmentService {
         // 5-1) 조회 화면에 보여 줄 대조표 버전 표시값(종류·번호·라벨 등)도 지금 값으로 함께 고정한다 — 나중에
         // 관리자가 다른 버전을 활성화해도 이 진단은 그때 쓴 버전 라벨을 보여 줘야 한다. 같은 트랜잭션이라
         // 위 종류별 id 와 같은 시점의 값이다. (table_versions 칼럼은 다른 곳이 종류→id 모양으로 읽어서 바꾸지 않는다.)
-        List<Map<String, Object>> tableVersionLabels = tableVersions.allActive().stream().map(v -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("kind", v.kind());
-            row.put("id", v.id());
-            row.put("label", v.label());
-            row.put("dataVersion", v.dataVersion());
-            row.put("refDate", v.refDate() == null ? null : v.refDate().toString());
-            return row;
-        }).toList();
+        List<Map<String, Object>> tableVersionLabels = rows(tableVersions.allActive().stream()
+                .map(v -> new TableVersionRow(v.kind(), v.id(), v.label(), v.dataVersion(),
+                        v.refDate() == null ? null : v.refDate().toString()))
+                .toList());
 
         // 7) 압력 결과를 이름·수준표시(levelLabel)·출처까지 채워 결과 스냅샷을 만든다(핵사곤 지도가 읽는 모양과 같다).
         Map<String, String> pressureNames = repository.pressureNames();
@@ -208,29 +208,16 @@ public class AssessmentService {
         // 않도록 Collectors.toMap(값 null 이면 예외) 대신 HashMap 에 그대로 넣는다.
         Map<String, String> driverByCode = new HashMap<>();
         pressureTypes.all().forEach(type -> driverByCode.put(type.code(), type.driver()));
-        List<Map<String, Object>> pressureSnapshot = pressureResults.stream().map(p -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("code", p.pressureCode());
-            row.put("name", pressureNames.get(p.pressureCode()));
-            row.put("driver", driverByCode.get(p.pressureCode()));
-            row.put("level", p.level());
-            row.put("levelLabel", levelLabels.get(p.level()));
-            row.put("score", p.score());
-            row.put("source", pressureSource);
-            return row;
-        }).toList();
-        List<Map<String, Object>> issueSnapshot = sortedIssues.stream().map(r -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("code", r.issueCode());
-            row.put("name", r.name());
-            row.put("group", r.priority().group().name());
-            row.put("pressureLevel", r.priority().pressureLevel());
-            row.put("noLocation", r.priority().noLocation());
-            // 열람 제한 없는 조회에서 근거를 보여줄 수 있도록, DB(issue_result.evidence)에 남기는 것과
-            // 같은 값을 결과 스냅샷에도 그대로 담는다(둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
-            row.put("evidence", evidenceByIssue.get(r.issueCode()));
-            return row;
-        }).toList();
+        List<Map<String, Object>> pressureSnapshot = rows(pressureResults.stream()
+                .map(p -> new PressureRow(p.pressureCode(), pressureNames.get(p.pressureCode()),
+                        driverByCode.get(p.pressureCode()), p.level(), levelLabels.get(p.level()),
+                        p.score(), pressureSource))
+                .toList());
+        List<Map<String, Object>> issueSnapshot = rows(sortedIssues.stream()
+                .map(r -> new IssueRow(r.issueCode(), r.name(), r.priority().group().name(),
+                        r.priority().pressureLevel(), r.priority().noLocation(),
+                        evidenceByIssue.get(r.issueCode())))
+                .toList());
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
         resultSnapshot.put("pressures", pressureSnapshot);
         resultSnapshot.put("issues", issueSnapshot);
@@ -319,12 +306,10 @@ public class AssessmentService {
         // 이 진단을 계산할 때 이미 읽은 공간 사실만 고정한다. 과거 조회에서는 다시 계산하지 않는다.
         spatial.put("insideSensitive", ctx.facts().insideSensitive());
         spatial.put("protectedWithinCore", ctx.facts().protectedWithinCore());
-        spatial.put("nearest", ctx.facts().nearest().stream().map(area -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("kind", area.kind()); row.put("kindName", area.kindName()); row.put("name", area.name());
-            row.put("distanceM", area.distanceM()); row.put("inside", area.inside());
-            return row;
-        }).toList());
+        spatial.put("nearest", rows(ctx.facts().nearest().stream()
+                .map(area -> new NearAreaRow(area.kind(), area.kindName(), area.name(),
+                        area.distanceM(), area.inside()))
+                .toList()));
         spatial.put("endangeredWithinCore", ctx.endangeredWithinCore());
         spatial.put("locationReasons", List.of(locationReasonOf(ctx)));
 
@@ -564,6 +549,34 @@ public class AssessmentService {
     /** 위치 민감도 판정에 쓰는 모든 값을 한곳에 묶은 값. */
     private record LocationContext(HexMapRules.Location location, int locationScore,
             SiteAccess.LocationFacts facts, boolean speciesPresent, int coreRadiusM, Long endangeredWithinCore) {}
+
+    /**
+     * 스냅샷에 넣을 줄(record)을 Map 목록으로 바꾼다.
+     *
+     * <p>record 를 그대로 넣으면 안 된다. 방금 저장한 진단은 이 메모리 객체를 그대로 돌려주고(POST),
+     * 과거 진단은 DB 를 거쳐 Map 으로 돌아온다(GET). 같은 칸이 경로마다 다른 타입이면 읽는 쪽
+     * ({@code AssessmentResponse})이 한쪽에서만 깨진다. 그래서 저장 전에 여기서 한 번 Map 으로 맞춘다.
+     */
+    private List<Map<String, Object>> rows(List<?> snapshotRows) {
+        return json.convertValue(snapshotRows, new TypeReference<List<Map<String, Object>>>() {});
+    }
+
+    /** 결과 스냅샷의 압력 한 줄. 칸을 적은 순서가 곧 저장되는 JSON 의 순서다. */
+    private record PressureRow(String code, String name, String driver, String level, String levelLabel,
+            BigDecimal score, String source) {}
+
+    /**
+     * 결과 스냅샷의 이슈 한 줄. evidence 는 DB(issue_result.evidence)에 남기는 것과 같은 값이다
+     * (둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
+     */
+    private record IssueRow(String code, String name, String group, String pressureLevel, boolean noLocation,
+            List<String> evidence) {}
+
+    /** 결과 스냅샷의 대조표 버전 한 줄(조회 화면에 보여 줄 표시값). refDate 는 날짜 그대로가 아니라 문자열로 넣는다. */
+    private record TableVersionRow(String kind, long id, String label, String dataVersion, String refDate) {}
+
+    /** 공간 분석의 주변 보호지역 한 줄. 관측종 위치는 담지 않는다. */
+    private record NearAreaRow(String kind, String kindName, String name, double distanceM, boolean inside) {}
 
     /** 핵사곤 지도와 공유하는 확인 우선 그룹 임계값(priority.*)을 읽는다. */
     private HexSettings hexSettings() {
