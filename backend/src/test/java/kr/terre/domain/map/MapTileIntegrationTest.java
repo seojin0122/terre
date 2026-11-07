@@ -112,6 +112,8 @@ class MapTileIntegrationTest {
                 insert into data_source (code, name, provider, license, as_of, used_for)
                 values (?, ?, ?, ?, ?, ?)
                 """, "NP_BUFFER", "가상 버퍼 자료", "가상 제공 기관", "가상 이용 조건", "2026-03-03", "가상 지도 테스트");
+        // 어느 자료원에서 온 종류인지는 표의 칸이 정한다(V29). 전에는 어댑터 코드에 박혀 있었다.
+        jdbc.update("update protected_kind set data_source_code = ? where code = ?", "NP_BUFFER", BUFFER);
         prepareProtectedDisplay();
     }
 
@@ -161,6 +163,7 @@ class MapTileIntegrationTest {
                 insert into data_source (code, name, provider, license, as_of, used_for)
                 values (?, ?, ?, ?, ?, ?)
                 """, "PROTECTED_VWORLD", "가상 브이월드 자료", "국토교통부(브이월드 제공)", "가상 이용 조건", "2026-03-03", "가상 지도 테스트");
+        jdbc.update("update protected_kind set data_source_code = ? where code = ?", "PROTECTED_VWORLD", "NATIONAL_PARK");
         jdbc.update("update data_source set provider = ? where code = ?", "국립공원공단", "NP_BUFFER");
         jdbc.update("update protected_area set source = ? where kind = ?", "국립공원공단 가상 버퍼 출처", BUFFER);
 

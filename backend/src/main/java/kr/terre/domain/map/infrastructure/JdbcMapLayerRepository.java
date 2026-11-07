@@ -3,7 +3,6 @@ package kr.terre.domain.map.infrastructure;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import kr.terre.domain.map.model.MapLayer;
 import kr.terre.domain.map.model.MapLayerRepository;
 import lombok.RequiredArgsConstructor;
@@ -15,22 +14,21 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class JdbcMapLayerRepository implements MapLayerRepository {
 
-    private static final String PARK_BUFFER = "NATIONAL_PARK_3KM";
-    private static final String NP_BUFFER_SOURCE = "NP_BUFFER";
-    private static final String VWORLD_SOURCE = "PROTECTED_VWORLD";
-    private static final Set<String> VWORLD_KINDS = Set.of("NATIONAL_PARK", "PROVINCIAL_PARK", "COUNTY_PARK",
-            "WETLAND", "MARINE_PROTECTED", "WILDLIFE_PROTECTION", "FOREST_PROTECTION", "BAEKDUDAEGAN", "WATER_SOURCE");
-
     // 공개 레이어 조회를 세 걸음으로 나눈다. 줄 수를 줄이는 집계는 SQL 에 남기고,
-    // 줄마다 고르기만 하는 규칙(coalesce 사슬, 종류 → 자료원 연결)은 Java 로 옮겼다.
+    // 줄마다 고르기만 하는 규칙(coalesce 사슬)은 Java 로 옮겼다.
     //
-    //   1단계 READ_PUBLIC_KINDS      보여 줄 레이어 종류 (열 줄 남짓)
+    //   1단계 READ_PUBLIC_KINDS      보여 줄 레이어 종류와 그 자료원 코드 (열 줄 남짓)
     //   2단계 READ_FEATURE_METADATA  종류별 도형 출처·기준일 (도형 2만 → 종류 수만큼으로 줄인다)
     //   3단계 READ_DATA_SOURCES      자료원 표 전체 (아홉 줄)
 
-    /** 1단계. 보여 줄 레이어 종류. 종류에 직접 적힌 출처는 빈 문자열을 여기서 null 로 바꿔 둔다. */
+    /**
+     * 1단계. 보여 줄 레이어 종류. 종류에 직접 적힌 출처는 빈 문자열을 여기서 null 로 바꿔 둔다.
+     *
+     * <p>어느 자료원에서 온 종류인지는 {@code data_source_code} 칸이 알려 준다(V29). 전에는 이 연결이
+     * 어댑터 코드에 박혀 있었는데, 레이어 종류는 관리자가 등록·수정하는 기준표라 표에서 읽는 게 맞다.
+     */
     private static final String READ_PUBLIC_KINDS = """
-            SELECT code,name,color,default_on,sensitive_area,sensitive_type,
+            SELECT code,name,color,default_on,sensitive_area,sensitive_type,data_source_code,
                    nullif(btrim(source),'') AS source,ref_date::text AS ref_date
             FROM protected_kind WHERE is_public ORDER BY sort, code
             """;
@@ -82,19 +80,12 @@ public class JdbcMapLayerRepository implements MapLayerRepository {
         return db.query(READ_PUBLIC_KINDS, (rs, row) -> {
             String kind = rs.getString("code");
             FeatureMetadata feature = featureByKind.get(kind);
-            DataSource dataSource = dataSourceByCode.get(dataSourceCodeOf(kind));
+            DataSource dataSource = dataSourceByCode.get(rs.getString("data_source_code"));
             return new MapLayer(kind, rs.getString("name"), rs.getString("color"),
                     rs.getBoolean("default_on"), rs.getBoolean("sensitive_area"), rs.getString("sensitive_type"),
                     sourceLabel(rs.getString("source"), feature, dataSource),
                     refDate(rs.getString("ref_date"), feature, dataSource));
         });
-    }
-
-    /** 레이어 종류에 딸린 자료원 코드. 연결된 자료원이 없으면 null 이다. */
-    private static String dataSourceCodeOf(String kind) {
-        if (PARK_BUFFER.equals(kind)) return NP_BUFFER_SOURCE;
-        if (VWORLD_KINDS.contains(kind)) return VWORLD_SOURCE;
-        return null;
     }
 
     /**
