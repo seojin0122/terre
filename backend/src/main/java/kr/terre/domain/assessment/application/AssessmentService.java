@@ -252,15 +252,9 @@ public class AssessmentService {
         }
 
         // 9) 진단 입력 전체(업종코드·발전원·사업 활동 정보·ISIC5 연결)를 만든다.
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("industryCode", profile.industryCode());
-        input.put("energySource", profile.energySource());
-        input.put("areaHa", siteInput.areaHa());
-        input.put("processText", siteInput.processText());
-        input.put("scaleText", siteInput.scaleText());
-        input.put("materialText", siteInput.materialText());
-        input.put("activityNote", siteInput.activityNote());
-        input.put("regionCode", siteInput.regionCode());
+        Map<String, Object> input = map(new InputSnapshot(profile.industryCode(), profile.energySource(),
+                siteInput.areaHa(), siteInput.processText(), siteInput.scaleText(), siteInput.materialText(),
+                siteInput.activityNote(), siteInput.regionCode()));
         Map<String, Object> industryMappingSnapshot = classification != null && classification.industryMapping() != null
                 ? industryMappingSnapshot(classification.industryMapping()) : null;
         if (industryMappingSnapshot != null) {
@@ -271,59 +265,38 @@ public class AssessmentService {
         String isicCodes = classification == null || classification.pressureIsics().isEmpty() ? null
                 : classification.pressureIsics().stream()
                         .map(IndustryClassificationView.Isic::code).collect(Collectors.joining(","));
-        Map<String, Object> industrySummary = new LinkedHashMap<>();
-        industrySummary.put("code", profile.industryCode());
-        industrySummary.put("name", industryName);
-        industrySummary.put("isicCodes", isicCodes);
-        industrySummary.put("multiIsic", classification != null && classification.pressureIsics().size() > 1);
         // ENCORE 기준 활동이 여러 개 걸려 대조표 적용 때 최댓값으로 합쳤는지(industry.encore_rows>=2) 표시한다.
         // 발전원 맵을 실제로 썼으면(energySourceRows 가 있어 pressureSource 가 업종이 아니면) 이 업종-ENCORE
         // 연결과 무관하므로 false 로 둔다.
         Integer encoreRows = industries.findByCode(profile.industryCode()).map(m -> m.encoreRows()).orElse(null);
         boolean multiActivity = INDUSTRY_SOURCE.equals(pressureSource) && encoreRows != null && encoreRows >= 2;
-        industrySummary.put("multiActivity", multiActivity);
-        industrySummary.put("energySource", profile.energySource());
+        Map<String, Object> industrySummary = map(new IndustrySummary(profile.industryCode(), industryName,
+                isicCodes, classification != null && classification.pressureIsics().size() > 1,
+                multiActivity, profile.energySource()));
         if (industryMappingSnapshot != null) {
             industrySummary.put("industryMapping", industryMappingSnapshot);
         }
-        Map<String, Object> issuesSummary = new LinkedHashMap<>();
-        issuesSummary.put("first", first);
-        issuesSummary.put("check", check);
-        issuesSummary.put("reference", ref);
-        // 산정 불가도 적어 둔다. 과거 진단에는 이 칸이 없으므로 읽는 쪽은 없을 때를 견뎌야 한다.
-        issuesSummary.put("incalculable", incalculable);
-        issuesSummary.put("priorityIssueCodes", priorityIssueCodes);
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("industry", industrySummary);
-        summary.put("issues", issuesSummary);
+        summary.put("issues", map(new IssuesSummary(first, check, ref, incalculable, priorityIssueCodes)));
 
-        Map<String, Object> spatial = new LinkedHashMap<>();
-        spatial.put("locationLevel", ctx.location().name());
-        spatial.put("nearestSensitiveAreaM", ctx.facts().nearestSensitiveAreaM());
-        spatial.put("protectedLayerAvailable", ctx.facts().protectedLayerAvailable());
-        spatial.put("speciesPresent", ctx.speciesPresent());
-        spatial.put("coreRadiusM", ctx.coreRadiusM());
         // 이 진단을 계산할 때 이미 읽은 공간 사실만 고정한다. 과거 조회에서는 다시 계산하지 않는다.
-        spatial.put("insideSensitive", ctx.facts().insideSensitive());
-        spatial.put("protectedWithinCore", ctx.facts().protectedWithinCore());
-        spatial.put("nearest", rows(ctx.facts().nearest().stream()
-                .map(area -> new NearAreaRow(area.kind(), area.kindName(), area.name(),
-                        area.distanceM(), area.inside()))
-                .toList()));
-        spatial.put("endangeredWithinCore", ctx.endangeredWithinCore());
-        spatial.put("locationReasons", List.of(locationReasonOf(ctx)));
+        Map<String, Object> spatial = map(new SpatialSnapshot(ctx.location().name(),
+                ctx.facts().nearestSensitiveAreaM(), ctx.facts().protectedLayerAvailable(), ctx.speciesPresent(),
+                ctx.coreRadiusM(), ctx.facts().insideSensitive(), ctx.facts().protectedWithinCore(),
+                ctx.facts().nearest().stream()
+                        .map(area -> new NearAreaRow(area.kind(), area.kindName(), area.name(),
+                                area.distanceM(), area.inside()))
+                        .toList(),
+                ctx.endangeredWithinCore(), List.of(locationReasonOf(ctx))));
 
         // 11) 분석 반경들(analysis.radii_km, m 단위)과 이번에 쓴 설정값을 만든다.
         List<Integer> radiusM = Arrays.stream(appSettings.get("analysis.radii_km").split(","))
                 .map(String::trim).filter(s -> !s.isBlank()).map(AssessmentService::kmToM).toList();
         HexSettings priorityThresholds = hexSettings();
-        Map<String, Object> settingsSnapshot = new LinkedHashMap<>();
-        settingsSnapshot.put("coreRadiusM", ctx.coreRadiusM());
-        settingsSnapshot.put("radiiM", radiusM);
-        settingsSnapshot.put("priorityFirstMin", priorityThresholds.firstMin());
-        settingsSnapshot.put("priorityCheckMin", priorityThresholds.checkMin());
-        settingsSnapshot.put("priorityNoLocationFirstMin", priorityThresholds.noLocationFirstMin());
-        settingsSnapshot.put("priorityNoLocationCheckMin", priorityThresholds.noLocationCheckMin());
+        Map<String, Object> settingsSnapshot = map(new SettingsSnapshot(ctx.coreRadiusM(), radiusM,
+                priorityThresholds.firstMin(), priorityThresholds.checkMin(),
+                priorityThresholds.noLocationFirstMin(), priorityThresholds.noLocationCheckMin()));
 
         // 12) 진단 행을 먼저 만든다. 결과 스냅샷은 아직 붙이지 않는다 — 종 근거를 쓰는 쪽이
         //     "아직 스냅샷이 없는, 이 트랜잭션에서 만든 행" 만 건드리도록 막혀 있기 때문이다.
@@ -560,6 +533,39 @@ public class AssessmentService {
     private List<Map<String, Object>> rows(List<?> snapshotRows) {
         return json.convertValue(snapshotRows, new TypeReference<List<Map<String, Object>>>() {});
     }
+
+    /**
+     * 스냅샷 한 덩어리(record)를 Map 으로 바꾼다. {@link #rows} 와 같은 이유로 record 를 그대로 두지 않는다.
+     *
+     * <p>고칠 수 있는 Map 을 돌려준다. 있을 때만 넣는 칸(industryMapping)을 뒤에 더 넣어야 하기 때문이다.
+     * record 전체에 NON_NULL 을 걸어 처리하지 않는다 — 그러면 지금 늘 있는 칸(energySource 등)까지
+     * 값이 null 일 때 사라져, 저장되는 JSON 이 달라진다.
+     */
+    private Map<String, Object> map(Object snapshot) {
+        return json.convertValue(snapshot, new TypeReference<LinkedHashMap<String, Object>>() {});
+    }
+
+    /** 진단 입력 스냅샷. ISIC5 연결(industryMapping)은 있을 때만 뒤에 더 넣는다. */
+    private record InputSnapshot(String industryCode, String energySource, BigDecimal areaHa, String processText,
+            String scaleText, String materialText, String activityNote, String regionCode) {}
+
+    /** 요약의 업종 칸. industryMapping 은 있을 때만 뒤에 더 넣는다. */
+    private record IndustrySummary(String code, String name, String isicCodes, boolean multiIsic,
+            boolean multiActivity, String energySource) {}
+
+    /** 요약의 이슈 칸. 네 그룹을 모두 센다(F-14) — 해당 없음만 건수에서 빠진다. */
+    private record IssuesSummary(int first, int check, int reference, int incalculable,
+            List<String> priorityIssueCodes) {}
+
+    /** 공간 분석 값. 진단할 때 이미 읽은 사실만 담는다 — 과거 조회에서 다시 계산하지 않는다. */
+    private record SpatialSnapshot(String locationLevel, Double nearestSensitiveAreaM,
+            boolean protectedLayerAvailable, boolean speciesPresent, int coreRadiusM, Boolean insideSensitive,
+            Integer protectedWithinCore, List<NearAreaRow> nearest, Long endangeredWithinCore,
+            List<String> locationReasons) {}
+
+    /** 이번 진단에 쓴 기준 숫자(분석 반경과 확인 우선 그룹 임계값). */
+    private record SettingsSnapshot(int coreRadiusM, List<Integer> radiiM, int priorityFirstMin,
+            int priorityCheckMin, int priorityNoLocationFirstMin, int priorityNoLocationCheckMin) {}
 
     /** 결과 스냅샷의 압력 한 줄. 칸을 적은 순서가 곧 저장되는 JSON 의 순서다. */
     private record PressureRow(String code, String name, String driver, String level, String levelLabel,
