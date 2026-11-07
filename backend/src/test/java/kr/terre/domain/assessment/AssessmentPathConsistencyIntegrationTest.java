@@ -1,0 +1,260 @@
+package kr.terre.domain.assessment;
+
+import static org.assertj.core.api.Assertions.*;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import kr.terre.domain.assessment.application.AssessmentService;
+import kr.terre.domain.assessment.presentation.AssessmentResponse;
+import kr.terre.global.security.actor.Actor;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
+import kr.terre.global.security.actor.MemberRole;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/**
+ * 같은 개념을 두 경로가 각자 구현한 자리에서, 두 답이 어긋나지 않는지 본다.
+ *
+ * <p>이 저장소에는 같은 것을 두 번 구현한 자리가 여럿 있다. 화면이 읽는 길과 보고서가 읽는 길,
+ * 사업장 주변 조회와 진단, 근거를 만드는 서비스와 그것을 부르는 쪽이 각각 따로 있다. 각 경로는
+ * 자기 기대값으로만 검증돼 왔기 때문에, 둘이 어긋나도 모든 테스트가 통과한다.
+ *
+ * <p>그래서 여기서는 기능 하나를 보지 않고 <b>두 경로의 답이 같은지</b>만 본다. 어느 쪽이 맞는지는
+ * 따지지 않는다 — 다르다는 사실 자체가 결함이다.
+ */
+@Tag("integration")
+@SpringBootTest
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext
+class AssessmentPathConsistencyIntegrationTest {
+
+    static final String SCHEMA = "assessment_consistency_it_" + UUID.randomUUID().toString().replace("-", "");
+    static final Actor ADMIN = new Actor(1000, MemberRole.ADMIN, null);
+
+    @Autowired JdbcTemplate db;
+    @Autowired AssessmentService service;
+
+    @DynamicPropertySource
+    static void isolate(DynamicPropertyRegistry p) {
+        String url = System.getenv("SPRING_DATASOURCE_URL");
+        if (url == null || !url.matches(
+                "jdbc:postgresql://(?:127\\.0\\.0\\.1|localhost|postgres):[0-9]+/terre_tiles_test(?:\\?.*)?")) {
+            throw new IllegalStateException("전용 로컬·CI terre_tiles_test DB만 사용합니다.");
+        }
+        p.add("spring.datasource.url", () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA + ",public");
+        p.add("spring.flyway.schemas", () -> SCHEMA);
+        p.add("spring.flyway.default-schema", () -> SCHEMA);
+        p.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        p.add("terre.company-dir", () -> Path.of("build", SCHEMA, "empty-company").toAbsolutePath().toString());
+        p.add("terre.company-mapping-file", () -> "");
+        p.add("terre.admin-password", () -> "");
+    }
+
+    static ActorAuthenticationToken token() {
+        return new ActorAuthenticationToken(
+                Jwt.withTokenValue("synthetic-consistency-only").header("alg", "none").subject("1000").build(),
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN")), ADMIN);
+    }
+
+    @BeforeEach
+    void fixtures() {
+        assertThat(db.queryForObject("select current_schema()", String.class)).isEqualTo(SCHEMA);
+        db.execute("TRUNCATE organization,member,industry,pressure_type,energy_source,table_version,issue_type,"
+                + "activity_type,protected_kind,protected_area,admin_region,species CASCADE");
+        db.update("INSERT INTO organization(id,name,contract_status) VALUES(100,'Synthetic','ACTIVE')");
+        db.update("INSERT INTO member(id,email,password_hash,name,role,status) "
+                + "VALUES(1000,'consistency@example.test','unused','Synthetic','ADMIN','ACTIVE')");
+        db.update("INSERT INTO industry(code,name,scheme,energy_mode) VALUES('35111','Synthetic industry','KSIC11','none')");
+        db.update("INSERT INTO site(id,org_id,name,industry_code,geom,area_ha) "
+                + "VALUES(1,100,'Synthetic site','35111',ST_SetSRID(ST_MakePoint(127,35),4326),2.5)");
+        db.update("INSERT INTO table_version(id,kind,label,active,data_version) "
+                + "VALUES(100,'INDUSTRY_PRESSURE','Synthetic',true,'consistency'),(200,'ISSUE_ACTIVITY','Synthetic',true,'consistency')");
+
+        // 압력 13개. P01 은 높음, P02 는 자료 없음(ND) 으로 둬서 "산정 불가" 이슈가 실제로 생기게 한다.
+        for (int i = 1; i <= 13; i++) {
+            String code = "P%02d".formatted(i);
+            db.update("INSERT INTO pressure_type(code,name,driver,sort,scheme) VALUES(?,?,'Synthetic',?,'ENCORE')", code, code, i);
+            String level = "P02".equals(code) ? "ND" : "H";
+            db.update("INSERT INTO industry_pressure(version_id,industry_code,pressure_code,level,score) VALUES(100,'35111',?,?,?)",
+                    code, level, "ND".equals(level) ? null : 0.8);
+        }
+        db.update("UPDATE pressure_level SET score=CASE code WHEN 'VH' THEN 5 WHEN 'H' THEN 4 WHEN 'M' THEN 3 "
+                + "WHEN 'L' THEN 2 WHEN 'VL' THEN 1 ELSE 0 END");
+        db.update("UPDATE pressure_level SET label=code");
+        db.update("UPDATE location_level SET score=CASE code WHEN 'HIGH' THEN 3 WHEN 'MID' THEN 2 ELSE 0 END");
+        db.update("INSERT INTO activity_type(code,name,group_code,group_name,scheme) VALUES('A1','Synthetic','G','Synthetic','TEST')");
+        issue("I_OK", 1, "P01");
+        issue("I_ND", 2, "P02");
+        db.update("INSERT INTO app_setting(key,value) VALUES ('plan.paywall_enabled','false') "
+                + "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value");
+        SecurityContextHolder.getContext().setAuthentication(token());
+    }
+
+    void issue(String code, int sort, String pressure) {
+        db.update("INSERT INTO issue_type(code,name,pressure_codes,input_codes,scheme,sort) "
+                + "VALUES(?,?,ARRAY[?]::varchar[],ARRAY[]::varchar[],'TEST',?)", code, code, pressure, sort);
+        db.update("INSERT INTO issue_activity(version_id,issue_code,activity_code,fit_score) VALUES(200,?,'A1',0.8)", code);
+    }
+
+    /** 사업장 둘레에 보호종 관측을 심는다. 등급이 있어야 멸종위기 집계에 들어간다. */
+    void species(String ktsn, String name, String grade, double lat, double lng) {
+        db.update("INSERT INTO species(ktsn,korean_name,scientific_name,taxon_group,endangered_grade,source) "
+                + "VALUES(?,?,?,?,?,'Synthetic') ON CONFLICT(ktsn) DO NOTHING", ktsn, name, name, "T", grade);
+        // 사업장(127,35)을 품는 읍면동 한 칸. 관측은 프로젝트에 매여 있어서 둘 다 있어야 한다.
+        db.update("INSERT INTO admin_region(code,name,full_name,level,geom,source) "
+                + "VALUES('TESTEMD','합성 읍면동','합성시 합성면','EMD',"
+                + "ST_Multi(ST_MakeEnvelope(126.9,34.9,127.1,35.1,4326)),'Synthetic') ON CONFLICT(code) DO NOTHING");
+        db.update("INSERT INTO customer_project(id,org_id,region_code,start_month,created_by) "
+                + "SELECT 1,100,'TESTEMD','2026-11',1000 WHERE NOT EXISTS(SELECT 1 FROM customer_project WHERE id=1)");
+        db.update("INSERT INTO species_observation"
+                + "(project_id,upload_no,row_no,species_name,ktsn,grade,geom,observed_on,observed_precision) "
+                + "VALUES(1,1,?,?,?,?,ST_SetSRID(ST_MakePoint(?,?),4326),DATE '2026-10-01','DAY')",
+                db.queryForObject("SELECT coalesce(max(row_no),0)+1 FROM species_observation", Integer.class),
+                name, ktsn, grade, lng, lat);
+    }
+
+    @AfterEach
+    void clear() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @AfterAll
+    void cleanup() {
+        db.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+    }
+
+    /**
+     * 저장한 요약은 저장한 이슈를 전부 설명해야 한다.
+     *
+     * <p>화면은 {@link AssessmentResponse} 가 이슈 목록에서 그룹 건수를 다시 세고, 보고서는 진단이 저장할 때
+     * 적어 둔 요약을 읽는다. 두 경로가 같은 진단을 두고 다른 수를 말하면 안 된다.
+     *
+     * <p>해당 없음(NOT_RELEVANT)만 명세상 건수에서 빠진다(F-14).
+     */
+    @Test
+    void 저장한_요약의_건수_합은_저장한_이슈_수와_같다() {
+        long id = service.saveAssessment(ADMIN, 1).id();
+
+        long storedIssues = db.queryForObject("""
+                SELECT count(*) FROM assessment a, LATERAL jsonb_array_elements(a.result_snapshot->'issues') i
+                WHERE a.id=? AND i->>'group' <> 'NOT_RELEVANT'
+                """, Long.class, id);
+        long summarised = db.queryForObject("""
+                SELECT coalesce((summary->'issues'->>'first')::int,0)
+                     + coalesce((summary->'issues'->>'check')::int,0)
+                     + coalesce((summary->'issues'->>'reference')::int,0)
+                     + coalesce((summary->'issues'->>'incalculable')::int,0)
+                FROM assessment WHERE id=?
+                """, Long.class, id);
+
+        assertThat(summarised)
+                .as("저장한 이슈 %d건 중 요약이 설명하는 건수", storedIssues)
+                .isEqualTo(storedIssues);
+    }
+
+    /**
+     * 보호종 수는 최소 공개 반경보다 좁은 범위로 내보내지 않는다.
+     *
+     * <p>사업장 주변 조회는 {@code species.min_display_radius_km} 를 바닥으로 쓰는데, 진단은 그 설정을
+     * 읽지 않고 {@code analysis.core_radius_km} 로만 조회한다. 기준 반경을 최소 공개 반경보다 좁게 두면
+     * 진단 쪽만 좁은 범위의 멸종위기종 수를 그대로 내보낸다.
+     *
+     * <p>관측 위치를 역추적할 수 없게 하려는 규칙이라(F-09), 경로마다 달라선 안 된다.
+     */
+    @Test
+    void 기준_반경이_최소_공개_반경보다_좁으면_진단도_보호종_수를_내보내지_않는다() {
+        species("T0001", "합성 멸종위기종", "I", 35.001, 127.001);
+
+        // 0) 전제 — 관측이 실제로 들어갔고 종 사전과 이어져 있는지부터 본다.
+        assertThat(db.queryForObject("""
+                SELECT count(*) FROM species_observation o JOIN species s ON s.ktsn=o.ktsn
+                WHERE o.geom IS NOT NULL AND s.endangered_grade IN ('I','II')
+                """, Long.class))
+                .as("전제: 등급 있는 보호종 관측 행 수")
+                .isPositive();
+
+        // 1) 전제 — 넓은 반경에서는 이 종이 실제로 잡혀야 한다. 여기서 실패하면 뒤 단언은 의미가 없다.
+        radii("5");
+        Integer wide = exposedEndangered(service.saveAssessment(ADMIN, 1).id());
+        assertThat(wide)
+                .as("전제: 기준 반경 5km 에서 잡힌 멸종위기종 수 (픽스처가 제대로 깔렸는지 확인)")
+                .isNotNull().isPositive();
+
+        // 2) 본론 — 기준 반경만 최소 공개 반경 아래로 낮춘다. 사업장 주변 조회는 이때 가리는데 진단은 가리지 않는다.
+        radii("1");
+        Integer narrow = exposedEndangered(service.saveAssessment(ADMIN, 1).id());
+        assertThat(narrow)
+                .as("기준 반경 1km < 최소 공개 반경 5km 인데 진단이 내보낸 멸종위기종 수")
+                .isNull();
+    }
+
+    /** 분석 반경과 기준 반경을 바꾼다. 최소 공개 반경은 5km 로 고정한다. */
+    void radii(String coreKm) {
+        db.update("INSERT INTO app_setting(key,value) VALUES ('analysis.radii_km','1,5,10'),"
+                + "('analysis.core_radius_km',?),('species.min_display_radius_km','5') "
+                + "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", coreKm);
+    }
+
+    /**
+     * 진단이 내보낸 반경 안 멸종위기종 수.
+     *
+     * <p>저장은 {@code spatial} 칸에 한다. 화면 응답에서 {@code summary} 아래로 보이는 것은
+     * {@code AssessmentResponse} 가 두 칸을 합쳐 주기 때문이다.
+     */
+    Integer exposedEndangered(long assessmentId) {
+        return db.queryForObject("SELECT (spatial->>'endangeredWithinCore')::int FROM assessment WHERE id=?",
+                Integer.class, assessmentId);
+    }
+
+    /**
+     * 보호종이 반경 안에 있으면 진단이 그 근거를 남겨야 한다.
+     *
+     * <p>{@code AssessmentSpeciesEvidenceService} 가 종 근거를 만들고 신뢰도를 매기지만, 진단 저장 경로가
+     * 그 서비스를 부르지 않는다. 보고서 쪽은 같은 서비스의 읽기만 쓰기 때문에 읽을 것이 영영 생기지 않는다.
+     *
+     * <p>이 연결이 없으면 검토에서 승인한 종도 Verified 로 올라오지 못한다(F-30).
+     */
+    @Test
+    void 반경_안에_보호종이_있으면_진단이_종_근거를_남긴다() {
+        radii("5");
+        species("T0002", "합성 멸종위기종 둘", "I", 35.001, 127.001);
+
+        long id = service.saveAssessment(ADMIN, 1).id();
+
+        // 전제 — 그 종이 반경 안에 있다고 진단 스스로 적어 뒀다. 그러면 근거도 남아야 한다.
+        assertThat(exposedEndangered(id))
+                .as("전제: 진단이 센 반경 안 멸종위기종 수")
+                .isNotNull().isPositive();
+
+        long speciesFindings = db.queryForObject(
+                "SELECT count(*) FROM spatial_finding WHERE assessment_id=? AND kind='SPECIES'", Long.class, id);
+        assertThat(speciesFindings)
+                .as("반경 안 멸종위기종이 있는데 진단이 남긴 종 근거 행 수")
+                .isPositive();
+
+        // 종 근거는 요약에도 함께 적힌다. 진단 저장이 그 뒤에 요약을 통째로 다시 쓰면 이 내용이 사라진다 —
+        // 행만 보고 끝내면 그 덮어쓰기를 놓친다.
+        assertThat(db.queryForObject("SELECT summary->'speciesEvidence' IS NOT NULL FROM assessment WHERE id=?",
+                Boolean.class, id))
+                .as("요약에 남아 있어야 할 종 근거(speciesEvidence)")
+                .isTrue();
+        assertThat(db.queryForObject("SELECT (summary->>'endangeredVerified') IS NOT NULL FROM assessment WHERE id=?",
+                Boolean.class, id))
+                .as("요약에 남아 있어야 할 승인 종 수(endangeredVerified)")
+                .isTrue();
+    }
+}
