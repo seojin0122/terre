@@ -319,6 +319,12 @@ class AssessmentServiceTest {
                 .containsEntry("protectedWithinCore", 2).containsEntry("endangeredWithinCore", 3L);
         assertThat((List<?>) saved.spatial().get("nearest")).hasSize(1);
         assertThat((List<?>) saved.spatial().get("locationReasons")).isNotEmpty();
+        // 요약에도 같은 위치 근거가 담겨야 한다. 종 근거를 저장하는 SQL 이 승인 종 문장을 summary.locationReasons
+        // 에 이어 붙이는데, 요약에 위치 문장이 없으면 거기엔 빈 배열만 생긴다. 그러면 조회(GET) 응답이
+        // summary 를 먼저 보기 때문에(AssessmentResponse.firstStrings) 위치 문장이 통째로 안 보인다.
+        assertThat((List<?>) saved.summary().get("locationReasons"))
+                .as("요약에도 담겨야 할 위치 근거")
+                .isEqualTo(saved.spatial().get("locationReasons"));
         // 전체 관측종과 승인 수는 이 집계에 없으므로 0 또는 보호종 수로 만들어 넣지 않는다.
         assertThat(saved.spatial()).doesNotContainKeys("speciesWithinCore", "endangeredVerified");
         // 결과 스냅샷은 행을 만든 뒤 따로 붙인다(종 근거를 먼저 써야 해서). 붙일 때 넘긴 값을 본다.

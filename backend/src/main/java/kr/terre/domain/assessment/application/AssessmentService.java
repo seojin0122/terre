@@ -291,6 +291,11 @@ public class AssessmentService {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("industry", industrySummary);
         summary.put("issues", map(new IssuesSummary(first, check, ref, incalculable, priorityIssueCodes)));
+        // 위치 근거는 공간 분석 값(spatial)과 요약(summary) 두 곳에 같은 값으로 둔다. 종 근거를 쓰는 SQL 이
+        // 승인 종 문장을 summary.locationReasons 에 "이어 붙이기" 때문이다 — 요약에 바탕 문장이 없으면
+        // 거기엔 빈 배열만 생기고, 조회(GET) 응답은 요약을 먼저 보므로(AssessmentResponse.firstStrings)
+        // 그 빈 배열이 위치 문장을 통째로 가려 버린다.
+        summary.put("locationReasons", List.of(locationReasonOf(ctx)));
 
         // 이 진단을 계산할 때 이미 읽은 공간 사실만 고정한다. 과거 조회에서는 다시 계산하지 않는다.
         Map<String, Object> spatial = map(new SpatialSnapshot(ctx.location().name(),

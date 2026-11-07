@@ -256,5 +256,14 @@ class AssessmentPathConsistencyIntegrationTest {
                 Boolean.class, id))
                 .as("요약에 남아 있어야 할 승인 종 수(endangeredVerified)")
                 .isTrue();
+
+        // 종 근거 SQL 은 승인 종 문장을 summary.locationReasons 에 "이어 붙인다". 진단이 위치 문장을 공간
+        // 분석 값(spatial)에만 넣으면 요약 쪽엔 이어 붙일 바탕이 없어 빈 배열만 생긴다. 조회(GET) 응답은
+        // 요약을 먼저 보므로(AssessmentResponse.firstStrings) 그 빈 배열이 위치 문장을 가려 버린다.
+        assertThat(db.queryForObject(
+                "SELECT jsonb_array_length(coalesce(summary->'locationReasons','[]'::jsonb)) FROM assessment WHERE id=?",
+                Integer.class, id))
+                .as("요약의 위치 근거 문장 수 — 비어 있으면 조회 응답에서 위치 근거가 통째로 가려진다")
+                .isPositive();
     }
 }
