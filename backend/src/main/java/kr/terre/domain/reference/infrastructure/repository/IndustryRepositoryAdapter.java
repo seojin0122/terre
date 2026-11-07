@@ -21,7 +21,13 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 같은 SQL 스냅샷에서 압력 근거·현재 후보·적용 출처를 함께 읽는다. */
+/**
+ * 업종·압력 근거·ISIC5 후보·적용 출처를 나눠 읽어 하나로 조립한다.
+ *
+ * <p>넷은 같은 시점의 값이어야 한다 — 읽는 도중 관리자가 대조표 버전을 바꾸면 압력 근거는 옛 버전,
+ * 출처는 새 버전이 섞인다. 그래서 호출하는 쪽({@code IndustryQueryService})이 한 트랜잭션으로 묶는다.
+ * {@code search()} 만은 집계된 JSON 안을 뒤져야 해서 예전처럼 한 SQL({@link #CLASSIFICATIONS})로 읽는다.
+ */
 @Component
 @RequiredArgsConstructor
 class IndustryRepositoryAdapter implements IndustryRepository {
@@ -60,14 +66,18 @@ class IndustryRepositoryAdapter implements IndustryRepository {
             )
             """;
 
-    /** 1단계. 적용 출처(버전·라벨·해시·원본 버전들). 업종과 무관해서 한 번만 읽는다. */
-    private static final String READ_MAPPING_CONTEXT = CONTEXT_CTE + """
-            SELECT mapping_id,label,file_sha256,sources::text AS sources FROM context
-            """;
-
-    /** 2단계. 업종 기본 정보. 조건(코드, 분류체계)은 호출하는 쪽이 붙인다. */
-    private static final String READ_INDUSTRY = """
-            SELECT i.code,i.name,i.scheme,i.encore_rows,i.energy_mode FROM industry i WHERE
+    /**
+     * 1단계. 업종 기본 정보와 적용 출처(버전·라벨·해시·원본 버전들)를 한 번에 읽는다.
+     *
+     * <p>출처는 업종과 무관한 값이지만 따로 읽지 않고 여기 붙인다. 업종 하나를 읽는 데 드는
+     * 왕복을 줄이기 위해서다 — 보고서 내보내기는 기업의 사업장마다 이 조회를 돈다.
+     *
+     * <p>조건(코드, 분류체계)은 호출하는 쪽이 붙인다.
+     */
+    private static final String READ_INDUSTRY_WITH_CONTEXT = CONTEXT_CTE + """
+            SELECT i.code,i.name,i.scheme,i.encore_rows,i.energy_mode,
+                   c.mapping_id,c.label,c.file_sha256,c.sources::text AS sources
+            FROM industry i CROSS JOIN context c WHERE
             """;
 
     /**
@@ -170,50 +180,45 @@ class IndustryRepositoryAdapter implements IndustryRepository {
     /**
      * 업종 하나를 나눠 읽어 조립한다. 묶어 읽던 jsonb_agg 대신 줄을 받아 Java 가 목록으로 만든다.
      *
-     * @param condition {@link #READ_INDUSTRY} 뒤에 붙일 조건. 물음표 하나에 {@code code} 가 들어간다.
+     * @param condition {@link #READ_INDUSTRY_WITH_CONTEXT} 뒤에 붙일 조건. 물음표 하나에
+     *                  {@code code} 가 들어간다.
      */
     private Optional<IndustryMatch> findOne(String condition, String code) {
-        // 1) 2단계 — 업종이 없으면 더 볼 것이 없다.
-        List<IndustryRow> industries = db.query(READ_INDUSTRY + condition,
+        // 1) 1단계 — 업종과 적용 출처를 한 번에 읽는다. 업종이 없으면 더 볼 것이 없다.
+        List<IndustryRow> industries = db.query(READ_INDUSTRY_WITH_CONTEXT + condition,
                 (rs, rowNum) -> new IndustryRow(rs.getString("code"), rs.getString("name"), rs.getString("scheme"),
-                        rs.getObject("encore_rows", Integer.class), rs.getString("energy_mode")),
+                        rs.getObject("encore_rows", Integer.class), rs.getString("energy_mode"),
+                        rs.getObject("mapping_id", Long.class), rs.getString("label"),
+                        rs.getString("file_sha256"), rs.getString("sources")),
                 code);
         if (industries.isEmpty()) return Optional.empty();
         IndustryRow industry = industries.get(0);
 
-        // 2) 3단계 — 압력 근거 ISIC4. 이름은 한글 → 영문 → 코드 순으로 고른다.
+        // 2) 2단계 — 압력 근거 ISIC4. 이름은 한글 → 영문 → 코드 순으로 고른다.
         List<Isic> pressure = db.query(READ_PRESSURE_ISICS, (rs, rowNum) -> {
             String isicCode = rs.getString("code");
             return new Isic(isicCode, firstNonBlank(rs.getString("name_ko"), rs.getString("name_en"), isicCode), 4);
         }, code, code);
 
-        // 3) 1·4단계 — 적용 출처와 ISIC5 후보는 KSIC11 업종에, 그것도 매핑 대조표가 있을 때만 붙는다.
+        // 3) 3단계 — ISIC5 후보는 KSIC11 업종에, 그것도 매핑 대조표가 있을 때만 붙는다.
         IndustryMapping mapping = null;
-        if ("KSIC11".equals(industry.scheme())) {
-            MappingContext context = db.queryForObject(READ_MAPPING_CONTEXT,
-                    (rs, rowNum) -> new MappingContext(rs.getObject("mapping_id", Long.class), rs.getString("label"),
-                            rs.getString("file_sha256"), rs.getString("sources")));
-            if (context != null && context.mappingId() != null) {
-                // 후보 이름은 영문 → 한글 → 코드 순이다. 압력 쪽과 순서가 반대인 것은 원래 그렇다.
-                List<Candidate> candidates = db.query(READ_CANDIDATE_ISICS, (rs, rowNum) -> {
-                    String isicCode = rs.getString("code");
-                    return new Candidate(isicCode,
-                            firstNonBlank(rs.getString("name_en"), rs.getString("name_ko"), isicCode));
-                }, code);
-                mapping = new IndustryMapping(candidates, new Provenance(context.mappingId(), context.label(),
-                        context.fileSha256(), sources(context.sources())));
-            }
+        if ("KSIC11".equals(industry.scheme()) && industry.mappingId() != null) {
+            // 후보 이름은 영문 → 한글 → 코드 순이다. 압력 쪽과 순서가 반대인 것은 원래 그렇다.
+            List<Candidate> candidates = db.query(READ_CANDIDATE_ISICS, (rs, rowNum) -> {
+                String isicCode = rs.getString("code");
+                return new Candidate(isicCode,
+                        firstNonBlank(rs.getString("name_en"), rs.getString("name_ko"), isicCode));
+            }, code);
+            mapping = new IndustryMapping(candidates, new Provenance(industry.mappingId(), industry.label(),
+                    industry.fileSha256(), sources(industry.sources())));
         }
         return Optional.of(new IndustryMatch(industry.code(), industry.name(), pressure,
                 industry.encoreRows(), industry.energyMode(), mapping));
     }
 
-    /** 업종 표에서 그대로 읽은 한 줄. */
-    private record IndustryRow(String code, String name, String scheme, Integer encoreRows, String energyMode) {
-    }
-
-    /** 지금 적용 중인 매핑 대조표의 출처. sources 는 아직 JSON 문자열이다. */
-    private record MappingContext(Long mappingId, String label, String fileSha256, String sources) {
+    /** 1단계가 읽은 한 줄. 업종 기본 정보와 그때 적용 중인 매핑 대조표의 출처가 함께 들어 있다. */
+    private record IndustryRow(String code, String name, String scheme, Integer encoreRows, String energyMode,
+            Long mappingId, String label, String fileSha256, String sources) {
     }
 
     /**
@@ -224,12 +229,16 @@ class IndustryRepositoryAdapter implements IndustryRepository {
      * <p>{@code btrim} 은 공백(U+0020)만 떼지만 {@code strip()}·{@code isBlank()} 는 탭·줄바꿈도 센다.
      * 탭이나 줄바꿈만으로 된 이름이 있으면 결과가 달라지는데, 지금 자료에는 그런 행이 없다
      * (ISIC 515행 중 탭·줄바꿈 포함 0행, 앞뒤 공백 0행).
+     *
+     * <p>마지막 후보인 코드까지 비어 있으면 빈 문자열이 아니라 {@code null} 을 돌려준다.
+     * 원래 SQL 의 {@code coalesce(..., code)} 도 code 가 NULL 이면 NULL 이었고,
+     * "없는 값은 null" 이 팀 규칙이다({@code docs/06-backend-ddd.md}).
      */
     private static String firstNonBlank(String... values) {
         for (String value : values) {
             if (value != null && !value.isBlank()) return value.strip();
         }
-        return "";
+        return null;
     }
 
     @Override

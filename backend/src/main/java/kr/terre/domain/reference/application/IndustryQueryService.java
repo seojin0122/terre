@@ -7,6 +7,8 @@ import kr.terre.domain.reference.model.IndustryMatch.Isic;
 import kr.terre.domain.reference.model.IndustryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 업종 조회 유스케이스. 다른 도메인(사업장 등)은 업종 표를 직접 읽지 않고 이 서비스로 묻는다. */
 @Service
@@ -18,12 +20,23 @@ public class IndustryQueryService {
 
 	private final IndustryRepository industries;
 
-	/** 업종 선택 후 재진입할 때 저장된 KSIC로 현재 후보 전체를 조회한다. */
+	/**
+	 * 업종 선택 후 재진입할 때 저장된 KSIC로 현재 후보 전체를 조회한다.
+	 *
+	 * <p>저장소가 업종·압력 근거·ISIC5 후보를 나눠 읽으므로 한 트랜잭션으로 묶는다. 그래야 읽는 도중
+	 * 관리자가 대조표 버전을 바꿔도 한 시점의 값만 나간다.
+	 */
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Optional<IndustryMatch> findByCode(String code) {
 		return code == null || code.isBlank() ? Optional.empty() : industries.findByCode(code.trim());
 	}
 
-	/** 압력 근거와 현재 분류·출처를 같은 조회 결과에서 전달한다. 기본 업종도 압력 근거는 보존한다. */
+	/**
+	 * 압력 근거와 현재 분류·출처를 같은 시점의 값으로 전달한다. 기본 업종도 압력 근거는 보존한다.
+	 *
+	 * <p>{@link #findByCode} 와 같은 이유로 한 트랜잭션으로 묶는다.
+	 */
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Optional<IndustryClassificationView> classificationOf(String code) {
 		return code == null || code.isBlank() ? Optional.empty()
 				: industries.findClassificationByCode(code.trim()).map(IndustryClassificationView::from);
