@@ -248,14 +248,17 @@ public class AssessmentService {
         resultSnapshot.put("recommendations", rankedActions);
 
         // 8) 확인 우선 그룹별 이슈 수와, 우선 확인(FIRST) 이슈 코드 목록을 모은다.
-        int first = 0, check = 0, ref = 0;
+        //    네 그룹을 모두 센다(F-14). 해당 없음(NOT_RELEVANT)만 건수에서 빠진다.
+        //    산정 불가를 빼면 요약이 설명하는 건수가 실제 이슈 수보다 적어져, 보고서에서 그만큼이 사라진다.
+        int first = 0, check = 0, ref = 0, incalculable = 0;
         List<String> priorityIssueCodes = new ArrayList<>();
         for (IssuePriorityRules.IssueResult r : sortedIssues) {
             switch (r.priority().group()) {
                 case FIRST -> { first++; priorityIssueCodes.add(r.issueCode()); }
                 case CHECK -> check++;
                 case REFERENCE -> ref++;
-                default -> { }
+                case INCALCULABLE -> incalculable++;
+                case NOT_RELEVANT -> { }
             }
         }
 
@@ -298,6 +301,8 @@ public class AssessmentService {
         issuesSummary.put("first", first);
         issuesSummary.put("check", check);
         issuesSummary.put("reference", ref);
+        // 산정 불가도 적어 둔다. 과거 진단에는 이 칸이 없으므로 읽는 쪽은 없을 때를 견뎌야 한다.
+        issuesSummary.put("incalculable", incalculable);
         issuesSummary.put("priorityIssueCodes", priorityIssueCodes);
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("industry", industrySummary);
