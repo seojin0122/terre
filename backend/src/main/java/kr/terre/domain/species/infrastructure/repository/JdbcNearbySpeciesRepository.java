@@ -40,14 +40,27 @@ public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
      * <p>{@code distinct} 는 SQL 에 남겨 둔다. 같은 종이 수십 번 관측됐을 수 있어서,
      * 여기서 줄이지 않으면 관측 기록을 전부 Java 로 가져오게 된다.
      * 반면 등급별로 세는 일은 넘어온 줄만 보면 되므로 {@link #summarize} 에서 한다.
+     *
+     * <p>공간 인덱스는 {@code idx_species_observation_geom = GIST(geom)}, 즉 <b>geometry</b> 에 걸려 있다.
+     * {@code o.geom::geography} 로 인덱스 칼럼을 캐스팅하면 타입이 달라져 인덱스를 못 쓰고 관측을 전부
+     * 훑는다. 그래서 가장 큰 반경으로 만든 검색 원과 geometry 끼리 비교해 1차로 좁히고, 반경별 정확한
+     * 거리는 그 뒤의 {@code ST_DWithin} 이 맡는다. 검색 원은 32각형이라 참 측지원보다 안쪽이므로
+     * 반경에 2% 여유를 둔다 — 넓게 잡아도 {@code ST_DWithin} 이 정확히 잘라낸다.
      */
     private static final String FIND_SPECIES_IN_RADII = """
+            with target as materialized (
+                select ST_SetSRID(ST_MakePoint(?, ?), 4326) as geom
+            ), search_area as materialized (
+                select ST_Buffer(t.geom::geography, ? * 1.02, 'quad_segs=8')::geometry as circle
+                from target t
+            )
             select distinct r.radius_m, o.ktsn, s.endangered_grade as grade
             from unnest(?::integer[]) as r(radius_m)
-            join species_observation o on ST_DWithin(
-                ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-                o.geom::geography, r.radius_m
-            )
+            cross join target t
+            cross join search_area a
+            join species_observation o
+              on ST_Intersects(o.geom, a.circle)
+             and ST_DWithin(t.geom::geography, o.geom::geography, r.radius_m)
             join species s on s.ktsn = o.ktsn
             where o.geom is not null
               and s.endangered_grade in ('I','II')
@@ -71,11 +84,13 @@ public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
         String radiusArray = "{" + String.join(",", orderedRadii.stream().map(String::valueOf).toList()) + "}";
 
         // 5) 2단계 — 반경별로 걸린 종을 한 줄씩 받아 등급만 모은다. 반경 → 등급 목록.
+        //    가장 큰 반경이 1차로 후보를 좁히는 검색 원의 크기가 된다.
+        int maxRadiusM = orderedRadii.get(orderedRadii.size() - 1);
         Map<Integer, List<String>> gradesByRadius = new LinkedHashMap<>();
         orderedRadii.forEach(radiusM -> gradesByRadius.put(radiusM, new ArrayList<>()));
         db.query(FIND_SPECIES_IN_RADII, rs -> {
             gradesByRadius.get(rs.getInt("radius_m")).add(rs.getString("grade"));
-        }, radiusArray, lng, lat);
+        }, lng, lat, maxRadiusM, radiusArray);
 
         // 6) 등급별로 센다. 한 줄이 고유종 하나라서 줄 수가 곧 고유종 수다.
         //    (SQL 의 count(...) filter (where grade = ...) 를 대신한다)
