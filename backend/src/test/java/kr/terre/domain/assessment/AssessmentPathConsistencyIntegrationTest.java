@@ -75,6 +75,10 @@ class AssessmentPathConsistencyIntegrationTest {
         assertThat(db.queryForObject("select current_schema()", String.class)).isEqualTo(SCHEMA);
         db.execute("TRUNCATE organization,member,industry,pressure_type,energy_source,table_version,issue_type,"
                 + "activity_type,protected_kind,protected_area,admin_region,species CASCADE");
+        // 반경 설정은 테스트마다 덮어쓰므로 여기서 기본값을 박아 둔다. app_setting 은 비우지 않는다 —
+        // 마이그레이션이 심어 둔 hex.*·priority.* 까지 날아가 앱이 뜨지 못한다. 대신 늘 같은 값에서 시작하게 해,
+        // 어느 테스트가 먼저 돌았는지에 결과가 달라지지 않도록 한다.
+        radii("5");
         db.update("INSERT INTO organization(id,name,contract_status) VALUES(100,'Synthetic','ACTIVE')");
         db.update("INSERT INTO member(id,email,password_hash,name,role,status) "
                 + "VALUES(1000,'consistency@example.test','unused','Synthetic','ADMIN','ACTIVE')");
