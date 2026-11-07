@@ -150,7 +150,19 @@ public class AssessmentService {
         // 0) 업종을 선택했는지, KSIC11 분류인지 미리 확인한다. industryCodeOf 는 industryProfile 과 달리
         // 발전원 처리 방식(energyModeOf)을 조회하지 않아서, 업종이 null 이어도 예외 없이 그대로 돌려준다 —
         // 그래서 이 사전조건을 다른 어떤 조회보다도 먼저 안전하게 검사할 수 있다.
-        requireDiagnosableIndustry(siteAccess.industryCodeOf(actor, siteId));
+
+        // 0-1) 사업장의 업종 코드를 읽는다. 이 호출이 사업장 소유권도 같이 본다 — 남의 기업 사업장이면 여기서 404.
+        String industryCode = siteAccess.industryCodeOf(actor, siteId);
+        // 0-2) 업종을 아직 고르지 않았으면(빈 문자열 포함) 읽어 올 대조표 행 자체가 없으므로 여기서 멈춘다.
+        if (industryCode == null || industryCode.isBlank()) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "업종을 먼저 선택해 주세요.");
+        }
+        // 0-3) 그 업종이 어느 분류 체계인지 읽는다. 기준표에 없는 코드면 빈 Optional 이라 null 이 된다.
+        String scheme = industries.schemeOf(industryCode).orElse(null);
+        // 0-4) 압력 대조표는 KSIC11 기준으로만 있다. 옛 분류(LEGACY)·기본값(BASIC)·없는 코드(null)는 모두 거절한다.
+        if (!KSIC11_SCHEME.equals(scheme)) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "KSIC11 분류가 아닌 업종은 진단할 수 없습니다.");
+        }
 
         // 1) 압력 13개와 이슈별 확인 우선 그룹을 계산한다(같은 트랜잭션, 대조표 버전이 중간에 안 바뀐다).
         List<PressureResult> pressureResults = pressures(actor, siteId);
@@ -462,20 +474,6 @@ public class AssessmentService {
     public record AssessmentView(long id, OffsetDateTime createdAt, boolean stale, String staleReason,
             SiteAccess.SiteHeader site, Map<String, Object> input, Map<String, Object> summary,
             Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
-
-    /**
-     * 업종을 선택했는지, 그 업종이 KSIC11 분류인지 확인한다. 업종 미선택이거나 KSIC11이 아닌 분류(LEGACY 등)면
-     * 압력·이슈 계산을 시작하기 전에 거절한다.
-     */
-    private void requireDiagnosableIndustry(String industryCode) {
-        if (industryCode == null || industryCode.isBlank()) {
-            throw new CustomException(ErrorCode.INVALID_REQUEST, "업종을 먼저 선택해 주세요.");
-        }
-        String scheme = industries.schemeOf(industryCode).orElse(null);
-        if (!KSIC11_SCHEME.equals(scheme)) {
-            throw new CustomException(ErrorCode.INVALID_REQUEST, "KSIC11 분류가 아닌 업종은 진단할 수 없습니다.");
-        }
-    }
 
     /** 업종의 ISIC5 연결 현황(후보 전체·상태·버전·출처)을 JSONB 에 담을 수 있는 모양으로 바꾼다. */
     private static Map<String, Object> industryMappingSnapshot(IndustryClassificationView.IndustryMappingView mapping) {
