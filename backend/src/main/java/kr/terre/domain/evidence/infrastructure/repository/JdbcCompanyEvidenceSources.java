@@ -9,9 +9,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
+import kr.terre.domain.evidence.model.EvidenceState;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
@@ -221,23 +221,13 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         return files.open(keys.get(0));
     }
 
-    /** PDF 구간에 적힐 수 있는 진술 종류. 목록에 없는 값은 알 수 없는 것으로 본다. */
-    private static final Set<String> STATEMENT_KINDS =
-            Set.of("DOCUMENTED","NEGATIVE","PLANNED","NOT_MEASURED","UNCLEAR");
-
     /**
-     * 근거 한 줄의 상태를 정한다. SQL 의 중첩 CASE 를 대신한다.
+     * 읽어 온 칸을 근거 상태 문자열로 바꾼다.
      *
-     * <p>PDF 구간이 붙어 있으면 거기 적힌 진술 종류를 쓰되, 아는 종류가 아니면 UNCLEAR 다.
-     * 구간이 없으면 값·첨부가 하나라도 있는지로 DOCUMENTED 와 EMPTY 를 가른다.
-     *
-     * <p>진술 종류가 비어 있는 과거 자료도 UNCLEAR 다. SQL 의 {@code NULL IN (...)} 은 조용히
-     * 거짓이 되지만 {@code Set.of(...).contains(null)} 은 예외를 던지므로 null 을 먼저 거른다.
+     * <p>무엇이 어느 상태인지 정하는 규칙은 {@link EvidenceState} 에 있다. 여기서는 DB 에서 읽은
+     * 값을 그 규칙에 넘기고, 결과를 포트 계약({@code Source.state} 는 문자열)에 맞춰 돌려줄 뿐이다.
      */
     private static String evidenceState(boolean hasPdfRange,String statementKind,boolean hasValue) {
-        if(hasPdfRange) {
-            return statementKind!=null && STATEMENT_KINDS.contains(statementKind) ? statementKind : "UNCLEAR";
-        }
-        return hasValue ? "DOCUMENTED" : "EMPTY";
+        return EvidenceState.of(hasPdfRange,statementKind,hasValue).name();
     }
 }
