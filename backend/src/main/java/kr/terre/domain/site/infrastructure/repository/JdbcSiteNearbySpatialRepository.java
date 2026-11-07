@@ -143,7 +143,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
     @Override
     public List<AreaHit> protectedAreas(Site site, List<Integer> radiiM) {
         // 1) 1단계 — 어느 보호지역을 볼지 번호만 먼저 고른다. 보통 한 자릿수로 줄어든다.
-        List<Long> candidateIds = findCandidateIds(site.id(), radiiM);
+        List<Long> candidateIds = findCandidateIds(site.id(), radiiM, 1.0);
         // 2) 후보가 없으면 남은 두 번의 조회를 할 이유가 없다.
         if (candidateIds.isEmpty()) {
             return List.of();
@@ -185,7 +185,7 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
         // 2) 1단계 — protectedAreas() 와 같은 쿼리로 후보를 고른다. 두 조회가 같은 보호지역을 본다.
         //    후보가 비어도 아래 조회를 그대로 돌린다 — 사업장이 지워진 경우(행 0개)와
         //    걸친 지정이 없는 경우(면적 0)를 구분해야 하기 때문이다.
-        List<Long> candidateIds = findCandidateIds(site.id(), radiiM);
+        List<Long> candidateIds = findCandidateIds(site.id(), radiiM, UNION_SEARCH_MARGIN);
 
         // 3) 3단계 — 반경별로 중복을 제거한 합집합 면적을 읽는다.
         Map<Integer, Double> unionM2 = new LinkedHashMap<>();
@@ -203,14 +203,30 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
     }
 
     /**
-     * 1단계 조회. 두 공개 메서드가 같은 후보 집합을 보도록 한곳에서만 고른다.
+     * 합집합 면적을 구할 때 후보를 찾는 반경에 주는 여유.
+     *
+     * <p>면적을 재는 원은 {@code ST_Buffer(geography, r)} 인데, 이건 {@code _ST_BestSRID} 로 투영한 뒤
+     * 그리므로 축척 왜곡(0.1% 안팎)이 있다. 그래서 거리가 딱 최대 반경 언저리인 보호지역이 원에는 닿는데
+     * {@code ST_DWithin(최대 반경)} 에서는 빠질 수 있다. 1% 넓게 잡아 그런 경우까지 후보에 넣는다.
+     * 넓게 잡아도 면적은 원과의 교차로만 계산하므로 결과는 달라지지 않는다.
+     *
+     * <p>{@link #protectedAreas} 는 이 여유를 쓰지 않는다. 거기서 넓히면 반경 밖 보호지역이
+     * 목록에 그대로 나가기 때문이다.
+     */
+    private static final double UNION_SEARCH_MARGIN = 1.01;
+
+    /**
+     * 1단계 조회. 두 공개 메서드가 같은 방식으로 후보를 고르도록 한곳에 둔다.
      *
      * @param siteId 사업장 번호
      * @param radiiM 설정 반경 전체. 그중 최대값이 후보를 찾을 범위가 된다.
+     * @param margin 그 최대값에 곱할 여유. 목록을 돌려줄 때는 1.0(정확히), 면적을 잴 때는
+     *               {@link #UNION_SEARCH_MARGIN}
      */
-    private List<Long> findCandidateIds(long siteId, List<Integer> radiiM) {
+    private List<Long> findCandidateIds(long siteId, List<Integer> radiiM, double margin) {
         int maxRadiusM = radiiM.stream().mapToInt(Integer::intValue).max().orElseThrow();
-        return db.queryForList(FIND_CANDIDATE_IDS, Long.class, siteId, maxRadiusM, maxRadiusM);
+        double searchRadiusM = maxRadiusM * margin;
+        return db.queryForList(FIND_CANDIDATE_IDS, Long.class, siteId, searchRadiusM, searchRadiusM);
     }
 
     /** 숫자 목록을 PostgreSQL 배열 리터럴({@code {1,2,3}})로 바꾼다. 빈 목록은 {@code {}} 가 된다. */
