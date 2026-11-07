@@ -417,6 +417,49 @@ class AssessmentServiceTest {
     }
 
     @Test
+    void 요약의_그룹_건수에_산정_불가도_센다() {
+        // 준비(Given): 대조표에 수준이 "데이터없음(ND)" 인 압력만 걸린 이슈 하나. 산정 불가(INCALCULABLE) 가 된다.
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
+        givenSavableSite(actor, "ND", null);
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 요약이 네 그룹을 모두 세야 한다(F-14). 산정 불가를 빼면 요약이 설명하는 건수가
+        // 실제 이슈 수보다 적어져, 저장된 요약만 읽는 보고서에서 그만큼이 사라진다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        @SuppressWarnings("unchecked")
+        var issues = (Map<String, Object>) captor.getValue().summary().get("issues");
+        assertThat(issues).as("요약의 산정 불가 건수").containsEntry("incalculable", 1);
+        // 네 그룹 건수의 합이 실제 이슈 수(1)와 같아야 한다.
+        assertThat(List.of("first", "check", "reference", "incalculable").stream()
+                .mapToInt(key -> (int) issues.get(key)).sum()).isEqualTo(1);
+    }
+
+    @Test
+    void 기준_반경이_최소_공개_반경보다_좁으면_보호종_수를_내보내지_않는다() {
+        // 준비(Given): 기준 반경 1km 인데 최소 공개 반경은 5km 다. 관측 위치를 역추적할 수 있는 넓이라
+        // 보호종 수를 내보내면 안 된다(F-09).
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
+        givenSavableSite(actor, "H4", new BigDecimal("0.800"));
+        given(appSettings.get("analysis.core_radius_km")).willReturn("1");
+        given(appSettings.get("species.min_display_radius_km")).willReturn("5");
+        given(siteAccess.locationFacts(actor, 9L, 1000)).willReturn(new SiteAccess.LocationFacts(0d, true));
+        given(speciesService.summarize(37.0, 127.0, List.of(1000)))
+                .willReturn(new NearbySpeciesSummary(true, List.of(new NearbySpeciesSummary.Count(1000, 3, 1, 2))));
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 공간 분석 값에 보호종 수가 담기면 안 된다. 사업장 주변 조회가 쓰는 바닥을 진단도 같이 쓴다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        assertThat(captor.getValue().spatial().get("endangeredWithinCore"))
+                .as("가려야 할 보호종 수").isNull();
+    }
+
+    @Test
     void 업종의_ENCORE_활동이_둘_이상이고_발전원_맵을_안_썼으면_복수활동으로_표시한다() {
         // 준비(Given): 9번 사업장은 업종 "35112"(ENCORE 기준 활동 2개, encore_rows=2), 발전원 미선택.
         Actor actor = new Actor(7L, MemberRole.CORP, 3L);
