@@ -125,6 +125,47 @@ class AssessmentServiceTest {
                 "priority.no_location.first_min", "4", "priority.no_location.check_min", "3");
     }
 
+    /**
+     * 진단 저장(saveAssessment)이 끝까지 도는 데 필요한 최소 스텁을 한 번에 깐다.
+     *
+     * @param level 이슈에 걸린 압력 CLIMATE 의 대조표 수준("H4" 면 확인 우선, "ND" 면 산정 불가)
+     * @param score 그 수준의 점수. 데이터없음(ND)이면 null 이다.
+     */
+    private void givenSavableSite(Actor actor, String level, BigDecimal score) {
+        given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
+        given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(siteAccess.orgIdOf(actor, 9L)).willReturn(6L);
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
+        given(siteAccess.inputSnapshot(actor, 9L)).willReturn(new SiteAccess.SiteInputSnapshot(
+                new BigDecimal("2.50"), "공정", "규모", "원료", "활동 설명", "11000"));
+        given(siteAccess.readPoint(actor, 9L)).willReturn(new SiteAccess.Point(9L, 37.0, 127.0));
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112"))
+                .willReturn(List.of(new IndustryPressureRow("CLIMATE", level, score)));
+        given(repository.issueDefinitionsInOrder()).willReturn(
+                List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("CLIMATE"))));
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
+        given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
+        given(repository.saveAssessment(any())).willReturn(100L);
+        given(hexMap.settings()).willReturn(settingsMap());
+        given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
+        given(industries.classificationOf("35112")).willReturn(Optional.empty());
+        given(tableVersions.active()).willReturn(Map.of("INDUSTRY_PRESSURE", 10L));
+        given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
+        // 기준 반경·최소 공개 반경은 테스트마다 다를 수 있어 lenient 로 둔다(따로 지정하면 그 값이 이긴다).
+        org.mockito.Mockito.lenient().when(appSettings.get("analysis.core_radius_km")).thenReturn("5");
+        org.mockito.Mockito.lenient().when(appSettings.get("species.min_display_radius_km")).thenReturn("5");
+        org.mockito.Mockito.lenient().when(siteAccess.locationFacts(actor, 9L, 5000))
+                .thenReturn(new SiteAccess.LocationFacts(0d, true));
+        org.mockito.Mockito.lenient().when(speciesService.summarize(37.0, 127.0, List.of(5000)))
+                .thenReturn(new NearbySpeciesSummary(true, List.of(new NearbySpeciesSummary.Count(5000, 3, 1, 2))));
+    }
+
     /** 위치 민감도 계산(locationContext)에 필요한 analysis.core_radius_km·대표점·보호종 조회를 준비한다. */
     private void givenLocationContext(Actor actor, long siteId, double nearestM, boolean protectedLayer) {
         given(appSettings.get("analysis.core_radius_km")).willReturn("5");
@@ -508,6 +549,11 @@ class AssessmentServiceTest {
         var snapshot = attachedResultSnapshot(100L);
         var pressureRows = (List<Map<String, Object>>) snapshot.get("pressures");
         assertThat(pressureRows.get(0)).containsEntry("driver", "기후 변화");
+        // 점수는 자릿수까지 그대로여야 한다. BigDecimal 이 double 로 바뀌면 0.800 이 0.8 로 저장돼
+        // 보고서 PDF·엑셀의 출력 문자열이 달라진다.
+        assertThat(pressureRows.get(0))
+                .as("자릿수까지 보존돼야 할 압력 점수")
+                .containsEntry("score", new BigDecimal("0.800"));
         // 검증(Then): 그때 활성이던 대조표 버전의 종류·번호·라벨도 결과 스냅샷에 고정돼야 한다.
         var versionRows = (List<Map<String, Object>>) snapshot.get("tableVersions");
         assertThat(versionRows).hasSize(1);
