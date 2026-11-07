@@ -1,5 +1,6 @@
 package kr.terre.domain.site.infrastructure.repository;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,31 +18,65 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialRepository {
 
-    private static final String CANDIDATES_AND_OVERLAPS = """
-            with selected_site as (
-                select geom, boundary
-                from site
-                where id = ? and deleted_at is null
-            ), candidates as (
-                select p.id, p.kind, k.name as kind_name, p.name, k.sensitive_area, p.source,
-                       s.geom as site_geom, p.geom as area_geom,
-                       ST_Distance(s.geom::geography, p.geom::geography) as point_distance_m,
-                       ST_Intersects(s.geom, p.geom) as point_inside,
-                       coalesce(ST_Intersects(s.boundary, p.geom), false) as boundary_intersects
-                from selected_site s
-                join active_protected_area p on
-                     ST_DWithin(s.geom::geography, p.geom::geography, ?)
-                     or (s.boundary is not null and ST_Intersects(s.boundary, p.geom))
-                join protected_kind k on k.code = p.kind
+    // 보호지역 조회는 세 걸음으로 나눠 한다. 한 SQL 로 묶으면 빠르지만 읽기가 어렵고,
+    // nearby() 전체가 하나의 REPEATABLE_READ 트랜잭션이라 세 번 나눠 읽어도 같은 시점의 자료를 본다.
+    //
+    //   1단계 FIND_CANDIDATE_IDS  "어느 보호지역을 볼지"   → 번호 목록 (보통 한 자릿수)
+    //   2단계 READ_OVERLAPS       "반경별로 얼마나 겹치나" → 번호 × 반경 → 면적
+    //   3단계 READ_CANDIDATES     "그게 뭐고 얼마나 먼가"  → 이름 · 종류 · 거리 (거리순)
+
+    /**
+     * 1단계. 반경 안에 있거나 부지 영역과 겹치는 보호지역의 <b>번호만</b> 고른다.
+     *
+     * <p>공간 인덱스는 {@code idx_protected_area_geom = GIST(geom)}, 즉 <b>geometry</b> 타입에 걸려 있다.
+     * 인덱스가 걸린 칼럼을 {@code p.geom::geography} 로 캐스팅하면 타입이 달라져 인덱스를 못 쓰고
+     * 보호지역 2만 건을 전부 훑는다. 그래서 geometry 끼리 비교하는 {@code ST_Intersects} 로 먼저 좁히고,
+     * 정확한 거리는 그 뒤의 {@code ST_DWithin} 이 맡는다.
+     *
+     * <p>검색 원은 32각형이라 참 측지원보다 살짝 안쪽이다. 그래서 반경에 2% 여유를 준다 —
+     * 넓게 잡아도 {@code ST_DWithin} 이 정확히 잘라내므로 결과는 달라지지 않는다.
+     *
+     * <p>두 조건을 {@code or} 로 묶으면 양쪽 다 인덱스를 못 타므로 {@code union} 으로 나눈다.
+     */
+    private static final String FIND_CANDIDATE_IDS = """
+            with target as materialized (
+                select geom, boundary from site where id = ? and deleted_at is null
             )
-            select c.id, c.kind, c.kind_name, c.name, c.sensitive_area, c.source,
-                   c.point_distance_m, c.point_inside, c.boundary_intersects, r.radius_m,
+            select p.id
+            from target t
+            join active_protected_area p
+              on ST_Intersects(p.geom, ST_Buffer(t.geom::geography, ? * 1.02, 'quad_segs=8')::geometry)
+            where ST_DWithin(t.geom::geography, p.geom::geography, ?)
+            union
+            select p.id
+            from target t
+            join active_protected_area p on ST_Intersects(t.boundary, p.geom)
+            where t.boundary is not null
+            """;
+
+    /** 2단계. 1단계가 고른 번호에 대해, 반경마다 원을 그려 겹친 넓이를 잰다. 번호 × 반경 만큼 행이 나온다. */
+    private static final String READ_OVERLAPS = """
+            select p.id, r.radius_m,
                    ST_Area(ST_Intersection(
-                       ST_Buffer(c.site_geom::geography, r.radius_m, 'quad_segs=32')::geometry, c.area_geom
+                       ST_Buffer(s.geom::geography, r.radius_m, 'quad_segs=32')::geometry, p.geom
                    )::geography) as overlap_m2
-            from candidates c
+            from site s
+            join active_protected_area p on p.id = any(?::bigint[])
             cross join unnest(?::integer[]) as r(radius_m)
-            order by c.point_distance_m, c.id, r.radius_m
+            where s.id = ? and s.deleted_at is null
+            """;
+
+    /** 3단계. 1단계가 고른 번호의 표시 정보와 대표점 거리를 가까운 순으로 읽는다. */
+    private static final String READ_CANDIDATES = """
+            select p.id, p.kind, k.name as kind_name, p.name, k.sensitive_area, p.source,
+                   ST_Distance(s.geom::geography, p.geom::geography) as point_distance_m,
+                   ST_Intersects(s.geom, p.geom) as point_inside,
+                   coalesce(ST_Intersects(s.boundary, p.geom), false) as boundary_intersects
+            from site s
+            join active_protected_area p on p.id = any(?::bigint[])
+            join protected_kind k on k.code = p.kind
+            where s.id = ? and s.deleted_at is null
+            order by point_distance_m, p.id
             """;
 
     private static final String AREA_LAYER_SUMMARY = """
@@ -83,37 +118,45 @@ public class JdbcSiteNearbySpatialRepository implements SiteNearbySpatialReposit
 
     @Override
     public List<AreaHit> protectedAreas(Site site, List<Integer> radiiM) {
-        // 1) 설정 반경 중 최대값으로 대표점에서 찾을 보호지역 후보 범위를 정한다.
+        // 1) 설정 반경 중 최대값이 후보를 찾을 범위다.
         int maxRadiusM = radiiM.stream().mapToInt(Integer::intValue).max().orElseThrow();
-        // 2) 정수 반경을 PostgreSQL 배열 값으로 만들고 SQL의 물음표에 묶어 전달한다.
-        String radiusArray = "{" + String.join(",", radiiM.stream().map(String::valueOf).toList()) + "}";
-        // 3) 한 SQL 결과의 보호지역 번호별로 반경별 면적을 모은다.
-        Map<Long, AreaHit> hits = new LinkedHashMap<>();
-        // 4) 같은 DB 시점에서 후보와 모든 반경의 면적을 읽어 공개 상태 변경 사이의 불일치를 막는다.
-        db.query(CANDIDATES_AND_OVERLAPS, rs -> {
-            // 5) 현재 행의 공개 보호지역 번호와 반경을 읽는다.
+
+        // 2) 1단계 — 어느 보호지역을 볼지 번호만 먼저 고른다. 보통 한 자릿수로 줄어든다.
+        List<Long> candidateIds = db.queryForList(FIND_CANDIDATE_IDS, Long.class,
+                site.id(), maxRadiusM, maxRadiusM);
+        // 3) 후보가 없으면 남은 두 번의 조회를 할 이유가 없다.
+        if (candidateIds.isEmpty()) {
+            return List.of();
+        }
+        // 4) 고른 번호와 반경을 PostgreSQL 배열 값으로 만들어 남은 두 조회에 함께 넘긴다.
+        String idArray = toSqlArray(candidateIds);
+        String radiusArray = toSqlArray(radiiM);
+
+        // 5) 2단계 — 반경별로 겹친 면적을 모은다. 보호지역 번호 → (반경 → 면적) 모양이다.
+        Map<Long, Map<Integer, Double>> overlapsByArea = new LinkedHashMap<>();
+        db.query(READ_OVERLAPS, rs -> {
+            overlapsByArea.computeIfAbsent(rs.getLong("id"), key -> new LinkedHashMap<>())
+                    .put(rs.getInt("radius_m"), rs.getDouble("overlap_m2"));
+        }, idArray, radiusArray, site.id());
+
+        // 6) 3단계 — 표시 정보를 대표점 거리순으로 읽으면서, 5)에서 모은 면적을 붙여 완성한다.
+        List<AreaHit> hits = new ArrayList<>();
+        db.query(READ_CANDIDATES, rs -> {
             long areaId = rs.getLong("id");
-            int radiusM = rs.getInt("radius_m");
-            // 6) 앞선 반경 행이 있으면 이미 모은 공개 정보와 면적을 재사용한다.
-            AreaHit previous = hits.get(areaId);
-            // 7) 처음 나온 보호지역은 대표점 거리와 부지 교차를 구분해 후보로 만든다.
-            SiteProtectedAreaCandidate candidate = previous == null
-                    ? new SiteProtectedAreaCandidate(areaId, rs.getString("kind"), rs.getDouble("point_distance_m"),
-                            rs.getBoolean("point_inside"), rs.getBoolean("boundary_intersects"))
-                    : previous.candidate();
-            // 8) 이전 반경 면적을 복사하고 현재 원과 보호지역의 실제 교차 면적을 추가한다.
-            Map<Integer, Double> overlaps = previous == null
-                    ? new LinkedHashMap<>() : new LinkedHashMap<>(previous.overlapM2());
-            overlaps.put(radiusM, rs.getDouble("overlap_m2"));
-            // 9) 한 보호지역의 공개 메타데이터와 반경별 면적을 결과에 갱신한다.
-            hits.put(areaId, new AreaHit(candidate,
-                    previous == null ? rs.getString("kind_name") : previous.kindName(),
-                    previous == null ? rs.getString("name") : previous.name(),
-                    previous == null ? rs.getBoolean("sensitive_area") : previous.sensitiveArea(),
-                    previous == null ? rs.getString("source") : previous.source(), Map.copyOf(overlaps)));
-        }, site.id(), maxRadiusM, radiusArray);
-        // 10) 대표점 반경 또는 부지 교차로 찾은 공개 보호지역만 거리순으로 돌려준다.
-        return List.copyOf(hits.values());
+            SiteProtectedAreaCandidate candidate = new SiteProtectedAreaCandidate(areaId, rs.getString("kind"),
+                    rs.getDouble("point_distance_m"), rs.getBoolean("point_inside"),
+                    rs.getBoolean("boundary_intersects"));
+            hits.add(new AreaHit(candidate, rs.getString("kind_name"), rs.getString("name"),
+                    rs.getBoolean("sensitive_area"), rs.getString("source"),
+                    Map.copyOf(overlapsByArea.getOrDefault(areaId, Map.of()))));
+        }, idArray, site.id());
+        // 7) 3단계의 order by 가 거리순이라 그 순서 그대로 돌려준다.
+        return List.copyOf(hits);
+    }
+
+    /** 숫자 목록을 PostgreSQL 배열 리터럴({@code {1,2,3}})로 바꾼다. */
+    private static String toSqlArray(List<? extends Number> values) {
+        return "{" + String.join(",", values.stream().map(String::valueOf).toList()) + "}";
     }
 
     @Override
