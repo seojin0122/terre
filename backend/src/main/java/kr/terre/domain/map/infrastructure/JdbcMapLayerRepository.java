@@ -102,6 +102,10 @@ public class JdbcMapLayerRepository implements MapLayerRepository {
      *
      * <p>도형에서 모은 값을 쓸 때는 앞에 제공 기관을 덧붙인다. 다만 기관 이름이 비었거나
      * 이미 그 문구 안에 들어 있으면 그대로 둔다.
+     *
+     * <p>비었는지는 {@code isBlank()} 로 본다. SQL 의 {@code nullif(btrim(provider),'')} 은 공백(U+0020)만
+     * 떼지만 {@code isBlank()} 는 탭·줄바꿈도 세므로, 탭만으로 된 기관 이름이 있으면 결과가 갈린다.
+     * 지금 자료에는 그런 행이 없다 ({@code data_source} 9행 중 탭·줄바꿈 0행, 앞뒤 공백 0행, 공백뿐 0행).
      */
     private static String sourceLabel(String kindSource, FeatureMetadata feature, DataSource dataSource) {
         if (kindSource != null) return kindSource;
