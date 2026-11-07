@@ -1,6 +1,9 @@
 package kr.terre.domain.species.infrastructure.repository;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import kr.terre.domain.species.model.NearbySpeciesRepository;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
 import lombok.RequiredArgsConstructor;
@@ -12,42 +15,43 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
 
-    private static final String SUMMARY = """
-            with radii as (
-                select unnest(?::integer[]) as radius_m
-            ), scoped as not materialized (
-                select o.ktsn, o.geom
-                from species_observation o join species s on s.ktsn=o.ktsn
-            ), dataset as (
-                select exists(select 1 from scoped where geom is not null) as present
-            ), eligible as (
-                select o.ktsn, o.geom, s.endangered_grade as grade
-                from scoped o
-                join species s on s.ktsn = o.ktsn
-                where o.geom is not null
-                  and s.endangered_grade in ('I','II')
-            ), matched as (
-                select r.radius_m, e.ktsn, min(e.grade) as grade
-                from radii r
-                join eligible e on ST_DWithin(
-                    ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-                    e.geom::geography, r.radius_m
-                )
-                group by r.radius_m, e.ktsn
-            )
-            select r.radius_m, d.present as dataset_present,
-                   count(m.ktsn) as total,
-                   count(m.ktsn) filter (where m.grade = 'I') as grade1,
-                   count(m.ktsn) filter (where m.grade = 'II') as grade2
-            from radii r
-            cross join dataset d
-            left join matched m on m.radius_m = r.radius_m
-            group by r.radius_m, d.present
-            order by r.radius_m
+    // 조회를 두 걸음으로 나눈다. 세는 일은 Java 가 맡는다.
+    //
+    //   1단계 CHECK_DATASET_PRESENT  관측 자료가 있기는 한가 (반경과 무관)
+    //   2단계 FIND_SPECIES_IN_RADII  반경마다 어떤 종이 걸리나 (반경 × 종 한 줄씩)
+
+    /**
+     * 관측 자료 자체가 있는지. 반경과 무관해서 한 번만 읽는다.
+     *
+     * <p>이게 있어야 "반경 안에 0종"과 "애초에 자료가 없음"을 구분할 수 있다.
+     * 종 목록에 없는 관측과 좌표 없는 관측은 세지 않는다.
+     */
+    private static final String CHECK_DATASET_PRESENT = """
+            select exists (
+                       select 1 from species_observation o
+                       join species s on s.ktsn = o.ktsn
+                       where o.geom is not null
+                   ) as present
             """;
 
-    private record SummaryRow(int radiusM, boolean datasetPresent, long total, long grade1, long grade2) {
-    }
+    /**
+     * 반경마다 그 안에 기록이 있는 멸종위기 I·II 등급 종을 한 줄씩 돌려준다.
+     *
+     * <p>{@code distinct} 는 SQL 에 남겨 둔다. 같은 종이 수십 번 관측됐을 수 있어서,
+     * 여기서 줄이지 않으면 관측 기록을 전부 Java 로 가져오게 된다.
+     * 반면 등급별로 세는 일은 넘어온 줄만 보면 되므로 {@link #summarize} 에서 한다.
+     */
+    private static final String FIND_SPECIES_IN_RADII = """
+            select distinct r.radius_m, o.ktsn, s.endangered_grade as grade
+            from unnest(?::integer[]) as r(radius_m)
+            join species_observation o on ST_DWithin(
+                ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
+                o.geom::geography, r.radius_m
+            )
+            join species s on s.ktsn = o.ktsn
+            where o.geom is not null
+              and s.endangered_grade in ('I','II')
+            """;
 
     private final JdbcTemplate db;
 
@@ -58,18 +62,32 @@ public class JdbcNearbySpeciesRepository implements NearbySpeciesRepository {
             // 2) 공개 가능한 반경을 하나 이상 지정해야 고유종 수를 계산할 수 있다.
             throw new IllegalArgumentException("보호종 집계 반경이 없습니다.");
         }
-        // 3) 정수 반경을 PostgreSQL 배열 값으로 만들어 SQL 물음표에 묶어 전달한다.
-        String radiusArray = "{" + String.join(",", radiiM.stream().map(String::valueOf).toList()) + "}";
-        // 4) 위치가 있는 전체 프로젝트 관측과 대표점 좌표로 반경별 고유종 수를 DB에서 받는다.
-        List<SummaryRow> rows = db.query(SUMMARY,
-                (rs, rowNum) -> new SummaryRow(rs.getInt("radius_m"), rs.getBoolean("dataset_present"),
-                        rs.getLong("total"), rs.getLong("grade1"), rs.getLong("grade2")),
-                radiusArray, lng, lat);
-        // 5) 각 반경의 고유 보호종 수만 응답으로 옮기며 관측 좌표와 기록 번호는 버린다.
-        List<NearbySpeciesSummary.Count> counts = rows.stream()
-                .map(row -> new NearbySpeciesSummary.Count(row.radiusM(), row.total(), row.grade1(), row.grade2()))
+        // 3) 1단계 — 자료 유무를 먼저 읽는다. 반경과 무관해서 한 번이면 된다.
+        boolean datasetPresent = Boolean.TRUE.equals(
+                db.queryForObject(CHECK_DATASET_PRESENT, Boolean.class));
+
+        // 4) 반경 목록을 작은 순서로 중복 없이 정리한다. 응답도 이 순서를 따른다.
+        List<Integer> orderedRadii = radiiM.stream().distinct().sorted().toList();
+        String radiusArray = "{" + String.join(",", orderedRadii.stream().map(String::valueOf).toList()) + "}";
+
+        // 5) 2단계 — 반경별로 걸린 종을 한 줄씩 받아 등급만 모은다. 반경 → 등급 목록.
+        Map<Integer, List<String>> gradesByRadius = new LinkedHashMap<>();
+        orderedRadii.forEach(radiusM -> gradesByRadius.put(radiusM, new ArrayList<>()));
+        db.query(FIND_SPECIES_IN_RADII, rs -> {
+            gradesByRadius.get(rs.getInt("radius_m")).add(rs.getString("grade"));
+        }, radiusArray, lng, lat);
+
+        // 6) 등급별로 센다. 한 줄이 고유종 하나라서 줄 수가 곧 고유종 수다.
+        //    (SQL 의 count(...) filter (where grade = ...) 를 대신한다)
+        List<NearbySpeciesSummary.Count> counts = orderedRadii.stream()
+                .map(radiusM -> {
+                    List<String> grades = gradesByRadius.get(radiusM);
+                    long grade1 = grades.stream().filter("I"::equals).count();
+                    long grade2 = grades.stream().filter("II"::equals).count();
+                    return new NearbySpeciesSummary.Count(radiusM, grades.size(), grade1, grade2);
+                })
                 .toList();
-        // 6) 자료 자체가 없는 상태와 자료는 있으나 반경 안 결과가 0인 상태를 분리한다.
-        return new NearbySpeciesSummary(rows.get(0).datasetPresent(), counts);
+        // 7) 자료 자체가 없는 상태와 자료는 있으나 반경 안 결과가 0인 상태를 분리한다.
+        return new NearbySpeciesSummary(datasetPresent, counts);
     }
 }
