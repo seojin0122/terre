@@ -104,6 +104,9 @@ class AssessmentServiceTest {
     /** 위치 민감도 계산(locationContext)에 필요한 analysis.core_radius_km·대표점·보호종 조회를 준비한다. */
     private void givenLocationContext(Actor actor, long siteId, double nearestM, boolean protectedLayer) {
         given(appSettings.get("analysis.core_radius_km")).willReturn("5");
+        // 보호종 수를 내보낼 수 있는 최소 반경. 기준 반경과 같게 둬서 가리지 않는 상태로 본다.
+        // 관측 자료가 아예 없으면 단축 평가로 이 설정을 읽지 않으므로 lenient 로 둔다.
+        org.mockito.Mockito.lenient().when(appSettings.get("species.min_display_radius_km")).thenReturn("5");
         given(siteAccess.locationFacts(actor, siteId, 5000))
                 .willReturn(new SiteAccess.LocationFacts(nearestM, protectedLayer));
         given(siteAccess.readPoint(actor, siteId)).willReturn(new SiteAccess.Point(siteId, 37.0, 127.0));
@@ -206,6 +209,8 @@ class AssessmentServiceTest {
         given(repository.priorityMatrix()).willReturn(Map.of());
         given(hexMap.settings()).willReturn(settingsMap());
         given(appSettings.get("analysis.core_radius_km")).willReturn("5");
+        // 기준 반경과 최소 공개 반경이 같으므로 보호종 수를 가리지 않는다.
+        given(appSettings.get("species.min_display_radius_km")).willReturn("5");
         given(siteAccess.locationFacts(actor, 9L, 5000)).willReturn(new SiteAccess.LocationFacts(null, false));
         given(siteAccess.readPoint(actor, 9L)).willReturn(new SiteAccess.Point(9L, 37.0, 127.0));
         // 준비(Given): 반경 안에 멸종위기 등급 보호종 1종의 실제 양성 관측이 있다(total=1).
