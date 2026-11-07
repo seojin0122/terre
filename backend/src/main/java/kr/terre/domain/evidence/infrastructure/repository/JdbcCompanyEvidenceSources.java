@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
 import kr.terre.domain.evidence.model.PdfAnalysis;
@@ -113,12 +114,11 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 true,"USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
-                    CASE WHEN m.id IS NOT NULL THEN 'SURVEY_EVIDENCE' ELSE 'REGISTERED_EVIDENCE' END AS source_kind,
-                    CASE WHEN e.pdf_range_details IS NOT NULL THEN
-                           CASE WHEN e.pdf_range_details->>'statementKind' IN ('DOCUMENTED','NEGATIVE','PLANNED','NOT_MEASURED','UNCLEAR')
-                                THEN e.pdf_range_details->>'statementKind' ELSE 'UNCLEAR' END
-                         WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
-                         THEN 'DOCUMENTED' ELSE 'EMPTY' END AS state,
+                    (m.id IS NOT NULL) AS from_survey,
+                    (e.pdf_range_details IS NOT NULL) AS has_pdf_range,
+                    e.pdf_range_details->>'statementKind' AS statement_kind,
+                    (e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL
+                     OR e.upload_id IS NOT NULL) AS has_value,
                     jsonb_build_object('evidence',to_jsonb(e)-'org_id','indicatorCode',i.code,'indicatorName',i.name)::text AS content,
                     (i.active AND (e.assessment_id IS NULL OR
                       (a.id=(SELECT max(x.id) FROM assessment x WHERE x.site_id=e.site_id AND x.result_snapshot IS NOT NULL)
@@ -127,9 +127,11 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 LEFT JOIN site_material m ON m.upload_id=e.upload_id AND m.org_id=e.org_id AND m.type='POST_SURVEY'
                 LEFT JOIN site s ON s.id=e.site_id LEFT JOIN assessment a ON a.id=e.assessment_id
                 WHERE e.org_id=? AND (e.site_id IS NULL OR (s.org_id=e.org_id AND s.deleted_at IS NULL)) ORDER BY e.id
-                """,(r,n) -> new Source("evidence:"+r.getLong("id"),r.getString("source_kind"),r.getString("content"),
+                """,(r,n) -> new Source("evidence:"+r.getLong("id"),
+                r.getBoolean("from_survey") ? "SURVEY_EVIDENCE" : "REGISTERED_EVIDENCE",r.getString("content"),
                 r.getBoolean("current"),r.getString("verification"),r.getObject("site_id",Long.class),
-                r.getString("state"),r.getLong("indicator_id"),true),orgId));
+                evidenceState(r.getBoolean("has_pdf_range"),r.getString("statement_kind"),r.getBoolean("has_value")),
+                r.getLong("indicator_id"),true),orgId));
         sources.addAll(jdbc.query("""
                 SELECT x.id,x.indicator_id,x.site_id,x.kind,(to_jsonb(x)-'org_id'-'updated_by')::text AS content,i.active
                 FROM indicator_explanation x JOIN indicator i ON i.id=x.indicator_id
@@ -217,5 +219,25 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         // 2) 파일을 여는 일도, 저장소 밖을 가리키는 키를 막는 일도 저장소가 한다.
         //    여기서 upload-dir 아래 경로로 직접 풀면 오브젝트 저장에서는 늘 "파일 없음"이 된다
         return files.open(keys.get(0));
+    }
+
+    /** PDF 구간에 적힐 수 있는 진술 종류. 목록에 없는 값은 알 수 없는 것으로 본다. */
+    private static final Set<String> STATEMENT_KINDS =
+            Set.of("DOCUMENTED","NEGATIVE","PLANNED","NOT_MEASURED","UNCLEAR");
+
+    /**
+     * 근거 한 줄의 상태를 정한다. SQL 의 중첩 CASE 를 대신한다.
+     *
+     * <p>PDF 구간이 붙어 있으면 거기 적힌 진술 종류를 쓰되, 아는 종류가 아니면 UNCLEAR 다.
+     * 구간이 없으면 값·첨부가 하나라도 있는지로 DOCUMENTED 와 EMPTY 를 가른다.
+     *
+     * <p>진술 종류가 비어 있는 과거 자료도 UNCLEAR 다. SQL 의 {@code NULL IN (...)} 은 조용히
+     * 거짓이 되지만 {@code Set.of(...).contains(null)} 은 예외를 던지므로 null 을 먼저 거른다.
+     */
+    private static String evidenceState(boolean hasPdfRange,String statementKind,boolean hasValue) {
+        if(hasPdfRange) {
+            return statementKind!=null && STATEMENT_KINDS.contains(statementKind) ? statementKind : "UNCLEAR";
+        }
+        return hasValue ? "DOCUMENTED" : "EMPTY";
     }
 }
