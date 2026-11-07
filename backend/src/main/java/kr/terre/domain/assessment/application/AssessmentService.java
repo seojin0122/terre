@@ -324,8 +324,19 @@ public class AssessmentService {
         SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
         // 12-0) 반경 안 보호종을 근거로 남긴다. 검토에서 후보유지된 종은 여기서 Verified 가 된다(F-30).
         //       이 호출이 없으면 아무리 승인해도 신뢰도가 올라올 자리가 생기지 않는다.
-        speciesEvidence.save(assessmentId,
-                speciesEvidence.prepare(point.lat(), point.lng(), radiusM, ctx.coreRadiusM()));
+        //
+        //       단, 기준 반경이 최소 공개 반경보다 좁으면 남기지 않는다. 종 근거는 요약에 승인 보호종 수
+        //       (endangeredVerified)와 종 묶음(speciesEvidence)을 함께 적는데, 그건 관측 위치를 역추적할 수
+        //       있는 넓이에서 내보내면 안 되는 값이다(F-09). endangeredWithinCore 한 칸만 가리고 이쪽을 두면
+        //       화면·보고서가 다른 칸에서 같은 숫자를 그대로 보여 준다.
+        //
+        //       맞바꾼 것: 이 반경에서는 승인된 종이 Verified 로 올라오지 못한다. 가리면서 기록만 남기려면
+        //       종 근거 쪽(JdbcSpeciesEvidenceRepository, S15P31C107-61)이 반경을 알아야 하는데 그건 다른
+        //       담당이라, 여기서는 아예 부르지 않는 쪽을 골랐다.
+        if (ctx.coreRadiusM() >= speciesMinDisplayRadiusM()) {
+            speciesEvidence.save(assessmentId,
+                    speciesEvidence.prepare(point.lat(), point.lng(), radiusM, ctx.coreRadiusM()));
+        }
 
         // 12-½) 종 근거가 자리를 잡은 뒤에 결과 스냅샷을 붙인다. 같은 트랜잭션이라 밖에서는 한 번에 저장된 것으로 보인다.
         repository.attachResultSnapshot(assessmentId, resultSnapshot);

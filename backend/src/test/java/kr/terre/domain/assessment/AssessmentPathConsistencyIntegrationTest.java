@@ -200,6 +200,19 @@ class AssessmentPathConsistencyIntegrationTest {
         assertThat(narrow)
                 .as("기준 반경 1km < 최소 공개 반경 5km 인데 진단이 내보낸 멸종위기종 수")
                 .isNull();
+
+        // 3) 가림은 한 칸만으로는 끝나지 않는다. 종 근거가 요약에 따로 적어 두는 수(endangeredVerified)와
+        //    종 근거 묶음(speciesEvidence)도 같은 반경 규칙을 따라야 한다. 한 칸만 가리면 화면과 보고서가
+        //    다른 칸에서 같은 숫자를 그대로 보여 준다(F-09).
+        long narrowId = service.saveAssessment(ADMIN, 1).id();
+        assertThat(db.queryForObject(
+                "SELECT (summary->>'endangeredVerified') FROM assessment WHERE id=?", String.class, narrowId))
+                .as("같이 가려야 할 승인 보호종 수(endangeredVerified)")
+                .isNull();
+        assertThat(db.queryForObject(
+                "SELECT summary->'speciesEvidence' IS NOT NULL FROM assessment WHERE id=?", Boolean.class, narrowId))
+                .as("같이 가려야 할 종 근거 묶음(speciesEvidence)")
+                .isFalse();
     }
 
     /** 분석 반경과 기준 반경을 바꾼다. 최소 공개 반경은 5km 로 고정한다. */
