@@ -64,6 +64,8 @@ public class AssessmentService {
     private final NearbySpeciesService speciesService;
     // 진단 저장 때 map·diag·site 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
     private final EvidenceAssessmentService evidenceAssessmentService;
+    // 반경 안 보호종을 근거로 남기고, 검토에서 승인된 종에 Verified 를 매긴다(F-30).
+    private final AssessmentSpeciesEvidenceService speciesEvidence;
     private final ActivityRecommendationCatalog activityCatalog;
     private final ActionRecommendationRepository actionRecommendations;
 
@@ -338,14 +340,23 @@ public class AssessmentService {
         settingsSnapshot.put("priorityNoLocationFirstMin", priorityThresholds.noLocationFirstMin());
         settingsSnapshot.put("priorityNoLocationCheckMin", priorityThresholds.noLocationCheckMin());
 
-        // 12) 스냅샷 전체를 저장한다.
+        // 12) 진단 행을 먼저 만든다. 결과 스냅샷은 아직 붙이지 않는다 — 종 근거를 쓰는 쪽이
+        //     "아직 스냅샷이 없는, 이 트랜잭션에서 만든 행" 만 건드리도록 막혀 있기 때문이다.
         var newAssessment = new AssessmentRepository.NewAssessment(siteId, actor.memberId(), tableVersionsSnapshot,
-                radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), resultSnapshot);
+                radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), null);
         long assessmentId = repository.saveAssessment(newAssessment);
+
+        SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
+        // 12-0) 반경 안 보호종을 근거로 남긴다. 검토에서 후보유지된 종은 여기서 Verified 가 된다(F-30).
+        //       이 호출이 없으면 아무리 승인해도 신뢰도가 올라올 자리가 생기지 않는다.
+        speciesEvidence.save(assessmentId,
+                speciesEvidence.prepare(point.lat(), point.lng(), radiusM, ctx.coreRadiusM()));
+
+        // 12-½) 종 근거가 자리를 잡은 뒤에 결과 스냅샷을 붙인다. 같은 트랜잭션이라 밖에서는 한 번에 저장된 것으로 보인다.
+        repository.attachResultSnapshot(assessmentId, resultSnapshot);
 
         // 12-1) 방금 계산한 불변 사실을 넘겨 자동 근거를 만든다. pressure_result/issue_result는 아직 저장 전이라 다시 읽지 않는다.
         SiteAccess.SiteHeader siteHeader = siteAccess.headerOf(actor, siteId);
-        SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
         List<String> namedPressures = pressureResults.stream()
                 .filter(p -> p.level() != null && !"ND".equals(p.level()) && !"NA".equals(p.level()))
                 .map(p -> pressureNames.getOrDefault(p.pressureCode(), p.pressureCode()) + " "

@@ -68,6 +68,15 @@ public interface AssessmentRepository {
     long saveAssessment(NewAssessment data);
 
     /**
+     * 이미 저장한 진단에 결과 스냅샷을 붙인다.
+     *
+     * <p>종 근거를 저장하는 쪽이 "아직 스냅샷이 붙지 않은, 이 트랜잭션에서 만든 행" 만 건드리도록 막혀
+     * 있다(과거 진단 소급 적용 차단). 그래서 진단 저장은 스냅샷 없이 행을 먼저 만들고, 종 근거를 쓴 뒤,
+     * 마지막에 이 메서드로 스냅샷을 붙인다. 모두 같은 트랜잭션 안이라 밖에서는 한 번에 저장된 것으로 보인다.
+     */
+    void attachResultSnapshot(long assessmentId, Map<String, Object> resultSnapshot);
+
+    /**
      * 저장할 진단 스냅샷. assessment 표의 칼럼과 1:1로 대응한다.
      *
      * @param siteId           사업장 번호

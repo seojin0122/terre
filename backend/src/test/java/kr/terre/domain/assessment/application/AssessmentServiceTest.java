@@ -90,9 +90,26 @@ class AssessmentServiceTest {
     @Mock
     EvidenceAssessmentService evidenceAssessmentService;
 
+    // 반경 안 보호종을 근거로 남기는 서비스. 여기서는 호출된다는 것만 보고 내용은 통합 테스트에서 본다.
+    @Mock
+    AssessmentSpeciesEvidenceService speciesEvidence;
+
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
     AssessmentService service;
+
+    /**
+     * 진단 저장이 나중에 붙인 결과 스냅샷을 꺼낸다.
+     *
+     * <p>종 근거를 먼저 써야 해서 진단 행은 스냅샷 없이 만들고, 스냅샷은 {@code attachResultSnapshot}
+     * 으로 따로 붙인다. 그래서 {@code NewAssessment.resultSnapshot()} 이 아니라 여기서 본다.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> attachedResultSnapshot(long assessmentId) {
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(repository).attachResultSnapshot(org.mockito.ArgumentMatchers.eq(assessmentId), captor.capture());
+        return captor.getValue();
+    }
 
     static Map<String, String> settingsMap() {
         return Map.of(
@@ -297,12 +314,14 @@ class AssessmentServiceTest {
         assertThat((List<?>) saved.spatial().get("locationReasons")).isNotEmpty();
         // 전체 관측종과 승인 수는 이 집계에 없으므로 0 또는 보호종 수로 만들어 넣지 않는다.
         assertThat(saved.spatial()).doesNotContainKeys("speciesWithinCore", "endangeredVerified");
-        assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
-        assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
+        // 결과 스냅샷은 행을 만든 뒤 따로 붙인다(종 근거를 먼저 써야 해서). 붙일 때 넘긴 값을 본다.
+        var resultSnapshot = attachedResultSnapshot(100L);
+        assertThat((List<?>) resultSnapshot.get("pressures")).hasSize(1);
+        assertThat((List<?>) resultSnapshot.get("issues")).hasSize(1);
         // 열람 제한 없는 조회에서도 근거를 보여줄 수 있도록, 결과 스냅샷의 이슈 행에도 근거가 담겨야 한다.
         // 근거에는 연결 압력의 이름·수준과, 위치 판정 근거(이 사례는 보호지역 안=거리0)가 담겨야 한다.
         @SuppressWarnings("unchecked")
-        var issueSnapshotRow = (Map<String, Object>) ((List<?>) saved.resultSnapshot().get("issues")).get(0);
+        var issueSnapshotRow = (Map<String, Object>) ((List<?>) resultSnapshot.get("issues")).get(0);
         @SuppressWarnings("unchecked")
         List<String> snapshotEvidence = (List<String>) issueSnapshotRow.get("evidence");
         assertThat(snapshotEvidence).isNotEmpty();
@@ -472,9 +491,8 @@ class AssessmentServiceTest {
 
         // 검증(Then): 결과 스냅샷의 압력 행에 그때 동인(driver)이 고정돼야 한다 — 나중에 기준정보가 바뀌어도
         // 조회 응답은 이 값을 그대로 쓴다.
-        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
-        verify(repository).saveAssessment(captor.capture());
-        var snapshot = captor.getValue().resultSnapshot();
+        // 결과 스냅샷은 행을 만든 뒤 따로 붙이므로 붙일 때 넘긴 값을 본다.
+        var snapshot = attachedResultSnapshot(100L);
         var pressureRows = (List<Map<String, Object>>) snapshot.get("pressures");
         assertThat(pressureRows.get(0)).containsEntry("driver", "기후 변화");
         // 검증(Then): 그때 활성이던 대조표 버전의 종류·번호·라벨도 결과 스냅샷에 고정돼야 한다.
