@@ -438,7 +438,7 @@ def dependency_flow(edges):
     out = ["```mermaid", "flowchart TD"]
     if knot:
         # subgraph 안에 direction 을 쓰면 오래된 mermaid 에서 그림 전체가 안 그려진다. 쓰지 않는다.
-        out.append('  subgraph knot["서로 물고 도는 묶음 — 층을 세울 수 없다"]')
+        out.append('  subgraph knot["⚠️ 순환 — 서로를 부른다"]')
         for d in sorted(knot):
             out.append(f'    {d}["{NAMES[d]}<br/><code>{d}</code>"]')
         out.append("  end")
@@ -472,13 +472,20 @@ def write_backend(files, edges, model_hits):
         tier_rows.append(f"| {lvl} | {' · '.join(f'`{d}`' for d in sorted(tiers[lvl]))} |")
 
     if knot:
-        knot_note = ("### 서로 물고 도는 묶음\n\n"
-                     f"`{'` · `'.join(knot)}` 가 서로를 부른다. 한 묶음 안에서는 "
-                     "누가 먼저인지 정할 수 없어 층으로 세울 수 없고, 하나를 고치면 나머지가 같이 흔들린다.\n\n"
-                     "아래 층은 이 묶음을 한 덩어리로 접고 센 것이다.\n\n"
-                     + "\n".join(tier_rows))
+        knot_note = (
+            "### ⚠️ 순환 의존 — 고쳐야 할 문제\n\n"
+            f"`{'` · `'.join(knot)}` 가 서로를 부른다. **도메인끼리 서로를 부르면 안 된다.**\n\n"
+            "순환이 있으면 이런 일이 생긴다.\n\n"
+            "- 누가 먼저인지 정할 수 없어 층으로 세울 수 없다. 그림의 선이 엉키는 것도 이것 때문이다.\n"
+            "- 하나를 고치면 나머지가 같이 흔들린다. 떼어 내 혼자 시험할 수도 없다.\n"
+            "- 어느 쪽이 상위 개념인지 코드가 답하지 못한다.\n\n"
+            "보통 **소속이 애매한 클래스 하나**가 원인이다. 두 도메인이 같이 쓰는 것이면 "
+            "`global` 로 올리고, 한쪽 것이면 그 도메인으로 옮겨 호출 방향을 한쪽으로 만든다.\n\n"
+            "아래 층은 이 묶음을 한 덩어리로 접고 센 것이다. 순환을 끊으면 묶음이 풀려 제 층을 찾는다.\n\n"
+            + "\n".join(tier_rows))
     else:
-        knot_note = "순환이 없다. 의존 방향이 한쪽으로만 흐른다.\n\n" + "\n".join(tier_rows)
+        knot_note = ("순환이 없다. 의존 방향이 한쪽으로만 흐르고, 모든 도메인이 층으로 선다.\n\n"
+                     + "\n".join(tier_rows))
 
     rows = ["| 쓰는 쪽 | 쓰이는 쪽 | 거쳐 가는 계층 | 곳 |", "| --- | --- | --- | --- |"]
     for (src, dst, layer), n in sorted(edges.items(), key=lambda x: (-x[1], x[0])):
@@ -520,6 +527,10 @@ presentation → application → model ← infrastructure
 `model` 은 아무것도 모른다. `infrastructure` 와 `presentation` 은 안쪽을 향해서만 의존하고 서로는 모른다.
 
 **다른 도메인은 그 도메인의 `application` 공개 서비스로만 부른다.**
+
+**도메인끼리 서로를 부르지 않는다.** A 가 B 를 부르면 B 는 A 를 부르지 않는다. 의존은 한쪽으로만
+흘러야 층이 서고, 한 도메인을 떼어 내 혼자 고치거나 시험할 수 있다. 두 도메인이 같은 것을 써야 하면
+`global` 로 올린다 — 서로 부르는 것으로 풀지 않는다.
 
 ## 도메인 의존관계
 

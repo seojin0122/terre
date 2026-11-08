@@ -22,21 +22,23 @@ presentation → application → model ← infrastructure
 
 **다른 도메인은 그 도메인의 `application` 공개 서비스로만 부른다.**
 
+**도메인끼리 서로를 부르지 않는다.** A 가 B 를 부르면 B 는 A 를 부르지 않는다. 의존은 한쪽으로만
+흘러야 층이 서고, 한 도메인을 떼어 내 혼자 고치거나 시험할 수 있다. 두 도메인이 같은 것을 써야 하면
+`global` 로 올린다 — 서로 부르는 것으로 풀지 않는다.
+
 ## 도메인 의존관계
 
 빨간 선은 규칙을 어기고 다른 도메인의 안쪽 계층을 직접 부르는 연결이다.
 
 ```mermaid
 flowchart TD
-  subgraph knot["서로 물고 도는 묶음 — 층을 세울 수 없다"]
-    evidence["근거<br/><code>evidence</code>"]
-    region["행정경계<br/><code>region</code>"]
+  subgraph knot["⚠️ 순환 — 서로를 부른다"]
     setting["설정<br/><code>setting</code>"]
-    site["사업장<br/><code>site</code>"]
     species["생물종<br/><code>species</code>"]
   end
   assessment["진단<br/><code>assessment</code>"]
   disclosure["공시 기준·지표<br/><code>disclosure</code>"]
+  evidence["근거<br/><code>evidence</code>"]
   inquiry["프로젝트 문의<br/><code>inquiry</code>"]
   map["지도 레이어<br/><code>map</code>"]
   member["회원(계정)<br/><code>member</code>"]
@@ -44,7 +46,9 @@ flowchart TD
   project["고객 프로젝트<br/><code>project</code>"]
   protectedarea["보호지역<br/><code>protectedarea</code>"]
   reference["기준표<br/><code>reference</code>"]
+  region["행정경계<br/><code>region</code>"]
   report["보고서<br/><code>report</code>"]
+  site["사업장<br/><code>site</code>"]
   assessment --> evidence
   assessment --> reference
   assessment --> setting
@@ -73,24 +77,33 @@ flowchart TD
   site --> region
   site --> setting
   site --> species
-  species --> evidence
   species --> project
   species --> setting
-  linkStyle 11,27,28,29 stroke:#c0392b,stroke-width:2px
+  linkStyle 11,27,28 stroke:#c0392b,stroke-width:2px
 ```
 
-### 서로 물고 도는 묶음
+### ⚠️ 순환 의존 — 고쳐야 할 문제
 
-`evidence` · `region` · `setting` · `site` · `species` 가 서로를 부른다. 한 묶음 안에서는 누가 먼저인지 정할 수 없어 층으로 세울 수 없고, 하나를 고치면 나머지가 같이 흔들린다.
+`setting` · `species` 가 서로를 부른다. **도메인끼리 서로를 부르면 안 된다.**
 
-아래 층은 이 묶음을 한 덩어리로 접고 센 것이다.
+순환이 있으면 이런 일이 생긴다.
+
+- 누가 먼저인지 정할 수 없어 층으로 세울 수 없다. 그림의 선이 엉키는 것도 이것 때문이다.
+- 하나를 고치면 나머지가 같이 흔들린다. 떼어 내 혼자 시험할 수도 없다.
+- 어느 쪽이 상위 개념인지 코드가 답하지 못한다.
+
+보통 **소속이 애매한 클래스 하나**가 원인이다. 두 도메인이 같이 쓰는 것이면 `global` 로 올리고, 한쪽 것이면 그 도메인으로 옮겨 호출 방향을 한쪽으로 만든다.
+
+아래 층은 이 묶음을 한 덩어리로 접고 센 것이다. 순환을 끊으면 묶음이 풀려 제 층을 찾는다.
 
 | 층 | 도메인 |
 | --- | --- |
-| 4 | `inquiry` · `report` |
-| 3 | `assessment` |
-| 2 | `evidence` · `region` · `setting` · `site` · `species` |
-| 1 | `member` · `reference` |
+| 6 | `inquiry` · `report` |
+| 5 | `assessment` |
+| 4 | `evidence` |
+| 3 | `site` |
+| 2 | `region` |
+| 1 | `member` · `reference` · `setting` · `species` |
 | 0 | `disclosure` · `map` · `organization` · `project` · `protectedarea` |
 
 ### 연결 목록
@@ -128,7 +141,6 @@ flowchart TD
 | `site` | `setting` | `application` | 1 |
 | `site` | `species` | `application` | 1 |
 | `site` | `species` | `model` ⚠️ | 1 |
-| `species` | `evidence` | `model` ⚠️ | 1 |
 | `species` | `project` | `model` ⚠️ | 1 |
 
 ### 지금 규칙을 어기는 곳
@@ -137,7 +149,6 @@ flowchart TD
 | --- | --- |
 | `member/application/MeService.java` | `organization` 의 `model` |
 | `site/application/SiteNearbyService.java` | `species` 의 `model` |
-| `species/application/DocumentCandidateService.java` | `evidence` 의 `model` |
 | `species/application/DocumentCandidateService.java` | `project` 의 `model` |
 
 ## 도메인 목록
@@ -146,7 +157,7 @@ flowchart TD
 | --- | --- | --- |
 | [`assessment`](src/main/java/kr/terre/domain/assessment/README.md) | 진단 | 47 |
 | [`disclosure`](src/main/java/kr/terre/domain/disclosure/README.md) | 공시 기준·지표 | 46 |
-| [`evidence`](src/main/java/kr/terre/domain/evidence/README.md) | 근거 | 76 |
+| [`evidence`](src/main/java/kr/terre/domain/evidence/README.md) | 근거 | 75 |
 | [`inquiry`](src/main/java/kr/terre/domain/inquiry/README.md) | 프로젝트 문의 | 17 |
 | [`map`](src/main/java/kr/terre/domain/map/README.md) | 지도 레이어 | 19 |
 | [`member`](src/main/java/kr/terre/domain/member/README.md) | 회원(계정) | 38 |
