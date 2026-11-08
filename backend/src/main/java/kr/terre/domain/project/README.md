@@ -1,204 +1,51 @@
-# 고객 프로젝트 (project)
+# 고객 프로젝트 (`project`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 7 |
-| application | 4 |
-| model | 9 |
-| infrastructure | 11 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 7 |
+| `application` | 4 |
+| `model` | 9 |
+| `infrastructure` | 11 |
 | **합계** | **31** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
-
-```mermaid
-classDiagram
-  direction LR
-  class Counts {
-    <<value>>
-    +long records
-    +long withCoordinates
-    +long graded
-    +displayDate() String
-  }
-  class MonitoringValueSource {
-    <<enum>>
-    DIRECT
-    CSV
-  }
-  class Observation {
-    <<value>>
-    +int uploadNo
-    +int rowNo
-    +String speciesName
-    +String grade
-    +LocalDate observedOn
-    +ObservationCsv.Precision precision
-    +Double lat
-    +Double lng
-    +boolean matched
-    +displayDate() String
-  }
-  class ObservationCsv {
-    <<rules>>
-    +ok() boolean
-    +parse() Parsed
-    +record() boolean
-    +error() void
-    +result() Parsed
-  }
-  class ObservationRepository {
-    <<port>>
-    +lockProject() boolean
-    +matchNames() Map~String, SpeciesMatch~
-    +nextUploadNo() int
-    +insertAll() void
-    +log() void
-    +counts() Counts
-    +recent() List~Observation~
-    +points() List~Observation~
-  }
-  class Parsed {
-    <<value>>
-    +List~Row~ rows
-    +List~RowError~ errors
-    +int errorCount
-    +ok() boolean
-    +parse() Parsed
-  }
-  class Parser {
-    <<rules>>
-    +record() boolean
-    +error() void
-    +result() Parsed
-  }
-  class Precision {
-    <<enum>>
-  }
-  class Project {
-    <<value>>
-    +long id
-    +long orgId
-    +String orgName
-    +String regionCode
-    +String regionName
-    +String startMonth
-    +String lastRecordMonth
-    +long records
-  }
-  class ProjectCustomer {
-    <<value>>
-    +long id
-    +String name
-  }
-  class ProjectRepository {
-    <<port>>
-    +find() Optional~Project~
-    +findActiveProjects() List~Project~
-    +findActiveCustomers() List~ProjectCustomer~
-    +lockActiveCustomer() boolean
-    +isEmd() boolean
-    +create() Project
-  }
-  class Row {
-    <<value>>
-    +int rowNo
-    +String speciesName
-    +Double lat
-    +Double lng
-    +LocalDate observedOn
-    +Precision precision
-    +ok() boolean
-    +parse() Parsed
-  }
-  class RowError {
-    <<value>>
-    +int row
-    +String reason
-    +ok() boolean
-    +parse() Parsed
-  }
-  class SpeciesMatch {
-    <<value>>
-    +String ktsn
-    +String grade
-    +displayDate() String
-  }
-  class StartMonth {
-    <<value>>
-    +String value
-  }
-  class UploadKind {
-    <<enum>>
-    OBSERVATION_CSV
-    COMPANY_TABLES
-    LAYER_GEOJSON
-    MONITORING_CSV
-    EVIDENCE_DOC
-  }
-  Observation --> Precision
-  Parsed --> Row
-  Parsed --> RowError
-  Row --> Precision
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
 ```mermaid
-classDiagram
-  direction LR
-  class ObservationController {
-    <<presentation>>
-  }
-  class ProjectController {
-    <<presentation>>
-  }
-  class ObservationService {
-    <<application>>
-  }
-  class ProjectService {
-    <<application>>
-  }
-  class MonitoringValueSource {
-    <<enum>>
-  }
-  class ObservationRepository {
-    <<port>>
-  }
-  class ProjectRepository {
-    <<port>>
-  }
-  class UploadKind {
-    <<enum>>
-  }
-  class JdbcObservationRepository {
-    <<infrastructure>>
-  }
-  class ProjectRepositoryAdapter {
-    <<infrastructure>>
-  }
-  JdbcObservationRepository ..|> ObservationRepository
-  ProjectRepositoryAdapter ..|> ProjectRepository
-  ObservationService --> ProjectRepository
-  ObservationService --> ObservationRepository
-  ProjectService --> ProjectRepository
-  ObservationController --> ObservationService
-  ProjectController --> ProjectService
+flowchart LR
+  MonitoringValueSource["MonitoringValueSource"]
+  ObservationCsv["ObservationCsv"]
+  ObservationRepository["ObservationRepository"]
+  Project["Project"]
+  ProjectCustomer["ProjectCustomer"]
+  ProjectRepository["ProjectRepository"]
+  StartMonth["StartMonth"]
+  UploadKind["UploadKind"]
+  ObservationRepository --> ObservationCsv
+  ProjectRepository --> Project
+  ProjectRepository --> ProjectCustomer
+  ProjectRepository --> StartMonth
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ObservationCsv,Project,ProjectCustomer,StartMonth value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ObservationRepository,ProjectRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class MonitoringValueSource,UploadKind state
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인을 쓰는 곳:
+이 도메인의 타입을 가져다 쓰는 곳:
 
-- `species` → 우리 `model` (1곳)
+- `species` → `model`: import 1개
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

@@ -1,686 +1,148 @@
-# 기준표 (reference)
+# 기준표 (`reference`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 11 |
-| application | 13 |
-| model | 29 |
-| infrastructure | 57 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 11 |
+| `application` | 13 |
+| `model` | 29 |
+| `infrastructure` | 57 |
 | **합계** | **110** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
-한 장에 다 그리면 읽을 수 없어 파일 단위로 끊었다. 파일 하나가 대체로 묶음 하나다.
-
-### ActiveTableVersion
-
-```mermaid
-classDiagram
-  direction LR
-  class ActiveTableVersion {
-    <<value>>
-    +long id
-    +String kind
-    +String label
-    +Instant uploadedAt
-    +String dataVersion
-    +LocalDate refDate
-  }
-```
-
-### ActivityRecommendationCatalogRepository
+### 모델 묶음 1
 
 ```mermaid
-classDiagram
-  direction LR
-  class ActivityRecommendationCatalogRepository {
-    <<port>>
-    +find() List~Entry~
-    +groupNames() Map~String, String~
-  }
-  class Entry {
-    <<value>>
-    +String activityCode
-    +String issueCode
-    +String name
-    +String groupName
-    +String mitigationStep
-    +String difficulty
-    +String effect
-    +String ecosystem
-    +String description
-    +String execAvailable
-    +BigDecimal fitScore
-  }
-```
-
-### CompanyTable
-
-```mermaid
-classDiagram
-  direction LR
-  class CompanyTable {
-    <<value>>
-    +CompanyTableKind kind
-    +long rows
-    +List~CompanyTableVersion~ versions
-  }
-```
-
-### CompanyTableVersion
-
-```mermaid
-classDiagram
-  direction LR
-  class CompanyTableVersion {
-    <<value>>
-    +long id
-    +String label
-    +String fileName
-    +Instant uploadedAt
-    +boolean active
-    +String uploadedBy
-    +String dataVersion
-    +LocalDate refDate
-    +long usedBy
-    +String fileSha256
-    +boolean canActivate
-  }
-```
-
-### CompanyWorkbookApplyResult
-
-```mermaid
-classDiagram
-  direction LR
-  class CompanyWorkbookApplyResult {
-    <<value>>
-    +boolean applied
-    +Map~String, Long~ versions
-    +Map~String, Integer~ rowCounts
-  }
-```
-
-### CompanyWorkbookData
-
-```mermaid
-classDiagram
-  direction LR
-  class Activity {
-    <<value>>
-    +String code
-    +String issueCode
-    +String groupName
-    +String name
-    +String mitigationStep
-    +String ecosystem
-    +String description
-    +String difficulty
-    +String expectedEffect
-    +String execAvailable
-    +String basis
-    +Source source
-    +empty() Rules
-  }
-  class CompanyWorkbookData {
-    <<value>>
-    +String dataVersion
-    +LocalDate refDate
-    +List~Pressure~ pressures
-    +List~Industry~ industries
-    +List~Isic~ isics
-    +List~IndustryLink~ industryLinks
-    +List~EnergySource~ energySources
-    +List~Issue~ issues
-    +List~Activity~ activities
-    +List~Indicator~ indicators
-    +Rules rules
-    +problem() WorkbookValidationError
-  }
-  class EnergySource {
-    <<value>>
-    +String code
-    +String name
-    +String encoreActivity
-    +int sort
-    +Map~String, String~ levels
-    +Source source
-    +empty() Rules
-  }
-  class Indicator {
-    <<value>>
-    +String framework
-    +String code
-    +String name
-    +String disclosureCode
-    +String disclosureName
-    +String disclosureNameOrig
-    +String summary
-    +String leapStage
-    +String evidenceClass
-    +String supplyChannel
-    +String inputType
-    +String mvpScope
-    +empty() Rules
-  }
-  class Industry {
-    <<value>>
-    +String code
-    +String name
-    +Integer encoreRows
-    +String energyMode
-    +String energySource
-    +String aggNote
-    +Map~String, String~ levels
-    +Source source
-    +empty() Rules
-  }
-  class IndustryLink {
-    <<value>>
-    +String ksicCode
-    +String isicCode
-    +String encoreMatch
-    +String encoreRowId
-    +String version
-    +LocalDate refDate
-    +Source source
-    +empty() Rules
-  }
-  class Isic {
-    <<value>>
-    +String code
-    +String nameKo
-    +String nameEn
-    +Source source
-    +empty() Rules
-  }
-  class Issue {
-    <<value>>
-    +String code
-    +String name
-    +List~String~ pressureCodes
-    +String locationNote
-    +int sort
-    +Source source
-    +empty() Rules
-  }
-  class Pressure {
-    <<value>>
-    +String code
-    +String name
-    +String encoreName
-    +String driver
-    +Source source
-    +empty() Rules
-  }
-  class Rules {
-    <<value>>
-    +Map~String, Integer~ levelScores
-    +Map~String, Integer~ locationScores
-    +Map~String, Map~String, String~~ matrix
-    +empty() Rules
-  }
-  class Source {
-    <<value>>
-    +String sheet
-    +int row
-    +Map~String, Integer~ columns
-    +problem() WorkbookValidationError
-  }
-  Activity --> Source
-  CompanyWorkbookData --> Pressure
-  CompanyWorkbookData --> Industry
-  CompanyWorkbookData --> Isic
-  CompanyWorkbookData --> IndustryLink
+flowchart LR
+  CompanyTable["CompanyTable"]
+  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
+  CompanyWorkbookData["CompanyWorkbookData"]
+  CompanyWorkbookValidator["CompanyWorkbookValidator"]
+  EnergySource["EnergySource"]
+  IndustryMappingWorkbook["IndustryMappingWorkbook"]
+  PriorityThresholds["PriorityThresholds"]
+  WorkbookValidationError["WorkbookValidationError"]
+  WorkbookValidationResult["WorkbookValidationResult"]
+  CompanyWorkbookApplyRepository --> CompanyTable
+  CompanyWorkbookApplyRepository --> CompanyWorkbookData
+  CompanyWorkbookApplyRepository --> IndustryMappingWorkbook
   CompanyWorkbookData --> EnergySource
-  CompanyWorkbookData --> Issue
-  CompanyWorkbookData --> Activity
-  CompanyWorkbookData --> Indicator
-  CompanyWorkbookData --> Rules
-  EnergySource --> Source
-  Indicator --> Source
-  Industry --> Source
-  IndustryLink --> Source
-  Isic --> Source
-  Issue --> Source
-  Pressure --> Source
+  CompanyWorkbookData --> WorkbookValidationError
+  CompanyWorkbookValidator --> CompanyWorkbookData
+  CompanyWorkbookValidator --> WorkbookValidationError
+  CompanyWorkbookValidator --> WorkbookValidationResult
+  IndustryMappingWorkbook --> CompanyWorkbookData
+  IndustryMappingWorkbook --> CompanyWorkbookValidator
+  IndustryMappingWorkbook --> WorkbookValidationError
+  PriorityThresholds --> CompanyWorkbookData
+  WorkbookValidationResult --> CompanyWorkbookData
+  WorkbookValidationResult --> WorkbookValidationError
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CompanyTable,CompanyWorkbookData,EnergySource,IndustryMappingWorkbook,PriorityThresholds,WorkbookValidationError,WorkbookValidationResult value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class CompanyWorkbookValidator rules
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CompanyWorkbookApplyRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
-### DataSourceReference
+### 모델 묶음 2
 
 ```mermaid
-classDiagram
-  direction LR
-  class DataSourceReference {
-    <<value>>
-    +String code
-    +String name
-    +String provider
-    +String license
-    +String asOf
-    +String usedFor
-    +String url
-    +int sort
-  }
+flowchart LR
+  ActiveTableVersion["ActiveTableVersion"]
+  DataSourceReference["DataSourceReference"]
+  DataSourceRepository["DataSourceRepository"]
+  IndustryMapping["IndustryMapping"]
+  IndustryMappingStatus["IndustryMappingStatus"]
+  IndustryMatch["IndustryMatch"]
+  IndustryRepository["IndustryRepository"]
+  TableVersionRepository["TableVersionRepository"]
+  DataSourceRepository --> DataSourceReference
+  IndustryMapping --> IndustryMappingStatus
+  IndustryMatch --> IndustryMapping
+  IndustryMatch --> IndustryMappingStatus
+  IndustryRepository --> IndustryMatch
+  TableVersionRepository --> ActiveTableVersion
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ActiveTableVersion,DataSourceReference,IndustryMapping,IndustryMatch value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class DataSourceRepository,IndustryRepository,TableVersionRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class IndustryMappingStatus state
 ```
 
-### IndustryMapping
+### 모델 묶음 3
 
 ```mermaid
-classDiagram
-  direction LR
-  class Candidate {
-    <<value>>
-    +String code
-    +String title
-  }
-  class IndustryMapping {
-    <<value>>
-    +List~Candidate~ candidates
-    +Provenance provenance
-    +edition() String
-    +status() IndustryMappingStatus
-    +mappedCode() String
-    +requiresActivityDetail() boolean
-  }
-  class Provenance {
-    <<value>>
-    +long versionId
-    +String label
-    +String fileSha256
-    +Map~String, String~ sources
-  }
-  IndustryMapping --> Candidate
-  IndustryMapping --> Provenance
+flowchart LR
+  ActivityRecommendationCatalogRepository["ActivityRecommendationCatalogRepository"]
+  CompanyIndustryMappingReader["CompanyIndustryMappingReader"]
+  CompanyWorkbookApplyResult["CompanyWorkbookApplyResult"]
+  CompanyWorkbookFingerprint["CompanyWorkbookFingerprint"]
+  EnergySource["EnergySource"]
+  EnergySourceRepository["EnergySourceRepository"]
+  IndustryMappingWorkbook["IndustryMappingWorkbook"]
+  PressureType["PressureType"]
+  PressureTypeRepository["PressureTypeRepository"]
+  CompanyIndustryMappingReader --> IndustryMappingWorkbook
+  EnergySourceRepository --> EnergySource
+  PressureTypeRepository --> PressureType
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CompanyWorkbookApplyResult,CompanyWorkbookFingerprint,EnergySource,IndustryMappingWorkbook,PressureType value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ActivityRecommendationCatalogRepository,CompanyIndustryMappingReader,EnergySourceRepository,PressureTypeRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
-### IndustryMappingVersion
+### 모델 묶음 4
 
 ```mermaid
-classDiagram
-  direction LR
-  class IndustryMappingVersion {
-    <<value>>
-    +long id
-    +String label
-    +String fileName
-    +String fileSha256
-    +Instant uploadedAt
-    +boolean active
-    +Map~String, String~ sources
-    +int rowCount
-    +int industryCount
-    +int candidateCount
-    +int autoMappedCount
-    +int requiresActivityDetailCount
-  }
-```
-
-### IndustryMappingWorkbook
-
-```mermaid
-classDiagram
-  direction LR
-  class IndustryMappingWorkbook {
-    <<value>>
-    +List~CompanyWorkbookData.Isic~ isics
-    +List~CompanyWorkbookData.IndustryLink~ links
-    +Map~String, String~ industries
-    +List~MappingPath~ paths
-    +Map~String, Integer~ rowCounts
-    +List~WorkbookValidationError~ errors
-    +ok() boolean
-    +validated() IndustryMappingWorkbook
-  }
-  class MappingPath {
-    <<value>>
-    +String ksicCode
-    +String isic4Code
-    +String isic5Code
-    +int sourceRow
-  }
-  IndustryMappingWorkbook --> MappingPath
-```
-
-### IndustryMatch
-
-```mermaid
-classDiagram
-  direction LR
-  class IndustryMatch {
-    <<value>>
-    +String code
-    +String name
-    +List~Isic~ isics
-    +Integer encoreRows
-    +String energyMode
-    +IndustryMapping industryMapping
-    +mappingStatus() IndustryMappingStatus
-    +mappedCode() String
-    +requiresActivityDetail() boolean
-    +isicRevision() Integer
-  }
-```
-
-### PressureType
-
-```mermaid
-classDiagram
-  direction LR
-  class PressureType {
-    <<value>>
-    +String code
-    +String name
-    +String driver
-  }
-```
-
-### WorkbookValidationError
-
-```mermaid
-classDiagram
-  direction LR
-  class WorkbookValidationError {
-    <<value>>
-    +String sheet
-    +int row
-    +int column
-    +String columnName
-    +String code
-    +String message
-    +location() String
-  }
-```
-
-### WorkbookValidationResult
-
-```mermaid
-classDiagram
-  direction LR
-  class WorkbookValidationResult {
-    <<value>>
-    +CompanyWorkbookData data
-    +Map~String, Integer~ rowCounts
-    +List~WorkbookValidationError~ errors
-    +List~WorkbookValidationError~ warnings
-    +ok() boolean
-  }
-```
-
-### 포트와 상태값
-
-```mermaid
-classDiagram
-  direction LR
-  class CompanyIndustryMappingReader {
-    <<port>>
-    +read() IndustryMappingWorkbook
-  }
-  class CompanyTableKind {
-    <<enum>>
-    INDUSTRY_PRESSURE
-    ISSUE_ACTIVITY
-    FRAMEWORK_INDICATOR
-  }
-  class CompanyWorkbookApplyRepository {
-    <<port>>
-    +lock() void
-    +hasActive() boolean
-    +isCurrent() boolean
-    +activeEnergyPressureCodes() Map~String, Set~String~~
-    +save() Map~String, Long~
-    +mappingIndustryCodes() Set~String~
-    +isCurrentMapping() boolean
-    +mappingVersions() List~IndustryMappingVersion~
-  }
-  class CompanyWorkbookFingerprint {
-    <<rules>>
-    +sha256() String
-  }
-  class CompanyWorkbookReader {
-    <<port>>
-    +read() WorkbookValidationResult
-  }
-  class CompanyWorkbookValidator {
-    <<rules>>
-    +validate() WorkbookValidationResult
-    +validateMappings() List~Isic~
-    +requireInheritedEnergySources() void
-  }
-  class DataSourceRepository {
-    <<port>>
-    +findAllOrdered() List~DataSourceReference~
-  }
-  class EnergySourceRepository {
-    <<port>>
-    +existsByCode() boolean
-    +findAll() List~EnergySource~
-  }
-  class IndustryMappingStatus {
-    <<enum>>
-    AUTO_MAPPED
-    REQUIRES_ACTIVITY_DETAIL
-    UNMAPPED
-  }
-  class IndustryRepository {
-    <<port>>
-    +findByCode() Optional~IndustryMatch~
-    +findClassificationByCode() Optional~IndustryMatch~
-    +findNameByCode() Optional~String~
-    +findEnergyModeByCode() Optional~String~
-    +findEnergySourceByCode() Optional~String~
-    +findSchemeByCode() Optional~String~
-    +search() List~IndustryMatch~
-    +findIsicsByCode() List~IndustryMatch.Isic~
-  }
-  class PressureTypeRepository {
-    <<port>>
-    +findAllOrderedBySort() List~PressureType~
-  }
-  class PriorityThresholds {
-    <<rules>>
-    +of() Map~String, Integer~
-  }
-  class TableVersionRepository {
-    <<port>>
-    +findAllActive() List~ActiveTableVersion~
-  }
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
-
-```mermaid
-classDiagram
-  direction LR
-  class AdminCompanyTablesController {
-    <<presentation>>
-  }
-  class AdminIndustryMappingController {
-    <<presentation>>
-  }
-  class DiagnosisReferenceController {
-    <<presentation>>
-  }
-  class IndustryController {
-    <<presentation>>
-  }
-  class ActivityRecommendationCatalog {
-    <<application>>
-  }
-  class AdminCompanyTablesService {
-    <<application>>
-  }
-  class AdminIndustryMappingService {
-    <<application>>
-  }
-  class ApplyCompanyWorkbookService {
-    <<application>>
-  }
-  class CurrentReferenceVersions {
-    <<application>>
-  }
-  class DataSourceQueryService {
-    <<application>>
-  }
-  class EnergySourceQueryService {
-    <<application>>
-  }
-  class IndustryQueryService {
-    <<application>>
-  }
-  class PressureTypeQueryService {
-    <<application>>
-  }
-  class ValidateCompanyWorkbookService {
-    <<application>>
-  }
-  class ActivityRecommendationCatalogRepository {
-    <<port>>
-  }
-  class CompanyIndustryMappingReader {
-    <<port>>
-  }
-  class CompanyTableKind {
-    <<enum>>
-  }
-  class CompanyWorkbookApplyRepository {
-    <<port>>
-  }
-  class CompanyWorkbookReader {
-    <<port>>
-  }
-  class DataSourceRepository {
-    <<port>>
-  }
-  class EnergySourceRepository {
-    <<port>>
-  }
-  class IndustryMappingStatus {
-    <<enum>>
-  }
-  class IndustryRepository {
-    <<port>>
-  }
-  class PressureTypeRepository {
-    <<port>>
-  }
-  class TableVersionRepository {
-    <<port>>
-  }
-  class CodeRulesSheetParser {
-    <<infrastructure>>
-  }
-  class CompanyIndustryMappingLoader {
-    <<infrastructure>>
-  }
-  class CompanyTableSnapshots {
-    <<infrastructure>>
-  }
-  class CompanyWorkbookStartupLoader {
-    <<infrastructure>>
-  }
-  class DataSourceRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class EnergySourceRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class EnergySourceSheetParser {
-    <<infrastructure>>
-  }
-  class IndicatorSheetParser {
-    <<infrastructure>>
-  }
-  class IndustryLinkSheetParser {
-    <<infrastructure>>
-  }
-  class IndustryPressureSheetParser {
-    <<infrastructure>>
-  }
-  class IndustryRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class IssueActivitySheetParser {
-    <<infrastructure>>
-  }
-  class JdbcActivityRecommendationCatalogRepository {
-    <<infrastructure>>
-  }
-  class JdbcCompanyWorkbookApplyRepository {
-    <<infrastructure>>
-  }
-  class PoiCompanyWorkbookReader {
-    <<infrastructure>>
-  }
-  class PoiIndustryMappingWorkbookReader {
-    <<infrastructure>>
-  }
-  class PressureTypeRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class TableVersionRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class WorkbookTable {
-    <<infrastructure>>
-  }
-  DataSourceRepositoryAdapter ..|> DataSourceRepository
-  EnergySourceRepositoryAdapter ..|> EnergySourceRepository
-  IndustryRepositoryAdapter ..|> IndustryRepository
-  JdbcActivityRecommendationCatalogRepository ..|> ActivityRecommendationCatalogRepository
-  JdbcCompanyWorkbookApplyRepository ..|> CompanyWorkbookApplyRepository
-  PoiCompanyWorkbookReader ..|> CompanyWorkbookReader
-  PoiIndustryMappingWorkbookReader ..|> CompanyIndustryMappingReader
-  PressureTypeRepositoryAdapter ..|> PressureTypeRepository
-  TableVersionRepositoryAdapter ..|> TableVersionRepository
-  ActivityRecommendationCatalog --> ActivityRecommendationCatalogRepository
-  AdminCompanyTablesService --> ValidateCompanyWorkbookService
-  AdminCompanyTablesService --> ApplyCompanyWorkbookService
-  AdminCompanyTablesService --> CompanyWorkbookApplyRepository
-  AdminIndustryMappingService --> CompanyIndustryMappingReader
-  AdminIndustryMappingService --> ApplyCompanyWorkbookService
-  AdminIndustryMappingService --> CompanyWorkbookApplyRepository
-  ApplyCompanyWorkbookService --> CompanyWorkbookApplyRepository
-  CurrentReferenceVersions --> CompanyWorkbookApplyRepository
-  CurrentReferenceVersions --> TableVersionRepository
-  DataSourceQueryService --> DataSourceRepository
-  EnergySourceQueryService --> EnergySourceRepository
-  IndustryQueryService --> IndustryRepository
-  PressureTypeQueryService --> PressureTypeRepository
-  ValidateCompanyWorkbookService --> CompanyWorkbookReader
-  JdbcCompanyWorkbookApplyRepository --> CompanyTableSnapshots
-  CompanyIndustryMappingLoader --> CompanyIndustryMappingReader
-  CompanyIndustryMappingLoader --> ApplyCompanyWorkbookService
-  CompanyWorkbookStartupLoader --> ValidateCompanyWorkbookService
-  CompanyWorkbookStartupLoader --> ApplyCompanyWorkbookService
-  AdminCompanyTablesController --> AdminCompanyTablesService
-  AdminIndustryMappingController --> AdminIndustryMappingService
-  DiagnosisReferenceController --> EnergySourceQueryService
-  DiagnosisReferenceController --> PressureTypeQueryService
-  DiagnosisReferenceController --> CurrentReferenceVersions
-  IndustryController --> IndustryQueryService
+flowchart LR
+  CompanyTable["CompanyTable"]
+  CompanyTableKind["CompanyTableKind"]
+  CompanyTableVersion["CompanyTableVersion"]
+  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
+  CompanyWorkbookReader["CompanyWorkbookReader"]
+  IndustryMappingVersion["IndustryMappingVersion"]
+  WorkbookValidationResult["WorkbookValidationResult"]
+  CompanyTable --> CompanyTableKind
+  CompanyTable --> CompanyTableVersion
+  CompanyWorkbookApplyRepository --> CompanyTable
+  CompanyWorkbookApplyRepository --> CompanyTableKind
+  CompanyWorkbookApplyRepository --> CompanyTableVersion
+  CompanyWorkbookApplyRepository --> IndustryMappingVersion
+  CompanyWorkbookReader --> WorkbookValidationResult
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CompanyTable,CompanyTableVersion,IndustryMappingVersion,WorkbookValidationResult value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CompanyWorkbookApplyRepository,CompanyWorkbookReader port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class CompanyTableKind state
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인이 쓰는 것:
+이 도메인이 가져다 쓰는 타입:
 
-- `disclosure` 의 `application` (4곳)
+- `disclosure`의 `application`: import 4개
 
-이 도메인을 쓰는 곳:
+이 도메인의 타입을 가져다 쓰는 곳:
 
-- `assessment` → 우리 `application` (6곳)
-- `report` → 우리 `application` (4곳)
-- `site` → 우리 `application` (2곳)
+- `assessment` → `application`: import 5개
+- `report` → `application`: import 4개
+- `site` → `application`: import 2개
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

@@ -1,141 +1,54 @@
-# 지도 레이어 (map)
+# 지도 레이어 (`map`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 4 |
-| application | 3 |
-| model | 9 |
-| infrastructure | 3 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 4 |
+| `application` | 3 |
+| `model` | 9 |
+| `infrastructure` | 3 |
 | **합계** | **19** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
 ```mermaid
-classDiagram
-  direction LR
-  class DemTile {
-    <<value>>
-    +byte[] data
-    +boolean dataPresent
-    +coordinates() TileCoords
-  }
-  class ElevationSource {
-    <<port>>
-    +tile() DemTile
-  }
-  class ElevationSourceException {
-    <<exception>>
-  }
-  class MapLayer {
-    <<value>>
-    +String code
-    +String name
-    +String color
-    +boolean defaultOn
-    +boolean sensitiveArea
-    +String sensitiveType
-    +String source
-    +String refDate
-    +dashed() boolean
-  }
-  class MapLayerRepository {
-    <<port>>
-    +findPublicLayers() List~MapLayer~
-    +findFeatureRevision() String
-  }
-  class MapLayers {
-    <<value>>
-    +String revision
-    +List~MapLayer~ layers
-    +from() MapLayers
-  }
-  class TileCoords {
-    <<value>>
-    +int z
-    +int x
-    +int y
-    +simplifyMeters() double
-  }
-  class TileLayer {
-    <<enum>>
-    PROTECTED
-    SGG
-    EMD
-  }
-  class TileRepository {
-    <<port>>
-    +mvt() byte[]
-  }
+flowchart LR
+  DemTile["DemTile"]
+  ElevationSource["ElevationSource"]
+  ElevationSourceException["ElevationSourceException"]
+  MapLayer["MapLayer"]
+  MapLayerRepository["MapLayerRepository"]
+  MapLayers["MapLayers"]
+  TileCoords["TileCoords"]
+  TileLayer["TileLayer"]
+  TileRepository["TileRepository"]
+  DemTile --> TileCoords
+  ElevationSource --> DemTile
+  ElevationSource --> TileCoords
+  MapLayerRepository --> MapLayer
   MapLayers --> MapLayer
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
-
-```mermaid
-classDiagram
-  direction LR
-  class DemTileController {
-    <<presentation>>
-  }
-  class MapLayerController {
-    <<presentation>>
-  }
-  class TileController {
-    <<presentation>>
-  }
-  class DemTileService {
-    <<application>>
-  }
-  class MapLayerService {
-    <<application>>
-  }
-  class TileService {
-    <<application>>
-  }
-  class ElevationSource {
-    <<port>>
-  }
-  class MapLayerRepository {
-    <<port>>
-  }
-  class TileLayer {
-    <<enum>>
-  }
-  class TileRepository {
-    <<port>>
-  }
-  class FileElevationSource {
-    <<infrastructure>>
-  }
-  class JdbcMapLayerRepository {
-    <<infrastructure>>
-  }
-  class JdbcTileRepository {
-    <<infrastructure>>
-  }
-  FileElevationSource ..|> ElevationSource
-  JdbcMapLayerRepository ..|> MapLayerRepository
-  JdbcTileRepository ..|> TileRepository
-  DemTileService --> ElevationSource
-  MapLayerService --> MapLayerRepository
-  TileService --> TileRepository
-  DemTileController --> DemTileService
-  MapLayerController --> MapLayerService
-  TileController --> TileService
+  TileLayer --> TileCoords
+  TileRepository --> TileCoords
+  TileRepository --> TileLayer
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class DemTile,MapLayer,MapLayers,TileCoords value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ElevationSource,MapLayerRepository,TileRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ElevationSourceException,TileLayer state
 ```
 
 ## 다른 도메인과의 연결
 
-다른 도메인과 직접 연결이 없다.
+다른 도메인과 직접 import 관계가 없다.
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

@@ -1,78 +1,45 @@
-# 기업 (organization)
+# 기업 (`organization`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 1 |
-| application | 2 |
-| model | 4 |
-| infrastructure | 4 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 1 |
+| `application` | 2 |
+| `model` | 4 |
+| `infrastructure` | 4 |
 | **합계** | **11** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
-
-```mermaid
-classDiagram
-  direction LR
-  class ContractStatus {
-    <<enum>>
-    NONE
-    ACTIVE
-    ENDED
-  }
-  class OrganizationPlan {
-    <<enum>>
-    FREE
-    PRO
-  }
-  class OrganizationRepository {
-    <<port>>
-    +findNameById() Optional~String~
-    +create() long
-  }
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
 ```mermaid
-classDiagram
-  direction LR
-  class OrganizationService {
-    <<application>>
-  }
-  class ContractStatus {
-    <<enum>>
-  }
-  class OrganizationPlan {
-    <<enum>>
-  }
-  class OrganizationRepository {
-    <<port>>
-  }
-  class OrganizationRepositoryAdapter {
-    <<infrastructure>>
-  }
-  OrganizationRepositoryAdapter ..|> OrganizationRepository
-  OrganizationService --> OrganizationRepository
+flowchart LR
+  ContractStatus["ContractStatus"]
+  OrganizationPlan["OrganizationPlan"]
+  OrganizationRepository["OrganizationRepository"]
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class OrganizationRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ContractStatus,OrganizationPlan state
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인을 쓰는 곳:
+이 도메인의 타입을 가져다 쓰는 곳:
 
-- `evidence` → 우리 `application` (2곳)
-- `member` → 우리 `application` (1곳)
-- `member` → 우리 `model` (1곳)
-- `report` → 우리 `application` (3곳)
-- `site` → 우리 `application` (1곳)
+- `evidence` → `application`: import 2개
+- `member` → `application`: import 1개
+- `member` → `model`: import 1개
+- `report` → `application`: import 3개
+- `site` → `application`: import 1개
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

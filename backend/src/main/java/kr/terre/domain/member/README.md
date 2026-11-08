@@ -1,221 +1,58 @@
-# 회원(계정) (member)
+# 회원(계정) (`member`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 6 |
-| application | 9 |
-| model | 12 |
-| infrastructure | 11 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 6 |
+| `application` | 9 |
+| `model` | 12 |
+| `infrastructure` | 11 |
 | **합계** | **38** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
 ```mermaid
-classDiagram
-  direction LR
-  class CredentialsAuthenticator {
-    <<port>>
-    +authenticate() Optional~Member~
-  }
-  class DuplicateEmailException {
-    <<exception>>
-  }
-  class Member {
-    <<value>>
-    +Long id
-    +Long orgId
-    +String email
-    +String passwordHash
-    +String name
-    +MemberRole role
-    +MemberStatus status
-    +boolean onboarded
-    +String department
-    +UserType userType
-    +canLogin() boolean
-    +canOnboard() boolean
-    +skipOnboarding() Member
-    +completeOnboarding() Member
-  }
-  class MemberRepository {
-    <<port>>
-    +findByEmail() Optional~Member~
-    +findById() Optional~Member~
-    +findByIdForUpdate() Optional~Member~
-    +existsByRole() boolean
-    +save() Member
-  }
-  class MemberStatus {
-    <<enum>>
-    ACTIVE
-    DISABLED
-  }
-  class MyProfile {
-    <<value>>
-    +long id
-    +String email
-    +String name
-    +MemberRole role
-    +OrgRef org
-    +boolean onboarded
-  }
-  class OrgRef {
-    <<value>>
-    +long id
-    +String name
-  }
-  class Outcome {
-    <<enum>>
-    VALID
-    REUSED
-  }
-  class PasswordHasher {
-    <<port>>
-    +matches() boolean
-    +hash() String
-  }
-  class RefreshLookup {
-    <<value>>
-    +Outcome outcome
-    +Long memberId
-    +String accessJti
-    +valid() RefreshLookup
-    +reused() RefreshLookup
-    +unknown() RefreshLookup
-  }
-  class TokenStore {
-    <<port>>
-    +saveAccess() void
-    +isAccessActive() boolean
-    +revokeAccess() void
-    +saveRefresh() void
-    +consumeRefresh() RefreshLookup
-    +revokeAll() void
-  }
-  class UserType {
-    <<enum>>
-    ESG
-    ENV
-    PLANNING
-    OTHER
-  }
-  class 는 {
-    <<value>>
-    +completeOnboarding() Member
-  }
+flowchart LR
+  CredentialsAuthenticator["CredentialsAuthenticator"]
+  DuplicateEmailException["DuplicateEmailException"]
+  Member["Member"]
+  MemberRepository["MemberRepository"]
+  MemberStatus["MemberStatus"]
+  MyProfile["MyProfile"]
+  OrgRef["OrgRef"]
+  PasswordHasher["PasswordHasher"]
+  RefreshLookup["RefreshLookup"]
+  TokenStore["TokenStore"]
+  UserType["UserType"]
+  CredentialsAuthenticator --> Member
   Member --> MemberStatus
   Member --> UserType
+  MemberRepository --> Member
   MyProfile --> OrgRef
-  RefreshLookup --> Outcome
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
-
-```mermaid
-classDiagram
-  direction LR
-  class AuthController {
-    <<presentation>>
-  }
-  class MeController {
-    <<presentation>>
-  }
-  class LoginService {
-    <<application>>
-  }
-  class LoginSessionService {
-    <<application>>
-  }
-  class MeService {
-    <<application>>
-  }
-  class OnboardingService {
-    <<application>>
-  }
-  class SignupService {
-    <<application>>
-  }
-  class CredentialsAuthenticator {
-    <<port>>
-  }
-  class MemberRepository {
-    <<port>>
-  }
-  class MemberStatus {
-    <<enum>>
-  }
-  class PasswordHasher {
-    <<port>>
-  }
-  class TokenStore {
-    <<port>>
-  }
-  class UserType {
-    <<enum>>
-  }
-  class AccessTokenActiveValidator {
-    <<infrastructure>>
-  }
-  class BcryptPasswordHasher {
-    <<infrastructure>>
-  }
-  class MemberJwtAuthenticationConverter {
-    <<infrastructure>>
-  }
-  class MemberPrincipal {
-    <<infrastructure>>
-  }
-  class MemberRepositoryAdapter {
-    <<infrastructure>>
-  }
-  class MemberUserDetailsService {
-    <<infrastructure>>
-  }
-  class SpringCredentialsAuthenticator {
-    <<infrastructure>>
-  }
-  class TokenStoreAdapter {
-    <<infrastructure>>
-  }
-  BcryptPasswordHasher ..|> PasswordHasher
-  MemberRepositoryAdapter ..|> MemberRepository
-  SpringCredentialsAuthenticator ..|> CredentialsAuthenticator
-  TokenStoreAdapter ..|> TokenStore
-  LoginService --> CredentialsAuthenticator
-  LoginSessionService --> TokenStore
-  LoginSessionService --> MemberRepository
-  MeService --> MemberRepository
-  OnboardingService --> MemberRepository
-  SignupService --> MemberRepository
-  SignupService --> PasswordHasher
-  SignupService --> LoginSessionService
-  AccessTokenActiveValidator --> TokenStore
-  MemberJwtAuthenticationConverter --> MemberRepository
-  MemberUserDetailsService --> MemberRepository
-  AuthController --> LoginService
-  AuthController --> LoginSessionService
-  AuthController --> MeService
-  AuthController --> SignupService
-  MeController --> MeService
-  MeController --> OnboardingService
+  TokenStore --> RefreshLookup
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class Member,MyProfile,OrgRef,RefreshLookup value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CredentialsAuthenticator,MemberRepository,PasswordHasher,TokenStore port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class DuplicateEmailException,MemberStatus,UserType state
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인이 쓰는 것:
+이 도메인이 가져다 쓰는 타입:
 
-- `disclosure` 의 `application` (1곳)
-- `organization` 의 `application` (1곳)
-- `organization` 의 `model` (1곳)  ⚠️ **규칙 위반 — 다른 도메인은 `application` 으로만 부른다**
+- `disclosure`의 `application`: import 1개
+- `organization`의 `application`: import 1개
+- `organization`의 `model`: import 1개 ⚠️
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

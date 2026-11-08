@@ -1,113 +1,50 @@
-# 프로젝트 문의 (inquiry)
+# 프로젝트 문의 (`inquiry`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 4 |
-| application | 2 |
-| model | 7 |
-| infrastructure | 4 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 4 |
+| `application` | 2 |
+| `model` | 7 |
+| `infrastructure` | 4 |
 | **합계** | **17** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
 ```mermaid
-classDiagram
-  direction LR
-  class InquiryDraft {
-    <<value>>
-    +InquiryType type
-    +String activityGroup
-    +Long siteId
-    +String contactName
-    +String email
-    +String wishPeriod
-    +String message
-    +boolean agree
-    +Long assessmentId
-    +String issueCode
-    +String activityCode
-    +contextual() boolean
-  }
-  class InquiryReceipt {
-    <<value>>
-    +long id
-    +String ticketNo
-    +InquiryStatus status
-  }
-  class InquiryRepository {
-    <<port>>
-    +submitter() Optional~Submitter~
-    +lockSite() boolean
-    +create() InquiryReceipt
-  }
-  class InquiryStatus {
-    <<enum>>
-  }
-  class InquiryType {
-    <<enum>>
-  }
-  class Submitter {
-    <<value>>
-    +String role
-    +String status
-    +Long orgId
-    +boolean organizationPresent
-    +submitter() Optional~Submitter~
-    +lockSite() boolean
-    +create() InquiryReceipt
-  }
-  class TicketNumber {
-    <<rules>>
-    +prefix() String
-    +of() String
-  }
+flowchart LR
+  InquiryDraft["InquiryDraft"]
+  InquiryReceipt["InquiryReceipt"]
+  InquiryRepository["InquiryRepository"]
+  InquiryStatus["InquiryStatus"]
+  InquiryType["InquiryType"]
+  TicketNumber["TicketNumber"]
   InquiryDraft --> InquiryType
   InquiryReceipt --> InquiryStatus
-```
-
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
-
-```mermaid
-classDiagram
-  direction LR
-  class InquiryController {
-    <<presentation>>
-  }
-  class InquiryService {
-    <<application>>
-  }
-  class InquiryRepository {
-    <<port>>
-  }
-  class InquiryStatus {
-    <<enum>>
-  }
-  class InquiryType {
-    <<enum>>
-  }
-  class JdbcInquiryRepository {
-    <<infrastructure>>
-  }
-  JdbcInquiryRepository ..|> InquiryRepository
-  InquiryService --> InquiryRepository
-  InquiryController --> InquiryService
+  InquiryRepository --> InquiryDraft
+  InquiryRepository --> InquiryReceipt
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class InquiryDraft,InquiryReceipt,TicketNumber value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class InquiryRepository port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class InquiryStatus,InquiryType state
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인이 쓰는 것:
+이 도메인이 가져다 쓰는 타입:
 
-- `assessment` 의 `application` (2곳)
-- `setting` 의 `application` (1곳)
+- `assessment`의 `application`: import 2개
+- `setting`의 `application`: import 1개
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.

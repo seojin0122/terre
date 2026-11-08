@@ -1,239 +1,78 @@
-# 보고서 (report)
+# 보고서 (`report`)
 
 ## 계층별 파일 수
 
-| 계층 | 파일 |
-| --- | --- |
-| presentation | 7 |
-| application | 6 |
-| model | 13 |
-| infrastructure | 11 |
+`package-info.java`를 포함한 파일 수다.
+
+| 계층 | Java 파일 |
+| --- | ---: |
+| `presentation` | 7 |
+| `application` | 6 |
+| `model` | 13 |
+| `infrastructure` | 11 |
 | **합계** | **37** |
 
-## 도메인 모델
+## `model` 타입 관계
 
-`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
-Spring · JPA · HTTP 를 모르는 순수 Java 다.
+상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.
+필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
+**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
+
+### 모델 묶음 1
 
 ```mermaid
-classDiagram
-  direction LR
-  class CrosswalkLinks {
-    <<rules>>
-    +tnfdCodes() List~String~
-    +esrsCodes() List~String~
-    +links() Map~Long, Set~Long~~
-    +unresolved() List~String~
-  }
-  class Definition {
-    <<value>>
-    +long id
-    +String framework
-    +String disclosure
-    +String crossTnfd
-    +String crossEsrs
-    +tnfdCodes() List~String~
-    +esrsCodes() List~String~
-    +links() Map~Long, Set~Long~~
-  }
-  class EvidenceQualification {
-    <<rules>>
-    +qualifies() boolean
-  }
-  class ExportJob {
-    <<value>>
-    +long id
-    +long orgId
-    +ReportFormat format
-    +String framework
-    +Long siteId
-    +ReportStatus status
-    +String message
-    +OffsetDateTime createdAt
-    +OffsetDateTime finishedAt
-    +String filePath
-  }
-  class Indicator {
-    <<value>>
-    +String leapStage
-    +String disclosureCode
-    +boolean fulfilled
-    +create() Map~String, Object~
-  }
-  class IndicatorFulfillment {
-    <<rules>>
-    +statusOf() Status
-    +singleScope() Status
-    +acrossSites() Status
-    +acrossSitesWithCommonReason() Status
-  }
-  class ReportConflictNotice {
-    <<rules>>
-    +snapshot() Map~String, Object~
-  }
-  class ReportExportStore {
-    <<port>>
-    +create() ExportJob
-    +find() Optional~ExportJob~
-    +list() List~ExportJob~
-    +snapshot() Map~String, Object~
-    +start() boolean
-    +complete() void
-    +fail() void
-  }
-  class ReportExporter {
-    <<interface>>
-    +supports() boolean
-  }
-  class ReportFileStorage {
-    <<interface>>
-  }
-  class ReportFormat {
-    <<enum>>
-    PDF
-    XLSX
-  }
-  class ReportLeapSummary {
-    <<rules>>
-    +create() Map~String, Object~
-  }
-  class ReportSnapshotSource {
-    <<port>>
-    +capture() Map~String, Object~
-  }
-  class ReportStatus {
-    <<enum>>
-    QUEUED
-    RUNNING
-    DONE
-    FAILED
-  }
-  class SiteState {
-    <<value>>
-    +long siteId
-    +boolean qualifies
-    +boolean explained
-    +statusOf() Status
-    +singleScope() Status
-    +acrossSites() Status
-    +acrossSitesWithCommonReason() Status
-  }
-  class Status {
-    <<enum>>
-    FULFILLED
-  }
-  class Viewer {
-    <<value>>
-    +long memberId
-    +String role
-    +Long orgId
-  }
+flowchart LR
+  CrosswalkLinks["CrosswalkLinks"]
+  EvidenceQualification["EvidenceQualification"]
+  ExportJob["ExportJob"]
+  IndicatorFulfillment["IndicatorFulfillment"]
+  ReportExportStore["ReportExportStore"]
+  ReportExporter["ReportExporter"]
+  ReportFileStorage["ReportFileStorage"]
+  ReportFormat["ReportFormat"]
+  ReportStatus["ReportStatus"]
   ExportJob --> ReportFormat
   ExportJob --> ReportStatus
+  ReportExportStore --> ExportJob
+  ReportExportStore --> ReportFormat
+  ReportExporter --> ReportFormat
+  ReportFileStorage --> ReportFormat
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CrosswalkLinks,EvidenceQualification,ExportJob,IndicatorFulfillment value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ReportExportStore,ReportExporter,ReportFileStorage port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ReportFormat,ReportStatus state
 ```
 
-## 계층 배선
-
-어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
+### 모델 묶음 2
 
 ```mermaid
-classDiagram
-  direction LR
-  class ReportCrosswalkController {
-    <<presentation>>
-  }
-  class ReportExportController {
-    <<presentation>>
-  }
-  class ReportItemsController {
-    <<presentation>>
-  }
-  class ReportSummaryController {
-    <<presentation>>
-  }
-  class ReportCrosswalkService {
-    <<application>>
-  }
-  class ReportExportService {
-    <<application>>
-  }
-  class ReportItemQueryService {
-    <<application>>
-  }
-  class ReportSnapshotCaptureService {
-    <<application>>
-  }
-  class ReportExportStore {
-    <<port>>
-  }
-  class ReportExporter {
-    <<port>>
-  }
-  class ReportFileStorage {
-    <<port>>
-  }
-  class ReportFormat {
-    <<enum>>
-  }
-  class ReportSnapshotSource {
-    <<port>>
-  }
-  class ReportStatus {
-    <<enum>>
-  }
-  class LocalReportFileStorage {
-    <<infrastructure>>
-  }
-  class ReportExportConfiguration {
-    <<infrastructure>>
-  }
-  class ReportExportStoreAdapter {
-    <<infrastructure>>
-  }
-  class ReportLabels {
-    <<infrastructure>>
-  }
-  class ReportPdfWriter {
-    <<infrastructure>>
-  }
-  class ReportSites {
-    <<infrastructure>>
-  }
-  class ReportTexts {
-    <<infrastructure>>
-  }
-  class ReportXlsxWriter {
-    <<infrastructure>>
-  }
-  LocalReportFileStorage ..|> ReportFileStorage
-  ReportExportStoreAdapter ..|> ReportExportStore
-  ReportPdfWriter ..|> ReportExporter
-  ReportSnapshotCaptureService ..|> ReportSnapshotSource
-  ReportXlsxWriter ..|> ReportExporter
-  ReportCrosswalkService --> ReportItemQueryService
-  ReportExportService --> ReportExportStore
-  ReportExportService --> ReportFileStorage
-  ReportSnapshotCaptureService --> ReportItemQueryService
-  ReportCrosswalkController --> ReportCrosswalkService
-  ReportExportController --> ReportExportService
-  ReportItemsController --> ReportItemQueryService
-  ReportSummaryController --> ReportItemQueryService
+flowchart LR
+  ReportConflictNotice["ReportConflictNotice"]
+  ReportLeapSummary["ReportLeapSummary"]
+  ReportSnapshotSource["ReportSnapshotSource"]
+  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ReportConflictNotice,ReportLeapSummary value
+  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ReportSnapshotSource port
+  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
 ## 다른 도메인과의 연결
 
-이 도메인이 쓰는 것:
+이 도메인이 가져다 쓰는 타입:
 
-- `assessment` 의 `application` (4곳)
-- `disclosure` 의 `application` (6곳)
-- `evidence` 의 `application` (8곳)
-- `organization` 의 `application` (3곳)
-- `reference` 의 `application` (4곳)
-- `region` 의 `application` (1곳)
-- `setting` 의 `application` (2곳)
-- `site` 의 `application` (4곳)
+- `assessment`의 `application`: import 4개
+- `disclosure`의 `application`: import 6개
+- `evidence`의 `application`: import 8개
+- `organization`의 `application`: import 3개
+- `reference`의 `application`: import 4개
+- `region`의 `application`: import 1개
+- `setting`의 `application`: import 2개
+- `site`의 `application`: import 4개
 
----
-
-계층 규칙과 전체 의존관계는 [백엔드 README](../../../../../../../README.md)를 본다.
-이 문서는 `python scripts/gen_backend_docs.py` 가 만든다. 손으로 고치지 않는다.
+전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.
+이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.
