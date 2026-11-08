@@ -20,28 +20,28 @@
 
 ### 모델 묶음 1
 
-![모델 묶음 1 그림](diagrams/diagram-01.svg)
+![모델 묶음 1 그림](diagrams/diagram-01-349016c9.svg)
 
 ### 모델 묶음 2
 
-![모델 묶음 2 그림](diagrams/diagram-02.svg)
+![모델 묶음 2 그림](diagrams/diagram-02-b098027e.svg)
 
 ### 모델 묶음 3
 
-![모델 묶음 3 그림](diagrams/diagram-03.svg)
+![모델 묶음 3 그림](diagrams/diagram-03-5809d54a.svg)
 
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
-실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
 
 ### SiteService
 
-![SiteService 그림](diagrams/diagram-04.svg)
+![SiteService 그림](diagrams/diagram-04-84453959.svg)
 
 ### SiteNearbyService
 
-![SiteNearbyService 그림](diagrams/diagram-05.svg)
+![SiteNearbyService 그림](diagrams/diagram-05-a7bdde43.svg)
 
 ## 다른 도메인과의 연결
 

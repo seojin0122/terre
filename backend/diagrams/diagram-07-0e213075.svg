@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="988" viewBox="0 0 640 988" role="img" aria-label="보고서">
+<title>보고서</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="640" height="988" fill="#FFFFFF"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,83.0 415.0,83.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,199.0 415.0,199.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,315.0 415.0,315.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,431.0 415.0,431.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,547.0 415.0,547.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,663.0 415.0,663.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,779.0 415.0,779.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 215.0,489.0 C 299.0,489.0 331.0,895.0 415.0,895.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="415.0" y="45.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="77.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">진단</text>
+<text x="500.0" y="100.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">assessment</text>
+<rect x="415.0" y="161.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="193.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">공시 기준·지표</text>
+<text x="500.0" y="216.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">disclosure</text>
+<rect x="415.0" y="277.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="309.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">근거</text>
+<text x="500.0" y="332.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">evidence</text>
+<rect x="415.0" y="393.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="425.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">기업</text>
+<text x="500.0" y="448.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">organization</text>
+<rect x="415.0" y="509.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="541.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">기준표</text>
+<text x="500.0" y="564.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">reference</text>
+<rect x="415.0" y="625.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="657.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">행정경계</text>
+<text x="500.0" y="680.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">region</text>
+<rect x="45.0" y="451.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="130.0" y="483.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">보고서</text>
+<text x="130.0" y="506.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">report</text>
+<rect x="415.0" y="741.0" width="170.0" height="76.0" rx="16" ry="16" fill="#FCE8EE" stroke="#BB5B7A" stroke-width="1.6"/>
+<text x="500.0" y="773.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#572337">설정</text>
+<text x="500.0" y="796.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#572337">setting</text>
+<rect x="415.0" y="857.0" width="170.0" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="500.0" y="889.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">사업장</text>
+<text x="500.0" y="912.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">site</text>
+<rect x="242.1" y="272.0" width="145.8" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="291.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">진단·종 근거 조회</text>
+<rect x="227.9" y="330.0" width="174.2" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="349.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">공시 지표·대응표 조회</text>
+<rect x="253.2" y="388.0" width="123.5" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="407.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">근거 조회·저장</text>
+<rect x="264.4" y="446.0" width="101.2" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="465.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">기업명 조회</text>
+<rect x="235.0" y="504.0" width="160.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="523.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">기준 버전·업종 조회</text>
+<rect x="239.0" y="562.0" width="151.9" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="581.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">행정경계 계층 조회</text>
+<rect x="235.0" y="620.0" width="160.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="639.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">이슈 접근 설정 확인</text>
+<rect x="227.9" y="678.0" width="174.2" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="315.0" y="697.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">사업장 목록·정보 조회</text>
+</svg>

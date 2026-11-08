@@ -20,28 +20,28 @@
 
 ### 모델 묶음 1
 
-![모델 묶음 1 그림](diagrams/diagram-01.svg)
+![모델 묶음 1 그림](diagrams/diagram-01-801999df.svg)
 
 ### 모델 묶음 2
 
-![모델 묶음 2 그림](diagrams/diagram-02.svg)
+![모델 묶음 2 그림](diagrams/diagram-02-1a97930b.svg)
 
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
-실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
 
 ### DocumentCandidateService
 
-![DocumentCandidateService 그림](diagrams/diagram-03.svg)
+![DocumentCandidateService 그림](diagrams/diagram-03-867f3fd5.svg)
 
 ### CandidateService
 
-![CandidateService 그림](diagrams/diagram-04.svg)
+![CandidateService 그림](diagrams/diagram-04-e1f2b41c.svg)
 
 ### RegionSpeciesService
 
-![RegionSpeciesService 그림](diagrams/diagram-05.svg)
+![RegionSpeciesService 그림](diagrams/diagram-05-ae35d0b2.svg)
 
 ## 다른 도메인과의 연결
 

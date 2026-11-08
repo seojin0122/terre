@@ -131,7 +131,7 @@ def layout(nodes, edges, classes, title):
         for group in columns.values():
             group.sort(key=lambda name: (priority.get(classes.get(name), 6), name))
         x_by_rank, x = {}, 45
-        column_gap = 145 if any(label for _, _, label, _ in edges) else 95
+        column_gap = 200 if any(label for _, _, label, _ in edges) else 95
         for rank in sorted(columns):
             x_by_rank[rank] = x
             x += max(sizes[name][0] for name in columns[rank]) + column_gap
@@ -177,6 +177,36 @@ def bezier_at(points, t):
                  3*(1-t)*t*t*p2[i] + t**3*p3[i] for i in (0, 1))
 
 
+def overlap_area(a, b):
+    return max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])) * max(
+        0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+
+
+def place_pills(pending, positions, sizes, width, height):
+    """선 위의 후보 지점 중 상자·다른 라벨과 겹치지 않는 곳을 고른다."""
+    node_boxes = [(x - 5, y - 5, sizes[name][0] + 10, sizes[name][1] + 10)
+                  for name, (x, y) in positions.items()]
+    placed = []
+    result = [None] * len(pending)
+    for index in sorted(range(len(pending)), key=lambda i: -text_width(pending[i][1], 14)):
+        points, label = pending[index]
+        pill_w = max(50, text_width(label, 14) + 22)
+        candidates = []
+        for t in (.5, .35, .65, .2, .8):
+            mx, my = bezier_at(points, t)
+            for dy in (0, -30, 30, -60, 60):
+                box = (max(8, min(width - pill_w - 8, mx - pill_w / 2)),
+                       max(8, min(height - 36, my - 14 + dy)), pill_w, 28)
+                pill_overlap = sum(overlap_area(box, old) for old in placed)
+                node_overlap = sum(overlap_area(box, node) for node in node_boxes)
+                score = pill_overlap * 10 + node_overlap * 20 + abs(t - .5) * 120 + abs(dy)
+                candidates.append((score, box))
+        _, box = min(candidates, key=lambda item: item[0])
+        placed.append(box)
+        result[index] = (*box[:3], label)
+    return result
+
+
 def render_svg(source, title):
     nodes, edges, classes, palettes, red_links = parse_mermaid(source)
     positions, sizes, width, height = layout(nodes, edges, classes, title)
@@ -187,7 +217,7 @@ def render_svg(source, title):
         '<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>',
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="#FFFFFF"/>',
     ]
-    pills = []
+    pending_pills = []
     for index, (start, end, label, dashed) in enumerate(edges):
         points = curve(start, end, positions, sizes)
         p0, p1, p2, p3 = points
@@ -196,9 +226,7 @@ def render_svg(source, title):
         dash = ' stroke-dasharray="5 5"' if dashed else ""
         parts.append(f'<path d="M {p0[0]:.1f},{p0[1]:.1f} C {p1[0]:.1f},{p1[1]:.1f} {p2[0]:.1f},{p2[1]:.1f} {p3[0]:.1f},{p3[1]:.1f}" fill="none" stroke="{color}" stroke-width="1.8"{dash} marker-end="url(#{marker})"/>')
         if label:
-            mx, my = bezier_at(points, .5)
-            pill_w = max(50, text_width(label, 14) + 22)
-            pills.append((mx - pill_w / 2, my - 14, pill_w, label))
+            pending_pills.append((points, label))
     for name, label in nodes.items():
         x, y = positions[name]
         w, h = sizes[name]
@@ -211,7 +239,7 @@ def render_svg(source, title):
         for line_index, line in enumerate(lines):
             baseline = y + h / 2 + (line_index - (len(lines) - 1) / 2) * 23 + 6
             parts.append(f'<text x="{x+w/2:.1f}" y="{baseline:.1f}" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="{color}">{escape(line)}</text>')
-    for x, y, pill_w, label in pills:
+    for x, y, pill_w, label in place_pills(pending_pills, positions, sizes, width, height):
         parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{pill_w:.1f}" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>')
         parts.append(f'<text x="{x+pill_w/2:.1f}" y="{y+19:.1f}" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">{escape(label)}</text>')
     parts.append("</svg>")
@@ -235,12 +263,9 @@ def embed_diagrams(readme):
         if not alt.endswith("그림"):
             alt += " 그림"
         svg = render_svg(match.group(1), title)
-        # SVG 내용만 바꾸면 IntelliJ가 예전 이미지를 보여줄 수 있어,
-        # 루트 README의 이미지 주소도 내용 해시와 함께 바꾼다.
-        if readme.parent.name == "backend":
-            filename = f"diagram-{index:02d}-{sha256(svg.encode('utf-8')).hexdigest()[:8]}.svg"
-        else:
-            filename = f"diagram-{index:02d}.svg"
+        # SVG 내용이 바뀌면 IntelliJ가 이전 그림을 캐시할 수 있으므로
+        # 모든 README에서 내용 해시가 포함된 이미지 주소를 사용한다.
+        filename = f"diagram-{index:02d}-{sha256(svg.encode('utf-8')).hexdigest()[:8]}.svg"
         created.add(filename)
         with (image_dir / filename).open("w", encoding="utf-8", newline="\n") as output:
             output.write(svg)

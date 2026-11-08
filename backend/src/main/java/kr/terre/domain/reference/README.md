@@ -20,60 +20,60 @@
 
 ### 모델 묶음 1
 
-![모델 묶음 1 그림](diagrams/diagram-01.svg)
+![모델 묶음 1 그림](diagrams/diagram-01-3807bda7.svg)
 
 ### 모델 묶음 2
 
-![모델 묶음 2 그림](diagrams/diagram-02.svg)
+![모델 묶음 2 그림](diagrams/diagram-02-8fc62eec.svg)
 
 ### 모델 묶음 3
 
-![모델 묶음 3 그림](diagrams/diagram-03.svg)
+![모델 묶음 3 그림](diagrams/diagram-03-a207cab5.svg)
 
 ### 모델 묶음 4
 
-![모델 묶음 4 그림](diagrams/diagram-04.svg)
+![모델 묶음 4 그림](diagrams/diagram-04-b9b51420.svg)
 
 ### 모델 묶음 5
 
-![모델 묶음 5 그림](diagrams/diagram-05.svg)
+![모델 묶음 5 그림](diagrams/diagram-05-3aead54c.svg)
 
 ### 모델 묶음 6
 
-![모델 묶음 6 그림](diagrams/diagram-06.svg)
+![모델 묶음 6 그림](diagrams/diagram-06-f202c97e.svg)
 
 ### 모델 묶음 7
 
-![모델 묶음 7 그림](diagrams/diagram-07.svg)
+![모델 묶음 7 그림](diagrams/diagram-07-4fbf148e.svg)
 
 ### 모델 묶음 8
 
-![모델 묶음 8 그림](diagrams/diagram-08.svg)
+![모델 묶음 8 그림](diagrams/diagram-08-11c0a519.svg)
 
 ### 모델 묶음 9
 
-![모델 묶음 9 그림](diagrams/diagram-09.svg)
+![모델 묶음 9 그림](diagrams/diagram-09-914c071f.svg)
 
 ### 모델 묶음 10
 
-![모델 묶음 10 그림](diagrams/diagram-10.svg)
+![모델 묶음 10 그림](diagrams/diagram-10-64800c59.svg)
 
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
-실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
 
 ### AdminIndustryMappingService
 
-![AdminIndustryMappingService 그림](diagrams/diagram-11.svg)
+![AdminIndustryMappingService 그림](diagrams/diagram-11-74ba98e9.svg)
 
 ### PressureTypeQueryService
 
-![PressureTypeQueryService 그림](diagrams/diagram-12.svg)
+![PressureTypeQueryService 그림](diagrams/diagram-12-c94ae879.svg)
 
 ### IndustryQueryService
 
-![IndustryQueryService 그림](diagrams/diagram-13.svg)
+![IndustryQueryService 그림](diagrams/diagram-13-23752d2d.svg)
 
 ## 다른 도메인과의 연결
 

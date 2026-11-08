@@ -20,36 +20,36 @@
 
 ### 모델 묶음 1
 
-![모델 묶음 1 그림](diagrams/diagram-01.svg)
+![모델 묶음 1 그림](diagrams/diagram-01-eaa4b8b8.svg)
 
 ### 모델 묶음 2
 
-![모델 묶음 2 그림](diagrams/diagram-02.svg)
+![모델 묶음 2 그림](diagrams/diagram-02-5df989c8.svg)
 
 ### 모델 묶음 3
 
-![모델 묶음 3 그림](diagrams/diagram-03.svg)
+![모델 묶음 3 그림](diagrams/diagram-03-e984268e.svg)
 
 ### 모델 묶음 4
 
-![모델 묶음 4 그림](diagrams/diagram-04.svg)
+![모델 묶음 4 그림](diagrams/diagram-04-1b0e7c20.svg)
 
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
-실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
 
 ### SiteMaterialService
 
-![SiteMaterialService 그림](diagrams/diagram-05.svg)
+![SiteMaterialService 그림](diagrams/diagram-05-a72d9d25.svg)
 
 ### PdfAnalysisService
 
-![PdfAnalysisService 그림](diagrams/diagram-06.svg)
+![PdfAnalysisService 그림](diagrams/diagram-06-62e171c9.svg)
 
 ### CompanyReviewService
 
-![CompanyReviewService 그림](diagrams/diagram-07.svg)
+![CompanyReviewService 그림](diagrams/diagram-07-b2a6e0bb.svg)
 
 ## 다른 도메인과의 연결
 

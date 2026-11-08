@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="807" height="162" viewBox="0 0 807 162" role="img" aria-label="ReportItemQueryService">
+<title>ReportItemQueryService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="807" height="162" fill="#FFFFFF"/>
+<path d="M 294.1,76.0 C 378.1,76.0 410.1,76.0 494.1,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="494.1" y="45.0" width="258.9" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="623.5" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">ReportItemQueryService</text>
+<rect x="45.0" y="45.0" width="249.1" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="169.5" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">ReportItemsController</text>
+<rect x="325.2" y="62.0" width="137.7" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="394.1" y="81.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">보고서 항목 조회</text>
+</svg>

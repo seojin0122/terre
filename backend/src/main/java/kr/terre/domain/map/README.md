@@ -18,24 +18,24 @@
 필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
 **파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
-![model 타입 관계 그림](diagrams/diagram-01.svg)
+![model 타입 관계 그림](diagrams/diagram-01-c4b8f57f.svg)
 
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
-실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
 
 ### TileService
 
-![TileService 그림](diagrams/diagram-02.svg)
+![TileService 그림](diagrams/diagram-02-641b2c40.svg)
 
 ### MapLayerService
 
-![MapLayerService 그림](diagrams/diagram-03.svg)
+![MapLayerService 그림](diagrams/diagram-03-8269f694.svg)
 
 ### DemTileService
 
-![DemTileService 그림](diagrams/diagram-04.svg)
+![DemTileService 그림](diagrams/diagram-04-4d00935f.svg)
 
 ## 다른 도메인과의 연결
 

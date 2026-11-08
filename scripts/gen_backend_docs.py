@@ -51,6 +51,123 @@ MODEL_COLORS = {
     "state": "fill:#F3E8FF,stroke:#8863B2,color:#35204C",
 }
 
+# 화살표 라벨은 현재 코드의 호출 메서드와 가져오는 타입을 확인해 작성한다.
+# 새 연결이 생기면 두 목록을 함께 갱신하도록 누락을 오류로 처리한다.
+ROOT_ACTIONS = {
+    ("assessment", "evidence"): "진단 근거 기록",
+    ("assessment", "reference"): "업종·압력 기준 조회",
+    ("assessment", "setting"): "이슈 접근 설정 확인",
+    ("assessment", "site"): "사업장 입력·위치 조회",
+    ("assessment", "species"): "승인 종·주변 종 조회",
+    ("evidence", "disclosure"): "활성 지표 정의 조회",
+    ("evidence", "organization"): "기업명 조회",
+    ("evidence", "site"): "사업장 소속 확인",
+    ("inquiry", "assessment"): "최신 진단·권고 조회",
+    ("inquiry", "setting"): "이슈 접근 설정 확인",
+    ("member", "disclosure"): "공시 체계 선택 저장",
+    ("member", "organization"): "기업 생성·이름 조회",
+    ("reference", "disclosure"): "공시 기준 반영",
+    ("region", "species"): "지역별 종 조회",
+    ("report", "assessment"): "진단·종 근거 조회",
+    ("report", "disclosure"): "공시 지표·대응표 조회",
+    ("report", "evidence"): "근거 조회·저장",
+    ("report", "organization"): "기업명 조회",
+    ("report", "reference"): "기준 버전·업종 조회",
+    ("report", "region"): "행정경계 계층 조회",
+    ("report", "setting"): "이슈 접근 설정 확인",
+    ("report", "site"): "사업장 목록·정보 조회",
+    ("setting", "species"): "종 표시 설정 검증",
+    ("site", "organization"): "기업명 조회",
+    ("site", "reference"): "업종·에너지원 조회",
+    ("site", "region"): "행정경계 위치 조회",
+    ("site", "setting"): "설정값 조회",
+    ("site", "species"): "주변 종 요약 조회",
+    ("species", "project"): "프로젝트 확인",
+    ("species", "setting"): "설정값 조회",
+}
+
+WIRING_ACTIONS = {
+    ("AssessmentController", "AssessmentService"): "진단 조회·저장",
+    ("AssessmentService", "ActionRecommendationRepository"): "권고 저장",
+    ("AssessmentService", "AssessmentRepository"): "진단 결과 조회·저장",
+    ("AssessmentService", "HexMapRepository"): "격자 설정 조회",
+    ("HexMapController", "HexMapService"): "격자 평가·조건 조회",
+    ("HexMapService", "HexMapRepository"): "격자·종 분포 조회",
+    ("AssessmentActionController", "AssessmentActionService"): "권고 조치 조회",
+    ("AssessmentActionService", "ActionRecommendationRepository"): "권고 조회",
+    ("FrameworkController", "FrameworkService"): "공시 체계 목록 조회",
+    ("FrameworkService", "FrameworkRepository"): "공시 체계 조회",
+    ("AdminFrameworkController", "AdminFrameworkService"): "공시 체계 등록·수정",
+    ("AdminFrameworkService", "FrameworkRepository"): "공시 체계 등록·저장",
+    ("OrgFrameworkController", "OrgFrameworkSelectionService"): "기업 공시 체계 조회·변경",
+    ("SiteMaterialController", "SiteMaterialService"): "자료 등록·조회",
+    ("SiteMaterialService", "MaterialPdfReader"): "PDF 페이지 수 확인",
+    ("SiteMaterialService", "MaterialTransactionFailure"): "트랜잭션 복구 확인",
+    ("SiteMaterialService", "SiteMaterialRepository"): "자료·요약 조회·저장",
+    ("PdfAnalysisController", "PdfAnalysisService"): "PDF 분석·범위 등록",
+    ("PdfAnalysisService", "PdfAnalysisRepository"): "분석 결과 조회·저장",
+    ("PdfAnalysisService", "PdfScreener"): "PDF 분석·페이지 렌더링",
+    ("PdfAnalysisService", "UploadRepository"): "업로드 파일 조회",
+    ("CompanyReviewController", "CompanyReviewService"): "기업 검토 시작·조회",
+    ("CompanyReviewService", "CompanyEvidenceSources"): "근거 자료 확보·열기",
+    ("CompanyReviewService", "CompanyReviewRepository"): "검토 상태 조회·완료",
+    ("CompanyReviewService", "PdfScreener"): "PDF 페이지 렌더링",
+    ("InquiryController", "InquiryService"): "문의 등록",
+    ("InquiryService", "InquiryRepository"): "문의 저장·사업장 잠금",
+    ("TileController", "TileService"): "벡터 타일 요청",
+    ("TileService", "TileRepository"): "벡터 타일 조회",
+    ("MapLayerController", "MapLayerService"): "공개 지도 레이어 조회",
+    ("MapLayerService", "MapLayerRepository"): "레이어·개정 정보 조회",
+    ("DemTileController", "DemTileService"): "고도 타일 요청",
+    ("DemTileService", "ElevationSource"): "고도 타일 읽기",
+    ("OrganizationService", "OrganizationRepository"): "기업 생성·이름 조회",
+    ("ObservationController", "ObservationService"): "관측점 조회·업로드",
+    ("ObservationService", "ObservationRepository"): "관측점 조회·저장",
+    ("ObservationService", "ProjectRepository"): "프로젝트 확인",
+    ("ProjectController", "ProjectService"): "프로젝트 생성·조회",
+    ("ProjectService", "ProjectRepository"): "프로젝트·고객 조회·저장",
+    ("AdminIndustryMappingController", "AdminIndustryMappingService"): "업종 매핑 업로드·활성화",
+    ("AdminIndustryMappingService", "CompanyIndustryMappingReader"): "업종 매핑 파일 읽기",
+    ("AdminIndustryMappingService", "CompanyWorkbookApplyRepository"): "매핑 코드·버전 조회",
+    ("DiagnosisReferenceController", "PressureTypeQueryService"): "압력 유형 조회",
+    ("PressureTypeQueryService", "PressureTypeRepository"): "압력 유형 목록 조회",
+    ("IndustryController", "IndustryQueryService"): "업종 검색·상세 조회",
+    ("IndustryQueryService", "IndustryRepository"): "업종 분류·에너지원 조회",
+    ("RegionController", "RegionService"): "행정경계·종 조회",
+    ("RegionService", "RegionElevationRepository"): "지역 고도 조회",
+    ("RegionService", "RegionRepository"): "행정경계·보호지역 조회",
+    ("RegionReferenceService", "RegionReferenceRepository"): "행정경계 위치·계층 조회",
+    ("ReportExportController", "ReportExportService"): "보고서 생성·다운로드",
+    ("ReportExportService", "ReportExportStore"): "내보내기 상태 조회·저장",
+    ("ReportExportService", "ReportFileStorage"): "보고서 파일 읽기",
+    ("ReportItemsController", "ReportItemQueryService"): "보고서 항목 조회",
+    ("ReportCrosswalkController", "ReportCrosswalkService"): "대응표 조회·재사용",
+    ("ServiceSettingsController", "ServiceSettingsService"): "설정 조회·수정",
+    ("ServiceSettingsService", "ServiceSettingsRepository"): "설정 일괄 저장",
+    ("IssueAccessService", "IssueAccessRepository"): "이슈 접근 권한 조회",
+    ("SiteController", "SiteService"): "사업장 등록·조회·수정·삭제",
+    ("SiteService", "EnergySourceCatalog"): "에너지원 존재 확인",
+    ("SiteService", "IndustryCatalog"): "업종·에너지 방식 조회",
+    ("SiteService", "SiteGeometryCalculator"): "사업장 면적 계산",
+    ("SiteNearbyController", "SiteNearbyService"): "사업장 주변 정보 조회",
+    ("SiteNearbyService", "SiteNearbySpatialRepository"): "주변 보호지역·면적 조회",
+    ("SiteNearbyService", "SiteRepository"): "사업장 조회",
+    ("DocumentCandidateController", "DocumentCandidateService"): "문서 업로드",
+    ("DocumentCandidateService", "CandidateRepository"): "후보 종·문서 저장",
+    ("DocumentCandidateService", "DocumentSpeciesScreener"): "문서에서 종 추출",
+    ("CandidateController", "CandidateService"): "후보 종 조회·검토",
+    ("CandidateService", "CandidateDocumentStore"): "후보 문서 읽기",
+    ("CandidateService", "CandidateRepository"): "후보 종 조회·검토 저장",
+    ("RegionSpeciesService", "RegionSpeciesRepository"): "지역별 종 조회",
+}
+
+
+def action_for(source, target):
+    try:
+        return WIRING_ACTIONS[source, target]
+    except KeyError as error:
+        raise ValueError(f"계층 연결의 실제 동작을 확인해 라벨을 추가하세요: {source} → {target}") from error
+
 
 def source_without_comments(text):
     text = STRING.sub('""', text)
@@ -195,7 +312,7 @@ def model_flow(kinds, edges, group):
 
 
 def wiring_flow(nodes, links):
-    """예시와 같은 네 계층 색, 호출/사용/구현 라벨로 작은 흐름을 그린다."""
+    """예시와 같은 네 계층 색과 실제 동작 라벨로 작은 흐름을 그린다."""
     colors = {
         "presentation": MODEL_COLORS["value"],
         "application": MODEL_COLORS["rules"],
@@ -274,10 +391,10 @@ def wiring_sections(domain):
         links = []
         for caller in callers[:1]:
             nodes[caller] = "presentation"
-            links.append((caller, service, "호출", False))
+            links.append((caller, service, action_for(caller, service), False))
         for port in selected_ports:
             nodes[port] = "port"
-            links.append((service, port, "사용", False))
+            links.append((service, port, action_for(service, port), False))
             for adapter in adapters[port][:1]:
                 nodes[adapter] = "infrastructure"
                 links.append((adapter, port, "구현", True))
@@ -314,7 +431,7 @@ def domain_readme(domain, counts, imports):
     if sections:
         lines += ["## 계층 연결 예시", "",
                   "파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.",
-                  "실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.", ""]
+                  "실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.", ""]
         for title, diagram in sections:
             lines += [f"### {title}", "", diagram, ""]
 
@@ -345,7 +462,8 @@ def domain_readme(domain, counts, imports):
 PANELS = (
     ("회원", ("member",)),
     ("사업장·지역", ("site", "region")),
-    ("생물종·설정", ("species", "setting")),
+    ("설정", ("setting",)),
+    ("생물종", ("species",)),
     ("기준표·근거", ("reference", "evidence")),
     ("진단·문의", ("assessment", "inquiry")),
     ("보고서", ("report",)),
@@ -356,6 +474,8 @@ def dependency_panels(imports):
     pairs = defaultdict(set)
     for source, target, layer in imports:
         pairs[(source, target)].add(layer)
+    if set(pairs) != set(ROOT_ACTIONS):
+        raise ValueError(f"도메인 간 실제 동작 라벨을 확인하세요. 추가: {set(pairs) - set(ROOT_ACTIONS)}, 제거: {set(ROOT_ACTIONS) - set(pairs)}")
     result = []
     covered = set()
     for title, sources in PANELS:
@@ -367,7 +487,7 @@ def dependency_panels(imports):
             lines.append(f'  {domain}["{NAMES[domain]}<br/>{domain}"]')
         broken = []
         for i, (source, target, layers) in enumerate(links):
-            lines.append(f"  {source} --> {target}")
+            lines.append(f"  {source} -->|{ROOT_ACTIONS[source, target]}| {target}")
             if layers - {"application"}:
                 broken.append(i)
         lines.append("  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D")
@@ -394,7 +514,7 @@ def backend_readme(counts, imports, direct_inner_imports):
         "", "## 계층 방향", "", "```text",
         "presentation → application → model ← infrastructure", "```", "",
         "## 도메인 간 의존관계", "",
-        "화살표는 출발 도메인이 도착 도메인의 Java 타입을 import한다는 뜻이다.",
+        "화살표는 출발 도메인이 도착 도메인의 Java 타입을 import한다는 뜻이다. 라벨은 코드에서 확인한 대표 동작이다.",
         "한 도메인이 여러 그림에 다시 나타날 수 있다. 빨간 선은 상대 도메인의 `model` 또는 `infrastructure`를 직접 가져오는 관계다.",
         "분홍색 `setting`·`species`는 서로를 참조하는 순환 관계다.", "",
     ]

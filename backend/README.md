@@ -10,33 +10,37 @@ presentation → application → model ← infrastructure
 
 ## 도메인 간 의존관계
 
-화살표는 출발 도메인이 도착 도메인의 Java 타입을 import한다는 뜻이다.
+화살표는 출발 도메인이 도착 도메인의 Java 타입을 import한다는 뜻이다. 라벨은 코드에서 확인한 대표 동작이다.
 한 도메인이 여러 그림에 다시 나타날 수 있다. 빨간 선은 상대 도메인의 `model` 또는 `infrastructure`를 직접 가져오는 관계다.
 분홍색 `setting`·`species`는 서로를 참조하는 순환 관계다.
 
 ### 회원
 
-![회원 그림](diagrams/diagram-01-80f72777.svg)
+![회원 그림](diagrams/diagram-01-91d7d18a.svg)
 
 ### 사업장·지역
 
-![사업장·지역 그림](diagrams/diagram-02-dc9e06ce.svg)
+![사업장·지역 그림](diagrams/diagram-02-a7156b1e.svg)
 
-### 생물종·설정
+### 설정
 
-![생물종·설정 그림](diagrams/diagram-03-a2da2238.svg)
+![설정 그림](diagrams/diagram-03-fa99799a.svg)
+
+### 생물종
+
+![생물종 그림](diagrams/diagram-04-e1a0deea.svg)
 
 ### 기준표·근거
 
-![기준표·근거 그림](diagrams/diagram-04-d6682ebd.svg)
+![기준표·근거 그림](diagrams/diagram-05-500abbb3.svg)
 
 ### 진단·문의
 
-![진단·문의 그림](diagrams/diagram-05-43252453.svg)
+![진단·문의 그림](diagrams/diagram-06-e7032027.svg)
 
 ### 보고서
 
-![보고서 그림](diagrams/diagram-06-c177218f.svg)
+![보고서 그림](diagrams/diagram-07-0e213075.svg)
 
 ### 다른 도메인과 직접 import가 없는 곳
 
