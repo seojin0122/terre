@@ -24,13 +24,19 @@ presentation → application → model ← infrastructure
 
 ## 도메인 의존관계
 
-실선은 `application` 을 거친 정상 연결, 점선은 규칙을 어기고 안쪽 계층을 직접 부르는 연결이다.
+빨간 선은 규칙을 어기고 다른 도메인의 안쪽 계층을 직접 부르는 연결이다.
 
 ```mermaid
-flowchart LR
+flowchart TD
+  subgraph knot["서로 물고 도는 묶음 — 층을 세울 수 없다"]
+    evidence["근거<br/><code>evidence</code>"]
+    region["행정경계<br/><code>region</code>"]
+    setting["설정<br/><code>setting</code>"]
+    site["사업장<br/><code>site</code>"]
+    species["생물종<br/><code>species</code>"]
+  end
   assessment["진단<br/><code>assessment</code>"]
   disclosure["공시 기준·지표<br/><code>disclosure</code>"]
-  evidence["근거<br/><code>evidence</code>"]
   inquiry["프로젝트 문의<br/><code>inquiry</code>"]
   map["지도 레이어<br/><code>map</code>"]
   member["회원(계정)<br/><code>member</code>"]
@@ -38,11 +44,7 @@ flowchart LR
   project["고객 프로젝트<br/><code>project</code>"]
   protectedarea["보호지역<br/><code>protectedarea</code>"]
   reference["기준표<br/><code>reference</code>"]
-  region["행정경계<br/><code>region</code>"]
   report["보고서<br/><code>report</code>"]
-  setting["설정<br/><code>setting</code>"]
-  site["사업장<br/><code>site</code>"]
-  species["생물종<br/><code>species</code>"]
   assessment --> evidence
   assessment --> reference
   assessment --> setting
@@ -55,7 +57,6 @@ flowchart LR
   inquiry --> setting
   member --> disclosure
   member --> organization
-  member -.->|model 직접| organization
   reference --> disclosure
   region --> species
   report --> assessment
@@ -72,11 +73,25 @@ flowchart LR
   site --> region
   site --> setting
   site --> species
-  site -.->|model 직접| species
-  species -.->|model 직접| evidence
-  species -.->|model 직접| project
+  species --> evidence
+  species --> project
   species --> setting
+  linkStyle 11,27,28,29 stroke:#c0392b,stroke-width:2px
 ```
+
+### 서로 물고 도는 묶음
+
+`evidence` · `region` · `setting` · `site` · `species` 가 서로를 부른다. 한 묶음 안에서는 누가 먼저인지 정할 수 없어 층으로 세울 수 없고, 하나를 고치면 나머지가 같이 흔들린다.
+
+아래 층은 이 묶음을 한 덩어리로 접고 센 것이다.
+
+| 층 | 도메인 |
+| --- | --- |
+| 4 | `inquiry` · `report` |
+| 3 | `assessment` |
+| 2 | `evidence` · `region` · `setting` · `site` · `species` |
+| 1 | `member` · `reference` |
+| 0 | `disclosure` · `map` · `organization` · `project` · `protectedarea` |
 
 ### 연결 목록
 

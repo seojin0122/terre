@@ -366,14 +366,119 @@ def write_domain(domain, files, edges, types, pairs):
     (DOMAIN_ROOT / domain / "README.md").write_text("\n".join(body), encoding="utf-8")
 
 
+def tangles(adjacency):
+    """서로 물고 도는 도메인 묶음(강한 연결 요소)을 찾는다. 순환이 있으면 층으로 세울 수 없다."""
+    index, low, on_stack, stack, found, counter = {}, {}, set(), [], [], [0]
+
+    def visit(v):
+        index[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in adjacency[v]:
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on_stack:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            group = []
+            while True:
+                w = stack.pop()
+                on_stack.discard(w)
+                group.append(w)
+                if w == v:
+                    break
+            found.append(sorted(group))
+
+    sys.setrecursionlimit(5000)
+    for v in sorted(NAMES):
+        if v not in index:
+            visit(v)
+    return [g for g in found if len(g) > 1]
+
+
+def dependency_flow(edges):
+    """도메인 의존관계를 층으로 세워 그린다.
+
+    선이 엉키는 건 그리는 방식 탓이 아니라 그래프에 순환이 있어서다. 순환 묶음을 한 상자로
+    접으면 나머지는 깔끔하게 층이 선다. 선 위의 글자 라벨은 폭을 벌려 더 엉키게 하므로
+    쓰지 않고, 규칙을 어긴 선은 색으로만 구분한다.
+    """
+    adjacency = collections.defaultdict(set)
+    for (src, dst, _layer) in edges:
+        adjacency[src].add(dst)
+
+    knots = tangles(adjacency)
+    knot = set(knots[0]) if knots else set()
+
+    def group_of(d):
+        return "knot" if d in knot else d
+
+    folded = collections.defaultdict(set)
+    for src in adjacency:
+        for dst in adjacency[src]:
+            if group_of(src) != group_of(dst):
+                folded[group_of(src)].add(group_of(dst))
+
+    depth = {}
+
+    def depth_of(node, seen=()):
+        if node in depth:
+            return depth[node]
+        if node in seen:
+            return 0
+        depth[node] = 1 + max((depth_of(m, seen + (node,)) for m in folded[node]), default=-1)
+        return depth[node]
+
+    nodes = {group_of(d) for d in NAMES}
+    for node in nodes:
+        depth_of(node)
+
+    out = ["```mermaid", "flowchart TD"]
+    if knot:
+        # subgraph 안에 direction 을 쓰면 오래된 mermaid 에서 그림 전체가 안 그려진다. 쓰지 않는다.
+        out.append('  subgraph knot["서로 물고 도는 묶음 — 층을 세울 수 없다"]')
+        for d in sorted(knot):
+            out.append(f'    {d}["{NAMES[d]}<br/><code>{d}</code>"]')
+        out.append("  end")
+    for d in sorted(set(NAMES) - knot):
+        out.append(f'  {d}["{NAMES[d]}<br/><code>{d}</code>"]')
+
+    # 같은 두 도메인 사이에 application 과 model 두 줄이 잡히면 선이 겹쳐 그려진다.
+    # 선은 한 번만 긋고, 한 겹이라도 규칙을 어겼으면 그 선을 빨갛게 둔다.
+    pairs = {}
+    for (src, dst, layer) in sorted(edges):
+        pairs[(src, dst)] = pairs.get((src, dst), False) or layer != "application"
+    broken = []
+    for i, ((src, dst), bad_link) in enumerate(sorted(pairs.items())):
+        out.append(f"  {src} --> {dst}")
+        if bad_link:
+            broken.append(i)
+    out.append("```")
+    if broken:
+        out.insert(-1, f"  linkStyle {','.join(str(i) for i in broken)} stroke:#c0392b,stroke-width:2px")
+    return out, sorted(knot), {d: depth[group_of(d)] for d in NAMES}
+
+
 def write_backend(files, edges, model_hits):
-    flow = ["```mermaid", "flowchart LR"]
-    for d in sorted(NAMES):
-        flow.append(f'  {d}["{NAMES[d]}<br/><code>{d}</code>"]')
-    for (src, dst, layer), _n in sorted(edges.items()):
-        flow.append(f"  {src} -.->|{layer} 직접| {dst}" if layer != "application"
-                    else f"  {src} --> {dst}")
-    flow.append("```")
+    flow, knot, depth = dependency_flow(edges)
+
+    tiers = collections.defaultdict(list)
+    for d, lvl in depth.items():
+        tiers[lvl].append(d)
+    tier_rows = ["| 층 | 도메인 |", "| --- | --- |"]
+    for lvl in sorted(tiers, reverse=True):
+        tier_rows.append(f"| {lvl} | {' · '.join(f'`{d}`' for d in sorted(tiers[lvl]))} |")
+
+    if knot:
+        knot_note = ("### 서로 물고 도는 묶음\n\n"
+                     f"`{'` · `'.join(knot)}` 가 서로를 부른다. 한 묶음 안에서는 "
+                     "누가 먼저인지 정할 수 없어 층으로 세울 수 없고, 하나를 고치면 나머지가 같이 흔들린다.\n\n"
+                     "아래 층은 이 묶음을 한 덩어리로 접고 센 것이다.\n\n"
+                     + "\n".join(tier_rows))
+    else:
+        knot_note = "순환이 없다. 의존 방향이 한쪽으로만 흐른다.\n\n" + "\n".join(tier_rows)
 
     rows = ["| 쓰는 쪽 | 쓰이는 쪽 | 거쳐 가는 계층 | 곳 |", "| --- | --- | --- | --- |"]
     for (src, dst, layer), n in sorted(edges.items(), key=lambda x: (-x[1], x[0])):
@@ -418,9 +523,11 @@ presentation → application → model ← infrastructure
 
 ## 도메인 의존관계
 
-실선은 `application` 을 거친 정상 연결, 점선은 규칙을 어기고 안쪽 계층을 직접 부르는 연결이다.
+빨간 선은 규칙을 어기고 다른 도메인의 안쪽 계층을 직접 부르는 연결이다.
 
 {nl.join(flow)}
+
+{knot_note}
 
 ### 연결 목록
 
