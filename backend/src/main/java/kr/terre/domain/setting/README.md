@@ -18,19 +18,7 @@
 필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
 **파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
-```mermaid
-flowchart LR
-  FreeIssuePolicy["FreeIssuePolicy"]
-  IssueAccessRepository["IssueAccessRepository"]
-  ServiceSettingsRepository["ServiceSettingsRepository"]
-  SettingsRepository["SettingsRepository"]
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class FreeIssuePolicy value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class IssueAccessRepository,ServiceSettingsRepository,SettingsRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![model 타입 관계 그림](diagrams/diagram-01.svg)
 
 ## 계층 연결 예시
 
@@ -39,42 +27,11 @@ flowchart LR
 
 ### ServiceSettingsService
 
-```mermaid
-flowchart LR
-  JdbcServiceSettingsRepository["JdbcServiceSettingsRepository"]
-  ServiceSettingsController["ServiceSettingsController"]
-  ServiceSettingsRepository["ServiceSettingsRepository"]
-  ServiceSettingsService["ServiceSettingsService"]
-  ServiceSettingsController -->|호출| ServiceSettingsService
-  ServiceSettingsService -->|사용| ServiceSettingsRepository
-  JdbcServiceSettingsRepository -.->|구현| ServiceSettingsRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ServiceSettingsController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class ServiceSettingsService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ServiceSettingsRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcServiceSettingsRepository infrastructure
-```
+![ServiceSettingsService 그림](diagrams/diagram-02.svg)
 
 ### IssueAccessService
 
-```mermaid
-flowchart LR
-  IssueAccessRepository["IssueAccessRepository"]
-  IssueAccessService["IssueAccessService"]
-  JdbcIssueAccessRepository["JdbcIssueAccessRepository"]
-  IssueAccessService -->|사용| IssueAccessRepository
-  JdbcIssueAccessRepository -.->|구현| IssueAccessRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class IssueAccessService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class IssueAccessRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcIssueAccessRepository infrastructure
-```
+![IssueAccessService 그림](diagrams/diagram-03.svg)
 
 ## 다른 도메인과의 연결
 

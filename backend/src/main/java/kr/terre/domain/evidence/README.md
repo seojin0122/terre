@@ -20,102 +20,19 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  AssessmentEvidenceText["AssessmentEvidenceText"]
-  CompanyReviewBusy["CompanyReviewBusy"]
-  EvidenceAssessmentRepository["EvidenceAssessmentRepository"]
-  EvidenceSourceKind["EvidenceSourceKind"]
-  GeneratedAssessmentEvidence["GeneratedAssessmentEvidence"]
-  MaterialPdfReader["MaterialPdfReader"]
-  SiteMaterial["SiteMaterial"]
-  SiteMaterialRepository["SiteMaterialRepository"]
-  SurveySummary["SurveySummary"]
-  AssessmentEvidenceText --> GeneratedAssessmentEvidence
-  EvidenceAssessmentRepository --> GeneratedAssessmentEvidence
-  SiteMaterialRepository --> SiteMaterial
-  SiteMaterialRepository --> SurveySummary
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AssessmentEvidenceText,CompanyReviewBusy,GeneratedAssessmentEvidence,SiteMaterial,SurveySummary value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class EvidenceAssessmentRepository,MaterialPdfReader,SiteMaterialRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class EvidenceSourceKind state
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  CorpEvidence["CorpEvidence"]
-  EvidenceInputRepository["EvidenceInputRepository"]
-  EvidenceReportRepository["EvidenceReportRepository"]
-  EvidenceReportRow["EvidenceReportRow"]
-  Explanation["Explanation"]
-  ExplanationKind["ExplanationKind"]
-  InvalidEvidenceInputException["InvalidEvidenceInputException"]
-  ManualEvidence["ManualEvidence"]
-  SavedExplanation["SavedExplanation"]
-  CorpEvidence --> InvalidEvidenceInputException
-  EvidenceInputRepository --> CorpEvidence
-  EvidenceInputRepository --> Explanation
-  EvidenceInputRepository --> ManualEvidence
-  EvidenceInputRepository --> SavedExplanation
-  EvidenceReportRepository --> EvidenceReportRow
-  EvidenceReportRepository --> SavedExplanation
-  Explanation --> ExplanationKind
-  Explanation --> InvalidEvidenceInputException
-  SavedExplanation --> ExplanationKind
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CorpEvidence,EvidenceReportRow,Explanation,ManualEvidence,SavedExplanation value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class EvidenceInputRepository,EvidenceReportRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class ExplanationKind,InvalidEvidenceInputException state
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
 
 ### 모델 묶음 3
 
-```mermaid
-flowchart LR
-  CompanyEvidenceAnalyzer["CompanyEvidenceAnalyzer"]
-  CompanyEvidenceReview["CompanyEvidenceReview"]
-  CompanyEvidenceSources["CompanyEvidenceSources"]
-  CompanyReviewRepository["CompanyReviewRepository"]
-  CompanyReviewRules["CompanyReviewRules"]
-  PdfAnalysis["PdfAnalysis"]
-  PdfAnalysisRepository["PdfAnalysisRepository"]
-  PdfScreener["PdfScreener"]
-  CompanyEvidenceAnalyzer --> CompanyEvidenceReview
-  CompanyEvidenceReview --> PdfAnalysis
-  CompanyEvidenceSources --> CompanyEvidenceReview
-  CompanyReviewRepository --> CompanyEvidenceReview
-  CompanyReviewRules --> PdfAnalysis
-  PdfAnalysisRepository --> PdfAnalysis
-  PdfScreener --> PdfAnalysis
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CompanyEvidenceReview,PdfAnalysis value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class CompanyReviewRules rules
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CompanyEvidenceAnalyzer,CompanyEvidenceSources,CompanyReviewRepository,PdfAnalysisRepository,PdfScreener port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 3 그림](diagrams/diagram-03.svg)
 
 ### 모델 묶음 4
 
-```mermaid
-flowchart LR
-  MaterialTransactionFailure["MaterialTransactionFailure"]
-  UploadRepository["UploadRepository"]
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class MaterialTransactionFailure,UploadRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 4 그림](diagrams/diagram-04.svg)
 
 ## 계층 연결 예시
 
@@ -124,90 +41,15 @@ flowchart LR
 
 ### SiteMaterialService
 
-```mermaid
-flowchart LR
-  JdbcMaterialTransactionFailure["JdbcMaterialTransactionFailure"]
-  JdbcSiteMaterialRepository["JdbcSiteMaterialRepository"]
-  MaterialPdfReader["MaterialPdfReader"]
-  MaterialTransactionFailure["MaterialTransactionFailure"]
-  OpenPdfMaterialReader["OpenPdfMaterialReader"]
-  SiteMaterialController["SiteMaterialController"]
-  SiteMaterialRepository["SiteMaterialRepository"]
-  SiteMaterialService["SiteMaterialService"]
-  SiteMaterialController -->|호출| SiteMaterialService
-  SiteMaterialService -->|사용| MaterialPdfReader
-  OpenPdfMaterialReader -.->|구현| MaterialPdfReader
-  SiteMaterialService -->|사용| MaterialTransactionFailure
-  JdbcMaterialTransactionFailure -.->|구현| MaterialTransactionFailure
-  SiteMaterialService -->|사용| SiteMaterialRepository
-  JdbcSiteMaterialRepository -.->|구현| SiteMaterialRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class SiteMaterialController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class SiteMaterialService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class MaterialPdfReader,MaterialTransactionFailure,SiteMaterialRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcMaterialTransactionFailure,JdbcSiteMaterialRepository,OpenPdfMaterialReader infrastructure
-```
+![SiteMaterialService 그림](diagrams/diagram-05.svg)
 
 ### PdfAnalysisService
 
-```mermaid
-flowchart LR
-  HttpPdfScreener["HttpPdfScreener"]
-  JdbcPdfAnalysisRepository["JdbcPdfAnalysisRepository"]
-  PdfAnalysisController["PdfAnalysisController"]
-  PdfAnalysisRepository["PdfAnalysisRepository"]
-  PdfAnalysisService["PdfAnalysisService"]
-  PdfScreener["PdfScreener"]
-  UploadRepository["UploadRepository"]
-  UploadRepositoryAdapter["UploadRepositoryAdapter"]
-  PdfAnalysisController -->|호출| PdfAnalysisService
-  PdfAnalysisService -->|사용| PdfAnalysisRepository
-  JdbcPdfAnalysisRepository -.->|구현| PdfAnalysisRepository
-  PdfAnalysisService -->|사용| PdfScreener
-  HttpPdfScreener -.->|구현| PdfScreener
-  PdfAnalysisService -->|사용| UploadRepository
-  UploadRepositoryAdapter -.->|구현| UploadRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class PdfAnalysisController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class PdfAnalysisService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class PdfAnalysisRepository,PdfScreener,UploadRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class HttpPdfScreener,JdbcPdfAnalysisRepository,UploadRepositoryAdapter infrastructure
-```
+![PdfAnalysisService 그림](diagrams/diagram-06.svg)
 
 ### CompanyReviewService
 
-```mermaid
-flowchart LR
-  CompanyEvidenceSources["CompanyEvidenceSources"]
-  CompanyReviewController["CompanyReviewController"]
-  CompanyReviewRepository["CompanyReviewRepository"]
-  CompanyReviewService["CompanyReviewService"]
-  HttpPdfScreener["HttpPdfScreener"]
-  JdbcCompanyEvidenceSources["JdbcCompanyEvidenceSources"]
-  JdbcCompanyReviewRepository["JdbcCompanyReviewRepository"]
-  PdfScreener["PdfScreener"]
-  CompanyReviewController -->|호출| CompanyReviewService
-  CompanyReviewService -->|사용| CompanyEvidenceSources
-  JdbcCompanyEvidenceSources -.->|구현| CompanyEvidenceSources
-  CompanyReviewService -->|사용| CompanyReviewRepository
-  JdbcCompanyReviewRepository -.->|구현| CompanyReviewRepository
-  CompanyReviewService -->|사용| PdfScreener
-  HttpPdfScreener -.->|구현| PdfScreener
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CompanyReviewController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class CompanyReviewService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CompanyEvidenceSources,CompanyReviewRepository,PdfScreener port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class HttpPdfScreener,JdbcCompanyEvidenceSources,JdbcCompanyReviewRepository infrastructure
-```
+![CompanyReviewService 그림](diagrams/diagram-07.svg)
 
 ## 다른 도메인과의 연결
 

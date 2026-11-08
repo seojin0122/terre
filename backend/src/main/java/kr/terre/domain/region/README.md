@@ -18,34 +18,7 @@
 필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
 **파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
-```mermaid
-flowchart LR
-  ElevationSummary["ElevationSummary"]
-  ProtectedSummary["ProtectedSummary"]
-  Region["Region"]
-  RegionCodes["RegionCodes"]
-  RegionElevation["RegionElevation"]
-  RegionElevationRepository["RegionElevationRepository"]
-  RegionGeometry["RegionGeometry"]
-  RegionHierarchy["RegionHierarchy"]
-  RegionLevel["RegionLevel"]
-  RegionReferenceRepository["RegionReferenceRepository"]
-  RegionRepository["RegionRepository"]
-  ElevationSummary --> RegionElevation
-  Region --> RegionLevel
-  RegionElevationRepository --> RegionElevation
-  RegionReferenceRepository --> RegionHierarchy
-  RegionRepository --> ProtectedSummary
-  RegionRepository --> Region
-  RegionRepository --> RegionGeometry
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ElevationSummary,ProtectedSummary,Region,RegionCodes,RegionElevation,RegionGeometry,RegionHierarchy value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class RegionElevationRepository,RegionReferenceRepository,RegionRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class RegionLevel state
-```
+![model 타입 관계 그림](diagrams/diagram-01.svg)
 
 ## 계층 연결 예시
 
@@ -54,46 +27,11 @@ flowchart LR
 
 ### RegionService
 
-```mermaid
-flowchart LR
-  JdbcRegionRepository["JdbcRegionRepository"]
-  JpaRegionElevationRepository["JpaRegionElevationRepository"]
-  RegionController["RegionController"]
-  RegionElevationRepository["RegionElevationRepository"]
-  RegionRepository["RegionRepository"]
-  RegionService["RegionService"]
-  RegionController -->|호출| RegionService
-  RegionService -->|사용| RegionElevationRepository
-  JpaRegionElevationRepository -.->|구현| RegionElevationRepository
-  RegionService -->|사용| RegionRepository
-  JdbcRegionRepository -.->|구현| RegionRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class RegionController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class RegionService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class RegionElevationRepository,RegionRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcRegionRepository,JpaRegionElevationRepository infrastructure
-```
+![RegionService 그림](diagrams/diagram-02.svg)
 
 ### RegionReferenceService
 
-```mermaid
-flowchart LR
-  JdbcRegionReferenceRepository["JdbcRegionReferenceRepository"]
-  RegionReferenceRepository["RegionReferenceRepository"]
-  RegionReferenceService["RegionReferenceService"]
-  RegionReferenceService -->|사용| RegionReferenceRepository
-  JdbcRegionReferenceRepository -.->|구현| RegionReferenceRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class RegionReferenceService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class RegionReferenceRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcRegionReferenceRepository infrastructure
-```
+![RegionReferenceService 그림](diagrams/diagram-03.svg)
 
 ## 다른 도메인과의 연결
 

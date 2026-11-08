@@ -16,127 +16,27 @@ presentation → application → model ← infrastructure
 
 ### 회원
 
-```mermaid
-flowchart LR
-  disclosure["공시 기준·지표<br/>disclosure"]
-  member["회원(계정)<br/>member"]
-  organization["기업<br/>organization"]
-  member -->|사용| disclosure
-  member -->|model 직접 참조| organization
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class disclosure,member,organization domain
-  linkStyle 1 stroke:#C0392B,stroke-width:2px
-```
+![회원 그림](diagrams/diagram-01.svg)
 
 ### 사업장·지역
 
-```mermaid
-flowchart LR
-  organization["기업<br/>organization"]
-  reference["기준표<br/>reference"]
-  region["행정경계<br/>region"]
-  setting["설정<br/>setting"]
-  site["사업장<br/>site"]
-  species["생물종<br/>species"]
-  region -->|사용| species
-  site -->|사용| organization
-  site -->|사용| reference
-  site -->|사용| region
-  site -->|사용| setting
-  site -->|model 직접 참조| species
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class organization,reference,region,site domain
-  class setting,species cycle
-  linkStyle 5 stroke:#C0392B,stroke-width:2px
-```
+![사업장·지역 그림](diagrams/diagram-02.svg)
 
 ### 생물종·설정
 
-```mermaid
-flowchart LR
-  project["고객 프로젝트<br/>project"]
-  setting["설정<br/>setting"]
-  species["생물종<br/>species"]
-  setting -->|사용| species
-  species -->|model 직접 참조| project
-  species -->|사용| setting
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class project domain
-  class setting,species cycle
-  linkStyle 1 stroke:#C0392B,stroke-width:2px
-```
+![생물종·설정 그림](diagrams/diagram-03.svg)
 
 ### 기준표·근거
 
-```mermaid
-flowchart LR
-  disclosure["공시 기준·지표<br/>disclosure"]
-  evidence["근거<br/>evidence"]
-  organization["기업<br/>organization"]
-  reference["기준표<br/>reference"]
-  site["사업장<br/>site"]
-  evidence -->|사용| disclosure
-  evidence -->|사용| organization
-  evidence -->|사용| site
-  reference -->|사용| disclosure
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class disclosure,evidence,organization,reference,site domain
-```
+![기준표·근거 그림](diagrams/diagram-04.svg)
 
 ### 진단·문의
 
-```mermaid
-flowchart LR
-  assessment["진단<br/>assessment"]
-  evidence["근거<br/>evidence"]
-  inquiry["프로젝트 문의<br/>inquiry"]
-  reference["기준표<br/>reference"]
-  setting["설정<br/>setting"]
-  site["사업장<br/>site"]
-  species["생물종<br/>species"]
-  assessment -->|사용| evidence
-  assessment -->|사용| reference
-  assessment -->|사용| setting
-  assessment -->|사용| site
-  assessment -->|사용| species
-  inquiry -->|사용| assessment
-  inquiry -->|사용| setting
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class assessment,evidence,inquiry,reference,site domain
-  class setting,species cycle
-```
+![진단·문의 그림](diagrams/diagram-05.svg)
 
 ### 보고서
 
-```mermaid
-flowchart LR
-  assessment["진단<br/>assessment"]
-  disclosure["공시 기준·지표<br/>disclosure"]
-  evidence["근거<br/>evidence"]
-  organization["기업<br/>organization"]
-  reference["기준표<br/>reference"]
-  region["행정경계<br/>region"]
-  report["보고서<br/>report"]
-  setting["설정<br/>setting"]
-  site["사업장<br/>site"]
-  report -->|사용| assessment
-  report -->|사용| disclosure
-  report -->|사용| evidence
-  report -->|사용| organization
-  report -->|사용| reference
-  report -->|사용| region
-  report -->|사용| setting
-  report -->|사용| site
-  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
-  class assessment,disclosure,evidence,organization,reference,region,report,site domain
-  class setting cycle
-```
+![보고서 그림](diagrams/diagram-06.svg)
 
 ### 다른 도메인과 직접 import가 없는 곳
 
@@ -159,8 +59,7 @@ flowchart LR
 | `inquiry` | `assessment` | `application` | 2 |
 | `inquiry` | `setting` | `application` | 1 |
 | `member` | `disclosure` | `application` | 1 |
-| `member` | `organization` | `application` | 1 |
-| `member` | `organization` | `model` ⚠️ | 1 |
+| `member` | `organization` | `application` | 2 |
 | `reference` | `disclosure` | `application` | 4 |
 | `region` | `species` | `application` | 3 |
 | `report` | `assessment` | `application` | 4 |
@@ -178,16 +77,14 @@ flowchart LR
 | `site` | `setting` | `application` | 1 |
 | `site` | `species` | `application` | 1 |
 | `site` | `species` | `model` ⚠️ | 1 |
-| `species` | `project` | `model` ⚠️ | 1 |
+| `species` | `project` | `application` | 1 |
 | `species` | `setting` | `application` | 2 |
 
 ### 계층 규칙과 다른 직접 참조
 
 | 파일 | 가져오는 계층 |
 | --- | --- |
-| `member/application/MeService.java` | `organization.model` |
 | `site/application/SiteNearbyService.java` | `species.model` |
-| `species/application/DocumentCandidateService.java` | `project.model` |
 
 ## 도메인별 모델 그림
 

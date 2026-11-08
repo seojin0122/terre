@@ -20,62 +20,11 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  CandidateDocumentStore["CandidateDocumentStore"]
-  NearbySpeciesRepository["NearbySpeciesRepository"]
-  NearbySpeciesSummary["NearbySpeciesSummary"]
-  ObservedPrecision["ObservedPrecision"]
-  RegionSpecies["RegionSpecies"]
-  RegionSpeciesRepository["RegionSpeciesRepository"]
-  SpeciesCardPolicy["SpeciesCardPolicy"]
-  SpeciesDisplayRepository["SpeciesDisplayRepository"]
-  SpeciesDisplaySelection["SpeciesDisplaySelection"]
-  NearbySpeciesRepository --> NearbySpeciesSummary
-  RegionSpecies --> SpeciesCardPolicy
-  RegionSpeciesRepository --> RegionSpecies
-  SpeciesCardPolicy --> RegionSpecies
-  SpeciesDisplayRepository --> SpeciesDisplaySelection
-  SpeciesDisplaySelection --> RegionSpecies
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class NearbySpeciesSummary,RegionSpecies,SpeciesCardPolicy,SpeciesDisplaySelection value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CandidateDocumentStore,NearbySpeciesRepository,RegionSpeciesRepository,SpeciesDisplayRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class ObservedPrecision state
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  Candidate["Candidate"]
-  CandidateHistory["CandidateHistory"]
-  CandidateRepository["CandidateRepository"]
-  CandidateReview["CandidateReview"]
-  CandidateSourceKind["CandidateSourceKind"]
-  CandidateStatus["CandidateStatus"]
-  DocumentSpeciesScreener["DocumentSpeciesScreener"]
-  Candidate --> CandidateSourceKind
-  Candidate --> CandidateStatus
-  CandidateHistory --> CandidateStatus
-  CandidateRepository --> Candidate
-  CandidateRepository --> CandidateHistory
-  CandidateRepository --> CandidateReview
-  CandidateRepository --> CandidateSourceKind
-  CandidateRepository --> CandidateStatus
-  CandidateRepository --> DocumentSpeciesScreener
-  CandidateReview --> Candidate
-  CandidateReview --> CandidateStatus
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class Candidate,CandidateHistory,CandidateReview value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CandidateRepository,DocumentSpeciesScreener port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class CandidateSourceKind,CandidateStatus state
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
 
 ## 계층 연결 예시
 
@@ -84,77 +33,21 @@ flowchart LR
 
 ### DocumentCandidateService
 
-```mermaid
-flowchart LR
-  CandidateRepository["CandidateRepository"]
-  DocumentCandidateController["DocumentCandidateController"]
-  DocumentCandidateService["DocumentCandidateService"]
-  DocumentSpeciesScreener["DocumentSpeciesScreener"]
-  HttpDocumentSpeciesScreener["HttpDocumentSpeciesScreener"]
-  JdbcCandidateRepository["JdbcCandidateRepository"]
-  DocumentCandidateController -->|호출| DocumentCandidateService
-  DocumentCandidateService -->|사용| CandidateRepository
-  JdbcCandidateRepository -.->|구현| CandidateRepository
-  DocumentCandidateService -->|사용| DocumentSpeciesScreener
-  HttpDocumentSpeciesScreener -.->|구현| DocumentSpeciesScreener
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class DocumentCandidateController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class DocumentCandidateService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CandidateRepository,DocumentSpeciesScreener port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class HttpDocumentSpeciesScreener,JdbcCandidateRepository infrastructure
-```
+![DocumentCandidateService 그림](diagrams/diagram-03.svg)
 
 ### CandidateService
 
-```mermaid
-flowchart LR
-  CandidateController["CandidateController"]
-  CandidateDocumentStore["CandidateDocumentStore"]
-  CandidateDocumentStoreAdapter["CandidateDocumentStoreAdapter"]
-  CandidateRepository["CandidateRepository"]
-  CandidateService["CandidateService"]
-  JdbcCandidateRepository["JdbcCandidateRepository"]
-  CandidateController -->|호출| CandidateService
-  CandidateService -->|사용| CandidateDocumentStore
-  CandidateDocumentStoreAdapter -.->|구현| CandidateDocumentStore
-  CandidateService -->|사용| CandidateRepository
-  JdbcCandidateRepository -.->|구현| CandidateRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CandidateController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class CandidateService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CandidateDocumentStore,CandidateRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class CandidateDocumentStoreAdapter,JdbcCandidateRepository infrastructure
-```
+![CandidateService 그림](diagrams/diagram-04.svg)
 
 ### RegionSpeciesService
 
-```mermaid
-flowchart LR
-  JdbcRegionSpeciesRepository["JdbcRegionSpeciesRepository"]
-  RegionSpeciesRepository["RegionSpeciesRepository"]
-  RegionSpeciesService["RegionSpeciesService"]
-  RegionSpeciesService -->|사용| RegionSpeciesRepository
-  JdbcRegionSpeciesRepository -.->|구현| RegionSpeciesRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class RegionSpeciesService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class RegionSpeciesRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcRegionSpeciesRepository infrastructure
-```
+![RegionSpeciesService 그림](diagrams/diagram-05.svg)
 
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:
 
-- `project`의 `model`: import 1개 ⚠️
+- `project`의 `application`: import 1개
 - `setting`의 `application`: import 2개
 
 이 도메인의 타입을 가져다 쓰는 곳:

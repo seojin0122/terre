@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1087" height="380" viewBox="0 0 1087 380" role="img" aria-label="SiteNearbyService">
+<title>SiteNearbyService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="1087" height="380" fill="#FFFFFF"/>
+<path d="M 284.2,185.0 C 345.1,185.0 368.3,76.0 429.2,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 638.8,76.0 C 716.3,76.0 745.8,134.0 823.3,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 638.8,185.0 C 716.3,185.0 745.8,134.0 823.3,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<path d="M 638.8,76.0 C 716.3,76.0 745.8,243.0 823.3,243.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 678.3,294.0 C 739.2,294.0 762.4,243.0 823.3,243.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<rect x="429.2" y="147.0" width="209.6" height="76.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="534.0" y="179.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcSiteNearby</text>
+<text x="534.0" y="202.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">SpatialRepository</text>
+<rect x="45.0" y="154.0" width="239.2" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="164.6" y="191.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">SiteNearbyController</text>
+<rect x="429.2" y="45.0" width="209.6" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="534.0" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">SiteNearbyService</text>
+<rect x="823.3" y="96.0" width="209.6" height="76.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="928.1" y="128.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">SiteNearby</text>
+<text x="928.1" y="151.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">SpatialRepository</text>
+<rect x="823.3" y="212.0" width="180.0" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="913.3" y="249.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">SiteRepository</text>
+<rect x="429.2" y="263.0" width="249.1" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="553.7" y="300.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">SiteRepositoryAdapter</text>
+<rect x="331.5" y="116.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="356.7" y="135.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">호출</text>
+<rect x="705.8" y="91.0" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="731.0" y="110.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">사용</text>
+<rect x="705.8" y="145.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="731.0" y="164.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+<rect x="705.8" y="145.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="731.0" y="164.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">사용</text>
+<rect x="725.5" y="254.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="750.8" y="273.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+</svg>

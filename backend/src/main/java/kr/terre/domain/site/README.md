@@ -20,71 +20,15 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  AreaHit["AreaHit"]
-  AreaLayerSummary["AreaLayerSummary"]
-  GeometryMetrics["GeometryMetrics"]
-  Position["Position"]
-  Site["Site"]
-  SiteBoundary["SiteBoundary"]
-  SiteGeometryCalculator["SiteGeometryCalculator"]
-  SiteNearbySpatialRepository["SiteNearbySpatialRepository"]
-  SiteRepository["SiteRepository"]
-  Site --> SiteBoundary
-  SiteBoundary --> Position
-  SiteGeometryCalculator --> GeometryMetrics
-  SiteGeometryCalculator --> SiteBoundary
-  SiteNearbySpatialRepository --> AreaHit
-  SiteNearbySpatialRepository --> AreaLayerSummary
-  SiteNearbySpatialRepository --> Site
-  SiteRepository --> Site
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AreaHit,AreaLayerSummary,GeometryMetrics,Position,Site,SiteBoundary value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class SiteGeometryCalculator,SiteNearbySpatialRepository,SiteRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  EnergyMode["EnergyMode"]
-  EnergySourceCatalog["EnergySourceCatalog"]
-  IndustryCatalog["IndustryCatalog"]
-  IndustryClassification["IndustryClassification"]
-  IndustryIsic["IndustryIsic"]
-  IndustryMapping["IndustryMapping"]
-  SensitiveAreaJudgement["SensitiveAreaJudgement"]
-  SiteNearbyRadii["SiteNearbyRadii"]
-  IndustryCatalog --> EnergyMode
-  IndustryCatalog --> IndustryClassification
-  IndustryClassification --> IndustryIsic
-  IndustryClassification --> IndustryMapping
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class IndustryClassification,IndustryIsic,IndustryMapping,SensitiveAreaJudgement,SiteNearbyRadii value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class EnergySourceCatalog,IndustryCatalog port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class EnergyMode state
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
 
 ### 모델 묶음 3
 
-```mermaid
-flowchart LR
-  AreaHit["AreaHit"]
-  SiteProtectedAreaCandidate["SiteProtectedAreaCandidate"]
-  AreaHit --> SiteProtectedAreaCandidate
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AreaHit,SiteProtectedAreaCandidate value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 3 그림](diagrams/diagram-03.svg)
 
 ## 계층 연결 예시
 
@@ -93,57 +37,11 @@ flowchart LR
 
 ### SiteService
 
-```mermaid
-flowchart LR
-  EnergySourceCatalog["EnergySourceCatalog"]
-  IndustryCatalog["IndustryCatalog"]
-  PostgisSiteGeometryCalculator["PostgisSiteGeometryCalculator"]
-  ReferenceEnergySourceCatalog["ReferenceEnergySourceCatalog"]
-  ReferenceIndustryCatalog["ReferenceIndustryCatalog"]
-  SiteController["SiteController"]
-  SiteGeometryCalculator["SiteGeometryCalculator"]
-  SiteService["SiteService"]
-  SiteController -->|호출| SiteService
-  SiteService -->|사용| EnergySourceCatalog
-  ReferenceEnergySourceCatalog -.->|구현| EnergySourceCatalog
-  SiteService -->|사용| IndustryCatalog
-  ReferenceIndustryCatalog -.->|구현| IndustryCatalog
-  SiteService -->|사용| SiteGeometryCalculator
-  PostgisSiteGeometryCalculator -.->|구현| SiteGeometryCalculator
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class SiteController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class SiteService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class EnergySourceCatalog,IndustryCatalog,SiteGeometryCalculator port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class PostgisSiteGeometryCalculator,ReferenceEnergySourceCatalog,ReferenceIndustryCatalog infrastructure
-```
+![SiteService 그림](diagrams/diagram-04.svg)
 
 ### SiteNearbyService
 
-```mermaid
-flowchart LR
-  JdbcSiteNearbySpatialRepository["JdbcSiteNearbySpatialRepository"]
-  SiteNearbyController["SiteNearbyController"]
-  SiteNearbyService["SiteNearbyService"]
-  SiteNearbySpatialRepository["SiteNearbySpatialRepository"]
-  SiteRepository["SiteRepository"]
-  SiteRepositoryAdapter["SiteRepositoryAdapter"]
-  SiteNearbyController -->|호출| SiteNearbyService
-  SiteNearbyService -->|사용| SiteNearbySpatialRepository
-  JdbcSiteNearbySpatialRepository -.->|구현| SiteNearbySpatialRepository
-  SiteNearbyService -->|사용| SiteRepository
-  SiteRepositoryAdapter -.->|구현| SiteRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class SiteNearbyController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class SiteNearbyService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class SiteNearbySpatialRepository,SiteRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcSiteNearbySpatialRepository,SiteRepositoryAdapter infrastructure
-```
+![SiteNearbyService 그림](diagrams/diagram-05.svg)
 
 ## 다른 도메인과의 연결
 

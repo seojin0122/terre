@@ -18,26 +18,7 @@
 필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.
 **파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.
 
-```mermaid
-flowchart LR
-  InquiryDraft["InquiryDraft"]
-  InquiryReceipt["InquiryReceipt"]
-  InquiryRepository["InquiryRepository"]
-  InquiryStatus["InquiryStatus"]
-  InquiryType["InquiryType"]
-  TicketNumber["TicketNumber"]
-  InquiryDraft --> InquiryType
-  InquiryReceipt --> InquiryStatus
-  InquiryRepository --> InquiryDraft
-  InquiryRepository --> InquiryReceipt
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class InquiryDraft,InquiryReceipt,TicketNumber value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class InquiryRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class InquiryStatus,InquiryType state
-```
+![model 타입 관계 그림](diagrams/diagram-01.svg)
 
 ## 계층 연결 예시
 
@@ -46,24 +27,7 @@ flowchart LR
 
 ### InquiryService
 
-```mermaid
-flowchart LR
-  InquiryController["InquiryController"]
-  InquiryRepository["InquiryRepository"]
-  InquiryService["InquiryService"]
-  JdbcInquiryRepository["JdbcInquiryRepository"]
-  InquiryController -->|호출| InquiryService
-  InquiryService -->|사용| InquiryRepository
-  JdbcInquiryRepository -.->|구현| InquiryRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class InquiryController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class InquiryService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class InquiryRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcInquiryRepository infrastructure
-```
+![InquiryService 그림](diagrams/diagram-02.svg)
 
 ## 다른 도메인과의 연결
 

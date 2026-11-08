@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1282" height="366" viewBox="0 0 1282 366" role="img" aria-label="모델 묶음 2">
+<title>모델 묶음 2</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="1282" height="366" fill="#FFFFFF"/>
+<path d="M 903.1,178.0 C 948.1,178.0 953.1,127.0 998.1,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 903.1,178.0 C 948.1,178.0 953.1,229.0 998.1,229.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 569.1,76.0 C 749.3,76.0 817.9,229.0 998.1,229.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 467.0,178.0 540.4,178.0 733.1,178.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 319.3,178.0 324.3,76.0 369.3,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 319.3,178.0 324.3,178.0 369.3,178.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 578.3,178.0 694.1,127.0 998.1,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 578.3,178.0 694.1,229.0 998.1,229.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 274.3,178.0 C 319.3,178.0 324.3,280.0 369.3,280.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 559.2,178.0 C 632.3,178.0 660.1,178.0 733.1,178.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 559.2,178.0 C 743.6,178.0 813.8,229.0 998.1,229.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="733.1" y="147.0" width="170.0" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="818.1" y="184.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">Candidate</text>
+<rect x="369.3" y="45.0" width="199.8" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="469.2" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">CandidateHistory</text>
+<rect x="45.0" y="147.0" width="229.3" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="159.7" y="184.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">CandidateRepository</text>
+<rect x="369.3" y="147.0" width="189.9" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="464.3" y="184.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">CandidateReview</text>
+<rect x="998.1" y="96.0" width="229.3" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="1112.8" y="133.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">CandidateSourceKind</text>
+<rect x="998.1" y="198.0" width="189.9" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="1093.1" y="235.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">CandidateStatus</text>
+<rect x="369.3" y="249.0" width="268.8" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="503.7" y="286.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">DocumentSpeciesScreener</text>
+</svg>

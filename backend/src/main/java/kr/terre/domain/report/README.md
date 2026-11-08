@@ -20,46 +20,11 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  CrosswalkLinks["CrosswalkLinks"]
-  EvidenceQualification["EvidenceQualification"]
-  ExportJob["ExportJob"]
-  IndicatorFulfillment["IndicatorFulfillment"]
-  ReportExportStore["ReportExportStore"]
-  ReportExporter["ReportExporter"]
-  ReportFileStorage["ReportFileStorage"]
-  ReportFormat["ReportFormat"]
-  ReportStatus["ReportStatus"]
-  ExportJob --> ReportFormat
-  ExportJob --> ReportStatus
-  ReportExportStore --> ExportJob
-  ReportExportStore --> ReportFormat
-  ReportExporter --> ReportFormat
-  ReportFileStorage --> ReportFormat
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CrosswalkLinks,EvidenceQualification,ExportJob,IndicatorFulfillment value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ReportExportStore,ReportExporter,ReportFileStorage port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class ReportFormat,ReportStatus state
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  ReportConflictNotice["ReportConflictNotice"]
-  ReportLeapSummary["ReportLeapSummary"]
-  ReportSnapshotSource["ReportSnapshotSource"]
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ReportConflictNotice,ReportLeapSummary value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ReportSnapshotSource port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
 
 ## 계층 연결 예시
 
@@ -68,58 +33,15 @@ flowchart LR
 
 ### ReportExportService
 
-```mermaid
-flowchart LR
-  LocalReportFileStorage["LocalReportFileStorage"]
-  ReportExportController["ReportExportController"]
-  ReportExportService["ReportExportService"]
-  ReportExportStore["ReportExportStore"]
-  ReportExportStoreAdapter["ReportExportStoreAdapter"]
-  ReportFileStorage["ReportFileStorage"]
-  ReportExportController -->|호출| ReportExportService
-  ReportExportService -->|사용| ReportExportStore
-  ReportExportStoreAdapter -.->|구현| ReportExportStore
-  ReportExportService -->|사용| ReportFileStorage
-  LocalReportFileStorage -.->|구현| ReportFileStorage
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ReportExportController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class ReportExportService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ReportExportStore,ReportFileStorage port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class LocalReportFileStorage,ReportExportStoreAdapter infrastructure
-```
+![ReportExportService 그림](diagrams/diagram-03.svg)
 
 ### ReportItemQueryService
 
-```mermaid
-flowchart LR
-  ReportItemQueryService["ReportItemQueryService"]
-  ReportItemsController["ReportItemsController"]
-  ReportItemsController -->|호출| ReportItemQueryService
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ReportItemsController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class ReportItemQueryService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![ReportItemQueryService 그림](diagrams/diagram-04.svg)
 
 ### ReportCrosswalkService
 
-```mermaid
-flowchart LR
-  ReportCrosswalkController["ReportCrosswalkController"]
-  ReportCrosswalkService["ReportCrosswalkService"]
-  ReportCrosswalkController -->|호출| ReportCrosswalkService
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ReportCrosswalkController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class ReportCrosswalkService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![ReportCrosswalkService 그림](diagrams/diagram-05.svg)
 
 ## 다른 도메인과의 연결
 

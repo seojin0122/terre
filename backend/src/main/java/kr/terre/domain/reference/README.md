@@ -20,117 +20,43 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  CompanyTable["CompanyTable"]
-  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
-  CompanyWorkbookData["CompanyWorkbookData"]
-  CompanyWorkbookValidator["CompanyWorkbookValidator"]
-  EnergySource["EnergySource"]
-  IndustryMappingWorkbook["IndustryMappingWorkbook"]
-  PriorityThresholds["PriorityThresholds"]
-  WorkbookValidationError["WorkbookValidationError"]
-  WorkbookValidationResult["WorkbookValidationResult"]
-  CompanyWorkbookApplyRepository --> CompanyTable
-  CompanyWorkbookApplyRepository --> CompanyWorkbookData
-  CompanyWorkbookApplyRepository --> IndustryMappingWorkbook
-  CompanyWorkbookData --> EnergySource
-  CompanyWorkbookData --> WorkbookValidationError
-  CompanyWorkbookValidator --> CompanyWorkbookData
-  CompanyWorkbookValidator --> WorkbookValidationError
-  CompanyWorkbookValidator --> WorkbookValidationResult
-  IndustryMappingWorkbook --> CompanyWorkbookData
-  IndustryMappingWorkbook --> CompanyWorkbookValidator
-  IndustryMappingWorkbook --> WorkbookValidationError
-  PriorityThresholds --> CompanyWorkbookData
-  WorkbookValidationResult --> CompanyWorkbookData
-  WorkbookValidationResult --> WorkbookValidationError
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CompanyTable,CompanyWorkbookData,EnergySource,IndustryMappingWorkbook,PriorityThresholds,WorkbookValidationError,WorkbookValidationResult value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class CompanyWorkbookValidator rules
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CompanyWorkbookApplyRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  ActiveTableVersion["ActiveTableVersion"]
-  DataSourceReference["DataSourceReference"]
-  DataSourceRepository["DataSourceRepository"]
-  IndustryMapping["IndustryMapping"]
-  IndustryMappingStatus["IndustryMappingStatus"]
-  IndustryMatch["IndustryMatch"]
-  IndustryRepository["IndustryRepository"]
-  TableVersionRepository["TableVersionRepository"]
-  DataSourceRepository --> DataSourceReference
-  IndustryMapping --> IndustryMappingStatus
-  IndustryMatch --> IndustryMapping
-  IndustryMatch --> IndustryMappingStatus
-  IndustryRepository --> IndustryMatch
-  TableVersionRepository --> ActiveTableVersion
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ActiveTableVersion,DataSourceReference,IndustryMapping,IndustryMatch value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class DataSourceRepository,IndustryRepository,TableVersionRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class IndustryMappingStatus state
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
 
 ### 모델 묶음 3
 
-```mermaid
-flowchart LR
-  ActivityRecommendationCatalogRepository["ActivityRecommendationCatalogRepository"]
-  CompanyIndustryMappingReader["CompanyIndustryMappingReader"]
-  CompanyWorkbookApplyResult["CompanyWorkbookApplyResult"]
-  CompanyWorkbookFingerprint["CompanyWorkbookFingerprint"]
-  EnergySource["EnergySource"]
-  EnergySourceRepository["EnergySourceRepository"]
-  IndustryMappingWorkbook["IndustryMappingWorkbook"]
-  PressureType["PressureType"]
-  PressureTypeRepository["PressureTypeRepository"]
-  CompanyIndustryMappingReader --> IndustryMappingWorkbook
-  EnergySourceRepository --> EnergySource
-  PressureTypeRepository --> PressureType
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CompanyWorkbookApplyResult,CompanyWorkbookFingerprint,EnergySource,IndustryMappingWorkbook,PressureType value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ActivityRecommendationCatalogRepository,CompanyIndustryMappingReader,EnergySourceRepository,PressureTypeRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-```
+![모델 묶음 3 그림](diagrams/diagram-03.svg)
 
 ### 모델 묶음 4
 
-```mermaid
-flowchart LR
-  CompanyTable["CompanyTable"]
-  CompanyTableKind["CompanyTableKind"]
-  CompanyTableVersion["CompanyTableVersion"]
-  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
-  CompanyWorkbookReader["CompanyWorkbookReader"]
-  IndustryMappingVersion["IndustryMappingVersion"]
-  WorkbookValidationResult["WorkbookValidationResult"]
-  CompanyTable --> CompanyTableKind
-  CompanyTable --> CompanyTableVersion
-  CompanyWorkbookApplyRepository --> CompanyTable
-  CompanyWorkbookApplyRepository --> CompanyTableKind
-  CompanyWorkbookApplyRepository --> CompanyTableVersion
-  CompanyWorkbookApplyRepository --> IndustryMappingVersion
-  CompanyWorkbookReader --> WorkbookValidationResult
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class CompanyTable,CompanyTableVersion,IndustryMappingVersion,WorkbookValidationResult value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CompanyWorkbookApplyRepository,CompanyWorkbookReader port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class CompanyTableKind state
-```
+![모델 묶음 4 그림](diagrams/diagram-04.svg)
+
+### 모델 묶음 5
+
+![모델 묶음 5 그림](diagrams/diagram-05.svg)
+
+### 모델 묶음 6
+
+![모델 묶음 6 그림](diagrams/diagram-06.svg)
+
+### 모델 묶음 7
+
+![모델 묶음 7 그림](diagrams/diagram-07.svg)
+
+### 모델 묶음 8
+
+![모델 묶음 8 그림](diagrams/diagram-08.svg)
+
+### 모델 묶음 9
+
+![모델 묶음 9 그림](diagrams/diagram-09.svg)
+
+### 모델 묶음 10
+
+![모델 묶음 10 그림](diagrams/diagram-10.svg)
 
 ## 계층 연결 예시
 
@@ -139,70 +65,15 @@ flowchart LR
 
 ### AdminIndustryMappingService
 
-```mermaid
-flowchart LR
-  AdminIndustryMappingController["AdminIndustryMappingController"]
-  AdminIndustryMappingService["AdminIndustryMappingService"]
-  CompanyIndustryMappingReader["CompanyIndustryMappingReader"]
-  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
-  JdbcCompanyWorkbookApplyRepository["JdbcCompanyWorkbookApplyRepository"]
-  PoiIndustryMappingWorkbookReader["PoiIndustryMappingWorkbookReader"]
-  AdminIndustryMappingController -->|호출| AdminIndustryMappingService
-  AdminIndustryMappingService -->|사용| CompanyIndustryMappingReader
-  PoiIndustryMappingWorkbookReader -.->|구현| CompanyIndustryMappingReader
-  AdminIndustryMappingService -->|사용| CompanyWorkbookApplyRepository
-  JdbcCompanyWorkbookApplyRepository -.->|구현| CompanyWorkbookApplyRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AdminIndustryMappingController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class AdminIndustryMappingService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class CompanyIndustryMappingReader,CompanyWorkbookApplyRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcCompanyWorkbookApplyRepository,PoiIndustryMappingWorkbookReader infrastructure
-```
+![AdminIndustryMappingService 그림](diagrams/diagram-11.svg)
 
 ### PressureTypeQueryService
 
-```mermaid
-flowchart LR
-  DiagnosisReferenceController["DiagnosisReferenceController"]
-  PressureTypeQueryService["PressureTypeQueryService"]
-  PressureTypeRepository["PressureTypeRepository"]
-  PressureTypeRepositoryAdapter["PressureTypeRepositoryAdapter"]
-  DiagnosisReferenceController -->|호출| PressureTypeQueryService
-  PressureTypeQueryService -->|사용| PressureTypeRepository
-  PressureTypeRepositoryAdapter -.->|구현| PressureTypeRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class DiagnosisReferenceController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class PressureTypeQueryService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class PressureTypeRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class PressureTypeRepositoryAdapter infrastructure
-```
+![PressureTypeQueryService 그림](diagrams/diagram-12.svg)
 
 ### IndustryQueryService
 
-```mermaid
-flowchart LR
-  IndustryController["IndustryController"]
-  IndustryQueryService["IndustryQueryService"]
-  IndustryRepository["IndustryRepository"]
-  IndustryRepositoryAdapter["IndustryRepositoryAdapter"]
-  IndustryController -->|호출| IndustryQueryService
-  IndustryQueryService -->|사용| IndustryRepository
-  IndustryRepositoryAdapter -.->|구현| IndustryRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class IndustryController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class IndustryQueryService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class IndustryRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class IndustryRepositoryAdapter infrastructure
-```
+![IndustryQueryService 그림](diagrams/diagram-13.svg)
 
 ## 다른 도메인과의 연결
 

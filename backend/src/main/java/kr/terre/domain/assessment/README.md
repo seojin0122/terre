@@ -20,53 +20,19 @@
 
 ### 모델 묶음 1
 
-```mermaid
-flowchart LR
-  AssessmentRepository["AssessmentRepository"]
-  HexCell["HexCell"]
-  HexInputException["HexInputException"]
-  HexMapRepository["HexMapRepository"]
-  HexMapRules["HexMapRules"]
-  HexSettings["HexSettings"]
-  IssuePriorityRules["IssuePriorityRules"]
-  PressureAssessmentRules["PressureAssessmentRules"]
-  AssessmentRepository --> IssuePriorityRules
-  AssessmentRepository --> PressureAssessmentRules
-  HexCell --> HexInputException
-  HexMapRepository --> HexCell
-  HexMapRules --> HexMapRepository
-  HexMapRules --> HexSettings
-  IssuePriorityRules --> HexMapRules
-  IssuePriorityRules --> HexSettings
-  IssuePriorityRules --> PressureAssessmentRules
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class HexCell,HexSettings value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class HexMapRules,IssuePriorityRules,PressureAssessmentRules rules
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class AssessmentRepository,HexMapRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class HexInputException state
-```
+![모델 묶음 1 그림](diagrams/diagram-01.svg)
 
 ### 모델 묶음 2
 
-```mermaid
-flowchart LR
-  ActionRecommendationRepository["ActionRecommendationRepository"]
-  ActionRecommendations["ActionRecommendations"]
-  SpatialFindingKind["SpatialFindingKind"]
-  SpeciesEvidence["SpeciesEvidence"]
-  SpeciesEvidenceRepository["SpeciesEvidenceRepository"]
-  SpeciesEvidenceRepository --> SpeciesEvidence
-  classDef value fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class ActionRecommendations,SpeciesEvidence value
-  classDef rules fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ActionRecommendationRepository,SpeciesEvidenceRepository port
-  classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class SpatialFindingKind state
-```
+![모델 묶음 2 그림](diagrams/diagram-02.svg)
+
+### 모델 묶음 3
+
+![모델 묶음 3 그림](diagrams/diagram-03.svg)
+
+### 모델 묶음 4
+
+![모델 묶음 4 그림](diagrams/diagram-04.svg)
 
 ## 계층 연결 예시
 
@@ -75,74 +41,15 @@ flowchart LR
 
 ### AssessmentService
 
-```mermaid
-flowchart LR
-  ActionRecommendationRepository["ActionRecommendationRepository"]
-  ActionRecommendationRepositoryAdapter["ActionRecommendationRepositoryAdapter"]
-  AssessmentController["AssessmentController"]
-  AssessmentRepository["AssessmentRepository"]
-  AssessmentService["AssessmentService"]
-  HexMapRepository["HexMapRepository"]
-  JdbcAssessmentRepository["JdbcAssessmentRepository"]
-  JdbcHexMapRepository["JdbcHexMapRepository"]
-  AssessmentController -->|호출| AssessmentService
-  AssessmentService -->|사용| ActionRecommendationRepository
-  ActionRecommendationRepositoryAdapter -.->|구현| ActionRecommendationRepository
-  AssessmentService -->|사용| AssessmentRepository
-  JdbcAssessmentRepository -.->|구현| AssessmentRepository
-  AssessmentService -->|사용| HexMapRepository
-  JdbcHexMapRepository -.->|구현| HexMapRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AssessmentController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class AssessmentService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ActionRecommendationRepository,AssessmentRepository,HexMapRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class ActionRecommendationRepositoryAdapter,JdbcAssessmentRepository,JdbcHexMapRepository infrastructure
-```
+![AssessmentService 그림](diagrams/diagram-05.svg)
 
 ### HexMapService
 
-```mermaid
-flowchart LR
-  HexMapController["HexMapController"]
-  HexMapRepository["HexMapRepository"]
-  HexMapService["HexMapService"]
-  JdbcHexMapRepository["JdbcHexMapRepository"]
-  HexMapController -->|호출| HexMapService
-  HexMapService -->|사용| HexMapRepository
-  JdbcHexMapRepository -.->|구현| HexMapRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class HexMapController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class HexMapService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class HexMapRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class JdbcHexMapRepository infrastructure
-```
+![HexMapService 그림](diagrams/diagram-06.svg)
 
 ### AssessmentActionService
 
-```mermaid
-flowchart LR
-  ActionRecommendationRepository["ActionRecommendationRepository"]
-  ActionRecommendationRepositoryAdapter["ActionRecommendationRepositoryAdapter"]
-  AssessmentActionController["AssessmentActionController"]
-  AssessmentActionService["AssessmentActionService"]
-  AssessmentActionController -->|호출| AssessmentActionService
-  AssessmentActionService -->|사용| ActionRecommendationRepository
-  ActionRecommendationRepositoryAdapter -.->|구현| ActionRecommendationRepository
-  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
-  class AssessmentActionController presentation
-  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
-  class AssessmentActionService application
-  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
-  class ActionRecommendationRepository port
-  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
-  class ActionRecommendationRepositoryAdapter infrastructure
-```
+![AssessmentActionService 그림](diagrams/diagram-07.svg)
 
 ## 다른 도메인과의 연결
 

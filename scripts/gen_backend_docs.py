@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import sys
 
+from render_backend_diagrams import embed_diagrams
+
 
 REPO = Path(__file__).resolve().parent.parent
 DOMAIN_ROOT = REPO / "backend/src/main/java/kr/terre/domain"
@@ -109,9 +111,9 @@ def model_graph(domain):
     return kinds, sorted(edges)
 
 
-def model_groups(kinds, edges):
+def model_groups(kinds, edges, domain=None):
     """연결된 타입을 우선 묶고, 큰 연결은 타입을 재사용해 작은 그림으로 나눈다."""
-    limit = 11 if len(kinds) <= 11 else 9
+    limit = 4 if domain in ("reference", "assessment") else (11 if len(kinds) <= 11 else 9)
     neighbors = {name: set() for name in kinds}
     for owner, target in edges:
         neighbors[owner].add(target)
@@ -300,7 +302,7 @@ def domain_readme(domain, counts, imports):
             "**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.",
             "",
         ]
-        groups = model_groups(kinds, edges)
+        groups = model_groups(kinds, edges, domain)
         for i, group in enumerate(groups, 1):
             if len(groups) > 1:
                 lines += [f"### 모델 묶음 {i}", ""]
@@ -439,7 +441,9 @@ def main():
     for domain in sorted(NAMES):
         domain_readme(domain, counts, imports)
     backend_readme(counts, imports, direct_inner_imports)
-    print(f"backend/README.md와 도메인 README {len(NAMES)}개 생성 완료")
+    readmes = [REPO / "backend/README.md"] + [DOMAIN_ROOT / d / "README.md" for d in sorted(NAMES)]
+    diagram_count = sum(embed_diagrams(path) for path in readmes)
+    print(f"backend/README.md와 도메인 README {len(NAMES)}개, SVG 그림 {diagram_count}개 생성 완료")
 
 
 if __name__ == "__main__":
