@@ -16,27 +16,27 @@ presentation → application → model ← infrastructure
 
 ### 회원
 
-![회원 그림](diagrams/diagram-01.svg)
+![회원 그림](diagrams/diagram-01-80f72777.svg)
 
 ### 사업장·지역
 
-![사업장·지역 그림](diagrams/diagram-02.svg)
+![사업장·지역 그림](diagrams/diagram-02-dc9e06ce.svg)
 
 ### 생물종·설정
 
-![생물종·설정 그림](diagrams/diagram-03.svg)
+![생물종·설정 그림](diagrams/diagram-03-a2da2238.svg)
 
 ### 기준표·근거
 
-![기준표·근거 그림](diagrams/diagram-04.svg)
+![기준표·근거 그림](diagrams/diagram-04-d6682ebd.svg)
 
 ### 진단·문의
 
-![진단·문의 그림](diagrams/diagram-05.svg)
+![진단·문의 그림](diagrams/diagram-05-43252453.svg)
 
 ### 보고서
 
-![보고서 그림](diagrams/diagram-06.svg)
+![보고서 그림](diagrams/diagram-06-c177218f.svg)
 
 ### 다른 도메인과 직접 import가 없는 곳
 

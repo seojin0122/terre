@@ -6,6 +6,7 @@ does not require a browser, Mermaid CLI, or a network connection.
 """
 
 from collections import defaultdict
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 import re
@@ -233,10 +234,16 @@ def embed_diagrams(readme):
         alt = title.replace("`", "")
         if not alt.endswith("그림"):
             alt += " 그림"
-        filename = f"diagram-{index:02d}.svg"
+        svg = render_svg(match.group(1), title)
+        # SVG 내용만 바꾸면 IntelliJ가 예전 이미지를 보여줄 수 있어,
+        # 루트 README의 이미지 주소도 내용 해시와 함께 바꾼다.
+        if readme.parent.name == "backend":
+            filename = f"diagram-{index:02d}-{sha256(svg.encode('utf-8')).hexdigest()[:8]}.svg"
+        else:
+            filename = f"diagram-{index:02d}.svg"
         created.add(filename)
         with (image_dir / filename).open("w", encoding="utf-8", newline="\n") as output:
-            output.write(render_svg(match.group(1), title))
+            output.write(svg)
         text = text[:match.start()] + f"![{alt}](diagrams/{filename})" + text[match.end():]
     for old in image_dir.glob("diagram-*.svg"):
         if old.name not in created:
