@@ -11,7 +11,7 @@ import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.member.model.MemberStatus;
 import kr.terre.domain.member.model.MyProfile;
 import kr.terre.domain.member.model.OrgRef;
-import kr.terre.domain.organization.model.OrganizationRepository;
+import kr.terre.domain.organization.application.OrganizationService;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -31,13 +31,13 @@ class MeServiceTest {
 	@Mock
 	MemberRepository memberRepository;
 	@Mock
-	OrganizationRepository organizationRepository;
+	OrganizationService organizations;
 	@InjectMocks
 	MeService service;
 
 	@Test
 	void 기업_회원이면_소속_기관을_OrgRef로_담는다() {
-		given(organizationRepository.findNameById(10L)).willReturn(Optional.of("테스트기업"));
+		given(organizations.nameOf(10L)).willReturn(Optional.of("테스트기업"));
 
 		MyProfile profile = service.profileOf(CORP);
 
@@ -53,7 +53,7 @@ class MeServiceTest {
 	@Test
 	void 회원_번호로_조회하면_profileOf와_같은_결과를_돌려준다() {
 		given(memberRepository.findById(1L)).willReturn(Optional.of(CORP));
-		given(organizationRepository.findNameById(10L)).willReturn(Optional.of("테스트기업"));
+		given(organizations.nameOf(10L)).willReturn(Optional.of("테스트기업"));
 
 		assertThat(service.me(1L)).isEqualTo(service.profileOf(CORP));
 	}
