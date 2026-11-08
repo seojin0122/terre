@@ -86,9 +86,14 @@ presentation → application → model ← infrastructure
 
 ### 계층 규칙과 다른 직접 참조
 
-| 파일 | 가져오는 계층 |
-| --- | --- |
-| `site/application/SiteNearbyService.java` | `species.model` |
+다른 도메인은 그 도메인의 `application` 공개 서비스로만 부른다.
+다만 **그 서비스가 돌려주는 타입을 이름으로 쓰는 것은 계약의 일부라 허용한다** —
+같은 파일이 그 도메인의 `application` 도 함께 쓰고 있으면 그 경우다.
+막는 것은 서비스를 건너뛰고 포트·저장소·엔티티를 직접 부르는 것이다.
+
+| 파일 | 가져오는 계층 | 판정 |
+| --- | --- | --- |
+| `site/application/SiteNearbyService.java` | `species.model` | 계약 타입 — 공개 서비스도 함께 쓴다 |
 
 ## 도메인별 계층 연결 예시
 
@@ -96,7 +101,7 @@ presentation → application → model ← infrastructure
 
 | 도메인 | 이름 | Java 파일 |
 | --- | --- | ---: |
-| [`assessment`](src/main/java/kr/terre/domain/assessment/README.md) | 진단 | 42 |
+| [`assessment`](src/main/java/kr/terre/domain/assessment/README.md) | 진단 | 41 |
 | [`disclosure`](src/main/java/kr/terre/domain/disclosure/README.md) | 공시 기준·지표 | 46 |
 | [`evidence`](src/main/java/kr/terre/domain/evidence/README.md) | 근거 | 75 |
 | [`inquiry`](src/main/java/kr/terre/domain/inquiry/README.md) | 프로젝트 문의 | 17 |
@@ -119,3 +124,5 @@ python scripts/gen_backend_docs.py
 ```
 
 코드의 타입이나 import가 바뀌면 이 명령을 다시 실행한다.
+**이 문서와 도메인별 README는 손으로 고치지 않는다.** 고쳐도 다음 실행 때 사라진다.
+내용을 바꾸려면 생성기(`scripts/gen_backend_docs.py`)를 고친다.

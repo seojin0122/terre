@@ -1,5 +1,7 @@
 # 진단 (`assessment`)
 
+> 이 파일은 `python scripts/gen_backend_docs.py` 가 코드에서 만든다. 직접 고치면 다음 실행 때 사라진다.
+
 ## 계층 연결 예시
 
 파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.

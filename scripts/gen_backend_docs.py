@@ -38,6 +38,9 @@ IMPORT = re.compile(
     r"^import\s+(?:static\s+)?kr\.terre\.domain\.([a-z]+)\.([a-z]+)\.[\w.*]+;",
     re.M,
 )
+#: import 없이 본문에 완전수식명(kr.terre.domain.x.y.Z)으로 쓰는 경우가 있다.
+#: import 만 읽으면 그런 참조를 통째로 놓쳐, 다른 도메인의 model 을 직접 부르는 것도 안 잡힌다.
+QUALIFIED = re.compile(r"(?<!import )\bkr\.terre\.domain\.([a-z]+)\.([a-z]+)\.[A-Z]\w*")
 DECL = re.compile(r"\b(class|interface|enum|record)\s+([A-Z]\w*)\b")
 FINAL_FIELD = re.compile(r"\bprivate\s+final\s+([A-Z]\w*)\s+\w+\s*;")
 IMPLEMENTS = re.compile(r"\bimplements\s+([A-Z]\w*)")
@@ -183,7 +186,11 @@ def scan():
         domain = parts[0]
         layer = parts[1] if len(parts) > 1 and parts[1] in LAYERS else "(기타)"
         counts[(domain, layer)] += 1
-        for target, target_layer in IMPORT.findall(path.read_text(encoding="utf-8")):
+        source = path.read_text(encoding="utf-8")
+        imported = IMPORT.findall(source)
+        # 본문에 완전수식명으로만 쓴 참조를 더한다. 이미 import 로 센 대상은 두 번 세지 않는다.
+        qualified = sorted(set(QUALIFIED.findall(COMMENT.sub("", source))) - set(imported))
+        for target, target_layer in imported + qualified:
             if target == domain:
                 continue
             imports[(domain, target, target_layer)] += 1
@@ -208,7 +215,7 @@ def model_graph(domain):
     model_dir = DOMAIN_ROOT / domain / "model"
     sources = {}
     kinds = {}
-    for path in sorted(model_dir.glob("*.java")):
+    for path in sorted(model_dir.rglob("*.java")):
         if path.stem == "package-info":
             continue
         clean = source_without_comments(path.read_text(encoding="utf-8"))
@@ -225,91 +232,6 @@ def model_graph(domain):
             if target != owner and re.search(rf"\b{re.escape(target)}\b", text):
                 edges.add((owner, target))
     return kinds, sorted(edges)
-
-
-def model_groups(kinds, edges, domain=None):
-    """연결된 타입을 우선 묶고, 큰 연결은 타입을 재사용해 작은 그림으로 나눈다."""
-    limit = 4 if domain in ("reference", "assessment") else (11 if len(kinds) <= 11 else 9)
-    neighbors = {name: set() for name in kinds}
-    for owner, target in edges:
-        neighbors[owner].add(target)
-        neighbors[target].add(owner)
-    remaining = set(kinds)
-    components = []
-    while remaining:
-        start = min(remaining)
-        stack = [start]
-        component = set()
-        while stack:
-            current = stack.pop()
-            if current in component:
-                continue
-            component.add(current)
-            remaining.discard(current)
-            stack.extend(neighbors[current] - component)
-        components.append(component)
-    components.sort(key=lambda group: (-len(group), min(group)))
-
-    groups = []
-    small = []
-    degree = {name: len(neighbors[name]) for name in kinds}
-    for component in components:
-        if len(component) <= limit:
-            small.append(component)
-            continue
-        remaining_edges = {edge for edge in edges if set(edge) <= component}
-        while remaining_edges:
-            seed = max(remaining_edges, key=lambda edge: (degree[edge[0]] + degree[edge[1]], edge))
-            group = set(seed)
-            remaining_edges.remove(seed)
-            while True:
-                candidates = [edge for edge in remaining_edges
-                              if set(edge) & group and len(group | set(edge)) <= limit]
-                if not candidates:
-                    break
-                next_edge = max(candidates, key=lambda edge: (
-                    len(set(edge) & group), degree[edge[0]] + degree[edge[1]], edge))
-                group.update(next_edge)
-                remaining_edges.remove(next_edge)
-            groups.append(group)
-
-    current = set()
-    for component in small:
-        if current and len(current) + len(component) > limit:
-            groups.append(current)
-            current = set()
-        current.update(component)
-    if current:
-        groups.append(current)
-
-    # 큰 연결에서 떨어져 나온 작은 그림은 빈자리에 합쳐 그림 수를 줄인다.
-    packed = []
-    for group in sorted(groups, key=lambda part: (-len(part), min(part))):
-        choices = [part for part in packed if len(part | group) <= limit]
-        if choices:
-            best = min(choices, key=lambda part: (len(part | group), -len(part & group)))
-            best.update(group)
-        else:
-            packed.append(set(group))
-    return packed
-
-
-def model_flow(kinds, edges, group):
-    lines = ["```mermaid", "flowchart LR"]
-    for name in sorted(group):
-        lines.append(f'  {name}["{name}"]')
-    for owner, target in edges:
-        if owner in group and target in group:
-            lines.append(f"  {owner} --> {target}")
-    for kind, color in MODEL_COLORS.items():
-        lines.append(f"  classDef {kind} {color}")
-        members = sorted(name for name in group if kinds[name] == kind)
-        if members:
-            lines.append(f"  class {','.join(members)} {kind}")
-    lines.append("```")
-    return "\n".join(lines)
-
-
 def wiring_flow(nodes, links):
     """예시와 같은 네 계층 색과 실제 동작 라벨로 작은 흐름을 그린다."""
     colors = {
@@ -333,9 +255,34 @@ def wiring_flow(nodes, links):
     return "\n".join(lines)
 
 
+#: member 는 자동 추출이 잘 되지 않아 아래 두 그림만 손으로 적었다.
+#: 손으로 적은 그림은 코드가 바뀌어도 조용히 틀려지므로, 여기 적은 타입이 실제로 있는지 검사한다.
+MEMBER_WIRING_TYPES = {
+    "AuthController", "LoginService", "CredentialsAuthenticator", "SpringCredentialsAuthenticator",
+    "LoginSessionService", "AccessTokenIssuer", "TokenStore",
+    "AccessTokenActiveValidator", "TokenStoreAdapter",
+}
+
+
+def check_member_wiring():
+    """손으로 적은 member 그림의 타입이 코드에 실제로 있는지 본다. 없으면 그림이 거짓말이다.
+
+    토큰 발급(AccessTokenIssuer)처럼 global 에 사는 타입도 그림에 나오므로 거기까지 본다.
+    """
+    roots = [DOMAIN_ROOT / "member", DOMAIN_ROOT.parent / "global"]
+    found = {path.stem for root in roots for path in root.rglob("*.java")}
+    missing = sorted(MEMBER_WIRING_TYPES - found)
+    if missing:
+        raise ValueError(
+            "member 그림은 손으로 적은 것인데 코드에 없는 타입을 가리킵니다: "
+            + ", ".join(missing)
+            + " — gen_backend_docs.py 의 wiring_sections(\"member\") 를 코드에 맞게 고치세요.")
+
+
 def wiring_sections(domain):
     """대표적인 Controller → Service → Port ← Adapter 연결을 코드에서 찾는다."""
     if domain == "member":
+        check_member_wiring()
         login = wiring_flow(
             {"AuthController": "presentation", "LoginService": "application",
              "CredentialsAuthenticator": "port", "SpringCredentialsAuthenticator": "infrastructure"},
@@ -401,8 +348,14 @@ def wiring_sections(domain):
     return sections
 
 
+#: 생성 문서임을 문서 자신이 말하게 한다. 이 줄이 없으면 읽는 사람이 손으로 고치고,
+#: 다음 생성 때 그 수정이 조용히 사라진다.
+GENERATED_NOTE = ("> 이 파일은 `python scripts/gen_backend_docs.py` 가 코드에서 만든다. "
+                  "직접 고치면 다음 실행 때 사라진다.")
+
+
 def domain_readme(domain):
-    lines = [f"# {NAMES[domain]} (`{domain}`)", "", "## 계층 연결 예시", ""]
+    lines = [f"# {NAMES[domain]} (`{domain}`)", "", GENERATED_NOTE, "", "## 계층 연결 예시", ""]
     sections = wiring_sections(domain)
     if sections:
         lines += ["파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.",
@@ -486,12 +439,19 @@ def backend_readme(counts, imports, direct_inner_imports):
     for (source, target, layer), count in sorted(imports.items()):
         warning = " ⚠️" if layer in ("model", "infrastructure") else ""
         lines.append(f"| `{source}` | `{target}` | `{layer}`{warning} | {count} |")
-    lines += ["", "### 계층 규칙과 다른 직접 참조", ""]
+    lines += ["", "### 계층 규칙과 다른 직접 참조", "",
+              "다른 도메인은 그 도메인의 `application` 공개 서비스로만 부른다.",
+              "다만 **그 서비스가 돌려주는 타입을 이름으로 쓰는 것은 계약의 일부라 허용한다** —",
+              "같은 파일이 그 도메인의 `application` 도 함께 쓰고 있으면 그 경우다.",
+              "막는 것은 서비스를 건너뛰고 포트·저장소·엔티티를 직접 부르는 것이다.", ""]
     if direct_inner_imports:
-        lines += ["| 파일 | 가져오는 계층 |", "| --- | --- |"]
-        for (_, target, layer), paths in sorted(direct_inner_imports.items()):
+        lines += ["| 파일 | 가져오는 계층 | 판정 |", "| --- | --- | --- |"]
+        for (source, target, layer), paths in sorted(direct_inner_imports.items()):
             for path in sorted(paths):
-                lines.append(f"| `{path}` | `{target}.{layer}` |")
+                # 그 도메인의 application 도 같이 쓰면 공개 서비스의 반환 타입을 받는 것이다.
+                contract = imports.get((source, target, "application"), 0) > 0
+                verdict = "계약 타입 — 공개 서비스도 함께 쓴다" if contract else "⚠️ 고칠 것 — 서비스를 건너뛴다"
+                lines.append(f"| `{path}` | `{target}.{layer}` | {verdict} |")
     else:
         lines.append("없음.")
     lines += ["", "## 도메인별 계층 연결 예시", "",
@@ -501,7 +461,9 @@ def backend_readme(counts, imports, direct_inner_imports):
         total = sum(n for (name, _), n in counts.items() if name == domain)
         lines.append(f"| [`{domain}`](src/main/java/kr/terre/domain/{domain}/README.md) | {NAMES[domain]} | {total} |")
     lines += ["", "## 다시 생성하기", "", "```bash", "python scripts/gen_backend_docs.py", "```", "",
-              "코드의 타입이나 import가 바뀌면 이 명령을 다시 실행한다.", ""]
+              "코드의 타입이나 import가 바뀌면 이 명령을 다시 실행한다.",
+              "**이 문서와 도메인별 README는 손으로 고치지 않는다.** 고쳐도 다음 실행 때 사라진다.",
+              "내용을 바꾸려면 생성기(`scripts/gen_backend_docs.py`)를 고친다.", ""]
     with (REPO / "backend/README.md").open("w", encoding="utf-8", newline="\n") as output:
         output.write("\n".join(lines))
 
