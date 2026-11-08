@@ -90,9 +90,9 @@ presentation → application → model ← infrastructure
 | --- | --- |
 | `site/application/SiteNearbyService.java` | `species.model` |
 
-## 도메인별 모델 그림
+## 도메인별 계층 연결 예시
 
-각 README에는 해당 `model` 패키지의 최상위 타입이 색상별로 표시된다.
+각 README는 해당 도메인의 계층 연결 예시만 다룬다.
 
 | 도메인 | 이름 | Java 파일 |
 | --- | --- | ---: |

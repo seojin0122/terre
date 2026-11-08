@@ -2,8 +2,7 @@
 
     python scripts/gen_backend_docs.py
 
-도메인 간 선은 import 문, 모델 안의 선은 같은 model 패키지 타입 참조를 뜻한다.
-그림에는 최상위 Java 타입만 표시한다. 중첩 타입과 메서드는 가독성을 위해 생략한다.
+루트 README에는 도메인 간 import 관계를, 각 도메인 README에는 계층 연결 예시만 표시한다.
 """
 
 from collections import Counter, defaultdict
@@ -402,59 +401,16 @@ def wiring_sections(domain):
     return sections
 
 
-def domain_readme(domain, counts, imports):
-    kinds, edges = model_graph(domain)
-    lines = [f"# {NAMES[domain]} (`{domain}`)", "", "## 계층별 파일 수", "",
-             "`package-info.java`를 포함한 파일 수다.", "",
-             "| 계층 | Java 파일 |", "| --- | ---: |"]
-    for layer in LAYERS:
-        if counts[(domain, layer)]:
-            lines.append(f"| `{layer}` | {counts[(domain, layer)]} |")
-    total = sum(n for (name, _), n in counts.items() if name == domain)
-    lines += [f"| **합계** | **{total}** |", "", "## `model` 타입 관계", ""]
-    if kinds:
-        lines += [
-            "상자는 최상위 Java 타입이다. 화살표는 출발 타입의 코드가 도착 타입을 직접 참조한다는 뜻이다.",
-            "필드와 메서드, 중첩 타입은 그림의 크기를 줄이기 위해 생략했다. 큰 연결의 공통 타입은 여러 그림에 다시 나타난다.",
-            "**파랑** 값·객체 · **초록** 규칙 · **노랑** 포트(인터페이스) · **보라** 상태·예외.",
-            "",
-        ]
-        groups = model_groups(kinds, edges, domain)
-        for i, group in enumerate(groups, 1):
-            if len(groups) > 1:
-                lines += [f"### 모델 묶음 {i}", ""]
-            lines += [model_flow(kinds, edges, group), ""]
-    else:
-        lines += ["현재 `model` 패키지에는 최상위 Java 타입이 없다.", ""]
-
+def domain_readme(domain):
+    lines = [f"# {NAMES[domain]} (`{domain}`)", "", "## 계층 연결 예시", ""]
     sections = wiring_sections(domain)
     if sections:
-        lines += ["## 계층 연결 예시", "",
-                  "파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.",
+        lines += ["파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.",
                   "실선의 라벨은 코드에서 확인한 대표 동작, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.", ""]
         for title, diagram in sections:
             lines += [f"### {title}", "", diagram, ""]
-
-    outgoing = sorted((dst, layer, n) for (src, dst, layer), n in imports.items() if src == domain)
-    incoming = sorted((src, layer, n) for (src, dst, layer), n in imports.items() if dst == domain)
-    lines += ["## 다른 도메인과의 연결", ""]
-    if outgoing:
-        lines += ["이 도메인이 가져다 쓰는 타입:", ""]
-        for dst, layer, n in outgoing:
-            warning = " ⚠️" if layer in ("model", "infrastructure") else ""
-            lines.append(f"- `{dst}`의 `{layer}`: import {n}개{warning}")
-        lines.append("")
-    if incoming:
-        lines += ["이 도메인의 타입을 가져다 쓰는 곳:", ""]
-        for src, layer, n in incoming:
-            lines.append(f"- `{src}` → `{layer}`: import {n}개")
-        lines.append("")
-    if not outgoing and not incoming:
-        lines += ["다른 도메인과 직접 import 관계가 없다.", ""]
-    lines += [
-        "전체 관계와 ⚠️ 표시는 [백엔드 README](../../../../../../../README.md)를 참고한다.",
-        "이 문서는 `python scripts/gen_backend_docs.py`로 생성한다.", "",
-    ]
+    else:
+        lines += ["현재 표시할 계층 연결 예시가 없다.", ""]
     with (DOMAIN_ROOT / domain / "README.md").open("w", encoding="utf-8", newline="\n") as output:
         output.write("\n".join(lines))
 
@@ -538,8 +494,8 @@ def backend_readme(counts, imports, direct_inner_imports):
                 lines.append(f"| `{path}` | `{target}.{layer}` |")
     else:
         lines.append("없음.")
-    lines += ["", "## 도메인별 모델 그림", "",
-              "각 README에는 해당 `model` 패키지의 최상위 타입이 색상별로 표시된다.", "",
+    lines += ["", "## 도메인별 계층 연결 예시", "",
+              "각 README는 해당 도메인의 계층 연결 예시만 다룬다.", "",
               "| 도메인 | 이름 | Java 파일 |", "| --- | --- | ---: |"]
     for domain in sorted(NAMES):
         total = sum(n for (name, _), n in counts.items() if name == domain)
@@ -563,7 +519,7 @@ def main():
     counts, imports, direct_inner_imports = scan()
     if not root_only:
         for domain in sorted(NAMES):
-            domain_readme(domain, counts, imports)
+            domain_readme(domain)
     backend_readme(counts, imports, direct_inner_imports)
     readmes = [REPO / "backend/README.md"]
     if not root_only:

@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="289" height="176" viewBox="0 0 289 176" role="img" aria-label="모델 묶음 10">
-<title>모델 묶음 10</title>
-<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
-<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
-<rect x="0" y="0" width="289" height="176" fill="#FFFFFF"/>
-<rect x="45.0" y="45.0" width="189.9" height="76.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
-<text x="139.9" y="77.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">CompanyWorkbook</text>
-<text x="139.9" y="100.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">Fingerprint</text>
-</svg>

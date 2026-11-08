@@ -310,6 +310,10 @@ def embed_diagrams(readme):
     text = readme.read_text(encoding="utf-8")
     matches = list(DIAGRAM.finditer(text))
     if not matches:
+        image_dir = readme.parent / "diagrams"
+        if image_dir.exists():
+            for old in image_dir.glob("diagram-*.svg"):
+                old.unlink()
         return 0
     image_dir = readme.parent / "diagrams"
     image_dir.mkdir(exist_ok=True)
