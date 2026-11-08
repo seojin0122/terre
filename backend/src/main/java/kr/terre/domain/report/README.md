@@ -10,9 +10,131 @@
 | infrastructure | 11 |
 | **합계** | **37** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class CrosswalkLinks {
+    <<rules>>
+    +tnfdCodes() List~String~
+    +esrsCodes() List~String~
+    +links() Map~Long, Set~Long~~
+    +unresolved() List~String~
+  }
+  class Definition {
+    <<value>>
+    +long id
+    +String framework
+    +String disclosure
+    +String crossTnfd
+    +String crossEsrs
+    +tnfdCodes() List~String~
+    +esrsCodes() List~String~
+    +links() Map~Long, Set~Long~~
+  }
+  class EvidenceQualification {
+    <<rules>>
+    +qualifies() boolean
+  }
+  class ExportJob {
+    <<value>>
+    +long id
+    +long orgId
+    +ReportFormat format
+    +String framework
+    +Long siteId
+    +ReportStatus status
+    +String message
+    +OffsetDateTime createdAt
+    +OffsetDateTime finishedAt
+    +String filePath
+  }
+  class Indicator {
+    <<value>>
+    +String leapStage
+    +String disclosureCode
+    +boolean fulfilled
+    +create() Map~String, Object~
+  }
+  class IndicatorFulfillment {
+    <<rules>>
+    +statusOf() Status
+    +singleScope() Status
+    +acrossSites() Status
+    +acrossSitesWithCommonReason() Status
+  }
+  class ReportConflictNotice {
+    <<rules>>
+    +snapshot() Map~String, Object~
+  }
+  class ReportExportStore {
+    <<port>>
+    +create() ExportJob
+    +find() Optional~ExportJob~
+    +list() List~ExportJob~
+    +snapshot() Map~String, Object~
+    +start() boolean
+    +complete() void
+    +fail() void
+  }
+  class ReportExporter {
+    <<interface>>
+    +supports() boolean
+  }
+  class ReportFileStorage {
+    <<interface>>
+  }
+  class ReportFormat {
+    <<enum>>
+    PDF
+    XLSX
+  }
+  class ReportLeapSummary {
+    <<rules>>
+    +create() Map~String, Object~
+  }
+  class ReportSnapshotSource {
+    <<port>>
+    +capture() Map~String, Object~
+  }
+  class ReportStatus {
+    <<enum>>
+    QUEUED
+    RUNNING
+    DONE
+    FAILED
+  }
+  class SiteState {
+    <<value>>
+    +long siteId
+    +boolean qualifies
+    +boolean explained
+    +statusOf() Status
+    +singleScope() Status
+    +acrossSites() Status
+    +acrossSitesWithCommonReason() Status
+  }
+  class Status {
+    <<enum>>
+    FULFILLED
+  }
+  class Viewer {
+    <<value>>
+    +long memberId
+    +String role
+    +Long orgId
+  }
+  ExportJob --> ReportFormat
+  ExportJob --> ReportStatus
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram

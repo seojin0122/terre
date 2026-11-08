@@ -53,11 +53,119 @@ def layer_of(parts):
     return next((p for p in parts if p in LAYERS), "(기타)")
 
 
-def is_major(name, kind, layer, entity):
-    """구조를 설명하는 타입만 남긴다.
+RECORD_HEAD = re.compile(r"public\s+record\s+(\w+)\s*\(", re.S)
+ENUM_CONST = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*[,;(]", re.M)
+# 인터페이스 메서드는 public 을 생략한다. 수식어는 있어도 없어도 잡고, 반환형에서는 떼어 낸다.
+PUBLIC_METHOD = re.compile(
+    r"^[ \t]*(?:(?:public|default|static|final|abstract)\s+)*"
+    r"(?!record\b|class\b|interface\b|enum\b|return\b|if\b|for\b|while\b|new\b)"
+    r"([\w<>\[\], ?.]+?)\s+(\w+)\s*\(([^)]*)\)\s*[;{]", re.M)
+MODIFIERS = re.compile(r"^(?:public|default|static|final|abstract)\s+")
+PORT_SUFFIX = ("Repository", "Store", "Hasher", "Authenticator", "Reader", "Screener",
+               "Calculator", "Catalog", "Analyzer", "Source", "Sources", "Gateway", "Client")
 
-    DTO(record) · JPA 엔티티 · 복합키는 개수만 많고 "무엇이 무엇을 부르는지"를 말해 주지 않는다.
+
+def split_components(text):
+    """레코드 선언의 인자 목록을 깊이 0 의 쉼표로 자른다. List<A, B> 같은 제네릭을 쪼개지 않기 위해서다."""
+    out, depth, buf = [], 0, ""
+    for ch in text:
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(buf.strip())
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def balanced(text, open_at):
+    """open_at 의 여는 괄호와 짝이 되는 닫는 괄호 위치를 돌려준다."""
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] in "<([":
+            depth += 1
+        elif text[i] in ">)]":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+DECL_ANY = re.compile(
+    r"(?:^|\s)(?:public\s+|static\s+|final\s+|abstract\s+|sealed\s+)*"
+    r"(record|enum|interface|class)\s+(\w+)")
+JAVA_KEYWORDS = {"record", "class", "interface", "enum", "private", "protected", "public",
+                 "static", "final", "abstract", "return", "new", "throw", "this", "super"}
+CONTROL = {"for", "if", "while", "switch", "catch", "do", "else", "try", "synchronized"}
+
+
+def clean_methods(raw):
+    """정규식이 메서드로 착각한 것(중첩 선언 · 제어문 · 생성자)을 걷어 낸다."""
+    out = []
+    for ret, mname in raw:
+        ret = MODIFIERS.sub("", ret).strip()
+        if mname in CONTROL or not ret:
+            continue
+        if any(w in JAVA_KEYWORDS for w in ret.split()):
+            continue
+        out.append((mname, ret))
+    return out
+
+
+def read_model_types(path, text):
+    """model 패키지 파일 하나에서 도메인 타입을 모두 읽는다.
+
+    여기가 진짜 도메인이다. 바깥 타입뿐 아니라 안에 중첩한 record 도 업무를 나타내는 값이라
+    따로 꺼낸다(예: IssuePriorityRules 안의 IssueResult).
     """
+    items = []
+    for decl in DECL_ANY.finditer(text):
+        kind, name = decl.group(1), decl.group(2)
+        item = {"name": name, "kind": kind, "fields": [], "methods": [], "constants": [], "refs": []}
+        after = text[decl.end():]
+
+        if kind == "record":
+            open_at = text.index("(", decl.end() - 1)
+            close = balanced(text, open_at)
+            for comp in split_components(text[open_at + 1:close]):
+                comp = re.sub(r"@\w+(\([^)]*\))?\s*", "", comp).strip()
+                bits = comp.rsplit(" ", 1)
+                if len(bits) == 2 and bits[1].isidentifier():
+                    ctype, cname = bits[0].strip(), bits[1].strip()
+                    item["fields"].append((ctype, cname))
+                    item["refs"].append(re.sub(r"^.*<|>.*$", "", ctype).split(".")[-1].rstrip("[]"))
+            body = text[close:close + 2500]
+            names = {c for _t, c in item["fields"]}
+            item["methods"] = [(m, r) for m, r in clean_methods(
+                [(g[0], g[1]) for g in PUBLIC_METHOD.findall(body)]) if m not in names and m != name]
+        elif kind == "enum":
+            item["constants"] = ENUM_CONST.findall(after[:1200])[:12]
+        else:
+            item["methods"] = [(m, r) for m, r in clean_methods(
+                [(g[0], g[1]) for g in PUBLIC_METHOD.findall(after)]) if m != name]
+        items.append(item)
+    return items
+
+
+def stereotype_of(item):
+    if item["kind"] == "enum":
+        return "enum"
+    if item["kind"] == "interface":
+        return "port" if item["name"].endswith(PORT_SUFFIX) else "interface"
+    if item["kind"] == "record":
+        return "value"
+    if item["name"].endswith("Exception"):
+        return "exception"
+    return "rules"
+
+
+def is_major(name, kind, layer, entity):
+    """계층 배선 그림에 쓸 타입. 도메인 모델 그림은 model 패키지를 통째로 읽는다."""
     if name.endswith("Controller"):
         return True
     if layer == "application":
@@ -108,7 +216,73 @@ def scan():
     return files, edges, major, uses, model_hits
 
 
+def render_types(items, order):
+    """타입 묶음 하나를 mermaid classDiagram 한 장으로 그린다."""
+    out = ["```mermaid", "classDiagram", "  direction LR"]
+    for name in order:
+        item = items[name]
+        out.append(f"  class {name} {{")
+        out.append(f"    <<{stereotype_of(item)}>>")
+        for ctype, cname in item["fields"][:12]:
+            out.append(f"    +{ctype.replace('<', '~').replace('>', '~')} {cname}")
+        for const in item["constants"]:
+            out.append(f"    {const}")
+        for mname, ret in item["methods"][:8]:
+            out.append(f"    +{mname}() {ret.replace('<', '~').replace('>', '~')}")
+        out.append("  }")
+    drawn = set()
+    inside = set(order)
+    for name in order:
+        for ref in items[name]["refs"]:
+            if ref in inside and ref != name and (name, ref) not in drawn:
+                drawn.add((name, ref))
+                out.append(f"  {name} --> {ref}")
+    out.append("```")
+    return "\n".join(out)
+
+
+# 한 장에 이보다 많이 그리면 읽을 수 없다. 넘으면 파일(=애그리게이트) 단위로 나눈다.
+MAX_PER_DIAGRAM = 20
+
+
+def model_sections(domain):
+    """도메인 모델을 읽을 수 있는 크기의 그림 여러 장으로 나눈다.
+
+    model 패키지가 이 도메인의 업무 그 자체다. 작은 도메인은 한 장으로 충분하고,
+    큰 도메인은 파일 하나가 보통 애그리게이트 하나라서 파일 단위로 끊는 게 자연스럽다.
+    """
+    model_dir = DOMAIN_ROOT / domain / "model"
+    if not model_dir.is_dir():
+        return []
+    items, by_file = {}, []
+    for path in sorted(model_dir.glob("*.java")):
+        if path.stem == "package-info":
+            continue
+        names = []
+        for item in read_model_types(path, path.read_text(encoding="utf-8")):
+            if item["name"] not in items:
+                items[item["name"]] = item
+                names.append(item["name"])
+        if names:
+            by_file.append((path.stem, names))
+    if not items:
+        return []
+    if len(items) <= MAX_PER_DIAGRAM:
+        return [(None, render_types(items, sorted(items)))]
+
+    sections, plain = [], []
+    for stem, names in by_file:
+        simple = len(names) == 1 and not items[names[0]]["fields"]
+        (plain if simple else sections).append((stem, names))
+    out = [(stem, render_types(items, sorted(names))) for stem, names in sections]
+    if plain:
+        flat = sorted(n for _s, ns in plain for n in ns)
+        out.append(("포트와 상태값", render_types(items, flat)))
+    return out
+
+
 def stereotype(layer, kind):
+
     if layer != "model":
         return layer
     return {"interface": "port", "enum": "enum"}.get(kind, "rules")
@@ -147,15 +321,28 @@ def write_domain(domain, files, edges, types, pairs):
             table.append(f"| {layer} | {counts[layer]} |")
     table.append(f"| **합계** | **{sum(counts.values())}** |")
 
-    diagram = class_diagram(types, pairs)
+    sections = model_sections(domain)
+    wiring = class_diagram(types, pairs)
     body = [f"# {NAMES[domain]} ({domain})", ""]
-    if diagram is None:
-        body += ["컨트롤러·서비스·포트가 없다. 적재한 자료를 담는 JPA 엔티티만 있고,",
+    if not sections:
+        body += ["`model` 이 비어 있다. 적재한 자료를 담는 JPA 엔티티만 있고,",
                  "읽기는 다른 도메인이 자기 저장소에서 직접 한다.", ""]
-    body += ["## 계층별 파일 수", "", "\n".join(table), "", "## 클래스 다이어그램", ""]
-    body += ([
-        "주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.",
-        "", diagram, ""] if diagram else ["그릴 주요 타입이 없다.", ""])
+    body += ["## 계층별 파일 수", "", "\n".join(table), "", "## 도메인 모델", ""]
+    if sections:
+        body += ["`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.",
+                 "Spring · JPA · HTTP 를 모르는 순수 Java 다.", ""]
+        if len(sections) > 1:
+            body += ["한 장에 다 그리면 읽을 수 없어 파일 단위로 끊었다. 파일 하나가 대체로 묶음 하나다.", ""]
+        for heading, diagram in sections:
+            if heading:
+                body += [f"### {heading}", ""]
+            body += [diagram, ""]
+    else:
+        body += ["그릴 모델이 없다.", ""]
+    if wiring:
+        body += ["## 계층 배선", "",
+                 "어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.",
+                 "", wiring, ""]
 
     outgoing = sorted((b, lyr, n) for (a, b, lyr), n in edges.items() if a == domain)
     incoming = sorted((a, lyr, n) for (a, b, lyr), n in edges.items() if b == domain)

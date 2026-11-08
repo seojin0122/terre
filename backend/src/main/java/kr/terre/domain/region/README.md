@@ -10,9 +10,120 @@
 | infrastructure | 10 |
 | **합계** | **32** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class ElevationSummary {
+    <<value>>
+    +BigDecimal minM
+    +BigDecimal maxM
+    +BigDecimal meanM
+    +String source
+    +status() Status
+    +combine() ElevationSummary
+  }
+  class Overlap {
+    <<value>>
+    +long id
+    +String kind
+    +String kindName
+    +String name
+    +double overlapKm2
+    +double shareOfRegion
+    +String source
+    +String asOf
+  }
+  class ProtectedSummary {
+    <<value>>
+    +boolean available
+    +List~Overlap~ areas
+    +Total total
+  }
+  class Region {
+    <<value>>
+    +String code
+    +String name
+    +String fullName
+    +RegionLevel level
+    +String parentCode
+    +List~Double~ bbox
+    +String source
+  }
+  class RegionCodes {
+    <<value>>
+    +List~String~ values
+    +parse() RegionCodes
+  }
+  class RegionElevation {
+    <<value>>
+    +String regionCode
+    +BigDecimal minM
+    +BigDecimal maxM
+    +BigDecimal meanM
+    +int cells
+    +String source
+  }
+  class RegionElevationRepository {
+    <<port>>
+    +findByRegionCodes() List~RegionElevation~
+  }
+  class RegionGeometry {
+    <<value>>
+    +double areaKm2
+    +List~Double~ bbox
+    +List~Double~ center
+    +boolean overlapping
+  }
+  class RegionHierarchy {
+    <<value>>
+    +String regionCode
+    +String regionName
+    +String sidoCode
+    +String sidoName
+    +String sggCode
+    +String sggName
+  }
+  class RegionLevel {
+    <<enum>>
+    SIDO
+    SGG
+    EMD
+  }
+  class RegionReferenceRepository {
+    <<port>>
+    +locate() Optional~RegionHierarchy~
+    +hierarchies() List~RegionHierarchy~
+  }
+  class RegionRepository {
+    <<port>>
+    +search() List~Region~
+    +children() List~Region~
+    +find() List~Region~
+    +geometry() RegionGeometry
+    +protectedAreas() ProtectedSummary
+  }
+  class Status {
+    <<enum>>
+  }
+  class Total {
+    <<value>>
+    +long designations
+    +double overlapKm2
+    +double shareOfRegion
+  }
+  ProtectedSummary --> Overlap
+  ProtectedSummary --> Total
+  Region --> RegionLevel
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram

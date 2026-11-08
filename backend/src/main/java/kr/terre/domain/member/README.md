@@ -10,9 +10,113 @@
 | infrastructure | 11 |
 | **합계** | **38** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class CredentialsAuthenticator {
+    <<port>>
+    +authenticate() Optional~Member~
+  }
+  class DuplicateEmailException {
+    <<exception>>
+  }
+  class Member {
+    <<value>>
+    +Long id
+    +Long orgId
+    +String email
+    +String passwordHash
+    +String name
+    +MemberRole role
+    +MemberStatus status
+    +boolean onboarded
+    +String department
+    +UserType userType
+    +canLogin() boolean
+    +canOnboard() boolean
+    +skipOnboarding() Member
+    +completeOnboarding() Member
+  }
+  class MemberRepository {
+    <<port>>
+    +findByEmail() Optional~Member~
+    +findById() Optional~Member~
+    +findByIdForUpdate() Optional~Member~
+    +existsByRole() boolean
+    +save() Member
+  }
+  class MemberStatus {
+    <<enum>>
+    ACTIVE
+    DISABLED
+  }
+  class MyProfile {
+    <<value>>
+    +long id
+    +String email
+    +String name
+    +MemberRole role
+    +OrgRef org
+    +boolean onboarded
+  }
+  class OrgRef {
+    <<value>>
+    +long id
+    +String name
+  }
+  class Outcome {
+    <<enum>>
+    VALID
+    REUSED
+  }
+  class PasswordHasher {
+    <<port>>
+    +matches() boolean
+    +hash() String
+  }
+  class RefreshLookup {
+    <<value>>
+    +Outcome outcome
+    +Long memberId
+    +String accessJti
+    +valid() RefreshLookup
+    +reused() RefreshLookup
+    +unknown() RefreshLookup
+  }
+  class TokenStore {
+    <<port>>
+    +saveAccess() void
+    +isAccessActive() boolean
+    +revokeAccess() void
+    +saveRefresh() void
+    +consumeRefresh() RefreshLookup
+    +revokeAll() void
+  }
+  class UserType {
+    <<enum>>
+    ESG
+    ENV
+    PLANNING
+    OTHER
+  }
+  class 는 {
+    <<value>>
+    +completeOnboarding() Member
+  }
+  Member --> MemberStatus
+  Member --> UserType
+  MyProfile --> OrgRef
+  RefreshLookup --> Outcome
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram

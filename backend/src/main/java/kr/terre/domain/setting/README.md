@@ -10,9 +10,57 @@
 | infrastructure | 6 |
 | **합계** | **17** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class FreeIssuePolicy {
+    <<value>>
+    +boolean paywallEnabled
+    +List~String~ freeIssueGroups
+    +int freeIssueLimit
+    +boolean valid
+    +validated() FreeIssuePolicy
+    +read() FreeIssuePolicy
+    +openIssueIds() List~String~
+  }
+  class Issue {
+    <<value>>
+    +String id
+    +int rank
+    +String group
+    +validated() FreeIssuePolicy
+    +read() FreeIssuePolicy
+    +openIssueIds() List~String~
+  }
+  class IssueAccessRepository {
+    <<port>>
+    +find() Snapshot
+  }
+  class ServiceSettingsRepository {
+    <<port>>
+    +upsertAll() void
+  }
+  class SettingsRepository {
+    <<port>>
+    +find() String
+  }
+  class Snapshot {
+    <<value>>
+    +String paywallEnabled
+    +String freeIssueGroups
+    +String freeIssueLimit
+    +String organizationPlan
+  }
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram

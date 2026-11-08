@@ -10,9 +10,73 @@
 | infrastructure | 3 |
 | **합계** | **19** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class DemTile {
+    <<value>>
+    +byte[] data
+    +boolean dataPresent
+    +coordinates() TileCoords
+  }
+  class ElevationSource {
+    <<port>>
+    +tile() DemTile
+  }
+  class ElevationSourceException {
+    <<exception>>
+  }
+  class MapLayer {
+    <<value>>
+    +String code
+    +String name
+    +String color
+    +boolean defaultOn
+    +boolean sensitiveArea
+    +String sensitiveType
+    +String source
+    +String refDate
+    +dashed() boolean
+  }
+  class MapLayerRepository {
+    <<port>>
+    +findPublicLayers() List~MapLayer~
+    +findFeatureRevision() String
+  }
+  class MapLayers {
+    <<value>>
+    +String revision
+    +List~MapLayer~ layers
+    +from() MapLayers
+  }
+  class TileCoords {
+    <<value>>
+    +int z
+    +int x
+    +int y
+    +simplifyMeters() double
+  }
+  class TileLayer {
+    <<enum>>
+    PROTECTED
+    SGG
+    EMD
+  }
+  class TileRepository {
+    <<port>>
+    +mvt() byte[]
+  }
+  MapLayers --> MapLayer
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram

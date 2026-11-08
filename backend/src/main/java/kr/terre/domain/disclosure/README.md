@@ -10,9 +10,139 @@
 | infrastructure | 13 |
 | **합계** | **46** |
 
-## 클래스 다이어그램
+## 도메인 모델
 
-주요 타입만 그린다 — DTO(record) · JPA 엔티티 · 복합키는 개수가 많고 구조를 설명하지 않아 뺐다.
+`model` 패키지가 이 도메인의 업무 그 자체다. 값·상태·규칙과 바깥을 부르는 포트가 여기 있다.
+Spring · JPA · HTTP 를 모르는 순수 Java 다.
+
+```mermaid
+classDiagram
+  direction LR
+  class Definition {
+    <<value>>
+    +long id
+    +String framework
+    +String code
+    +String name
+    +String disclosure
+    +String rule
+    +String inputType
+    +boolean siteScoped
+    +String crossTnfd
+    +String crossEsrs
+    +findActive() List~Definition~
+  }
+  class DisclosureCatalogRepository {
+    <<port>>
+    +apply() int
+  }
+  class DisclosureIndicator {
+    <<value>>
+    +String framework
+    +String code
+    +String name
+    +String disclosureCode
+    +String disclosureName
+    +String disclosureNameOrig
+    +String summary
+    +String leapStage
+    +String evidenceClass
+    +String supplyChannel
+    +String inputType
+    +String mvpScope
+    +evidenceRule() String
+    +pillar() String
+    +screenCode() String
+    +siteScoped() boolean
+  }
+  class EvidenceClassDefault {
+    <<rules>>
+    +of() String
+  }
+  class Framework {
+    <<value>>
+    +String code
+    +String name
+    +String version
+    +int sort
+    +normalizeCode() String
+  }
+  class FrameworkAlreadyExistsException {
+    <<exception>>
+  }
+  class FrameworkRepository {
+    <<port>>
+    +findExistingCodes() Set~String~
+    +existsByCode() boolean
+    +findAll() List~Framework~
+    +lockForRegistration() void
+    +insert() void
+    +save() void
+  }
+  class IndicatorCrosswalkRepository {
+    <<port>>
+    +findActive() List~Definition~
+  }
+  class IndicatorInput {
+    <<value>>
+    +long id
+    +String frameworkCode
+    +String evidenceRule
+    +String inputType
+    +boolean siteScoped
+  }
+  class IndicatorRepository {
+    <<port>>
+    +findActiveScreening() java.util.List~ScreeningIndicator~
+    +findActiveInput() Optional~IndicatorInput~
+    +findAllActiveByFramework() List~IndicatorSummary~
+    +findAllActiveByRule() List~IndicatorRuleRow~
+  }
+  class IndicatorRuleRow {
+    <<value>>
+    +long id
+    +String code
+    +String name
+    +String evidenceClass
+    +String mvpScope
+  }
+  class IndicatorSummary {
+    <<value>>
+    +long id
+    +String frameworkCode
+    +String code
+    +String name
+    +String pillar
+    +String evidenceRule
+    +String evidenceClass
+    +String guide
+    +String disclosureCode
+    +String disclosureName
+    +String leapStage
+    +String inputType
+  }
+  class OrgFrameworkRepository {
+    <<port>>
+    +saveAll() void
+    +lockOrg() void
+    +replaceAll() void
+    +findByOrgId() List~Framework~
+  }
+  class ScreeningIndicator {
+    <<value>>
+    +long id
+    +String framework
+    +String code
+    +String name
+    +String requirements
+    +String inputType
+    +boolean siteScoped
+  }
+```
+
+## 계층 배선
+
+어느 컨트롤러가 어느 서비스를 부르고, 어느 어댑터가 어느 포트를 구현하는지.
 
 ```mermaid
 classDiagram
