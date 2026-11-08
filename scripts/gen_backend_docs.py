@@ -367,8 +367,7 @@ def dependency_panels(imports):
             lines.append(f'  {domain}["{NAMES[domain]}<br/>{domain}"]')
         broken = []
         for i, (source, target, layers) in enumerate(links):
-            label = "model 직접 참조" if layers - {"application"} else "사용"
-            lines.append(f"  {source} -->|{label}| {target}")
+            lines.append(f"  {source} --> {target}")
             if layers - {"application"}:
                 broken.append(i)
         lines.append("  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D")
@@ -432,18 +431,26 @@ def backend_readme(counts, imports, direct_inner_imports):
 
 
 def main():
+    options = set(sys.argv[1:])
+    if options - {"--root-only"}:
+        raise SystemExit(f"알 수 없는 옵션: {', '.join(sorted(options - {'--root-only'}))}")
+    root_only = "--root-only" in options
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     domains = {path.name for path in DOMAIN_ROOT.iterdir() if path.is_dir()}
     if domains != set(NAMES):
         raise ValueError(f"도메인 이름 목록을 확인하세요: {sorted(domains ^ set(NAMES))}")
     counts, imports, direct_inner_imports = scan()
-    for domain in sorted(NAMES):
-        domain_readme(domain, counts, imports)
+    if not root_only:
+        for domain in sorted(NAMES):
+            domain_readme(domain, counts, imports)
     backend_readme(counts, imports, direct_inner_imports)
-    readmes = [REPO / "backend/README.md"] + [DOMAIN_ROOT / d / "README.md" for d in sorted(NAMES)]
+    readmes = [REPO / "backend/README.md"]
+    if not root_only:
+        readmes += [DOMAIN_ROOT / d / "README.md" for d in sorted(NAMES)]
     diagram_count = sum(embed_diagrams(path) for path in readmes)
-    print(f"backend/README.md와 도메인 README {len(NAMES)}개, SVG 그림 {diagram_count}개 생성 완료")
+    target = "backend/README.md" if root_only else f"backend/README.md와 도메인 README {len(NAMES)}개"
+    print(f"{target}, SVG 그림 {diagram_count}개 생성 완료")
 
 
 if __name__ == "__main__":
