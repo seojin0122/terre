@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
-import kr.terre.domain.evidence.model.UploadFileType;
+import kr.terre.global.storage.UploadFileType;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;

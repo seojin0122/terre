@@ -6,9 +6,9 @@
 | --- | --- |
 | presentation | 13 |
 | application | 12 |
-| model | 30 |
+| model | 29 |
 | infrastructure | 21 |
-| **합계** | **76** |
+| **합계** | **75** |
 
 ## 도메인 모델
 
@@ -692,12 +692,6 @@ classDiagram
     +summaries() List~SurveySummary~
     +replaceSummaries() boolean
   }
-  class UploadFileType {
-    <<rules>>
-    +extension() String
-    +mimeOf() Optional~String~
-    +contentMatches() boolean
-  }
 ```
 
 ## 계층 배선
@@ -882,7 +876,6 @@ classDiagram
 
 - `assessment` → 우리 `application` (1곳)
 - `report` → 우리 `application` (8곳)
-- `species` → 우리 `model` (1곳)
 
 ---
 

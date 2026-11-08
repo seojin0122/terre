@@ -410,7 +410,6 @@ classDiagram
 
 이 도메인이 쓰는 것:
 
-- `evidence` 의 `model` (1곳)  ⚠️ **규칙 위반 — 다른 도메인은 `application` 으로만 부른다**
 - `project` 의 `model` (1곳)  ⚠️ **규칙 위반 — 다른 도메인은 `application` 으로만 부른다**
 - `setting` 의 `application` (2곳)
 

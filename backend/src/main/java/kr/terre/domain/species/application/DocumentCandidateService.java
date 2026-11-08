@@ -10,7 +10,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import kr.terre.global.storage.AttachmentStore;
-import kr.terre.domain.evidence.model.UploadFileType;
+import kr.terre.global.storage.UploadFileType;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.project.model.ProjectRepository;
 import kr.terre.domain.species.model.CandidateRepository;

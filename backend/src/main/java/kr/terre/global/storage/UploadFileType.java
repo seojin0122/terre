@@ -1,4 +1,4 @@
-package kr.terre.domain.evidence.model;
+package kr.terre.global.storage;
 
 import java.util.Arrays;
 import java.util.Locale;
