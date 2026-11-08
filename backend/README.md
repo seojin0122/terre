@@ -32,7 +32,7 @@ presentation → application → model ← infrastructure
 
 ### 기준표·근거
 
-![기준표·근거 그림](diagrams/diagram-05-3f5077af.svg)
+![기준표·근거 그림](diagrams/diagram-05-f50004b6.svg)
 
 ### 진단·문의
 

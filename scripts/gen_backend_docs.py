@@ -481,27 +481,6 @@ def dependency_panels(imports):
     for title, sources in PANELS:
         links = sorted((src, dst, layers) for (src, dst), layers in pairs.items() if src in sources)
         covered.update((src, dst) for src, dst, _ in links)
-        if title == "기준표·근거":
-            # 이 패널은 네 관계가 중앙에서 교차하므로, 각 관계를 독립된 행에 둔다.
-            # 같은 도메인은 행마다 반복해 선과 동작 라벨을 바로 짝지을 수 있게 한다.
-            lines = [f"### {title}", "", "```mermaid", "flowchart LR"]
-            row_nodes = []
-            broken = []
-            for i, (source, target, layers) in enumerate(links, 1):
-                left, right = f"row{i:02d}Source", f"row{i:02d}Target"
-                row_nodes.extend((left, right))
-                lines.append(f'  {left}["{NAMES[source]}<br/>{source}"]')
-                lines.append(f'  {right}["{NAMES[target]}<br/>{target}"]')
-                lines.append(f"  {left} -->|{ROOT_ACTIONS[source, target]}| {right}")
-                if layers - {"application"}:
-                    broken.append(i - 1)
-            lines.append("  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D")
-            lines.append(f"  class {','.join(row_nodes)} domain")
-            if broken:
-                lines.append(f"  linkStyle {','.join(map(str, broken))} stroke:#C0392B,stroke-width:2px")
-            lines += ["```", ""]
-            result.extend(lines)
-            continue
         nodes = set(sources) | {dst for _, dst, _ in links}
         lines = [f"### {title}", "", "```mermaid", "flowchart LR"]
         for domain in sorted(nodes):

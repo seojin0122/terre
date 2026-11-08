@@ -207,8 +207,67 @@ def place_pills(pending, positions, sizes, width, height):
     return result
 
 
+def render_reference_evidence(nodes, edges, title, red_links):
+    """기준표·근거의 다섯 상자를 한 번씩만 두고 네 선을 서로 다른 높이로 보낸다."""
+    routes = {
+        ("reference", "disclosure"): ("M 275,95 L 950,95", 615, 95),
+        ("evidence", "disclosure"): (
+            "M 160,295 L 160,215 Q 160,205 170,205 L 1062,205 "
+            "Q 1072,205 1072,195 L 1072,140", 615, 205),
+        ("evidence", "organization"): ("M 275,340 L 950,340", 615, 340),
+        ("evidence", "site"): (
+            "M 160,385 L 160,465 Q 160,475 170,475 L 1062,475 "
+            "Q 1072,475 1072,485 L 1072,530", 615, 475),
+    }
+    if set(nodes) != {"reference", "evidence", "disclosure", "organization", "site"} or (
+            len(edges) != len(routes) or {(start, end) for start, end, _, _ in edges} != set(routes)):
+        raise ValueError("기준표·근거 그림의 도메인 관계가 바뀌었습니다. 선 배치를 확인하세요.")
+
+    positions = {"reference": (45, 50, 230, 90), "evidence": (45, 295, 230, 90),
+                 "disclosure": (950, 50, 245, 90), "organization": (950, 295, 245, 90),
+                 "site": (950, 530, 245, 90)}
+    parts = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="670" viewBox="0 0 1240 670" role="img" '
+        f'aria-label="{escape(title)}">',
+        f'<title>{escape(title)}</title>',
+        '<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">'
+        '<path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>',
+        '<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">'
+        '<path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>',
+        '<rect x="0" y="0" width="1240" height="670" fill="#FFFFFF"/>',
+    ]
+    pills = []
+    for index, (start, end, label, dashed) in enumerate(edges):
+        path, center_x, center_y = routes[start, end]
+        color = "#C0392B" if index in red_links else "#97A0A9"
+        marker = "arrow-red" if index in red_links else "arrow"
+        dash = ' stroke-dasharray="5 5"' if dashed else ""
+        parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2"{dash} '
+                     f'marker-end="url(#{marker})"/>')
+        pill_w = max(55, text_width(label, 17) + 28)
+        pills.append((center_x - pill_w / 2, center_y - 17, pill_w, label))
+    for name, (x, y, w, h) in positions.items():
+        parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" ry="16" '
+                     'fill="#E8F0FE" stroke="#5278B7" stroke-width="2"/>')
+        for line_index, line in enumerate(re.sub(r'<br\s*/?>', '\n', nodes[name]).split('\n')):
+            baseline = y + h / 2 + (line_index - .5) * 27 + 7
+            parts.append(f'<text x="{x+w/2:.1f}" y="{baseline:.1f}" text-anchor="middle" '
+                         'font-family="Arial, Malgun Gothic, sans-serif" font-size="20" font-weight="600" '
+                         f'fill="#172B4D">{escape(line)}</text>')
+    for x, y, pill_w, label in pills:
+        parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{pill_w:.1f}" height="34" rx="17" '
+                     'fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>')
+        parts.append(f'<text x="{x+pill_w/2:.1f}" y="{y+23:.1f}" text-anchor="middle" '
+                     'font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" '
+                     f'fill="#345694">{escape(label)}</text>')
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
 def render_svg(source, title):
     nodes, edges, classes, palettes, red_links = parse_mermaid(source)
+    if title == "기준표·근거":
+        return render_reference_evidence(nodes, edges, title, red_links)
     positions, sizes, width, height = layout(nodes, edges, classes, title)
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="{escape(title)}">',
