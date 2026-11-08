@@ -117,6 +117,98 @@ flowchart LR
   classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### SiteMaterialService
+
+```mermaid
+flowchart LR
+  JdbcMaterialTransactionFailure["JdbcMaterialTransactionFailure"]
+  JdbcSiteMaterialRepository["JdbcSiteMaterialRepository"]
+  MaterialPdfReader["MaterialPdfReader"]
+  MaterialTransactionFailure["MaterialTransactionFailure"]
+  OpenPdfMaterialReader["OpenPdfMaterialReader"]
+  SiteMaterialController["SiteMaterialController"]
+  SiteMaterialRepository["SiteMaterialRepository"]
+  SiteMaterialService["SiteMaterialService"]
+  SiteMaterialController -->|호출| SiteMaterialService
+  SiteMaterialService -->|사용| MaterialPdfReader
+  OpenPdfMaterialReader -.->|구현| MaterialPdfReader
+  SiteMaterialService -->|사용| MaterialTransactionFailure
+  JdbcMaterialTransactionFailure -.->|구현| MaterialTransactionFailure
+  SiteMaterialService -->|사용| SiteMaterialRepository
+  JdbcSiteMaterialRepository -.->|구현| SiteMaterialRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class SiteMaterialController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class SiteMaterialService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class MaterialPdfReader,MaterialTransactionFailure,SiteMaterialRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcMaterialTransactionFailure,JdbcSiteMaterialRepository,OpenPdfMaterialReader infrastructure
+```
+
+### PdfAnalysisService
+
+```mermaid
+flowchart LR
+  HttpPdfScreener["HttpPdfScreener"]
+  JdbcPdfAnalysisRepository["JdbcPdfAnalysisRepository"]
+  PdfAnalysisController["PdfAnalysisController"]
+  PdfAnalysisRepository["PdfAnalysisRepository"]
+  PdfAnalysisService["PdfAnalysisService"]
+  PdfScreener["PdfScreener"]
+  UploadRepository["UploadRepository"]
+  UploadRepositoryAdapter["UploadRepositoryAdapter"]
+  PdfAnalysisController -->|호출| PdfAnalysisService
+  PdfAnalysisService -->|사용| PdfAnalysisRepository
+  JdbcPdfAnalysisRepository -.->|구현| PdfAnalysisRepository
+  PdfAnalysisService -->|사용| PdfScreener
+  HttpPdfScreener -.->|구현| PdfScreener
+  PdfAnalysisService -->|사용| UploadRepository
+  UploadRepositoryAdapter -.->|구현| UploadRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class PdfAnalysisController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class PdfAnalysisService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class PdfAnalysisRepository,PdfScreener,UploadRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class HttpPdfScreener,JdbcPdfAnalysisRepository,UploadRepositoryAdapter infrastructure
+```
+
+### CompanyReviewService
+
+```mermaid
+flowchart LR
+  CompanyEvidenceSources["CompanyEvidenceSources"]
+  CompanyReviewController["CompanyReviewController"]
+  CompanyReviewRepository["CompanyReviewRepository"]
+  CompanyReviewService["CompanyReviewService"]
+  HttpPdfScreener["HttpPdfScreener"]
+  JdbcCompanyEvidenceSources["JdbcCompanyEvidenceSources"]
+  JdbcCompanyReviewRepository["JdbcCompanyReviewRepository"]
+  PdfScreener["PdfScreener"]
+  CompanyReviewController -->|호출| CompanyReviewService
+  CompanyReviewService -->|사용| CompanyEvidenceSources
+  JdbcCompanyEvidenceSources -.->|구현| CompanyEvidenceSources
+  CompanyReviewService -->|사용| CompanyReviewRepository
+  JdbcCompanyReviewRepository -.->|구현| CompanyReviewRepository
+  CompanyReviewService -->|사용| PdfScreener
+  HttpPdfScreener -.->|구현| PdfScreener
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CompanyReviewController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class CompanyReviewService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CompanyEvidenceSources,CompanyReviewRepository,PdfScreener port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class HttpPdfScreener,JdbcCompanyEvidenceSources,JdbcCompanyReviewRepository infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

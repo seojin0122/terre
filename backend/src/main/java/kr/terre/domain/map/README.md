@@ -46,6 +46,74 @@ flowchart LR
   class ElevationSourceException,TileLayer state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### TileService
+
+```mermaid
+flowchart LR
+  JdbcTileRepository["JdbcTileRepository"]
+  TileController["TileController"]
+  TileRepository["TileRepository"]
+  TileService["TileService"]
+  TileController -->|호출| TileService
+  TileService -->|사용| TileRepository
+  JdbcTileRepository -.->|구현| TileRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class TileController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class TileService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class TileRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcTileRepository infrastructure
+```
+
+### MapLayerService
+
+```mermaid
+flowchart LR
+  JdbcMapLayerRepository["JdbcMapLayerRepository"]
+  MapLayerController["MapLayerController"]
+  MapLayerRepository["MapLayerRepository"]
+  MapLayerService["MapLayerService"]
+  MapLayerController -->|호출| MapLayerService
+  MapLayerService -->|사용| MapLayerRepository
+  JdbcMapLayerRepository -.->|구현| MapLayerRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class MapLayerController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class MapLayerService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class MapLayerRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcMapLayerRepository infrastructure
+```
+
+### DemTileService
+
+```mermaid
+flowchart LR
+  DemTileController["DemTileController"]
+  DemTileService["DemTileService"]
+  ElevationSource["ElevationSource"]
+  FileElevationSource["FileElevationSource"]
+  DemTileController -->|호출| DemTileService
+  DemTileService -->|사용| ElevationSource
+  FileElevationSource -.->|구현| ElevationSource
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class DemTileController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class DemTileService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ElevationSource port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class FileElevationSource infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 다른 도메인과 직접 import 관계가 없다.

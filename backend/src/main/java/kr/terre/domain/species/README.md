@@ -77,6 +77,79 @@ flowchart LR
   class CandidateSourceKind,CandidateStatus state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### DocumentCandidateService
+
+```mermaid
+flowchart LR
+  CandidateRepository["CandidateRepository"]
+  DocumentCandidateController["DocumentCandidateController"]
+  DocumentCandidateService["DocumentCandidateService"]
+  DocumentSpeciesScreener["DocumentSpeciesScreener"]
+  HttpDocumentSpeciesScreener["HttpDocumentSpeciesScreener"]
+  JdbcCandidateRepository["JdbcCandidateRepository"]
+  DocumentCandidateController -->|호출| DocumentCandidateService
+  DocumentCandidateService -->|사용| CandidateRepository
+  JdbcCandidateRepository -.->|구현| CandidateRepository
+  DocumentCandidateService -->|사용| DocumentSpeciesScreener
+  HttpDocumentSpeciesScreener -.->|구현| DocumentSpeciesScreener
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class DocumentCandidateController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class DocumentCandidateService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CandidateRepository,DocumentSpeciesScreener port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class HttpDocumentSpeciesScreener,JdbcCandidateRepository infrastructure
+```
+
+### CandidateService
+
+```mermaid
+flowchart LR
+  CandidateController["CandidateController"]
+  CandidateDocumentStore["CandidateDocumentStore"]
+  CandidateDocumentStoreAdapter["CandidateDocumentStoreAdapter"]
+  CandidateRepository["CandidateRepository"]
+  CandidateService["CandidateService"]
+  JdbcCandidateRepository["JdbcCandidateRepository"]
+  CandidateController -->|호출| CandidateService
+  CandidateService -->|사용| CandidateDocumentStore
+  CandidateDocumentStoreAdapter -.->|구현| CandidateDocumentStore
+  CandidateService -->|사용| CandidateRepository
+  JdbcCandidateRepository -.->|구현| CandidateRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class CandidateController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class CandidateService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CandidateDocumentStore,CandidateRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class CandidateDocumentStoreAdapter,JdbcCandidateRepository infrastructure
+```
+
+### RegionSpeciesService
+
+```mermaid
+flowchart LR
+  JdbcRegionSpeciesRepository["JdbcRegionSpeciesRepository"]
+  RegionSpeciesRepository["RegionSpeciesRepository"]
+  RegionSpeciesService["RegionSpeciesService"]
+  RegionSpeciesService -->|사용| RegionSpeciesRepository
+  JdbcRegionSpeciesRepository -.->|구현| RegionSpeciesRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class RegionSpeciesService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class RegionSpeciesRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcRegionSpeciesRepository infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

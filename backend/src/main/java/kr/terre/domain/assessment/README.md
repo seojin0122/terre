@@ -68,6 +68,82 @@ flowchart LR
   class SpatialFindingKind state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### AssessmentService
+
+```mermaid
+flowchart LR
+  ActionRecommendationRepository["ActionRecommendationRepository"]
+  ActionRecommendationRepositoryAdapter["ActionRecommendationRepositoryAdapter"]
+  AssessmentController["AssessmentController"]
+  AssessmentRepository["AssessmentRepository"]
+  AssessmentService["AssessmentService"]
+  HexMapRepository["HexMapRepository"]
+  JdbcAssessmentRepository["JdbcAssessmentRepository"]
+  JdbcHexMapRepository["JdbcHexMapRepository"]
+  AssessmentController -->|호출| AssessmentService
+  AssessmentService -->|사용| ActionRecommendationRepository
+  ActionRecommendationRepositoryAdapter -.->|구현| ActionRecommendationRepository
+  AssessmentService -->|사용| AssessmentRepository
+  JdbcAssessmentRepository -.->|구현| AssessmentRepository
+  AssessmentService -->|사용| HexMapRepository
+  JdbcHexMapRepository -.->|구현| HexMapRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class AssessmentController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class AssessmentService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ActionRecommendationRepository,AssessmentRepository,HexMapRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ActionRecommendationRepositoryAdapter,JdbcAssessmentRepository,JdbcHexMapRepository infrastructure
+```
+
+### HexMapService
+
+```mermaid
+flowchart LR
+  HexMapController["HexMapController"]
+  HexMapRepository["HexMapRepository"]
+  HexMapService["HexMapService"]
+  JdbcHexMapRepository["JdbcHexMapRepository"]
+  HexMapController -->|호출| HexMapService
+  HexMapService -->|사용| HexMapRepository
+  JdbcHexMapRepository -.->|구현| HexMapRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class HexMapController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class HexMapService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class HexMapRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcHexMapRepository infrastructure
+```
+
+### AssessmentActionService
+
+```mermaid
+flowchart LR
+  ActionRecommendationRepository["ActionRecommendationRepository"]
+  ActionRecommendationRepositoryAdapter["ActionRecommendationRepositoryAdapter"]
+  AssessmentActionController["AssessmentActionController"]
+  AssessmentActionService["AssessmentActionService"]
+  AssessmentActionController -->|호출| AssessmentActionService
+  AssessmentActionService -->|사용| ActionRecommendationRepository
+  ActionRecommendationRepositoryAdapter -.->|구현| ActionRecommendationRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class AssessmentActionController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class AssessmentActionService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ActionRecommendationRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ActionRecommendationRepositoryAdapter infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

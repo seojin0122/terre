@@ -21,8 +21,8 @@ flowchart LR
   disclosure["공시 기준·지표<br/>disclosure"]
   member["회원(계정)<br/>member"]
   organization["기업<br/>organization"]
-  member --> disclosure
-  member --> organization
+  member -->|사용| disclosure
+  member -->|model 직접 참조| organization
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class disclosure,member,organization domain
@@ -39,12 +39,12 @@ flowchart LR
   setting["설정<br/>setting"]
   site["사업장<br/>site"]
   species["생물종<br/>species"]
-  region --> species
-  site --> organization
-  site --> reference
-  site --> region
-  site --> setting
-  site --> species
+  region -->|사용| species
+  site -->|사용| organization
+  site -->|사용| reference
+  site -->|사용| region
+  site -->|사용| setting
+  site -->|model 직접 참조| species
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class organization,reference,region,site domain
@@ -59,9 +59,9 @@ flowchart LR
   project["고객 프로젝트<br/>project"]
   setting["설정<br/>setting"]
   species["생물종<br/>species"]
-  setting --> species
-  species --> project
-  species --> setting
+  setting -->|사용| species
+  species -->|model 직접 참조| project
+  species -->|사용| setting
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class project domain
@@ -78,10 +78,10 @@ flowchart LR
   organization["기업<br/>organization"]
   reference["기준표<br/>reference"]
   site["사업장<br/>site"]
-  evidence --> disclosure
-  evidence --> organization
-  evidence --> site
-  reference --> disclosure
+  evidence -->|사용| disclosure
+  evidence -->|사용| organization
+  evidence -->|사용| site
+  reference -->|사용| disclosure
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class disclosure,evidence,organization,reference,site domain
@@ -98,13 +98,13 @@ flowchart LR
   setting["설정<br/>setting"]
   site["사업장<br/>site"]
   species["생물종<br/>species"]
-  assessment --> evidence
-  assessment --> reference
-  assessment --> setting
-  assessment --> site
-  assessment --> species
-  inquiry --> assessment
-  inquiry --> setting
+  assessment -->|사용| evidence
+  assessment -->|사용| reference
+  assessment -->|사용| setting
+  assessment -->|사용| site
+  assessment -->|사용| species
+  inquiry -->|사용| assessment
+  inquiry -->|사용| setting
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class assessment,evidence,inquiry,reference,site domain
@@ -124,14 +124,14 @@ flowchart LR
   report["보고서<br/>report"]
   setting["설정<br/>setting"]
   site["사업장<br/>site"]
-  report --> assessment
-  report --> disclosure
-  report --> evidence
-  report --> organization
-  report --> reference
-  report --> region
-  report --> setting
-  report --> site
+  report -->|사용| assessment
+  report -->|사용| disclosure
+  report -->|사용| evidence
+  report -->|사용| organization
+  report -->|사용| reference
+  report -->|사용| region
+  report -->|사용| setting
+  report -->|사용| site
   classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D
   classDef cycle fill:#FCE8EE,stroke:#BB5B7A,color:#572337
   class assessment,disclosure,evidence,organization,reference,region,report,site domain

@@ -39,6 +39,32 @@ flowchart LR
   class InquiryStatus,InquiryType state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### InquiryService
+
+```mermaid
+flowchart LR
+  InquiryController["InquiryController"]
+  InquiryRepository["InquiryRepository"]
+  InquiryService["InquiryService"]
+  JdbcInquiryRepository["JdbcInquiryRepository"]
+  InquiryController -->|호출| InquiryService
+  InquiryService -->|사용| InquiryRepository
+  JdbcInquiryRepository -.->|구현| InquiryRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class InquiryController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class InquiryService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class InquiryRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcInquiryRepository infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

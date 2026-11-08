@@ -47,6 +47,54 @@ flowchart LR
   class RegionLevel state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### RegionService
+
+```mermaid
+flowchart LR
+  JdbcRegionRepository["JdbcRegionRepository"]
+  JpaRegionElevationRepository["JpaRegionElevationRepository"]
+  RegionController["RegionController"]
+  RegionElevationRepository["RegionElevationRepository"]
+  RegionRepository["RegionRepository"]
+  RegionService["RegionService"]
+  RegionController -->|호출| RegionService
+  RegionService -->|사용| RegionElevationRepository
+  JpaRegionElevationRepository -.->|구현| RegionElevationRepository
+  RegionService -->|사용| RegionRepository
+  JdbcRegionRepository -.->|구현| RegionRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class RegionController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class RegionService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class RegionElevationRepository,RegionRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcRegionRepository,JpaRegionElevationRepository infrastructure
+```
+
+### RegionReferenceService
+
+```mermaid
+flowchart LR
+  JdbcRegionReferenceRepository["JdbcRegionReferenceRepository"]
+  RegionReferenceRepository["RegionReferenceRepository"]
+  RegionReferenceService["RegionReferenceService"]
+  RegionReferenceService -->|사용| RegionReferenceRepository
+  JdbcRegionReferenceRepository -.->|구현| RegionReferenceRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class RegionReferenceService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class RegionReferenceRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcRegionReferenceRepository infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

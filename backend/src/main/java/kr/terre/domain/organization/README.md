@@ -31,6 +31,29 @@ flowchart LR
   class ContractStatus,OrganizationPlan state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### OrganizationService
+
+```mermaid
+flowchart LR
+  OrganizationRepository["OrganizationRepository"]
+  OrganizationRepositoryAdapter["OrganizationRepositoryAdapter"]
+  OrganizationService["OrganizationService"]
+  OrganizationService -->|사용| OrganizationRepository
+  OrganizationRepositoryAdapter -.->|구현| OrganizationRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class OrganizationService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class OrganizationRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class OrganizationRepositoryAdapter infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인의 타입을 가져다 쓰는 곳:

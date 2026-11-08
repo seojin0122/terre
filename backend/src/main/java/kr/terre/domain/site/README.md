@@ -86,6 +86,65 @@ flowchart LR
   classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### SiteService
+
+```mermaid
+flowchart LR
+  EnergySourceCatalog["EnergySourceCatalog"]
+  IndustryCatalog["IndustryCatalog"]
+  PostgisSiteGeometryCalculator["PostgisSiteGeometryCalculator"]
+  ReferenceEnergySourceCatalog["ReferenceEnergySourceCatalog"]
+  ReferenceIndustryCatalog["ReferenceIndustryCatalog"]
+  SiteController["SiteController"]
+  SiteGeometryCalculator["SiteGeometryCalculator"]
+  SiteService["SiteService"]
+  SiteController -->|호출| SiteService
+  SiteService -->|사용| EnergySourceCatalog
+  ReferenceEnergySourceCatalog -.->|구현| EnergySourceCatalog
+  SiteService -->|사용| IndustryCatalog
+  ReferenceIndustryCatalog -.->|구현| IndustryCatalog
+  SiteService -->|사용| SiteGeometryCalculator
+  PostgisSiteGeometryCalculator -.->|구현| SiteGeometryCalculator
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class SiteController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class SiteService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class EnergySourceCatalog,IndustryCatalog,SiteGeometryCalculator port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class PostgisSiteGeometryCalculator,ReferenceEnergySourceCatalog,ReferenceIndustryCatalog infrastructure
+```
+
+### SiteNearbyService
+
+```mermaid
+flowchart LR
+  JdbcSiteNearbySpatialRepository["JdbcSiteNearbySpatialRepository"]
+  SiteNearbyController["SiteNearbyController"]
+  SiteNearbyService["SiteNearbyService"]
+  SiteNearbySpatialRepository["SiteNearbySpatialRepository"]
+  SiteRepository["SiteRepository"]
+  SiteRepositoryAdapter["SiteRepositoryAdapter"]
+  SiteNearbyController -->|호출| SiteNearbyService
+  SiteNearbyService -->|사용| SiteNearbySpatialRepository
+  JdbcSiteNearbySpatialRepository -.->|구현| SiteNearbySpatialRepository
+  SiteNearbyService -->|사용| SiteRepository
+  SiteRepositoryAdapter -.->|구현| SiteRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class SiteNearbyController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class SiteNearbyService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class SiteNearbySpatialRepository,SiteRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcSiteNearbySpatialRepository,SiteRepositoryAdapter infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

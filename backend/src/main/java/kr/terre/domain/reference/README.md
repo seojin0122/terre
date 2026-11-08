@@ -132,6 +132,78 @@ flowchart LR
   class CompanyTableKind state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### AdminIndustryMappingService
+
+```mermaid
+flowchart LR
+  AdminIndustryMappingController["AdminIndustryMappingController"]
+  AdminIndustryMappingService["AdminIndustryMappingService"]
+  CompanyIndustryMappingReader["CompanyIndustryMappingReader"]
+  CompanyWorkbookApplyRepository["CompanyWorkbookApplyRepository"]
+  JdbcCompanyWorkbookApplyRepository["JdbcCompanyWorkbookApplyRepository"]
+  PoiIndustryMappingWorkbookReader["PoiIndustryMappingWorkbookReader"]
+  AdminIndustryMappingController -->|호출| AdminIndustryMappingService
+  AdminIndustryMappingService -->|사용| CompanyIndustryMappingReader
+  PoiIndustryMappingWorkbookReader -.->|구현| CompanyIndustryMappingReader
+  AdminIndustryMappingService -->|사용| CompanyWorkbookApplyRepository
+  JdbcCompanyWorkbookApplyRepository -.->|구현| CompanyWorkbookApplyRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class AdminIndustryMappingController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class AdminIndustryMappingService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class CompanyIndustryMappingReader,CompanyWorkbookApplyRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcCompanyWorkbookApplyRepository,PoiIndustryMappingWorkbookReader infrastructure
+```
+
+### PressureTypeQueryService
+
+```mermaid
+flowchart LR
+  DiagnosisReferenceController["DiagnosisReferenceController"]
+  PressureTypeQueryService["PressureTypeQueryService"]
+  PressureTypeRepository["PressureTypeRepository"]
+  PressureTypeRepositoryAdapter["PressureTypeRepositoryAdapter"]
+  DiagnosisReferenceController -->|호출| PressureTypeQueryService
+  PressureTypeQueryService -->|사용| PressureTypeRepository
+  PressureTypeRepositoryAdapter -.->|구현| PressureTypeRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class DiagnosisReferenceController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class PressureTypeQueryService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class PressureTypeRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class PressureTypeRepositoryAdapter infrastructure
+```
+
+### IndustryQueryService
+
+```mermaid
+flowchart LR
+  IndustryController["IndustryController"]
+  IndustryQueryService["IndustryQueryService"]
+  IndustryRepository["IndustryRepository"]
+  IndustryRepositoryAdapter["IndustryRepositoryAdapter"]
+  IndustryController -->|호출| IndustryQueryService
+  IndustryQueryService -->|사용| IndustryRepository
+  IndustryRepositoryAdapter -.->|구현| IndustryRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class IndustryController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class IndustryQueryService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class IndustryRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class IndustryRepositoryAdapter infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

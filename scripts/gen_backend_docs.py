@@ -38,6 +38,8 @@ IMPORT = re.compile(
     re.M,
 )
 DECL = re.compile(r"\b(class|interface|enum|record)\s+([A-Z]\w*)\b")
+FINAL_FIELD = re.compile(r"\bprivate\s+final\s+([A-Z]\w*)\s+\w+\s*;")
+IMPLEMENTS = re.compile(r"\bimplements\s+([A-Z]\w*)")
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 MODEL_COLORS = {
@@ -190,6 +192,97 @@ def model_flow(kinds, edges, group):
     return "\n".join(lines)
 
 
+def wiring_flow(nodes, links):
+    """예시와 같은 네 계층 색, 호출/사용/구현 라벨로 작은 흐름을 그린다."""
+    colors = {
+        "presentation": MODEL_COLORS["value"],
+        "application": MODEL_COLORS["rules"],
+        "port": MODEL_COLORS["port"],
+        "infrastructure": MODEL_COLORS["state"],
+    }
+    lines = ["```mermaid", "flowchart LR"]
+    for name in sorted(nodes):
+        lines.append(f'  {name}["{name}"]')
+    for source, target, label, dashed in links:
+        arrow = "-.->" if dashed else "-->"
+        lines.append(f"  {source} {arrow}|{label}| {target}")
+    for kind, color in colors.items():
+        lines.append(f"  classDef {kind} {color}")
+        members = sorted(name for name, role in nodes.items() if role == kind)
+        if members:
+            lines.append(f"  class {','.join(members)} {kind}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def wiring_sections(domain):
+    """대표적인 Controller → Service → Port ← Adapter 연결을 코드에서 찾는다."""
+    if domain == "member":
+        login = wiring_flow(
+            {"AuthController": "presentation", "LoginService": "application",
+             "CredentialsAuthenticator": "port", "SpringCredentialsAuthenticator": "infrastructure"},
+            [("AuthController", "LoginService", "로그인 요청", False),
+             ("LoginService", "CredentialsAuthenticator", "인증 요청", False),
+             ("SpringCredentialsAuthenticator", "CredentialsAuthenticator", "구현", True)],
+        )
+        session = wiring_flow(
+            {"AuthController": "presentation", "LoginSessionService": "application",
+             "AccessTokenIssuer": "port", "TokenStore": "port",
+             "AccessTokenActiveValidator": "infrastructure", "TokenStoreAdapter": "infrastructure"},
+            [("AuthController", "LoginSessionService", "시작 · 갱신 · 종료", False),
+             ("LoginSessionService", "AccessTokenIssuer", "토큰 발급", False),
+             ("LoginSessionService", "TokenStore", "저장 · 폐기", False),
+             ("AccessTokenActiveValidator", "TokenStore", "활성 여부 확인", False),
+             ("TokenStoreAdapter", "TokenStore", "구현", True)],
+        )
+        return [("로그인 인증", login), ("세션과 토큰", session)]
+
+    base = DOMAIN_ROOT / domain
+    types = {}
+    fields = {}
+    implemented = {}
+    for layer in LAYERS:
+        for path in (base / layer).rglob("*.java"):
+            if path.stem == "package-info":
+                continue
+            clean = source_without_comments(path.read_text(encoding="utf-8"))
+            types[path.stem] = layer
+            fields[path.stem] = set(FINAL_FIELD.findall(clean))
+            implemented[path.stem] = set(IMPLEMENTS.findall(clean))
+    model_kinds, _ = model_graph(domain)
+    ports = {name for name, role in model_kinds.items() if role == "port"}
+    controllers = sorted(name for name, layer in types.items() if layer == "presentation" and name.endswith("Controller"))
+    services = sorted(name for name, layer in types.items() if layer == "application" and name.endswith("Service"))
+    candidates = []
+    for service in services:
+        callers = [name for name in controllers if service in fields[name]]
+        used_ports = sorted(fields[service] & ports)
+        adapters = {port: sorted(name for name, layer in types.items()
+                                 if layer == "infrastructure" and port in implemented[name])
+                    for port in used_ports}
+        score = (bool(callers), bool(used_ports), sum(bool(names) for names in adapters.values()), len(used_ports))
+        if callers or used_ports:
+            candidates.append((score, service, callers, used_ports, adapters))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+    sections = []
+    for _, service, callers, used_ports, adapters in candidates[:3]:
+        selected_ports = used_ports[:3]
+        nodes = {service: "application"}
+        links = []
+        for caller in callers[:1]:
+            nodes[caller] = "presentation"
+            links.append((caller, service, "호출", False))
+        for port in selected_ports:
+            nodes[port] = "port"
+            links.append((service, port, "사용", False))
+            for adapter in adapters[port][:1]:
+                nodes[adapter] = "infrastructure"
+                links.append((adapter, port, "구현", True))
+        sections.append((service, wiring_flow(nodes, links)))
+    return sections
+
+
 def domain_readme(domain, counts, imports):
     kinds, edges = model_graph(domain)
     lines = [f"# {NAMES[domain]} (`{domain}`)", "", "## 계층별 파일 수", "",
@@ -214,6 +307,14 @@ def domain_readme(domain, counts, imports):
             lines += [model_flow(kinds, edges, group), ""]
     else:
         lines += ["현재 `model` 패키지에는 최상위 Java 타입이 없다.", ""]
+
+    sections = wiring_sections(domain)
+    if sections:
+        lines += ["## 계층 연결 예시", "",
+                  "파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.",
+                  "실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.", ""]
+        for title, diagram in sections:
+            lines += [f"### {title}", "", diagram, ""]
 
     outgoing = sorted((dst, layer, n) for (src, dst, layer), n in imports.items() if src == domain)
     incoming = sorted((src, layer, n) for (src, dst, layer), n in imports.items() if dst == domain)
@@ -264,7 +365,8 @@ def dependency_panels(imports):
             lines.append(f'  {domain}["{NAMES[domain]}<br/>{domain}"]')
         broken = []
         for i, (source, target, layers) in enumerate(links):
-            lines.append(f"  {source} --> {target}")
+            label = "model 직접 참조" if layers - {"application"} else "사용"
+            lines.append(f"  {source} -->|{label}| {target}")
             if layers - {"application"}:
                 broken.append(i)
         lines.append("  classDef domain fill:#E8F0FE,stroke:#5278B7,color:#172B4D")

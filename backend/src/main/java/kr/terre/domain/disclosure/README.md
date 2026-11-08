@@ -63,6 +63,68 @@ flowchart LR
   class FrameworkAlreadyExistsException state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### FrameworkService
+
+```mermaid
+flowchart LR
+  FrameworkController["FrameworkController"]
+  FrameworkRepository["FrameworkRepository"]
+  FrameworkRepositoryAdapter["FrameworkRepositoryAdapter"]
+  FrameworkService["FrameworkService"]
+  FrameworkController -->|호출| FrameworkService
+  FrameworkService -->|사용| FrameworkRepository
+  FrameworkRepositoryAdapter -.->|구현| FrameworkRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class FrameworkController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class FrameworkService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class FrameworkRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class FrameworkRepositoryAdapter infrastructure
+```
+
+### AdminFrameworkService
+
+```mermaid
+flowchart LR
+  AdminFrameworkController["AdminFrameworkController"]
+  AdminFrameworkService["AdminFrameworkService"]
+  FrameworkRepository["FrameworkRepository"]
+  FrameworkRepositoryAdapter["FrameworkRepositoryAdapter"]
+  AdminFrameworkController -->|호출| AdminFrameworkService
+  AdminFrameworkService -->|사용| FrameworkRepository
+  FrameworkRepositoryAdapter -.->|구현| FrameworkRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class AdminFrameworkController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class AdminFrameworkService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class FrameworkRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class FrameworkRepositoryAdapter infrastructure
+```
+
+### OrgFrameworkSelectionService
+
+```mermaid
+flowchart LR
+  OrgFrameworkController["OrgFrameworkController"]
+  OrgFrameworkSelectionService["OrgFrameworkSelectionService"]
+  OrgFrameworkController -->|호출| OrgFrameworkSelectionService
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class OrgFrameworkController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class OrgFrameworkSelectionService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인의 타입을 가져다 쓰는 곳:

@@ -32,6 +32,50 @@ flowchart LR
   classDef state fill:#F3E8FF,stroke:#8863B2,color:#35204C
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### ServiceSettingsService
+
+```mermaid
+flowchart LR
+  JdbcServiceSettingsRepository["JdbcServiceSettingsRepository"]
+  ServiceSettingsController["ServiceSettingsController"]
+  ServiceSettingsRepository["ServiceSettingsRepository"]
+  ServiceSettingsService["ServiceSettingsService"]
+  ServiceSettingsController -->|호출| ServiceSettingsService
+  ServiceSettingsService -->|사용| ServiceSettingsRepository
+  JdbcServiceSettingsRepository -.->|구현| ServiceSettingsRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ServiceSettingsController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class ServiceSettingsService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ServiceSettingsRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcServiceSettingsRepository infrastructure
+```
+
+### IssueAccessService
+
+```mermaid
+flowchart LR
+  IssueAccessRepository["IssueAccessRepository"]
+  IssueAccessService["IssueAccessService"]
+  JdbcIssueAccessRepository["JdbcIssueAccessRepository"]
+  IssueAccessService -->|사용| IssueAccessRepository
+  JdbcIssueAccessRepository -.->|구현| IssueAccessRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class IssueAccessService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class IssueAccessRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcIssueAccessRepository infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인이 가져다 쓰는 타입:

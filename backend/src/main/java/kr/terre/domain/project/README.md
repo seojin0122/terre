@@ -41,6 +41,57 @@ flowchart LR
   class MonitoringValueSource,UploadKind state
 ```
 
+## 계층 연결 예시
+
+파랑은 Controller, 초록은 Service, 노랑은 model 포트, 보라는 인프라 어댑터다.
+실선은 호출·사용, 점선은 포트 구현을 뜻한다. 복잡한 도메인은 대표 연결만 표시한다.
+
+### ObservationService
+
+```mermaid
+flowchart LR
+  JdbcObservationRepository["JdbcObservationRepository"]
+  ObservationController["ObservationController"]
+  ObservationRepository["ObservationRepository"]
+  ObservationService["ObservationService"]
+  ProjectRepository["ProjectRepository"]
+  ProjectRepositoryAdapter["ProjectRepositoryAdapter"]
+  ObservationController -->|호출| ObservationService
+  ObservationService -->|사용| ObservationRepository
+  JdbcObservationRepository -.->|구현| ObservationRepository
+  ObservationService -->|사용| ProjectRepository
+  ProjectRepositoryAdapter -.->|구현| ProjectRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ObservationController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class ObservationService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ObservationRepository,ProjectRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class JdbcObservationRepository,ProjectRepositoryAdapter infrastructure
+```
+
+### ProjectService
+
+```mermaid
+flowchart LR
+  ProjectController["ProjectController"]
+  ProjectRepository["ProjectRepository"]
+  ProjectRepositoryAdapter["ProjectRepositoryAdapter"]
+  ProjectService["ProjectService"]
+  ProjectController -->|호출| ProjectService
+  ProjectService -->|사용| ProjectRepository
+  ProjectRepositoryAdapter -.->|구현| ProjectRepository
+  classDef presentation fill:#E8F0FE,stroke:#5278B7,color:#172B4D
+  class ProjectController presentation
+  classDef application fill:#E8F5E9,stroke:#5C9361,color:#173B20
+  class ProjectService application
+  classDef port fill:#FFF3D6,stroke:#B98725,color:#493000
+  class ProjectRepository port
+  classDef infrastructure fill:#F3E8FF,stroke:#8863B2,color:#35204C
+  class ProjectRepositoryAdapter infrastructure
+```
+
 ## 다른 도메인과의 연결
 
 이 도메인의 타입을 가져다 쓰는 곳:
