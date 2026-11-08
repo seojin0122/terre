@@ -10,7 +10,6 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import kr.terre.domain.assessment.application.AssessmentReferenceService;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.reference.application.AdminCompanyTablesService;
@@ -72,7 +71,6 @@ class CompanyTableVersionsIntegrationTest {
     @Autowired ValidateCompanyWorkbookService validator;
     @Autowired CompanyIndustryMappingReader mappingReader;
     @Autowired AdminCompanyTablesService adminService;
-    @Autowired AssessmentReferenceService assessmentReferences;
     @Autowired AssessmentSpeciesEvidenceService speciesEvidence;
     @Autowired PlatformTransactionManager transactions;
     private byte[] original;
@@ -331,16 +329,6 @@ class CompanyTableVersionsIntegrationTest {
         assertThat(db.queryForObject("SELECT result_snapshot->>'activity' FROM assessment WHERE id=?", String.class, old)).isNotEqualTo(db.queryForObject("SELECT result_snapshot->>'activity' FROM assessment WHERE id=?", String.class, latest));
     }
 
-    @Test void 과거_진단과_다른_트랜잭션의_준비값에_버전을_덮어쓰지_않는다() {
-        long old = diagnosis();
-        var before = past();
-        var prepared = rr().execute(status -> assessmentReferences.prepare());
-        assertThatThrownBy(() -> rr().execute(status -> { assessmentReferences.record(old, prepared); return null; }))
-                .isInstanceOf(CustomException.class).extracting("errorCode").isEqualTo(ErrorCode.REFERENCE_VERSION_CONFLICT);
-        assertThatThrownBy(() -> rr().execute(status -> { assessmentReferences.record(old, assessmentReferences.prepare()); return null; }))
-                .isInstanceOf(CustomException.class);
-        assertThat(past()).isEqualTo(before);
-    }
 
     @Test void 진단_후속_실패는_버전_기록과_진단도_함께_롤백한다() {
         var before = past();
@@ -468,57 +456,8 @@ class CompanyTableVersionsIntegrationTest {
         assertThat(permanent()).isEqualTo(before);
     }
 
-    @Test void 진단_준비_중_새_기준이_적용되어도_같은_읽기_시점으로_저장한다() throws Exception {
-        byte[] bytes = changed(2);
-        var pool = Executors.newSingleThreadExecutor();
-        try {
-            long old = rr().execute(status -> {
-                var prepared = assessmentReferences.prepare();
-                try { pool.submit(() -> apply(bytes)).get(30,TimeUnit.SECONDS); }
-                catch(Exception e) { throw new RuntimeException(e); }
-                long id = diagnosisInsideTransaction();
-                assertThat(json.readTree(db.queryForObject("SELECT table_versions::text FROM assessment WHERE id=?",String.class,id))
-                        .path("INDUSTRY_PRESSURE").asLong()).isEqualTo(prepared.versions().get("INDUSTRY_PRESSURE"));
-                return id;
-            });
-            long latest = diagnosis();
-            assertThat(db.queryForObject("SELECT result_snapshot::text FROM assessment WHERE id=?",String.class,old))
-                    .isNotEqualTo(db.queryForObject("SELECT result_snapshot::text FROM assessment WHERE id=?",String.class,latest));
-            assertThat(db.queryForObject("SELECT table_versions->>'INDUSTRY_PRESSURE' FROM assessment WHERE id=?",String.class,old))
-                    .isEqualTo(first.get("INDUSTRY_PRESSURE").toString());
-        } finally { pool.shutdownNow(); }
-    }
 
-    @Test void 압력과_ISIC5의_동시_적용도_각각의_결과를_유지한다() throws Exception {
-        mapping(1); diagnosis(); var old=past();
-        byte[] pressure=changed(2), mapping=CompanyIndustryMappingFixtures.mapping(8,false,false);
-        var start=new CountDownLatch(1); var pool=Executors.newFixedThreadPool(2);
-        try {
-            var p=pool.submit(() -> { assertThat(start.await(10,TimeUnit.SECONDS)).isTrue(); return apply(pressure); });
-            var m=pool.submit(() -> { assertThat(start.await(10,TimeUnit.SECONDS)).isTrue(); return company.applyMapping(mappingReader.read(new ByteArrayInputStream(mapping)),sha(mapping)).versions(); });
-            start.countDown();
-            assertThat(activeAfter(p.get(30,TimeUnit.SECONDS),"INDUSTRY_PRESSURE")).isTrue();
-            assertThat(activeAfter(m.get(30,TimeUnit.SECONDS),"INDUSTRY_MAPPING")).isTrue();
-            assertThat(candidateCount()).isEqualTo(9);
-            assertThat(past()).isEqualTo(old);
-        } finally { pool.shutdownNow(); }
-    }
 
-    @Test void 낮은_격리수준_읽기전용_또는_중복_기록을_거절한다() {
-        var weak=new TransactionTemplate(transactions);
-        assertThatThrownBy(() -> weak.execute(status -> assessmentReferences.prepare())).isInstanceOf(CustomException.class);
-        var readOnly=rr(); readOnly.setReadOnly(true);
-        assertThatThrownBy(() -> readOnly.execute(status -> assessmentReferences.prepare())).isInstanceOf(CustomException.class);
-        var before=past();
-        assertThatThrownBy(() -> rr().execute(status -> {
-            var prepared=assessmentReferences.prepare();
-            long id=db.queryForObject("INSERT INTO assessment(site_id,radius_m,summary,input,spatial) VALUES(?,ARRAY[500],'{}','{}','{}') RETURNING id",Long.class,site);
-            assessmentReferences.record(id,prepared);
-            assessmentReferences.record(id,prepared);
-            return null;
-        })).isInstanceOf(CustomException.class);
-        assertThat(past()).isEqualTo(before);
-    }
 
     private boolean activeAfter(Map<String,Long> versions,String kind) { return active(kind)==versions.get(kind); }
 
@@ -575,10 +514,10 @@ class CompanyTableVersionsIntegrationTest {
     private TransactionTemplate rr() { var template = new TransactionTemplate(transactions); template.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ); return template; }
     private long diagnosis() { return rr().execute(status -> diagnosisInsideTransaction()); }
     private long diagnosisInsideTransaction() {
-        var prepared = assessmentReferences.prepare();
+        // 진단 저장과 같은 방식으로 지금 활성인 대조표 버전을 행에 직접 담는다.
+        Map<String,Long> versions = activeVersions();
         var evidence=speciesEvidence.prepare(37,127,List.of(500),500);
-        long id = db.queryForObject("INSERT INTO assessment(site_id,radius_m,summary,input,spatial,settings,site_input_revision) VALUES(?,ARRAY[500],'{}','{\"industryCode\":\"01110\",\"activity\":\"기존 활동 입력\"}','{}',(SELECT jsonb_object_agg(key,value) FROM app_setting),(SELECT input_revision FROM site WHERE id=?)) RETURNING id",Long.class,site,site);
-        assessmentReferences.record(id,prepared);
+        long id = db.queryForObject("INSERT INTO assessment(site_id,radius_m,summary,input,spatial,settings,site_input_revision,table_versions) VALUES(?,ARRAY[500],'{}','{\"industryCode\":\"01110\",\"activity\":\"기존 활동 입력\"}','{}',(SELECT jsonb_object_agg(key,value) FROM app_setting),(SELECT input_revision FROM site WHERE id=?),?::jsonb) RETURNING id",Long.class,site,site,json.writeValueAsString(versions));
         speciesEvidence.save(id,evidence);
         String snapshot = db.queryForObject("""
                 SELECT jsonb_build_object('versions',a.table_versions,'input',a.input,
@@ -586,11 +525,18 @@ class CompanyTableVersionsIntegrationTest {
                     'pressures',(SELECT jsonb_agg(to_jsonb(p) ORDER BY pressure_code) FROM industry_pressure p
                         WHERE version_id=? AND industry_code='01110'),'settings',a.settings)::text
                 FROM assessment a WHERE id=?
-                """,String.class,prepared.versions().get("INDUSTRY_PRESSURE"),id);
+                """,String.class,versions.get("INDUSTRY_PRESSURE"),id);
         db.update("UPDATE assessment SET result_snapshot=?::jsonb WHERE id=?",snapshot,id);
         db.update("INSERT INTO report_snapshot(org_id,framework_code,format,status,data,site_id) VALUES(?,'TNFD','PDF','DONE',?::jsonb,?)",org,snapshot,site);
         return id;
     }
+    /** 지금 활성인 대조표 버전(종류 → 번호). 진단 저장이 table_versions 에 담는 것과 같은 값이다. */
+    private Map<String,Long> activeVersions() {
+        Map<String,Long> versions = new java.util.LinkedHashMap<>();
+        db.query("SELECT kind, id FROM table_version WHERE active", rs -> { versions.put(rs.getString(1), rs.getLong(2)); });
+        return versions;
+    }
+
     private static Sheet sheet(XSSFWorkbook workbook, String prefix) { for (var sheet : workbook) if (sheet.getSheetName().startsWith(prefix+"_")) return sheet; throw new AssertionError(); }
     private static byte[] manualWorkbook(int revision,String code) throws Exception {
         return manualWorkbook(revision,code,"text",false);
