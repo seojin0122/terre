@@ -156,6 +156,8 @@ python3 scripts/tests/nginx_proxy_regression.py --slow
 
 기본 실행은 33/500MiB PDF 전달, PDF 500MiB+1·CSV 30MiB+1 거절, 전체 요청 502MiB·502MiB+1, query·쿠키·Set-Cookie·no-store 보존을 확인한다. `--slow`는 설정 시간을 줄이지 않고 실제 303초 응답의 200과 935초 지연 요청의 약 930초 504를 병렬 검사하므로 약 16분이 걸린다. CI의 `nginx-proxy-test`는 기본 경계 검사이며, 장시간 검사 결과는 별도 기록한다. `docs-check`만 통과한 CI는 프록시 기능 검증 근거가 아니다.
 
+2026-11-09 자체 검사 결과: 기본 경계 검사 7건 통과(JUnit failures=0), 기존 Backend `UploadServiceTest` 7건 통과(failures=0, errors=0). 동일한 호스트·Web 프록시 설정으로 실제 지연을 준 `--slow` 검사에서 303초 요청은 **303.004초에 200**, 935초 무응답 요청은 **930.101초에 504**로 종료됐다. 합성 upstream의 파일별 제한 모사와 기존 Backend 단위 검사를 각각 수행한 결과이며, 실제 Backend까지 연결한 500MiB multipart 통합 검사나 회사 PDF·유료 AI 검증 결과로 확대하지 않는다. HTTP 앞단은 실제 체인을 실행했고 HTTPS 예시는 제한 설정값만 검사했으며 TLS 연결 시험은 포함하지 않았다. 새 MR head의 필수 CI 판정은 이 자체 검사와 별도로 확인해야 한다.
+
 ## DB 백업 (S15P31C107-124)
 `scripts/backup-db.sh` 가 실행 중인 db 컨테이너(`terre-service-db-1`)에서 `pg_dump --no-owner | gzip` 으로 `~/app/backups/<DB>_<날짜>.sql.gz` 를 만들고 7일 지난 파일을 지운다. 쓰는 중에는 실행마다 다른 임시 파일(`.partial.XXXXXX`)에 받았다가 끝나면 이름을 바꾸므로 중간에 끊긴 파일이 백업으로 남지 않고, `flock` 으로 한 번에 하나만 실행되므로 cron 과 수동 실행이 겹쳐도 같은 파일을 두 번 쓰지 않는다(겹치면 두 번째는 "이미 실행 중" 으로 종료 코드 1). 서버의 `~/app/scripts/backup-db.sh` 는 저장소 파일을 복사한 것이라 바꾸면 다시 복사한다.
 
