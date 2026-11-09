@@ -1,6 +1,6 @@
 # 부하 테스트 (S15P31C107-126)
 
-배포 서버(EC2 1대 · compose 5개 서비스)가 동시 사용자를 몇 명까지 버티는지, 어느 컨테이너가 먼저 포화되는지 재는 절차와 결과.
+배포 서버(EC2 1대 · compose 6개 서비스: db·redis·rustfs·backend·screening·web)가 동시 사용자를 몇 명까지 버티는지, 어느 컨테이너가 먼저 포화되는지 재는 절차와 결과.
 스크립트·실행법은 `scripts/loadtest/README.md`. 결과 수치는 측정 후 아래 "결과" 절에 채움.
 
 ## 측정 계획
@@ -82,7 +82,7 @@ powershell -File scripts/loadtest/run.ps1 -Hold 3m        # 11/12 본 측정은 
 
 run.ps1 이 하는 일:
 
-1. `/api/v1/layers` 200(backend·DB 를 거치는 요청. 첫 화면 `/` 은 nginx 가 파일만 줘서 backend 가 죽어도 200 이라 쓰지 않음), 컨테이너 5개 정상, 재시작 횟수·CPU 크레딧 상태 기록 → 파이프라인·공지 확인 후 `y` 입력
+1. `/api/v1/layers` 200(backend·DB 를 거치는 요청. 첫 화면 `/` 은 nginx 가 파일만 줘서 backend 가 죽어도 200 이라 쓰지 않음), Compose 서비스 6개(db·redis·rustfs·backend·screening·web) 정상, 재시작 횟수·CPU 크레딧 상태 기록 → 파이프라인·공지 확인 후 `y` 입력
 2. 한가할 때 layers 응답시간을 5번 재서 기준값으로 저장(회복 판정에 씀)
 3. 서버에서 `monitor.sh` 백그라운드 실행 (`docker stats` 약 1~2초 간격, DB 연결·실행 중 쿼리·잠금 대기 5초 간격, 시각은 UTC)
 4. 테스트 계정·사업장 준비(이미 있으면 건너뜀). 비밀번호는 루트 `.env` 의 `LOADTEST_PASSWORD`(없으면 만들어 적음, 커밋 안 됨)
