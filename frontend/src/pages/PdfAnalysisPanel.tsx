@@ -443,7 +443,7 @@ export function CandidateCard({ candidate: c, def, active = false, onToggle, dra
 }
 
 /** 원문 쪽 그림 · OCR 위치 · 범위 등록. 원문을 연 뒤에만 새 등록을 보낸다 */
-function CandidateReview({ analysis, candidate: c, canRegister, siteId, mismatch, onMismatch }: {
+export function CandidateReview({ analysis, candidate: c, canRegister, siteId, mismatch, onMismatch }: {
   analysis: PdfAnalysis;
   candidate: PdfCandidate;
   canRegister: boolean;
@@ -464,6 +464,8 @@ function CandidateReview({ analysis, candidate: c, canRegister, siteId, mismatch
   const hasRanges = c.visualRanges.length > 0;
   const [registered, setRegistered] = useState<{ data?: RangeEvidence; none?: boolean; error?: string } | null>(null);
   const [rev, setRev] = useState(0);
+  /** 등록 조회 순번. 등록 POST 가 성공하면 그보다 먼저 보낸 조회 응답은 버린다(늦은 404 가 등록 표시를 덮지 않게) */
+  const [readGate] = useState(createGate);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -472,9 +474,11 @@ function CandidateReview({ analysis, candidate: c, canRegister, siteId, mismatch
   useEffect(() => {
     if (!hasRanges || !('siteId' in site)) return;
     let live = true;
+    const token = readGate.next();
+    const current = () => live && readGate.isCurrent(token);
     screeningApi.rangeEvidence(analysis.id, c.ordinal, siteForRead)
-      .then(data => live && setRegistered({ data }))
-      .catch(e => live && setRegistered(isNotRegistered(e) ? { none: true } : { error: analysisErrorMessage(e, 'rangeRead') }));
+      .then(data => current() && setRegistered({ data }))
+      .catch(e => current() && setRegistered(isNotRegistered(e) ? { none: true } : { error: analysisErrorMessage(e, 'rangeRead') }));
     return () => { live = false; };
     // site 객체는 매번 새로 만들어지므로 사업장 번호로만 다시 받는다
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -497,6 +501,7 @@ function CandidateReview({ analysis, candidate: c, canRegister, siteId, mismatch
     setError(null);
     try {
       const data = await screeningApi.registerRanges(analysis.id, c.ordinal, [...picked].sort((a, b) => a - b), site.siteId);
+      readGate.next();
       setRegistered({ data });
     } catch (e) {
       setError(analysisErrorMessage(e, 'range'));
