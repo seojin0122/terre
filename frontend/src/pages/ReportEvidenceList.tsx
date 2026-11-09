@@ -45,7 +45,8 @@ export function ReportEvidenceList({
   /** 바뀌면(근거 · 이유를 저장하면) 다시 받는다. 다시 받는 동안에는 받아 둔 목록을 그대로 보여 줘서 펼친 항목이 접히지 않는다 */
   rev?: number;
   /** 펼친 항목 아래에 붙일 버튼(#82). 없으면 비워 둔다 */
-  renderAction?: (item: ReportItem, siteId?: number) => ReactNode;
+  /** items 는 같은 공시 기준의 전체 근거항목(PDF 분석에서 같이 고를 지표 #158) */
+  renderAction?: (item: ReportItem, siteId?: number, items?: ReportItem[]) => ReactNode;
   /** 같은 공시 기준·유효한 단계 연결을 확인한 뒤 전달하는 근거항목 ID */
   preparingEvidence?: number | null;
   focusReady?: boolean;
@@ -125,7 +126,7 @@ function ItemBrowser({
   cls: EvidenceClass | null;
   onStatus: (v: ItemStatus | null) => void;
   onClass: (v: EvidenceClass | null) => void;
-  renderAction?: (item: ReportItem, siteId?: number) => ReactNode;
+  renderAction?: (item: ReportItem, siteId?: number, items?: ReportItem[]) => ReactNode;
   preparingEvidence?: number;
   focusReady: boolean;
 }) {
@@ -176,8 +177,8 @@ function ItemBrowser({
               <ul className="item-list ind-table">
                 {g.items.map(it => (
                   <ReportEvidenceCard key={`${it.id}:${preparingEvidence === it.id}`} it={it}
-                    action={it.rule === 'corp' && it.siteScoped ? undefined : renderAction?.(it)}
-                    renderSiteAction={it.rule === 'corp' && it.siteScoped && renderAction ? siteId => renderAction(it, siteId) : undefined}
+                    action={it.rule === 'corp' && it.siteScoped ? undefined : renderAction?.(it, undefined, all)}
+                    renderSiteAction={it.rule === 'corp' && it.siteScoped && renderAction ? siteId => renderAction(it, siteId, all) : undefined}
                     preparing={preparingEvidence === it.id} focusReady={focusReady} />
                 ))}
               </ul>
