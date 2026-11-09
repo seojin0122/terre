@@ -17,6 +17,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -220,11 +222,57 @@ class AssessmentPathConsistencyIntegrationTest {
                 .isFalse();
     }
 
-    /** 분석 반경과 기준 반경을 바꾼다. 최소 공개 반경은 5km 로 고정한다. */
+    /** 기준 반경을 바꾼다. 분석 반경은 기본값(1,5,10km), 최소 공개 반경은 5km 로 고정한다. */
     void radii(String coreKm) {
-        db.update("INSERT INTO app_setting(key,value) VALUES ('analysis.radii_km','1,5,10'),"
+        radii("1,5,10", coreKm);
+    }
+
+    /** 분석 반경과 기준 반경을 바꾼다. 최소 공개 반경은 5km 로 고정한다. */
+    void radii(String radiiKm, String coreKm) {
+        db.update("INSERT INTO app_setting(key,value) VALUES ('analysis.radii_km',?),"
                 + "('analysis.core_radius_km',?),('species.min_display_radius_km','5') "
-                + "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", coreKm);
+                + "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value", radiiKm, coreKm);
+    }
+
+    /**
+     * 분석 반경 설정의 순서·중복이 달라도 진단 저장과 종 근거가 같은 반경 목록을 써야 한다.
+     *
+     * <p>진단은 설정을 적힌 순서 그대로 {@code assessment.radius_m} 에 넣는데, 종 근거는 같은 설정을
+     * 정렬·중복 제거해서 쓰고, 저장할 때 두 배열이 같은지 비교한다({@code a.radius_m=?::integer[]}).
+     * 같은 설정을 두 경로가 따로 다듬으면 배열이 달라져 진단 저장 자체가 거절된다.
+     *
+     * <p>사업장 주변 조회({@code SiteNearbyRadii})도 정렬·중복 제거한 목록을 쓴다. 그래서 기대값도 그 목록이다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"10,5,1", "1,5,5,10"})
+    void 분석_반경의_순서나_중복이_달라도_진단과_종_근거가_같은_반경_목록을_쓴다(String radiiKm) {
+        radii(radiiKm, "5");
+        species("T0004", "합성 멸종위기종 넷", "I", 35.001, 127.001);
+
+        // 1) 저장이 거절되지 않아야 한다. 어긋나면 여기서 SPECIES_EVIDENCE_CONFLICT 로 터진다.
+        long id = service.saveAssessment(ADMIN, 1).id();
+
+        // 2) 진단 행의 반경과 설정 스냅샷의 반경이 같은 정렬·중복 제거 목록이다.
+        assertThat(db.queryForObject("SELECT array_to_string(radius_m, ',') FROM assessment WHERE id=?", String.class, id))
+                .as("assessment.radius_m (설정 '%s')", radiiKm)
+                .isEqualTo("1000,5000,10000");
+        assertThat(db.queryForObject("SELECT settings->>'radiiM' FROM assessment WHERE id=?", String.class, id))
+                .as("assessment.settings.radiiM (설정 '%s')", radiiKm)
+                .isEqualTo("[1000, 5000, 10000]");
+
+        // 3) 종 근거가 실제로 남았고, 근거마다 붙은 반경이 진단 행의 반경 목록 안에 있다.
+        assertThat(db.queryForObject("SELECT summary->'speciesEvidence' IS NOT NULL FROM assessment WHERE id=?",
+                Boolean.class, id))
+                .as("요약에 남아 있어야 할 종 근거(speciesEvidence)")
+                .isTrue();
+        assertThat(db.queryForObject("""
+                SELECT count(*) FROM spatial_finding f JOIN assessment a ON a.id=f.assessment_id
+                WHERE f.assessment_id=? AND f.kind='SPECIES' AND f.radius_m = ANY(a.radius_m)
+                """, Long.class, id))
+                .as("진단 행의 반경 목록 안에 있는 종 근거 행 수")
+                .isPositive()
+                .isEqualTo(db.queryForObject(
+                        "SELECT count(*) FROM spatial_finding WHERE assessment_id=? AND kind='SPECIES'", Long.class, id));
     }
 
     /**
