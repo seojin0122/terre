@@ -10,6 +10,7 @@ import kr.terre.domain.assessment.presentation.AssessmentResponse;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import kr.terre.global.security.actor.MemberRole;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -297,17 +298,36 @@ class AssessmentPathConsistencyIntegrationTest {
     void 저장_직후_돌려준_요약과_다시_읽은_요약이_같다() {
         radii("5");
         species("T0003", "합성 멸종위기종 셋", "I", 35.001, 127.001);
+        // 검토에서 이 종을 후보유지(KEEP)로 승인해 둔다. 그래야 종 근거 SQL 이 요약에 승인 종 수(endangeredVerified)와
+        // Verified 문장을 더한다 — 반환값에서 빠지기 쉬운 칸이 바로 이 둘이라, 실제로 생기게 해 놓고 비교한다.
+        keep("T0003", "합성 멸종위기종 셋");
 
         var saved = service.saveAssessment(ADMIN, 1);
         var reread = service.latest(ADMIN, 1).orElseThrow();
 
-        // 전제 — 다시 읽은 쪽에는 종 근거가 들어 있다. 없으면 이 비교가 아무것도 증명하지 않는다.
+        // 전제 — 다시 읽은 쪽에는 종 근거와 승인 결과가 들어 있다. 없으면 이 비교가 아무것도 증명하지 않는다.
         assertThat(reread.summary())
                 .as("전제: 다시 읽은 요약에 들어 있어야 할 종 근거")
                 .containsKey("speciesEvidence");
+        assertThat(((Number) reread.summary().get("endangeredVerified")).longValue())
+                .as("전제: 다시 읽은 요약의 승인 보호종 수")
+                .isEqualTo(1L);
+        assertThat(reread.summary().get("locationReasons")).asInstanceOf(InstanceOfAssertFactories.LIST)
+                .as("전제: 다시 읽은 요약의 위치 근거에 들어 있어야 할 승인(Verified) 문장")
+                .contains(VERIFIED_REASON);
 
+        // 본론 — 저장 직후 돌려준 요약이 승인 수·Verified 문장까지 다시 읽은 것과 같아야 한다.
         assertThat(saved.summary())
                 .as("저장 직후 돌려준 요약 — 다시 읽은 것과 같아야 한다")
                 .isEqualTo(reread.summary());
+    }
+
+    /** 종 근거가 승인 보호종이 1종일 때 요약의 위치 근거에 더하는 문장. */
+    static final String VERIFIED_REASON = "그중 1종은 컨설턴트가 검토 · 승인한 근거가 있습니다(Verified)";
+
+    /** 사업장이 있는 읍면동에서 이 종의 후보를 후보유지(KEEP)로 승인해 둔다. species() 로 읍면동을 먼저 깔아야 한다. */
+    void keep(String ktsn, String name) {
+        db.update("INSERT INTO species_candidate(region_code,ktsn,species_name,source_kind,source_label,source_ref,status) "
+                + "VALUES('TESTEMD',?,?,'PUBLIC_RECORD','합성 공개자료',?,'KEEP')", ktsn, name, ktsn);
     }
 }
