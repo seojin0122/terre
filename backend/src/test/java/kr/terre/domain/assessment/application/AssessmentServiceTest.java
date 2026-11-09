@@ -131,6 +131,14 @@ class AssessmentServiceTest {
      * <p>종 근거를 먼저 써야 해서 진단 행은 스냅샷 없이 만들고, 스냅샷은 {@code attachResultSnapshot}
      * 으로 따로 붙인다. 그래서 {@code NewAssessment.resultSnapshot()} 이 아니라 여기서 본다.
      */
+    /** 진단 저장이 pressure_result 표에 넘긴 행을 꺼낸다. */
+    @SuppressWarnings("unchecked")
+    private List<AssessmentRepository.PressureResultRow> savedPressureRows(long assessmentId) {
+        var captor = ArgumentCaptor.forClass(List.class);
+        verify(repository).savePressureResults(org.mockito.ArgumentMatchers.eq(assessmentId), captor.capture());
+        return captor.getValue();
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> attachedResultSnapshot(long assessmentId) {
         var captor = ArgumentCaptor.forClass(Map.class);
@@ -514,6 +522,61 @@ class AssessmentServiceTest {
         var view = service.saveAssessment(actor, 9L);
 
         // 검증(Then): 발전원 맵을 안 썼고(업종 맵 사용) encoreRows>=2 이므로 복수 활동으로 표시돼야 한다.
+        @SuppressWarnings("unchecked")
+        var industrySummary = (Map<String, Object>) view.summary().get("industry");
+        assertThat(industrySummary.get("multiActivity")).isEqualTo(true);
+    }
+
+    @Test
+    void 발전원을_골랐고_그_대조표가_있으면_압력_출처를_발전원으로_남긴다() {
+        // 준비(Given): 업종은 ENCORE 활동이 둘(encoreRows=2)이지만, 사업장이 발전원 COAL 을 골랐고 대조표 행도 있다.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        givenSavableSite(actor, "H4", new BigDecimal("0.800"));
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", "COAL", 5L));
+        given(repository.energySourceRows("COAL"))
+                .willReturn(List.of(new EnergySourceRow("COAL", "CLIMATE", "H3", new BigDecimal("0.600"))));
+        given(industries.findByCode("35112"))
+                .willReturn(Optional.of(new IndustryMatch("35112", "섬유제품 제조업", List.of(), 2, null)));
+
+        // 실행(When)
+        var view = service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 계산에 쓴 발전원 맵이 그대로 출처로 남는다 — 표(pressure_result)와 결과 스냅샷 모두.
+        assertThat(savedPressureRows(100L)).extracting(AssessmentRepository.PressureResultRow::source)
+                .containsExactly("COAL");
+        @SuppressWarnings("unchecked")
+        var pressureSnapshot = (List<Map<String, Object>>) view.resultSnapshot().get("pressures");
+        assertThat(pressureSnapshot).extracting(row -> row.get("source")).containsExactly("COAL");
+        assertThat(pressureSnapshot).extracting(row -> row.get("level")).containsExactly("H3");
+        // 발전원 맵을 썼으므로 업종-ENCORE 연결과 무관하다 — 복수 활동으로 표시하지 않는다.
+        @SuppressWarnings("unchecked")
+        var industrySummary = (Map<String, Object>) view.summary().get("industry");
+        assertThat(industrySummary.get("multiActivity")).isEqualTo(false);
+    }
+
+    @Test
+    void 발전원을_골랐어도_그_대조표가_없으면_압력_출처를_업종으로_남긴다() {
+        // 준비(Given): 발전원 COAL 을 골랐지만 그 발전원의 대조표 행이 하나도 없다. 업종은 ENCORE 활동이 둘이다.
+        Actor actor = new Actor(7L, MemberRole.CORP, 3L);
+        givenSavableSite(actor, "H4", new BigDecimal("0.800"));
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", "COAL", 5L));
+        given(repository.energySourceRows("COAL")).willReturn(List.of());
+        given(industries.findByCode("35112"))
+                .willReturn(Optional.of(new IndustryMatch("35112", "섬유제품 제조업", List.of(), 2, null)));
+
+        // 실행(When)
+        var view = service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 계산은 업종 맵으로 돌아갔으므로 출처도 INDUSTRY 다. 발전원 코드를 적으면 안 된다.
+        assertThat(savedPressureRows(100L)).extracting(AssessmentRepository.PressureResultRow::source)
+                .containsExactly("INDUSTRY");
+        @SuppressWarnings("unchecked")
+        var pressureSnapshot = (List<Map<String, Object>>) view.resultSnapshot().get("pressures");
+        assertThat(pressureSnapshot).extracting(row -> row.get("source")).containsExactly("INDUSTRY");
+        assertThat(pressureSnapshot).extracting(row -> row.get("level")).containsExactly("H4");
+        // 업종 맵을 썼고 ENCORE 활동이 둘이므로 복수 활동으로 표시한다.
         @SuppressWarnings("unchecked")
         var industrySummary = (Map<String, Object>) view.summary().get("industry");
         assertThat(industrySummary.get("multiActivity")).isEqualTo(true);
