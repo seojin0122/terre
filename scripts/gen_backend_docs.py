@@ -548,6 +548,8 @@ def main():
     domains = {path.name for path in DOMAIN_ROOT.iterdir() if path.is_dir()}
     if domains != set(NAMES):
         raise ValueError(f"도메인 이름 목록을 확인하세요: {sorted(domains ^ set(NAMES))}")
+    if set(DESCRIPTIONS) != set(NAMES):
+        raise ValueError(f"DESCRIPTIONS 에 도메인 설명을 맞춰 넣으세요: {sorted(set(DESCRIPTIONS) ^ set(NAMES))}")
     counts, imports, direct_inner_imports = scan()
     if not root_only:
         for domain in sorted(NAMES):
