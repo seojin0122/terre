@@ -24,6 +24,7 @@ lab.ssafy.com (GitLab)                 ssafy.atlassian.net (Jira)
 .gitlab-ci.yml                 CI/CD 파이프라인
 docker-compose.yml             db · redis · backend · screening · web (개발: `up -d db redis`, 전체: `--profile app`)
 .env.example                   .env 템플릿 (배포용 키 2개 포함)
+backend/README.md              백엔드 도메인 구조 · 의존관계 다이어그램 (도메인별 계층 연결 예시로 연결)
 backend/Dockerfile             Spring Boot 멀티스테이지 빌드
 frontend/Dockerfile, nginx.conf  React 빌드 + nginx 서빙, /api 프록시
 screening/Dockerfile           Python 3.12 FastAPI 파일 분석
@@ -41,6 +42,7 @@ docs/팀원 가이드.md, docs/인프라 구성 현황.md
 
 ## 팀원은 여기부터
 - [docs/팀원 가이드.md](docs/팀원%20가이드.md) — 클론, 처음 설정, 작업 흐름, 로컬 실행
+- [backend/README.md](backend/README.md) — **백엔드 구조 지도**. 도메인 15개의 의존관계와 계층 규칙, 도메인별 계층 연결 예시
 - [docs/04-branch-convention.md](docs/04-branch-convention.md) — **협업 규칙 원본** (브랜치 · 커밋 · MR · 그래프)
 - AI 도구를 쓴다면 [AGENTS.md](AGENTS.md) (Claude Code 는 CLAUDE.md 로 자동 연결)
 

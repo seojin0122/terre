@@ -128,27 +128,27 @@ ISIC5 도입 전에는 압력 복원 시 ISIC4 연결도 복원하고, 도입 �
 
 ## 81번 진단 저장 연결
 
-`AssessmentReferenceService`는 운영 진단 실행 API가 사용할 내부 메서드를 제공한다.
+진단 저장은 `AssessmentService.saveAssessment()` 하나의 쓰기 `REPEATABLE_READ` 트랜잭션에서 한다.
+대조표 버전은 별도 준비·기록 단계 없이, 이 트랜잭션 안에서 `CurrentReferenceVersions.active()`로 읽어
+새 진단 행에 함께 담는다.
 
-1. 기존 사업장 권한·입력 버전 잠금과 함께 쓰기 `REPEATABLE_READ` 또는 `SERIALIZABLE` 트랜잭션을 시작한다.
-2. `prepare()`로 압력·활동·공시 및 적용된 ISIC5의 유효 버전 번호를 확보한다. 압력과 활동이 없으면 거절한다.
-3. 같은 읽기 시점에서 해당 버전으로 계산하고 당시 사업장 입력·설정·활동 속성·결과를 기존 진단 저장 경로에 넣는다.
-4. 새 `assessment`를 INSERT한 뒤 같은 트랜잭션에서 `record(id, prepared)`를 호출한다.
-5. 기존 결과 고정·보고서 생성 경로는 당시 저장값을 사용한다. 기존 진단을 현재 대조표로 다시 계산하지 않는다.
+1. 기존 사업장 권한·입력 버전 잠금과 함께 쓰기 `REPEATABLE_READ` 트랜잭션을 시작한다.
+2. `CurrentReferenceVersions.active()`로 압력·활동·공시 및 적용된 ISIC5의 유효 버전 번호를 읽는다.
+3. 같은 읽기 시점에서 해당 버전으로 계산하고, 당시 사업장 입력·설정·결과와 함께
+   `NewAssessment.tableVersions`에 그 버전 번호를 담아 새 `assessment`를 INSERT한다.
+4. 결과 고정·보고서 생성 경로는 당시 저장값을 사용한다. 기존 진단을 현재 대조표로 다시 계산하지 않는다.
 
 ```java
-// 진단 실행 서비스의 쓰기 REPEATABLE_READ 트랜잭션 내부
-var prepared = assessmentReferences.prepare();
-// prepared.versions()의 번호로 계산하고 당시 입력·설정·결과와 새 진단을 저장한다.
-assessmentReferences.record(assessmentId, prepared);
-// 나머지 결과 저장 후 기존 freezeResult 호출
+// AssessmentService.saveAssessment() 의 쓰기 REPEATABLE_READ 트랜잭션 내부
+Map<String, Object> versions = new HashMap<>(tableVersions.active());
+// versions 의 번호로 계산하고 당시 입력·설정·결과와 함께 새 진단을 저장한다.
+repository.saveAssessment(new NewAssessment(siteId, memberId, versions, ...));
 ```
 
-`record`는 같은 DB 트랜잭션에서 생성했고 아직 결과를 고정하지 않은 빈 버전의 새 진단에만 허용한다.
-다른 트랜잭션의 준비값·낮은 격리 수준·읽기 전용·중복·과거 진단 덮어쓰기를 거절한다.
-HTTP에서 준비값을 받거나 별도 요청·스레드로 전달하지 않는다. develop에 반영된 61번의
-`AssessmentSpeciesEvidenceService`도 같은 실행 트랜잭션에서 결과 고정 전에 호출한다.
-이번 연결 테스트는 두 실제 모듈을 함께 준비·저장한 뒤 결과를 고정하며 작업 브랜치 간 merge는 하지 않았다.
+버전 번호는 진단 행과 같은 INSERT 로 저장되므로, 다른 트랜잭션의 값이 섞이거나 과거 진단의 버전이
+덮어써지는 경로가 없다. HTTP 에서 버전 번호를 받거나 별도 요청·스레드로 전달하지 않는다.
+61번의 `AssessmentSpeciesEvidenceService`도 같은 트랜잭션에서 결과 스냅샷을 붙이기 전에 호출한다.
+과거 진단 보존과 같은 시점 스냅샷은 `CompanyTableVersionsIntegrationTest`가 검사한다.
 
 테스트 전용 진단 실행자는 실제 이 모듈과 DB를 사용해 선택한 압력·활동·설정을 진단과
 보고서 데이터에 고정한다. 이는 운영 진단 API·실제 PDF/Excel 생성·재다운로드 검증을 의미하지 않는다.

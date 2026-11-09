@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="278" viewBox="0 0 768 278" role="img" aria-label="IssueAccessService">
+<title>IssueAccessService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="768" height="278" fill="#FFFFFF"/>
+<path d="M 264.5,76.0 C 348.5,76.0 380.5,134.0 464.5,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 234.9,185.0 C 331.3,185.0 368.1,134.0 464.5,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<rect x="464.5" y="103.0" width="249.1" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="589.0" y="140.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">IssueAccessRepository</text>
+<rect x="45.0" y="45.0" width="219.5" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="154.7" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">IssueAccessService</text>
+<rect x="45.0" y="147.0" width="189.9" height="76.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="139.9" y="179.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcIssueAccess</text>
+<text x="139.9" y="202.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">Repository</text>
+<rect x="284.5" y="91.0" width="160.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="364.5" y="110.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">이슈 접근 권한 조회</text>
+<rect x="324.5" y="145.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="349.7" y="164.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+</svg>

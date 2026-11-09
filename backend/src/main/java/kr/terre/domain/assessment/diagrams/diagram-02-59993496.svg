@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1138" height="264" viewBox="0 0 1138 264" role="img" aria-label="HexMapService">
+<title>HexMapService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="1138" height="264" fill="#FFFFFF"/>
+<path d="M 244.8,127.0 C 328.8,127.0 360.8,76.0 444.8,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 614.9,76.0 C 727.9,76.0 771.0,127.0 884.0,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 684.0,178.0 C 768.0,178.0 800.0,127.0 884.0,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<rect x="45.0" y="96.0" width="199.8" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="144.9" y="133.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">HexMapController</text>
+<rect x="884.0" y="96.0" width="199.8" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="983.8" y="133.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">HexMapRepository</text>
+<rect x="444.8" y="45.0" width="170.2" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="529.9" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">HexMapService</text>
+<rect x="444.8" y="147.0" width="239.2" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="564.4" y="184.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcHexMapRepository</text>
+<rect x="264.7" y="87.5" width="160.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="344.8" y="106.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">격자 평가·조건 조회</text>
+<rect x="676.5" y="87.5" width="145.8" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="749.5" y="106.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">격자·종 분포 조회</text>
+<rect x="758.8" y="138.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="784.0" y="157.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+</svg>

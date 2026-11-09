@@ -16,7 +16,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import kr.terre.global.storage.AttachmentStore;
-import kr.terre.domain.evidence.model.UploadFileType;
+import kr.terre.global.storage.UploadFileType;
 import kr.terre.domain.evidence.model.UploadRepository;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.global.exception.CustomException;

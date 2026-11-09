@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1266" height="496" viewBox="0 0 1266 496" role="img" aria-label="SiteMaterialService">
+<title>SiteMaterialService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="1266" height="496" fill="#FFFFFF"/>
+<path d="M 303.9,243.0 C 387.9,243.0 419.9,76.0 503.9,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 733.3,76.0 C 825.5,76.0 860.7,134.0 953.0,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 753.0,410.0 C 837.0,410.0 869.0,134.0 953.0,134.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<path d="M 733.3,76.0 C 825.5,76.0 860.7,243.0 953.0,243.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 723.4,185.0 C 819.8,185.0 856.6,243.0 953.0,243.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<path d="M 733.3,76.0 C 825.5,76.0 860.7,352.0 953.0,352.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 703.7,301.0 C 808.4,301.0 848.3,352.0 953.0,352.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<rect x="503.9" y="147.0" width="219.5" height="76.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="613.7" y="179.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcMaterial</text>
+<text x="613.7" y="202.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">TransactionFailure</text>
+<rect x="503.9" y="263.0" width="199.8" height="76.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="603.8" y="295.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcSiteMaterial</text>
+<text x="603.8" y="318.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">Repository</text>
+<rect x="953.0" y="103.0" width="209.6" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="1057.8" y="140.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">MaterialPdfReader</text>
+<rect x="953.0" y="205.0" width="219.5" height="76.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="1062.7" y="237.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">Material</text>
+<text x="1062.7" y="260.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">TransactionFailure</text>
+<rect x="503.9" y="379.0" width="249.1" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="628.4" y="416.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">OpenPdfMaterialReader</text>
+<rect x="45.0" y="212.0" width="258.9" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="174.5" y="249.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">SiteMaterialController</text>
+<rect x="953.0" y="321.0" width="258.9" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="1082.4" y="358.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">SiteMaterialRepository</text>
+<rect x="503.9" y="45.0" width="229.3" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="618.6" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">SiteMaterialService</text>
+<rect x="342.2" y="145.5" width="123.5" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="403.9" y="164.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">자료 등록·조회</text>
+<rect x="765.1" y="91.0" width="156.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="843.1" y="110.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">PDF 페이지 수 확인</text>
+<rect x="827.8" y="258.0" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="853.0" y="277.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+<rect x="767.2" y="145.5" width="151.9" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="843.1" y="164.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">트랜잭션 복구 확인</text>
+<rect x="813.0" y="230.0" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="838.2" y="249.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+<rect x="763.1" y="200.0" width="160.0" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="843.1" y="219.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">자료·요약 조회·저장</text>
+<rect x="803.1" y="312.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="828.3" y="331.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+</svg>

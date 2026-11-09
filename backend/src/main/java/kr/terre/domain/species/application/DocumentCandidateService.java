@@ -10,9 +10,9 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import kr.terre.global.storage.AttachmentStore;
-import kr.terre.domain.evidence.model.UploadFileType;
+import kr.terre.global.storage.UploadFileType;
 import kr.terre.global.security.actor.MemberRole;
-import kr.terre.domain.project.model.ProjectRepository;
+import kr.terre.domain.project.application.ProjectService;
 import kr.terre.domain.species.model.CandidateRepository;
 import kr.terre.domain.species.model.CandidateRepository.DocumentUpload;
 import kr.terre.domain.species.model.DocumentSpeciesScreener;
@@ -40,14 +40,15 @@ public class DocumentCandidateService {
     private static final Pattern PDF_PARTIAL = Pattern.compile("PDF_PARTIAL:(0|[1-9][0-9]{0,2})");
     private static final Pattern DOCX_REF = Pattern.compile("단락 ([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?");
 
-    private final ProjectRepository projects;
+    private final ProjectService projects;
     private final CandidateRepository candidates;
     private final AttachmentStore files;
     private final DocumentSpeciesScreener screener;
 
     @RequireRole({MemberRole.CONSULTANT, MemberRole.ADMIN})
     public ExtractResult upload(Actor actor, long projectId, String originalName, long size, InputStreamSource content) {
-        var project = projects.find(projectId).orElseThrow(() -> new CustomException(ErrorCode.PROJECT_NOT_FOUND));
+        var project = projects.targetOf(projectId)
+                .orElseThrow(() -> new CustomException(ErrorCode.PROJECT_NOT_FOUND));
         String name = originalName == null ? "" : originalName.replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
         String extension = UploadFileType.extension(name);

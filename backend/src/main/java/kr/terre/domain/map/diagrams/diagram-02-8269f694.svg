@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1197" height="264" viewBox="0 0 1197 264" role="img" aria-label="MapLayerService">
+<title>MapLayerService</title>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#97A0A9"/></marker>
+<marker id="arrow-red" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 Z" fill="#C0392B"/></marker></defs>
+<rect x="0" y="0" width="1197" height="264" fill="#FFFFFF"/>
+<path d="M 264.5,127.0 C 348.5,127.0 380.5,76.0 464.5,76.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 654.4,76.0 C 767.4,76.0 810.4,127.0 923.4,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" marker-end="url(#arrow)"/>
+<path d="M 723.4,178.0 C 807.4,178.0 839.4,127.0 923.4,127.0" fill="none" stroke="#97A0A9" stroke-width="1.8" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<rect x="464.5" y="147.0" width="258.9" height="62.0" rx="16" ry="16" fill="#F3E8FF" stroke="#8863B2" stroke-width="1.6"/>
+<text x="593.9" y="184.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#35204C">JdbcMapLayerRepository</text>
+<rect x="45.0" y="96.0" width="219.5" height="62.0" rx="16" ry="16" fill="#E8F0FE" stroke="#5278B7" stroke-width="1.6"/>
+<text x="154.7" y="133.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#172B4D">MapLayerController</text>
+<rect x="923.4" y="96.0" width="219.5" height="62.0" rx="16" ry="16" fill="#FFF3D6" stroke="#B98725" stroke-width="1.6"/>
+<text x="1033.1" y="133.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#493000">MapLayerRepository</text>
+<rect x="464.5" y="45.0" width="189.9" height="62.0" rx="16" ry="16" fill="#E8F5E9" stroke="#5C9361" stroke-width="1.6"/>
+<text x="559.4" y="82.0" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="17" font-weight="600" fill="#173B20">MapLayerService</text>
+<rect x="277.4" y="87.5" width="174.2" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="364.5" y="106.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">공개 지도 레이어 조회</text>
+<rect x="701.8" y="87.5" width="174.2" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="788.9" y="106.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">레이어·개정 정보 조회</text>
+<rect x="798.2" y="138.5" width="50.4" height="28" rx="14" fill="#F8FBFF" stroke="#CBD8E7" stroke-width="1"/>
+<text x="823.4" y="157.5" text-anchor="middle" font-family="Arial, Malgun Gothic, sans-serif" font-size="14" font-weight="600" fill="#345694">구현</text>
+</svg>
