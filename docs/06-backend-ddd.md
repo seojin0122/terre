@@ -34,6 +34,7 @@ presentation → application → model ← infrastructure
 - `application` 은 `model` 만 알아요. 인프라는 `model` 에 있는 포트(인터페이스)로만 불러요.
 - `infrastructure` 와 `presentation` 은 안쪽(`application`, `model`)을 향해 의존해요. 서로는 몰라요.
 - 다른 도메인의 `model`/`infrastructure` 를 직접 쓰지 않아요. 다른 도메인은 그 도메인의 `application` 공개 서비스(또는 `global`)로만 불러요.
+  - 예외: 그 공개 서비스가 받거나 돌려주는 타입(계약 타입)은 이름으로 써도 돼요. 같은 파일이 그 도메인의 `application` 서비스도 함께 쓰는 경우예요. 막는 것은 서비스를 건너뛰고 다른 도메인의 포트 · 저장소 · 엔티티를 직접 부르는 거예요.
 
 ## 3. 계층별 규칙
 
