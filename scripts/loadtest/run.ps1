@@ -26,6 +26,16 @@ if (-not $K6) { $K6 = 'C:\Program Files\k6\k6.exe' }
 if (-not (Test-Path $K6)) { throw 'k6 가 없습니다. winget install GrafanaLabs.k6' }
 $Scripts = @{ a = 'a-tiles.js'; b = 'b-flow.js' }
 $Names = @{ a = 'A 지도 열기'; b = 'B 사업장 분석' }
+# 측정 중에는 API뿐 아니라 첨부 저장소까지 현재 Compose 서비스가 모두 떠 있어야 한다.
+# RustFS가 빠진 상태에서는 분석·첨부 관련 동작을 정상 배포라고 볼 수 없으므로 시작 전에 막는다.
+$ExpectedContainers = @(
+  'terre-service-db-1',
+  'terre-service-redis-1',
+  'terre-service-rustfs-1',
+  'terre-service-backend-1',
+  'terre-service-screening-1',
+  'terre-service-web-1'
+)
 
 # 테스트 계정 비밀번호: 저장소 루트 .env(커밋 안 됨)의 LOADTEST_PASSWORD. 없으면 만들어 적는다(화면에 출력하지 않음)
 $envFile = Join-Path $Root '.env'
@@ -124,7 +134,11 @@ if (-not $Local) {
   $ps = ssh $Server "docker ps --format '{{.Names}} {{.Status}} {{.Image}}'"
   $ps | Out-File "$Out\before-ps.txt" -Encoding utf8
   $ps | ForEach-Object { Log "  $_" }
-  if (($ps | Measure-Object).Count -lt 5 -or ($ps -match 'unhealthy|Restarting')) { throw '컨테이너 5개가 정상이 아닙니다' }
+  $missing = @($ExpectedContainers | Where-Object { -not ($ps -match ('^{0}\s' -f [regex]::Escape($_))) })
+  if ($missing.Count -gt 0 -or ($ps -match 'unhealthy|Restarting')) {
+    $detail = if ($missing.Count -gt 0) { "누락: $($missing -join ', ')" } else { 'unhealthy 또는 Restarting 상태가 있습니다' }
+    throw "측정 전 Compose 서비스가 정상이 아닙니다 ($detail)"
+  }
   ssh $Server "docker inspect -f '{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}' `$(docker ps -q); echo; nproc; free -m | sed -n 2p; cat /sys/fs/cgroup/cpu.stat 2>/dev/null | head -3" |
     Out-File "$Out\before-server.txt" -Encoding utf8
   Log '확인: GitLab 에 도는 파이프라인이 없고, 팀에 측정 시작을 알렸나요? (MR·push·develop 머지 금지)'

@@ -67,9 +67,14 @@ Check 'run.ps1 에 탭·널 등 다른 제어문자 없음' (-not [regex]::IsMat
 Check '실행기가 NormalizeSteps 로 단계를 정규화함' ($src -match 'NormalizeSteps \$Steps')
 Check '데우기 회복 기록 키가 단계 키(5)와 같음' ($src -match "rec = '5'" -and $src -notmatch "rec = 'warmup'")
 Check '단계마다 사전 상태와 비교해 재시작 검출' ($src -match 'RestartDetected \$script:BaseState \(ContainerState\)' -and $src -match 'StepVerdict \$r \$rec \$h \$SkipAt \$restarted')
+Check '측정 전 RustFS를 포함한 Compose 서비스 목록을 확인함' ($src -match "'terre-service-rustfs-1'" -and $src -match '\$ExpectedContainers' -and $src -match '\$missing\.Count -gt 0')
 
 Write-Host "== 실행기 스모크: run.ps1 을 실제로 띄워 run-lib 를 읽은 뒤(첫 Log) 사전 확인에서 멈추는지 (-Local, 8088 에 아무것도 없어야 함. 서버 부하 없음)"
 # run.ps1 은 여기서 throw 로 끝나는 게 정상(8088 응답 없음). 자식의 stderr 가 이 스크립트의 Stop 에 걸리지 않게 잠시 Continue
+$root = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
+$envPath = Join-Path $root '.env'
+$madeEnv = -not (Test-Path -LiteralPath $envPath)
+if ($madeEnv) { [IO.File]::WriteAllText($envPath, "LOADTEST_PASSWORD=smoke-only`n", [Text.UTF8Encoding]::new($false)) }
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $smoke = (& powershell -NoProfile -File $runPath -Local -Yes 2>&1 | Out-String)
 $ErrorActionPreference = $prevEap
@@ -79,5 +84,6 @@ $smoke300 = (& powershell -NoProfile -File $runPath -Local -Yes -Steps '50,300' 
 $ErrorActionPreference = $prevEap
 Check '-Steps 50,300 → 실행기가 50,200 으로 정규화해 기록·표시 (300 이 어디에도 안 남음)' ($smoke300 -match '정규화: 50,300 → 50,200' -and $smoke300 -match '단계 50,200 ' -and $smoke300 -notmatch '단계 50,300')
 
+if ($madeEnv) { Remove-Item -LiteralPath $envPath -Force }
 Remove-Item -Recurse -Force $tmp
 if ($fails -gt 0) { Write-Host "실패 $fails 건"; exit 1 } else { Write-Host "모두 통과"; exit 0 }
