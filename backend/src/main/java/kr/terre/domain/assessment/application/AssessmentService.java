@@ -308,8 +308,13 @@ public class AssessmentService {
                 ctx.endangeredWithinCore(), List.of(locationReasonOf(ctx))));
 
         // 11) 분석 반경들(analysis.radii_km, m 단위)과 이번에 쓴 설정값을 만든다.
+        //     m 로 바꾼 뒤 한 번만 정렬·중복 제거한다. 종 근거(SpeciesEvidence.Input)와 사업장 주변 조회
+        //     (SiteNearbyRadii)가 같은 설정을 이렇게 다듬어 쓰고, 종 근거 저장은 진단 행의 radius_m 과 배열이
+        //     같은지 비교한다. 여기서 적힌 순서 그대로 두면 설정이 10,5,1 이나 1,5,5,10 일 때 저장이 거절된다.
+        //     아래 진단 행 · 설정 스냅샷 · 종 근거 준비가 모두 이 목록 하나를 쓴다.
         List<Integer> radiusM = Arrays.stream(appSettings.get("analysis.radii_km").split(","))
-                .map(String::trim).filter(s -> !s.isBlank()).map(AssessmentService::kmToM).toList();
+                .map(String::trim).filter(s -> !s.isBlank()).map(AssessmentService::kmToM)
+                .distinct().sorted().toList();
         HexSettings priorityThresholds = hexSettings();
         Map<String, Object> settingsSnapshot = map(new SettingsSnapshot(ctx.coreRadiusM(), radiusM,
                 priorityThresholds.firstMin(), priorityThresholds.checkMin(),
