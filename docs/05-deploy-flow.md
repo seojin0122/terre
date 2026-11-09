@@ -7,7 +7,7 @@
 develop → main MR 머지
    └→ GitLab CI: test → deploy-prod (수동 ▶)
 서버: 소스를 받아 직접 빌드 → 이미지 태그 = 커밋 해시 → db / redis / backend / screening / web
-바깥에 열리는 건 web(8088) 하나. HTTPS 는 호스트 nginx 를 앞에 둠 (docker/nginx/default.conf 예시, -51 결정 후)
+Docker web은 8088을 유지한다. 포트 없는 HTTP 주소는 EC2 호스트 nginx가 80에서 받고 127.0.0.1:8088로 넘긴다 (`docker/nginx/http-proxy.conf`). HTTPS 전환은 별도 인증서 설정 뒤 `docker/nginx/default.conf`로 처리한다.
 GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤백은 서버에 남은 이전 태그로 (rollback job).
 ```
 
@@ -23,9 +23,9 @@ GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤�
 
 ## 최초 1회 수동 작업
 1. `scripts/setup-server.sh` 실행
-2. `~/app/.env` 작성
-3. 도메인 연결 후 인증서: `sudo certbot certonly --standalone -d <도메인>`
-4. 호스트 nginx 설치 후 `docker/nginx/default.conf` 를 `/etc/nginx/sites-available/terre` 로 복사, `YOUR_DOMAIN` 치환, `.env` 의 `COOKIE_SECURE=true`
+2. `~/app/.env` 작성 (`WEB_PORT=8088` 유지)
+3. 포트 없는 HTTP 주소: 호스트 nginx 설치 후 `docker/nginx/http-proxy.conf`를 `/etc/nginx/sites-available/terre`로 복사하고 기본 사이트를 끈 뒤 활성화한다. `nginx -t` 통과 후 reload한다.
+4. HTTPS 전환: 인증서를 발급한 뒤 `docker/nginx/default.conf`를 `/etc/nginx/sites-available/terre`로 교체하고 도메인을 치환한다. HTTPS에서만 `.env`의 `COOKIE_SECURE=true`를 설정한다.
 5. GitLab Runner 2개 등록 (docs/02)
 6. CI/CD Variables 에 `CI_RUNNER_READY=true`
 7. develop 에 머지 → 파이프라인 test → deploy-dev 확인
@@ -102,7 +102,7 @@ readiness 변경 확인 (S15P31C107-154):
 | 헬스체크 명령 | 8080 응답 있음 → 종료코드 0, 아무도 안 듣는 포트 → 1. 기동 직후 첫 검사는 실패(JVM 기동 전), 5초 뒤 통과 |
 | 외부 응답 | `/` 200, `/api/v1/me` 401(미로그인 정상). 외부 `/api/actuator/health` 는 401(nginx 가 /api/ 를 그대로 backend 에 넘기고 인증이 필요). 컨테이너 내부 `http://backend:8080/actuator/health` 는 200·UP 확인 |
 
-배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io:8088/` 200.
+배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io/`와 `http://k15c107.p.ssafy.io:8088/` 모두 200. 이번 작업에서는 기존 외부 접속 경로를 유지하기로 했으므로 8088 UFW 규칙도 유지한다. 호스트 nginx의 loopback 프록시 자체는 8088 외부 허용 규칙을 필요로 하지 않는다.
 
 ## DB 백업 (S15P31C107-124)
 `scripts/backup-db.sh` 가 실행 중인 db 컨테이너(`terre-service-db-1`)에서 `pg_dump --no-owner | gzip` 으로 `~/app/backups/<DB>_<날짜>.sql.gz` 를 만들고 7일 지난 파일을 지운다. 쓰는 중에는 실행마다 다른 임시 파일(`.partial.XXXXXX`)에 받았다가 끝나면 이름을 바꾸므로 중간에 끊긴 파일이 백업으로 남지 않고, `flock` 으로 한 번에 하나만 실행되므로 cron 과 수동 실행이 겹쳐도 같은 파일을 두 번 쓰지 않는다(겹치면 두 번째는 "이미 실행 중" 으로 종료 코드 1). 서버의 `~/app/scripts/backup-db.sh` 는 저장소 파일을 복사한 것이라 바꾸면 다시 복사한다.
