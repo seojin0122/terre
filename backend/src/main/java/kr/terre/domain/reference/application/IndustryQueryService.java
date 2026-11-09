@@ -23,8 +23,8 @@ public class IndustryQueryService {
 	/**
 	 * 업종 선택 후 재진입할 때 저장된 KSIC로 현재 후보 전체를 조회한다.
 	 *
-	 * <p>저장소가 업종·압력 근거·ISIC5 후보를 나눠 읽으므로 한 트랜잭션으로 묶는다. 그래야 읽는 도중
-	 * 관리자가 대조표 버전을 바꿔도 한 시점의 값만 나간다.
+	 * <p>저장소의 단건 조회는 한 SQL로 같은 시점의 값을 읽는다. 이 트랜잭션은 조회 호출의
+	 * 기본 읽기 격리를 정하지만, 바깥 쓰기 트랜잭션이 있으면 그 격리를 그대로 따른다.
 	 */
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Optional<IndustryMatch> findByCode(String code) {
@@ -34,7 +34,7 @@ public class IndustryQueryService {
 	/**
 	 * 압력 근거와 현재 분류·출처를 같은 시점의 값으로 전달한다. 기본 업종도 압력 근거는 보존한다.
 	 *
-	 * <p>{@link #findByCode} 와 같은 이유로 한 트랜잭션으로 묶는다.
+	 * <p>{@link #findByCode} 와 같이 단건 SQL 스냅샷을 사용한다.
 	 */
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public Optional<IndustryClassificationView> classificationOf(String code) {
