@@ -168,7 +168,8 @@ function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved, analysis, on
   const applyDraft = (draft: EvidenceDraft, candidate: PdfCandidate) => {
     if (pendingRef.current || clearing) return;
     setDraftNote(prev => ({ source: draft.source, caution: draftCaution(candidate), before: prev?.before ?? { text, num, unit } }));
-    if (draft.kind === 'number') { setNum(draft.number); if (draft.unit) setUnit(draft.unit); }
+    // 숫자와 단위는 한 쌍이다. 단위 없는 후보면 기존 단위도 비운다(다른 단위가 남아 의미가 바뀌지 않게)
+    if (draft.kind === 'number') { setNum(draft.number); setUnit(draft.unit); }
     else setText(draft.text);
     setErrors(er => ({ ...er, value: undefined }));
     showAnalysis(null);

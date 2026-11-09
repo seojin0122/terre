@@ -163,3 +163,21 @@ test('숫자 항목은 원문 숫자 문자열과 단위를 그대로 칸에 넣
   assert.deepEqual(saves[0].body, { valueText: null, valueNum: 0.05, unit: 'mg/L', uploadId: 77 });
   saves[0].resolve({}); await saving;
 });
+
+test('단위 없는 숫자 후보를 가져오면 기존 단위를 남기지 않고 비우며, 되돌리면 원래 단위로 돌아온다(리뷰 반영)', async () => {
+  const h = harness('number', manual({ valueText: null, valueNum: 5, unit: 't' }));
+  const noUnit = { kind: 'number', number: '12', unit: '', source: 'PDF 2쪽 원문: “x”' };
+  const actual = { ...candidate, statementKind: 'DOCUMENTED', measurements: [{ kind: 'ACTUAL' }] };
+  assert.equal(h.field('unit').props.value, 't');
+  await h.click('PDF 분석으로 근거 후보 찾기');
+  h.panel().onUse(noUnit, actual); h.render();
+  assert.equal(h.field('num').props.value, '12');
+  assert.equal(h.field('unit').props.value, '', '이전 단위 t 가 남지 않는다');
+  await h.click('가져오기 전 값으로 되돌리기');
+  assert.equal(h.field('num').props.value, '5'); assert.equal(h.field('unit').props.value, 't');
+  await h.click('PDF 분석으로 근거 후보 찾기');
+  h.panel().onUse(noUnit, actual); h.render();
+  const saving = h.submit();
+  assert.deepEqual(saves[0].body, { valueText: null, valueNum: 12, unit: null, uploadId: 77 });
+  saves[0].resolve({}); await saving;
+});
