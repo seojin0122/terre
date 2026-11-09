@@ -339,7 +339,9 @@ public class AssessmentService {
         }
 
         // 12-½) 종 근거가 자리를 잡은 뒤에 결과 스냅샷을 붙인다. 같은 트랜잭션이라 밖에서는 한 번에 저장된 것으로 보인다.
-        repository.attachResultSnapshot(assessmentId, resultSnapshot);
+        // 저장이 끝난 요약을 받는다. 종 근거가 raw SQL 로 더해 둔 speciesEvidence · endangeredVerified 와
+        // 승인 종 문장이 여기 들어 있다. 아래 응답에 이것을 써야 방금 저장한 화면과 다시 연 화면이 같아진다.
+        Map<String, Object> savedSummary = repository.attachResultSnapshot(assessmentId, resultSnapshot);
 
         // 12-1) 방금 계산한 불변 사실을 넘겨 자동 근거를 만든다. pressure_result/issue_result는 아직 저장 전이라 다시 읽지 않는다.
         SiteAccess.SiteHeader siteHeader = siteAccess.headerOf(actor, siteId);
@@ -386,10 +388,13 @@ public class AssessmentService {
         // 14) 사업장 목록 정렬·표시용 캐시(위치 민감도, 그룹별 이슈 수)를 갱신한다.
         siteAccess.recordDiagnosisSummary(actor, siteId, ctx.location().name(), first, check, ref);
 
-        // 15) 방금 만든 스냅샷 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
+        // 15) 방금 저장한 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
         // 지금 시각으로 근사한다 — 같은 요청 안이라 차이가 없고, 저장을 위해 다시 읽는 조회를 하나 줄인다.
+        //
+        // 요약은 메모리에 만들어 둔 것이 아니라 저장이 끝난 값(savedSummary)을 쓴다. 종 근거가 raw SQL 로
+        // 더해 둔 칸은 메모리 쪽에 없어서, 그대로 돌려주면 다시 연 화면과 답이 달라진다.
         return new AssessmentView(assessmentId, OffsetDateTime.now(), false, null,
-                siteHeader, input, summary, spatial, resultSnapshot);
+                siteHeader, input, savedSummary, spatial, resultSnapshot);
     }
 
     /**

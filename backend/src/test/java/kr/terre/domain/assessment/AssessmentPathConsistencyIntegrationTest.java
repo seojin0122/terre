@@ -283,4 +283,31 @@ class AssessmentPathConsistencyIntegrationTest {
                 .as("요약의 위치 근거 문장 수 — 비어 있으면 조회 응답에서 위치 근거가 통째로 가려진다")
                 .isPositive();
     }
+
+    /**
+     * 저장 직후 돌려준 요약과 다시 읽은 요약이 같아야 한다.
+     *
+     * <p>앞의 검사들은 DB 에 적힌 값만 본다. 그런데 진단 저장은 DB 에 다 쓴 뒤, 쓰기 전에 만들어 둔
+     * 메모리 값을 그대로 돌려준다. 종 근거는 raw SQL 로 요약을 고치므로 그 내용이 반환값에는 없다.
+     *
+     * <p>그래서 같은 진단인데 방금 저장한 화면(POST)과 다시 연 화면(GET)이 다른 답을 한다.
+     * 이 브랜치가 없애려는 바로 그 병이라, 저장 경로 안에서도 한 번 더 막는다.
+     */
+    @Test
+    void 저장_직후_돌려준_요약과_다시_읽은_요약이_같다() {
+        radii("5");
+        species("T0003", "합성 멸종위기종 셋", "I", 35.001, 127.001);
+
+        var saved = service.saveAssessment(ADMIN, 1);
+        var reread = service.latest(ADMIN, 1).orElseThrow();
+
+        // 전제 — 다시 읽은 쪽에는 종 근거가 들어 있다. 없으면 이 비교가 아무것도 증명하지 않는다.
+        assertThat(reread.summary())
+                .as("전제: 다시 읽은 요약에 들어 있어야 할 종 근거")
+                .containsKey("speciesEvidence");
+
+        assertThat(saved.summary())
+                .as("저장 직후 돌려준 요약 — 다시 읽은 것과 같아야 한다")
+                .isEqualTo(reread.summary());
+    }
 }

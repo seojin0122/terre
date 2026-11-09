@@ -170,7 +170,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	}
 
 	@Override
-	public void attachResultSnapshot(long assessmentId, Map<String, Object> resultSnapshot) {
+	public Map<String, Object> attachResultSnapshot(long assessmentId, Map<String, Object> resultSnapshot) {
 		// 바로 앞에서 종 근거가 raw SQL 로 summary 를 고쳤다. JPA 는 그 사실을 모르고 예전 summary 를
 		// 들고 있으므로, 그대로 저장하면 종 근거가 적어 둔 내용이 통째로 지워진다.
 		// 그래서 DB 에서 다시 읽어(refresh) 바뀐 summary 를 받은 뒤에 스냅샷 칸을 채운다.
@@ -181,6 +181,9 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 		entityManager.refresh(entity);
 		entity.attachResultSnapshot(resultSnapshot);
 		assessmentJpa.save(entity);
+		// refresh 로 막 읽어 온 요약을 돌려준다. 부르는 쪽이 저장 전에 만든 요약을 그대로 응답에 쓰면
+		// 종 근거가 더해 둔 값이 빠져, 방금 저장한 화면과 다시 연 화면의 답이 달라진다.
+		return entity.getSummary();
 	}
 
 	@Override

@@ -38,6 +38,7 @@ import kr.terre.domain.species.application.NearbySpeciesService;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -104,6 +105,25 @@ class AssessmentServiceTest {
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
     AssessmentService service;
+
+    /**
+     * 가짜 저장소가 "저장한 요약"을 그대로 돌려주게 한다.
+     *
+     * <p>실제 어댑터는 스냅샷을 붙인 뒤 DB 에서 다시 읽은 요약을 돌려준다. 거기에는 종 근거가 raw SQL 로
+     * 더해 둔 칸까지 들어 있다. 단위 테스트에는 DB 도 종 근거도 없으므로, 적어도 "저장을 요청한 요약"은
+     * 돌아오게 해 둔다. 아무것도 안 돌려주면 응답의 요약이 통째로 비어 검증이 엉뚱하게 깨진다.
+     */
+    @BeforeEach
+    void 저장한_요약을_돌려주는_가짜_저장소() {
+        org.mockito.Mockito.lenient()
+                .when(repository.attachResultSnapshot(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> org.mockito.Mockito.mockingDetails(repository).getInvocations().stream()
+                        .filter(call -> call.getMethod().getName().equals("saveAssessment"))
+                        .map(call -> ((AssessmentRepository.NewAssessment) call.getArgument(0)).summary())
+                        .reduce((first, last) -> last)
+                        .orElse(Map.of()));
+    }
 
     /**
      * 진단 저장이 나중에 붙인 결과 스냅샷을 꺼낸다.
