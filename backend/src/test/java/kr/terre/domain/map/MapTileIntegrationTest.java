@@ -175,6 +175,27 @@ class MapTileIntegrationTest {
     }
 
     @Test
+    void 도형_메타데이터가_없는_종류는_연결된_자료원의_출처와_기준일을_쓴다() throws Exception {
+        jdbc.update("delete from protected_area where kind in (?, ?)", PUBLIC, BUFFER);
+        jdbc.update("update protected_kind set code='NATIONAL_PARK', source=null, ref_date=null where code=?", PUBLIC);
+        jdbc.update("""
+                insert into data_source (code, name, provider, license, as_of, used_for)
+                values (?, ?, ?, ?, ?, ?)
+                """, "PROTECTED_VWORLD", "가상 브이월드 자료", "가상 브이월드 제공기관",
+                "가상 이용 조건", "2026-04-04", "가상 지도 테스트");
+        jdbc.update("update protected_kind set data_source_code=? where code='NATIONAL_PARK'", "PROTECTED_VWORLD");
+
+        mvc.perform(get("/api/v1/layers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.layers[0].code").value("NATIONAL_PARK"))
+                .andExpect(jsonPath("$.layers[0].source").value("가상 브이월드 제공기관 · 가상 브이월드 자료"))
+                .andExpect(jsonPath("$.layers[0].refDate").value("2026-04-04"))
+                .andExpect(jsonPath("$.layers[1].code").value(BUFFER))
+                .andExpect(jsonPath("$.layers[1].source").value("가상 제공 기관 · 가상 버퍼 자료"))
+                .andExpect(jsonPath("$.layers[1].refDate").value("2026-03-03"));
+    }
+
+    @Test
     void 실제_MVT의_레이어_속성과_다각형을_해석하고_비공개_도형은_제외한다() throws Exception {
         MvtLayer protectedLayer = tile("protected");
         assertThat(protectedLayer.features()).hasSize(2);

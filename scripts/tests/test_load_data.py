@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
@@ -279,6 +280,10 @@ def test_protected_kind_rerun_keeps_explicit_green_and_other_settings(loader, db
 
 def test_park_buffers_rerun_preserves_id_and_administrator_settings(loader, db, raw_dir):
     loader.load_park_buffers(db, raw_dir)
+    assert db.execute("""SELECT k.data_source_code,d.name,d.provider,d.as_of FROM protected_kind k
+                         JOIN data_source d ON d.code=k.data_source_code
+                         WHERE k.code='NATIONAL_PARK_3KM'""").fetchone() == (
+        "NP_BUFFER", "국립공원 주변 3km 범위", "국립공원공단", "2023-12-31")
     first = db.execute("SELECT id, ext_id FROM protected_area WHERE kind='NATIONAL_PARK_3KM'").fetchone()
     assert db.execute("SELECT sensitive_area FROM protected_kind WHERE code='NATIONAL_PARK_3KM'").fetchone() == (False,)
     db.execute("UPDATE protected_kind SET color='#123456', is_public=false WHERE code='NATIONAL_PARK_3KM'")
@@ -307,6 +312,11 @@ def test_park_buffers_require_matching_projection(loader, db, raw_dir, problem):
 def test_vworld_rerun_preserves_identity_and_does_not_delete_custom_rows(loader, db, monkeypatch):
     monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature()])
     loader.load_vworld(db, "fixture-key", kinds={"NATIONAL_PARK"})
+    assert db.execute("""SELECT k.data_source_code,d.name,d.provider,d.as_of FROM protected_kind k
+                         JOIN data_source d ON d.code=k.data_source_code
+                         WHERE k.code='NATIONAL_PARK'""").fetchone() == (
+        "PROTECTED_VWORLD", "브이월드 보호지역", "국토교통부(브이월드 제공)",
+        db.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date::text").fetchone()[0])
     first_id = db.execute("SELECT id FROM protected_area").fetchone()[0]
     db.execute("INSERT INTO protected_area (name, kind, geom, source) SELECT '직접 등록 공원', kind, geom, '관리자 직접 등록' FROM protected_area LIMIT 1")
     db.execute("UPDATE protected_kind SET color='#654321', is_public=false WHERE code='NATIONAL_PARK'")
@@ -317,6 +327,51 @@ def test_vworld_rerun_preserves_identity_and_does_not_delete_custom_rows(loader,
     assert db.execute("SELECT count(*) FROM protected_area").fetchone()[0] == 2
     assert db.execute("SELECT color, is_public FROM protected_kind WHERE code='NATIONAL_PARK'").fetchone() == ("#654321", False)
     assert db.execute("SELECT count(*) FROM protected_area WHERE ST_SRID(geom) <> 4326 OR NOT ST_IsValid(geom) OR ST_IsEmpty(geom)").fetchone()[0] == 0
+
+
+def test_late_source_loading_repairs_only_empty_known_kind_links(loader, db, raw_dir, monkeypatch):
+    with db.cursor() as cur:
+        for kind in ("NATIONAL_PARK", "WETLAND", "PROVINCIAL_PARK", "NATIONAL_PARK_3KM"):
+            loader._kind(cur, kind)
+        loader._source(cur, "CUSTOM_SOURCE", "관리자 자료", "관리자", "시험 조건",
+                       "2026-01-01", "시험", "https://example.org/")
+    db.execute("UPDATE protected_kind SET data_source_code='CUSTOM_SOURCE' WHERE code='WETLAND'")
+    db.commit()
+    monkeypatch.setattr(loader, "_vworld_features", lambda layer, key, domain="localhost": [park_feature()])
+
+    loader.load_vworld(db, "fixture-key", kinds={"NATIONAL_PARK"})
+    assert dict(db.execute("SELECT code,data_source_code FROM protected_kind").fetchall()) == {
+        "NATIONAL_PARK": "PROTECTED_VWORLD", "WETLAND": "CUSTOM_SOURCE",
+        "PROVINCIAL_PARK": "PROTECTED_VWORLD", "NATIONAL_PARK_3KM": None,
+    }
+    loader.load_park_buffers(db, raw_dir)
+    db.commit()
+    loader.load_vworld(db, "fixture-key", kinds={"NATIONAL_PARK"})
+    loader.load_park_buffers(db, raw_dir)
+    assert dict(db.execute("SELECT code,data_source_code FROM protected_kind").fetchall()) == {
+        "NATIONAL_PARK": "PROTECTED_VWORLD", "WETLAND": "CUSTOM_SOURCE",
+        "PROVINCIAL_PARK": "PROTECTED_VWORLD", "NATIONAL_PARK_3KM": "NP_BUFFER",
+    }
+
+
+def test_followup_migration_repairs_only_known_null_links_after_v29(loader, db):
+    with db.cursor() as cur:
+        for kind in ("NATIONAL_PARK", "WETLAND", "NATIONAL_PARK_3KM"):
+            loader._kind(cur, kind)
+        for code in ("NP_BUFFER", "PROTECTED_VWORLD", "CUSTOM_SOURCE"):
+            loader._source(cur, code, "시험 자료", "시험 기관", "시험 조건",
+                           "2026-01-01", "시험", "https://example.org/")
+    db.execute("UPDATE protected_kind SET data_source_code='CUSTOM_SOURCE' WHERE code='WETLAND'")
+    migration = (Path(__file__).resolve().parents[2] / "backend/src/main/resources/db/migration"
+                 / "V30__backfill_protected_kind_data_source.sql").read_text(encoding="utf-8")
+    db.execute(migration)
+    assert dict(db.execute("SELECT code,data_source_code FROM protected_kind").fetchall()) == {
+        "NATIONAL_PARK": "PROTECTED_VWORLD", "WETLAND": "CUSTOM_SOURCE",
+        "NATIONAL_PARK_3KM": "NP_BUFFER",
+    }
+    db.execute(migration)
+    assert db.execute("SELECT data_source_code FROM protected_kind WHERE code='WETLAND'").fetchone() == (
+        "CUSTOM_SOURCE",)
 
 
 def test_vworld_rerun_updates_existing_source_metadata_without_duplicate_sources(loader, db, monkeypatch):

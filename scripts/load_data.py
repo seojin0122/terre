@@ -251,13 +251,23 @@ PROTECTED_COLORS = {
 }
 
 
-def _kind(cur, kind):
+def _kind(cur, kind, data_source_code=None):
     cur.execute("""
-        INSERT INTO protected_kind (code,name,sort,note,sensitive_area,color,default_on,is_public)
-        VALUES (%s,%s,%s,%s,%s,%s,true,true) ON CONFLICT (code) DO NOTHING
+        INSERT INTO protected_kind (code,name,sort,note,sensitive_area,color,default_on,is_public,data_source_code)
+        VALUES (%s,%s,%s,%s,%s,%s,true,true,%s)
+        ON CONFLICT (code) DO UPDATE SET data_source_code=EXCLUDED.data_source_code
+        WHERE protected_kind.data_source_code IS NULL AND EXCLUDED.data_source_code IS NOT NULL
     """, (kind, PROTECTED_KINDS[kind], list(PROTECTED_KINDS).index(kind),
           "국립공원 경계를 3km 확장한 범위" if kind == "NATIONAL_PARK_3KM" else None,
-          kind != "NATIONAL_PARK_3KM", PROTECTED_COLORS[kind]))
+          kind != "NATIONAL_PARK_3KM", PROTECTED_COLORS[kind], data_source_code))
+
+
+def _link_source_kinds(cur, source_code, kinds):
+    # V29가 자료원 행보다 먼저 실행된 DB도 보정한다. 관리자가 연결한 값은 유지한다.
+    cur.execute("""
+        UPDATE protected_kind SET data_source_code=%s
+        WHERE code=ANY(%s) AND data_source_code IS NULL
+    """, (source_code, list(kinds)))
 
 
 def _stable_ext_id(feature):
@@ -272,11 +282,11 @@ def _stable_ext_id(feature):
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:48]
 
 
-def _areas(conn, rows, kind, source, srid):
+def _areas(conn, rows, kind, source, srid, data_source_code):
     if not rows:
         raise LoadError("보호지역 데이터가 비어 있습니다")
     with conn.cursor() as cur:
-        _kind(cur, kind)
+        _kind(cur, kind, data_source_code)
         _temp(cur, "load_area_raw", "name text, ext_id text, source_date date, gj text")
         with cur.copy("COPY load_area_raw FROM STDIN") as cp:
             for row in rows:
@@ -342,11 +352,12 @@ def load_park_buffers(conn, raw_dir=RAW):
                 rows.append((name + " 주변 3km", code, date, _geometry(record.shape.__geo_interface__, 5179)))
     except (OSError, ValueError, shapefile.ShapefileException, UnicodeError) as exc:
         raise LoadError("국립공원 3km 버퍼 SHP 파일 또는 기준일을 읽을 수 없습니다") from exc
-    _areas(conn, rows, "NATIONAL_PARK_3KM", SRC_PARK, 5179)
     with conn.cursor() as cur:
         _source(cur, "NP_BUFFER", "국립공원 주변 3km 범위", "국립공원공단",
                 "이용허락범위 제한 없음(공공데이터포털)", "2023-12-31", "국립공원 주변 3km 판정(공원 경계 아님)",
                 "https://www.data.go.kr/data/15017313/fileData.do")
+        _link_source_kinds(cur, "NP_BUFFER", ["NATIONAL_PARK_3KM"])
+    _areas(conn, rows, "NATIONAL_PARK_3KM", SRC_PARK, 5179, "NP_BUFFER")
     log(f"국립공원 주변 3km {len(rows)}개 조각 적재 준비 완료")
 
 
@@ -415,6 +426,15 @@ def load_vworld(conn, key, kinds=None, domain="localhost"):
     kinds = available if kinds is None else set(kinds)
     if not kinds or not kinds <= available:
         raise LoadError("브이월드 보호지역 종류가 비어 있거나 지원하지 않는 종류입니다")
+    with conn.cursor() as cur:
+        cur.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date::text")
+        date = cur.fetchone()[0]
+        _source(cur, "PROTECTED_VWORLD", "브이월드 보호지역", "국토교통부(브이월드 제공)",
+                "이용 제한 없음(습지보호지역 · 야생동식물보호 · 상수원보호 · 해양보호구역) · "
+                "공공누리 1유형(국립 · 도립 · 군립자연공원 · 습지보호구역 · 산림보호 · 백두대간보호지역), 출처 표시",
+                date, "보호지역 지도·공간 분석",
+                "https://www.vworld.kr/")
+        _link_source_kinds(cur, "PROTECTED_VWORLD", available)
     for layer, kind, designation, namer in VWORLD_LAYERS:
         if kind not in kinds:
             continue
@@ -426,21 +446,13 @@ def load_vworld(conn, key, kinds=None, domain="localhost"):
             rows.append((_required(namer(feature["properties"]), "보호지역 이름", 200),
                          _stable_ext_id(feature), None, _geometry(feature.get("geometry"))))
         source = f"브이월드 {designation}({layer})"
-        _areas(conn, rows, kind, source, 4326)
+        _areas(conn, rows, kind, source, 4326, "PROTECTED_VWORLD")
         with conn.cursor() as cur:
             cur.execute("""
                 UPDATE protected_area SET source_date=(now() AT TIME ZONE 'Asia/Seoul')::date
                 WHERE source=%s AND kind=%s AND ext_id IN (SELECT ext_id FROM load_area)
             """, (source, kind))
         log(f"브이월드 {layer}: {len(rows)}개 조각 적재 준비 완료")
-    with conn.cursor() as cur:
-        cur.execute("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date::text")
-        date = cur.fetchone()[0]
-        _source(cur, "PROTECTED_VWORLD", "브이월드 보호지역", "국토교통부(브이월드 제공)",
-                "이용 제한 없음(습지보호지역 · 야생동식물보호 · 상수원보호 · 해양보호구역) · "
-                "공공누리 1유형(국립 · 도립 · 군립자연공원 · 습지보호구역 · 산림보호 · 백두대간보호지역), 출처 표시",
-                date, "보호지역 지도·공간 분석",
-                "https://www.vworld.kr/")
 
 
 def _norm_sci(value):
