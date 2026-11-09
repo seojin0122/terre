@@ -114,7 +114,7 @@ presentation → application → model ← infrastructure
 | [`region`](src/main/java/kr/terre/domain/region/README.md) | 행정경계 | 32 |
 | [`report`](src/main/java/kr/terre/domain/report/README.md) | 보고서 | 37 |
 | [`setting`](src/main/java/kr/terre/domain/setting/README.md) | 설정 | 17 |
-| [`site`](src/main/java/kr/terre/domain/site/README.md) | 사업장 | 45 |
+| [`site`](src/main/java/kr/terre/domain/site/README.md) | 사업장 | 46 |
 | [`species`](src/main/java/kr/terre/domain/species/README.md) | 생물종 | 44 |
 
 ## 다시 생성하기
