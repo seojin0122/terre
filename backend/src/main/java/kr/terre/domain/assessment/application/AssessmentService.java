@@ -243,8 +243,9 @@ public class AssessmentService {
         actionRecommendations.save(assessmentId, rankedActions);
         // 3-6) 사업장 목록 정렬·표시용 캐시(위치 민감도, 그룹별 이슈 수)를 갱신한다.
         siteAccess.recordDiagnosisSummary(actor, siteId, ctx.location().name(),
-                in(issuesByGroup, HexMapRules.Group.FIRST).size(), in(issuesByGroup, HexMapRules.Group.CHECK).size(),
-                in(issuesByGroup, HexMapRules.Group.REFERENCE).size());
+                issuesIn(issuesByGroup, HexMapRules.Group.FIRST).size(),
+                issuesIn(issuesByGroup, HexMapRules.Group.CHECK).size(),
+                issuesIn(issuesByGroup, HexMapRules.Group.REFERENCE).size());
 
         // ── 4. 응답 ── 방금 저장한 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
         // 지금 시각으로 근사한다 — 같은 요청 안이라 차이가 없고, 저장을 위해 다시 읽는 조회를 하나 줄인다.
@@ -284,6 +285,9 @@ public class AssessmentService {
      * 이슈 종류 전체의 확인 우선 그룹을 판정한다. 조회(issuePriorities)와 저장(saveAssessment)이 같은 판정을
      * 쓰도록 한곳에 둔다. 위치 임계값(hex.near_km)은 쓰지 않는다 — 진단의 위치 판정은 analysis.core_radius_km
      * 기준이다(locationContext).
+     *
+     * <p>압력 수준×위치 민감도 대조표(priorityMatrix)는 판정에만 쓰여서 인자로 받지 않고 여기서 읽는다.
+     * 한 번의 진단에서 이 메서드는 한 번만 불리므로 대조표도 한 번만 읽힌다.
      */
     private List<IssuePriorityRules.IssueResult> classify(List<IssuePriorityRules.IssueDefinition> definitions,
             List<PressureResult> pressureResults, Map<String, Integer> pressureLevelScores, LocationContext ctx,
@@ -300,7 +304,7 @@ public class AssessmentService {
     }
 
     /** 그 그룹의 이슈(없으면 빈 목록). */
-    private static List<IssuePriorityRules.IssueResult> in(
+    private static List<IssuePriorityRules.IssueResult> issuesIn(
             Map<HexMapRules.Group, List<IssuePriorityRules.IssueResult>> issuesByGroup, HexMapRules.Group group) {
         return issuesByGroup.getOrDefault(group, List.of());
     }
@@ -395,12 +399,13 @@ public class AssessmentService {
         }
         // 네 그룹을 모두 센다(F-14). 해당 없음(NOT_RELEVANT)만 건수에서 빠진다. 산정 불가를 빼면 요약이
         // 설명하는 건수가 실제 이슈 수보다 적어져, 보고서에서 그만큼이 사라진다.
-        List<IssuePriorityRules.IssueResult> first = in(issuesByGroup, HexMapRules.Group.FIRST);
+        List<IssuePriorityRules.IssueResult> first = issuesIn(issuesByGroup, HexMapRules.Group.FIRST);
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("industry", industrySummary);
         summary.put("issues", map(new IssuesSummary(first.size(),
-                in(issuesByGroup, HexMapRules.Group.CHECK).size(), in(issuesByGroup, HexMapRules.Group.REFERENCE).size(),
-                in(issuesByGroup, HexMapRules.Group.INCALCULABLE).size(),
+                issuesIn(issuesByGroup, HexMapRules.Group.CHECK).size(),
+                issuesIn(issuesByGroup, HexMapRules.Group.REFERENCE).size(),
+                issuesIn(issuesByGroup, HexMapRules.Group.INCALCULABLE).size(),
                 first.stream().map(IssuePriorityRules.IssueResult::issueCode).toList())));
         // 위치 근거는 공간 분석 값(spatial)과 요약(summary) 두 곳에 같은 값으로 둔다. 종 근거를 쓰는 SQL 이
         // 승인 종 문장을 summary.locationReasons 에 "이어 붙이기" 때문이다 — 요약에 바탕 문장이 없으면
@@ -438,8 +443,8 @@ public class AssessmentService {
         return new EvidenceAssessmentService.AssessmentFacts(siteHeader.name(), industryName,
                 ctx.location().name(), ctx.facts().nearestSensitiveAreaM(), ctx.facts().protectedLayerAvailable(),
                 ctx.speciesPresent(), siteInput.areaHa(), siteInput.regionCode(), ctx.point().lat(), ctx.point().lng(),
-                ctx.coreRadiusM(), namedPressures, names(in(issuesByGroup, HexMapRules.Group.FIRST)),
-                names(in(issuesByGroup, HexMapRules.Group.CHECK)),
+                ctx.coreRadiusM(), namedPressures, names(issuesIn(issuesByGroup, HexMapRules.Group.FIRST)),
+                names(issuesIn(issuesByGroup, HexMapRules.Group.CHECK)),
                 tableLabel.isBlank() ? "현재 적용 버전" : tableLabel);
     }
 
@@ -449,8 +454,9 @@ public class AssessmentService {
     }
 
     /** issue_result 행. rank 는 정렬된 순서(sortedIssues) 그대로 1부터 매긴다. */
-    private static List<AssessmentRepository.IssueResultRow> issueRows(List<IssuePriorityRules.IssueResult> sortedIssues,
-            Map<String, List<String>> evidenceByIssue, LocationContext ctx) {
+    private static List<AssessmentRepository.IssueResultRow> issueRows(
+            List<IssuePriorityRules.IssueResult> sortedIssues, Map<String, List<String>> evidenceByIssue,
+            LocationContext ctx) {
         List<AssessmentRepository.IssueResultRow> rows = new ArrayList<>();
         for (int i = 0; i < sortedIssues.size(); i++) {
             IssuePriorityRules.IssueResult r = sortedIssues.get(i);
