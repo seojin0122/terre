@@ -63,7 +63,11 @@ nginx-proxy-test:
   before_script:
     - apk add --no-cache python3
   script:
-    - python3 scripts/tests/nginx_proxy_regression.py
+    - python3 scripts/tests/nginx_proxy_regression.py --junit nginx-proxy-results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: nginx-proxy-results.xml
   rules:
     - changes:
         - docker/nginx/**/*

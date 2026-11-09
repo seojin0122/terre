@@ -19,10 +19,18 @@ import subprocess
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MIB = 1024 * 1024
+RESULTS = []
+REPORT = None
+
+
+def record(result):
+    RESULTS.append(result)
+    print(json.dumps(result), flush=True)
 
 
 def port():
@@ -95,6 +103,10 @@ def request(target, size=0, filename=None, path='/echo'):
             conn.send(prefix)
         chunk = b'0' * MIB
         remaining = size
+        if filename and filename.endswith('.pdf'):
+            signature = b'%PDF-1.7\n'
+            conn.send(signature)
+            remaining -= len(signature)
         while remaining:
             count = min(remaining, len(chunk))
             conn.send(chunk[:count])
@@ -113,9 +125,13 @@ def request(target, size=0, filename=None, path='/echo'):
 
 
 def main():
+    global REPORT
     args = argparse.ArgumentParser()
     args.add_argument('--slow', action='store_true')
-    slow = args.parse_args().slow
+    args.add_argument('--junit', help='Write a JUnit report for CI')
+    options = args.parse_args()
+    slow = options.slow
+    REPORT = options.junit
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
     upstream.daemon_threads = True
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
@@ -168,22 +184,22 @@ def main():
                 assert received['path'].endswith('?test=1'), label
                 assert headers.get('Cache-Control') == 'no-store', label
                 assert 'synthetic=ok' in headers.get('Set-Cookie', ''), label
-                print(json.dumps({'case': label, 'status': status, 'fileBytes': size,
-                                  'requestBytes': total, 'seconds': round(elapsed, 3)}), flush=True)
+                record({'case': label, 'status': status, 'fileBytes': size,
+                        'requestBytes': total, 'seconds': round(elapsed, 3)})
             # Test the total request boundary independently of synthetic file-type limits.
             for size, expected in [(502*MIB, 201), (502*MIB+1, 413)]:
                 status, body, elapsed, _, _ = request(edge_port, size, path='/api/echo')
                 assert status == expected, ('request-boundary', size, status)
                 if status == 201:
                     assert json.loads(body)['bytes'] == size
-                print(json.dumps({'case': 'request-boundary', 'bytes': size, 'status': status}), flush=True)
+                record({'case': f'request-boundary-{size}', 'bytes': size, 'status': status})
             if slow:
                 def delayed(delay, expected):
                     status, body, elapsed, _, _ = request(edge_port, path=f'/api/analyze?delay={delay}')
                     assert status == expected, (delay, status, body[:200])
                     assert elapsed >= (delay if expected == 200 else 929), elapsed
-                    print(json.dumps({'case': 'real-timeout', 'delay': delay, 'status': status,
-                                      'seconds': round(elapsed, 3)}), flush=True)
+                    record({'case': f'real-timeout-{delay}', 'delay': delay, 'status': status,
+                            'seconds': round(elapsed, 3)})
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                     futures = [pool.submit(delayed, 303, 200), pool.submit(delayed, 935, 504)]
                     for future in futures:
@@ -196,4 +212,22 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    failure = None
+    try:
+        main()
+    except Exception as error:
+        failure = error
+        raise
+    finally:
+        if REPORT:
+            suite = ET.Element('testsuite', name='nginx-proxy',
+                               tests=str(len(RESULTS) + bool(failure)),
+                               failures=str(int(failure is not None)))
+            for result in RESULTS:
+                case = ET.SubElement(suite, 'testcase', classname='nginx_proxy',
+                                     name=result['case'], time=str(result.get('seconds', 0)))
+                ET.SubElement(case, 'system-out').text = json.dumps(result)
+            if failure:
+                case = ET.SubElement(suite, 'testcase', classname='nginx_proxy', name='regression-failure')
+                ET.SubElement(case, 'failure').text = str(failure)
+            ET.ElementTree(suite).write(REPORT, encoding='utf-8', xml_declaration=True)
