@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.*;
 import kr.terre.domain.evidence.model.CompanyEvidenceSources;
+import kr.terre.domain.evidence.model.EvidenceState;
 import kr.terre.domain.evidence.model.PdfAnalysis;
 import kr.terre.global.storage.AttachmentStore;
 import lombok.RequiredArgsConstructor;
@@ -113,12 +114,11 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 true,"USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));
         sources.addAll(jdbc.query("""
                 SELECT e.id,e.indicator_id,e.site_id,e.verification,
-                    CASE WHEN m.id IS NOT NULL THEN 'SURVEY_EVIDENCE' ELSE 'REGISTERED_EVIDENCE' END AS source_kind,
-                    CASE WHEN e.pdf_range_details IS NOT NULL THEN
-                           CASE WHEN e.pdf_range_details->>'statementKind' IN ('DOCUMENTED','NEGATIVE','PLANNED','NOT_MEASURED','UNCLEAR')
-                                THEN e.pdf_range_details->>'statementKind' ELSE 'UNCLEAR' END
-                         WHEN e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL OR e.upload_id IS NOT NULL
-                         THEN 'DOCUMENTED' ELSE 'EMPTY' END AS state,
+                    (m.id IS NOT NULL) AS from_survey,
+                    (e.pdf_range_details IS NOT NULL) AS has_pdf_range,
+                    e.pdf_range_details->>'statementKind' AS statement_kind,
+                    (e.value_num IS NOT NULL OR nullif(btrim(e.value_text),'') IS NOT NULL
+                     OR e.upload_id IS NOT NULL) AS has_value,
                     jsonb_build_object('evidence',to_jsonb(e)-'org_id','indicatorCode',i.code,'indicatorName',i.name)::text AS content,
                     (i.active AND (e.assessment_id IS NULL OR
                       (a.id=(SELECT max(x.id) FROM assessment x WHERE x.site_id=e.site_id AND x.result_snapshot IS NOT NULL)
@@ -127,9 +127,11 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 LEFT JOIN site_material m ON m.upload_id=e.upload_id AND m.org_id=e.org_id AND m.type='POST_SURVEY'
                 LEFT JOIN site s ON s.id=e.site_id LEFT JOIN assessment a ON a.id=e.assessment_id
                 WHERE e.org_id=? AND (e.site_id IS NULL OR (s.org_id=e.org_id AND s.deleted_at IS NULL)) ORDER BY e.id
-                """,(r,n) -> new Source("evidence:"+r.getLong("id"),r.getString("source_kind"),r.getString("content"),
+                """,(r,n) -> new Source("evidence:"+r.getLong("id"),
+                r.getBoolean("from_survey") ? "SURVEY_EVIDENCE" : "REGISTERED_EVIDENCE",r.getString("content"),
                 r.getBoolean("current"),r.getString("verification"),r.getObject("site_id",Long.class),
-                r.getString("state"),r.getLong("indicator_id"),true),orgId));
+                evidenceState(r.getBoolean("has_pdf_range"),r.getString("statement_kind"),r.getBoolean("has_value")),
+                r.getLong("indicator_id"),true),orgId));
         sources.addAll(jdbc.query("""
                 SELECT x.id,x.indicator_id,x.site_id,x.kind,(to_jsonb(x)-'org_id'-'updated_by')::text AS content,i.active
                 FROM indicator_explanation x JOIN indicator i ON i.id=x.indicator_id
@@ -217,5 +219,15 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
         // 2) 파일을 여는 일도, 저장소 밖을 가리키는 키를 막는 일도 저장소가 한다.
         //    여기서 upload-dir 아래 경로로 직접 풀면 오브젝트 저장에서는 늘 "파일 없음"이 된다
         return files.open(keys.get(0));
+    }
+
+    /**
+     * 읽어 온 칸을 근거 상태 문자열로 바꾼다.
+     *
+     * <p>무엇이 어느 상태인지 정하는 규칙은 {@link EvidenceState} 에 있다. 여기서는 DB 에서 읽은
+     * 값을 그 규칙에 넘기고, 결과를 포트 계약({@code Source.state} 는 문자열)에 맞춰 돌려줄 뿐이다.
+     */
+    private static String evidenceState(boolean hasPdfRange,String statementKind,boolean hasValue) {
+        return EvidenceState.of(hasPdfRange,statementKind,hasValue).name();
     }
 }

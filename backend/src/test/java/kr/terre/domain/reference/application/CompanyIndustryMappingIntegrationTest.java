@@ -39,6 +39,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -47,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 합성 엑셀만 읽고 클래스 전용 스키마에서 후보 보존과 실제 적용 원자성을 확인한다. */
@@ -68,6 +72,7 @@ class CompanyIndustryMappingIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired PlatformTransactionManager transactions;
 
     @DynamicPropertySource
     static void isolatedSchema(DynamicPropertyRegistry properties) {
@@ -477,6 +482,11 @@ class CompanyIndustryMappingIntegrationTest {
         var expectedCandidates = ksic.equals("01110") ? List.of("9011", "9012") : List.of("9911");
         var nextMapping = assertQueryAndSiteContracts(ksic, site, token, legacyNames(ksic), expectedCandidates);
         assertProvenance(nextMapping, nextVersion, "B", hash(next));
+        JsonNode updated = json.readTree(mvc.perform(put("/api/v1/sites/{id}", site)
+                .with(authentication(token)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"수정된 합성 사업장\",\"lat\":37.5,\"lng\":127.0,\"industryCode\":\"" + ksic + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(updated.path("industryMapping")).isEqualTo(nextMapping);
         if (ksic.equals("01110")) {
             assertKeywordContract("Legacy second 1", token, "기존 첫 국제 업종, 기존 둘째 국제 업종", nextMapping);
             assertKeywordContract("기존 둘째 국제 업종", token, "기존 첫 국제 업종, 기존 둘째 국제 업종", nextMapping);
@@ -501,6 +511,58 @@ class CompanyIndustryMappingIntegrationTest {
         }
         assertThat(rows("site")).isEqualTo(sites);
         assertThat(jdbc.queryForObject("select input_revision from site where id=?", Long.class, site)).isEqualTo(inputRevision);
+    }
+
+    @Test
+    void 외부_RC와_RR_트랜잭션에서도_매핑_세대가_호출_단위로_일치한다() throws Exception {
+        byte[] first = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "9001", "First ISIC5", false),
+                new MappingRow("35119", "0111", "9901", "First other ISIC5", false)));
+        byte[] second = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "9002", "Second ISIC5", false),
+                new MappingRow("35119", "0111", "9902", "Second other ISIC5", false)));
+        byte[] third = CompanyIndustryMappingFixtures.mapping(List.of(
+                new MappingRow("01110", "0111", "9003", "Third ISIC5", false),
+                new MappingRow("35119", "0111", "9903", "Third other ISIC5", false)));
+        assertThat(service.applyMapping(read(first), hash(first)).applied()).isTrue();
+        var secondBook = read(second);
+        var thirdBook = read(third);
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var rc = new TransactionTemplate(transactions);
+            rc.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+            rc.execute(status -> {
+                var before = queries.classificationOf("01110").orElseThrow();
+                assertThat(before.industryMapping().candidates()).extracting(IndustryClassificationView.Candidate::code)
+                        .containsExactly("9001");
+                try {
+                    assertThat(pool.submit(() -> service.applyMapping(secondBook, hash(second))).get(30, TimeUnit.SECONDS)
+                            .applied()).isTrue();
+                } catch (Exception ex) { throw new IllegalStateException(ex); }
+                var after = queries.classificationOf("01110").orElseThrow();
+                assertThat(after.industryMapping().candidates()).extracting(IndustryClassificationView.Candidate::code)
+                        .containsExactly("9002");
+                assertThat(after.industryMapping().provenance().versionId())
+                        .isNotEqualTo(before.industryMapping().provenance().versionId());
+                assertThat(after.pressureIsics()).isEqualTo(before.pressureIsics());
+                return null;
+            });
+            var rr = new TransactionTemplate(transactions);
+            rr.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            rr.execute(status -> {
+                var before = queries.classificationOf("01110").orElseThrow();
+                try {
+                    assertThat(pool.submit(() -> service.applyMapping(thirdBook, hash(third))).get(30, TimeUnit.SECONDS)
+                            .applied()).isTrue();
+                } catch (Exception ex) { throw new IllegalStateException(ex); }
+                assertThat(queries.classificationOf("01110").orElseThrow()).isEqualTo(before);
+                return null;
+            });
+            assertThat(queries.classificationOf("01110").orElseThrow().industryMapping().candidates())
+                    .extracting(IndustryClassificationView.Candidate::code).containsExactly("9003");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private JsonNode assertQueryAndSiteContracts(String ksic, long site, ActorAuthenticationToken token,

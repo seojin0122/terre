@@ -112,6 +112,8 @@ class MapTileIntegrationTest {
                 insert into data_source (code, name, provider, license, as_of, used_for)
                 values (?, ?, ?, ?, ?, ?)
                 """, "NP_BUFFER", "가상 버퍼 자료", "가상 제공 기관", "가상 이용 조건", "2026-03-03", "가상 지도 테스트");
+        // 어느 자료원에서 온 종류인지는 표의 칸이 정한다(V29). 전에는 어댑터 코드에 박혀 있었다.
+        jdbc.update("update protected_kind set data_source_code = ? where code = ?", "NP_BUFFER", BUFFER);
         prepareProtectedDisplay();
     }
 
@@ -161,6 +163,7 @@ class MapTileIntegrationTest {
                 insert into data_source (code, name, provider, license, as_of, used_for)
                 values (?, ?, ?, ?, ?, ?)
                 """, "PROTECTED_VWORLD", "가상 브이월드 자료", "국토교통부(브이월드 제공)", "가상 이용 조건", "2026-03-03", "가상 지도 테스트");
+        jdbc.update("update protected_kind set data_source_code = ? where code = ?", "PROTECTED_VWORLD", "NATIONAL_PARK");
         jdbc.update("update data_source set provider = ? where code = ?", "국립공원공단", "NP_BUFFER");
         jdbc.update("update protected_area set source = ? where kind = ?", "국립공원공단 가상 버퍼 출처", BUFFER);
 
@@ -169,6 +172,27 @@ class MapTileIntegrationTest {
                 .andExpect(jsonPath("$.layers[0].source").value("국토교통부(브이월드 제공) · 브이월드 국립공원(LT_C_WGISNPGUG)"))
                 .andExpect(jsonPath("$.layers[0].refDate").value("2026-02-01"))
                 .andExpect(jsonPath("$.layers[1].source").value("국립공원공단 가상 버퍼 출처"));
+    }
+
+    @Test
+    void 도형_메타데이터가_없는_종류는_연결된_자료원의_출처와_기준일을_쓴다() throws Exception {
+        jdbc.update("delete from protected_area where kind in (?, ?)", PUBLIC, BUFFER);
+        jdbc.update("update protected_kind set code='NATIONAL_PARK', source=null, ref_date=null where code=?", PUBLIC);
+        jdbc.update("""
+                insert into data_source (code, name, provider, license, as_of, used_for)
+                values (?, ?, ?, ?, ?, ?)
+                """, "PROTECTED_VWORLD", "가상 브이월드 자료", "가상 브이월드 제공기관",
+                "가상 이용 조건", "2026-04-04", "가상 지도 테스트");
+        jdbc.update("update protected_kind set data_source_code=? where code='NATIONAL_PARK'", "PROTECTED_VWORLD");
+
+        mvc.perform(get("/api/v1/layers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.layers[0].code").value("NATIONAL_PARK"))
+                .andExpect(jsonPath("$.layers[0].source").value("가상 브이월드 제공기관 · 가상 브이월드 자료"))
+                .andExpect(jsonPath("$.layers[0].refDate").value("2026-04-04"))
+                .andExpect(jsonPath("$.layers[1].code").value(BUFFER))
+                .andExpect(jsonPath("$.layers[1].source").value("가상 제공 기관 · 가상 버퍼 자료"))
+                .andExpect(jsonPath("$.layers[1].refDate").value("2026-03-03"));
     }
 
     @Test
