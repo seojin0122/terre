@@ -2,6 +2,8 @@
 // 충족 · 신뢰도(Potential/Verified)는 서버가 판정해 돌려준 값으로만 보인다. 화면은 저장만 하고 상태를 바꾸지 않는다.
 // 파일은 저장할 때 먼저 올리고(POST /uploads) 받은 번호를 근거와 같이 보낸다. 근거 저장이 실패해도 올린 파일은 기억해 두고, 같은 파일로 다시 저장할 때는 다시 올리지 않는다.
 // 저장하는 동안에는 파일 바꾸기 · 첨부 빼기를 막는다(올리는 파일과 고른 파일이 달라지지 않게).
+// PDF 분석(#158)은 analysis 를 받았을 때만 보인다. 같은 창 안에서 화면만 바꾸므로 작성 중 값 · 첨부가 그대로 남는다.
+// 분석 후보는 '근거 입력에 사용' 으로 칸에 초안만 넣고, 저장은 기존 저장 버튼으로만 한다.
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Modal } from '../components/Modal';
@@ -11,25 +13,40 @@ import {
   uploadApi,
   UPLOAD_EXTENSIONS,
   uploadMaxBytes,
+  type PdfCandidate,
   type ReportItem,
   type ReportScope,
+  type Role,
   type UploadedFile,
 } from '../lib/api';
+import { draftCaution, isPdfName, type AnalysisIndicator, type EvidenceDraft } from '../lib/pdfAnalysis';
 import { REPORT_TEXT as T } from '../copy/report';
+import { PdfAnalysisPanel } from './PdfAnalysisPanel';
+
+/** 근거 입력 창에서 PDF 분석을 열 때 필요한 것. 없으면 분석 버튼을 보이지 않는다 */
+export interface EvidenceAnalysisOptions {
+  role: Role | undefined;
+  /** 분석에서 같이 고를 수 있는 근거항목(같은 공시 기준) */
+  indicators: AnalysisIndicator[];
+  orgName?: string | null;
+}
 
 /** 근거 입력 대화상자. 저장에 성공하면 onSaved, 실패하면 열어 둔 채 입력값을 지킨다 */
-export function EvidenceModal({ item, scope, onClose, onSaved }: {
+export function EvidenceModal({ item, scope, onClose, onSaved, analysis }: {
   item: ReportItem;
   scope: ReportScope;
   onClose: () => void;
   onSaved: () => void;
+  analysis?: EvidenceAnalysisOptions;
 }) {
   const pendingRef = useRef(false);
+  const [wide, setWide] = useState(false);
   // 취소·×·Esc 모두 같은 잠금을 확인한다. 렌더 전 연속 제출도 이 ref로 막는다.
   const requestClose = () => { if (!pendingRef.current) onClose(); };
   return (
-    <Modal title={T.evidenceTitle} className="report-modal" onClose={requestClose}>
-      <EvidenceForm item={item} scope={scope} pendingRef={pendingRef} onCancel={requestClose} onSaved={onSaved} />
+    <Modal title={T.evidenceTitle} className={wide ? 'report-modal wide pa-modal' : 'report-modal'} onClose={requestClose}>
+      <EvidenceForm item={item} scope={scope} pendingRef={pendingRef} onCancel={requestClose} onSaved={onSaved}
+        analysis={analysis} onAnalysisView={setWide} />
     </Modal>
   );
 }
@@ -72,12 +89,14 @@ function fileProblem(f: File): string | null {
   return null;
 }
 
-function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved }: {
+function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved, analysis, onAnalysisView }: {
   item: ReportItem;
   scope: ReportScope;
   pendingRef: { current: boolean };
   onCancel: () => void;
   onSaved: () => void;
+  analysis?: EvidenceAnalysisOptions;
+  onAnalysisView?: (open: boolean) => void;
 }) {
   const ev = item.evidence;
   // 숫자 근거항목은 숫자 + 단위, 그 밖에는 글 칸 하나
@@ -103,8 +122,64 @@ function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved }: {
   const [busy, setBusy] = useState(false);
   const valueRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** 분석 화면으로 연 파일. null 이면 입력 화면 */
+  const [analysisFile, setAnalysisFile] = useState<{ id: number; fileName: string } | null>(null);
+  /** 분석 후보에서 가져온 초안의 출처와, 되돌릴 때 쓸 가져오기 전 값 */
+  const [preparing, setPreparing] = useState(false);
+  const [draftNote, setDraftNote] = useState<{ source: string; caution: string | null; before: { text: string; num: string; unit: string } } | null>(null);
 
   const edit = (change: () => void) => { if (!pendingRef.current && !clearing) change(); };
+
+  // 분석할 PDF: 새로 고른 파일이 PDF 면 그것, 아니면 지금 붙어 있는 PDF
+  const analysisSource = !analysis || clearing ? null
+    : file ? (isPdfName(file.name) ? { kind: 'new' as const, name: file.name } : null)
+    : current && isPdfName(current.fileName) ? { kind: 'current' as const, name: current.fileName } : null;
+
+  const showAnalysis = (open: { id: number; fileName: string } | null) => {
+    setAnalysisFile(open);
+    onAnalysisView?.(open != null);
+  };
+
+  /** 분석 화면 열기. 새 파일이면 한 번만 올리고 그 번호를 저장에도 다시 쓴다(중복 업로드 없음) */
+  const openAnalysis = async () => {
+    if (pendingRef.current || !analysisSource) return;
+    if (analysisSource.kind === 'current' && current) return showAnalysis(current);
+    if (!file) return;
+    if (uploaded?.file === file) return showAnalysis({ id: uploaded.res.id, fileName: file.name });
+    pendingRef.current = true;
+    setBusy(true);
+    setPreparing(true);
+    setFormError(null);
+    try {
+      const up = await uploadApi.upload(file);
+      if (!Number.isSafeInteger(up?.id) || up.id <= 0) throw new Error('첨부 파일 번호를 받지 못했습니다.');
+      setUploaded({ file, res: up });
+      showAnalysis({ id: up.id, fileName: file.name });
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : T.saveError);
+    } finally {
+      pendingRef.current = false;
+      setBusy(false);
+      setPreparing(false);
+    }
+  };
+
+  /** 후보를 칸에 넣는다. 저장하지 않고, 되돌리기로 가져오기 전 값으로 돌아갈 수 있다 */
+  const applyDraft = (draft: EvidenceDraft, candidate: PdfCandidate) => {
+    if (pendingRef.current || clearing) return;
+    setDraftNote(prev => ({ source: draft.source, caution: draftCaution(candidate), before: prev?.before ?? { text, num, unit } }));
+    // 숫자와 단위는 한 쌍이다. 단위 없는 후보면 기존 단위도 비운다(다른 단위가 남아 의미가 바뀌지 않게)
+    if (draft.kind === 'number') { setNum(draft.number); setUnit(draft.unit); }
+    else setText(draft.text);
+    setErrors(er => ({ ...er, value: undefined }));
+    showAnalysis(null);
+  };
+
+  const undoDraft = () => edit(() => {
+    if (!draftNote) return;
+    setText(draftNote.before.text); setNum(draftNote.before.num); setUnit(draftNote.before.unit);
+    setDraftNote(null);
+  });
 
   const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
     if (pendingRef.current || clearing) return;
@@ -174,8 +249,18 @@ function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved }: {
 
   const valueErrId = `ev-${item.id}-value-err`;
   const fileErrId = `ev-${item.id}-file-err`;
-  return (
-    <form className="report-form" onSubmit={submit} noValidate>
+  const siteName = scope.site != null ? item.sites?.find(site => site.siteId === scope.site)?.siteName ?? null : null;
+  return (<>
+    {analysisFile && analysis && <div className="report-analysis">
+      <PdfAnalysisPanel key={analysisFile.id} uploadId={analysisFile.id} fileName={analysisFile.fileName} role={analysis.role}
+        indicators={analysis.indicators} defaultIndicatorIds={[item.id]} orgName={analysis.orgName}
+        siteId={scope.site ?? null} siteName={siteName}
+        useFor={{ indicatorId: item.id, inputType: item.inputType }} onUse={applyDraft} />
+      <div className="form-btns">
+        <button type="button" className="btn" onClick={() => showAnalysis(null)}>근거 입력으로 돌아가기</button>
+      </div>
+    </div>}
+    <form className="report-form" onSubmit={submit} noValidate hidden={!!analysisFile}>
       <p className="report-form-item">
         <b>{item.name}</b> <small>{item.code}</small>
         {scope.site != null && <small>사업장: {item.sites?.find(site => site.siteId === scope.site)?.siteName ?? '선택한 사업장'}</small>}
@@ -243,14 +328,27 @@ function EvidenceForm({ item, scope, pendingRef, onCancel, onSaved }: {
         <small id={`ev-${item.id}-file-hint`} className="hint">{T.fileHint}</small>
         {errors.file && <p id={fileErrId} className="field-error">{errors.file}</p>}
       </div>
+      {analysisSource && <div className="report-file">
+        <button type="button" className="text-btn" disabled={busy} onClick={openAnalysis}>PDF 분석으로 근거 후보 찾기</button>
+        <small className="hint">{analysisSource.kind === 'new'
+          ? '고른 파일을 먼저 올린 뒤 분석 화면을 엽니다. 저장할 때 다시 올리지 않습니다.'
+          : '붙어 있는 PDF 를 분석합니다.'} 분석은 직접 요청할 때만 실행되고, 작성 중인 값은 그대로 남습니다.</small>
+      </div>}
       </fieldset>
+
+      {draftNote && <div className="pa-draft" role="status">
+        <p><b>분석 후보에서 가져온 초안입니다.</b> 원문과 맞는지 확인하고 저장해야 반영됩니다.</p>
+        <p>{draftNote.source}</p>
+        {draftNote.caution && <p>{draftNote.caution}</p>}
+        <p><button type="button" className="text-btn" disabled={busy || clearing} onClick={undoDraft}>가져오기 전 값으로 되돌리기</button></p>
+      </div>}
 
       <p className="report-notice">{T.fileNotice}</p>
       {formError && <p className="form-error" role="alert">{formError}</p>}
       <div className="form-btns">
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>{T.cancel}</button>
-        <button type="submit" className="btn primary" disabled={busy}>{busy ? T.saving : T.save}</button>
+        <button type="submit" className="btn primary" disabled={busy}>{preparing ? '파일 올리는 중…' : busy ? T.saving : T.save}</button>
       </div>
     </form>
-  );
+  </>);
 }

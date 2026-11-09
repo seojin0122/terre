@@ -32,6 +32,7 @@
 // | PUT  /report/items/{id}/evidence    | #60 이성훈 | 미협의 |
 // | PUT  /report/items/{id}/explanation | #60 이성훈 | 미협의 |
 // | POST /uploads           | #60 이성훈    | 미협의   |
+// | POST · GET /uploads/{id}/screenings, GET /screenings/{id}(/pages/{p}), .../range-evidence | #135 · #146 백승학 | 반영(PdfAnalysisController) |
 // | POST /report/exports, GET /report/exports/{id} | #71 · #85 이성훈 | 미협의 |
 // | GET  /projects, GET /projects/customers, POST /projects | #103 이성훈 | 미협의 |
 // | GET  /projects/{id}, GET /projects/{id}/observations/points | #103 이성훈 | 미협의 |
@@ -105,6 +106,7 @@ import {
   type UploadedFile,
 } from './api';
 import { mockDiagnosisIssues } from './mockDiagnosisIssues';
+import { mockScreeningRoute, type MockUpload } from './mockScreening';
 import { mockActionPlan, sortMockActions } from './mockActions';
 import type { ActionPlan, ActionPreparation, ActionSort, InquiryInput } from './actionPanel';
 import { decodeCsv, parseObservationCsv, type ObservationCsvRow, type ObservedPrecision } from './observationCsv';
@@ -1571,6 +1573,15 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     return ok(savedReportItems(framework.code, reportOrg));
   }
 
+  // [가짜 API] PDF 근거 후보 분석(#158). 주소 · 상황 고르기는 mockScreening.ts 에 둔다
+  if (/^\/(uploads\/\d+\/screenings|screenings\/\d+)/.test(pathname)) {
+    const res = mockScreeningRoute(method, pathname, params, body, me, {
+      upload: id => loadJson<Record<string, MockUpload>>(UPLOADS_KEY, {})[id] ?? null,
+      indicator: id => DEFAULT_FRAMEWORKS.flatMap(f => reportItems(f.code)).find(it => it.id === id && it.rule === 'corp') ?? null,
+    });
+    if (res) return res;
+  }
+
   // [가짜 API] POST /uploads (multipart, 필드 이름 file)
   // 실제 담당: #60 이성훈 · 상태: 미협의
   // 가정: 201 UploadedFile. 파일이 없거나 형식이 틀리면 400, PDF 500 MiB·그 밖의 파일 30 MiB 초과는 413. 내용은 읽지 않는다
@@ -1581,10 +1592,12 @@ async function mockRoute(method: string, path: string, body?: unknown): Promise<
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     if (!UPLOAD_EXTENSIONS.includes(ext)) return fail(400, 'CSV · XLSX · PDF · Word 파일만 올릴 수 있습니다.');
     if (file.size > uploadMaxBytes(file.name)) return fail(413, 'PDF는 500 MiB 이하, 그 밖의 파일은 30 MiB 이하만 올릴 수 있습니다.');
-    const uploads = loadJson<Record<string, UploadedFile>>(UPLOADS_KEY, {});
+    const uploads = loadJson<Record<string, MockUpload>>(UPLOADS_KEY, {});
     const id = Math.max(0, ...Object.keys(uploads).map(Number)) + 1;
     const saved: UploadedFile = { id, fileName: file.name, sizeBytes: file.size };
-    write(UPLOADS_KEY, JSON.stringify({ ...uploads, [id]: saved }));
+    // 분석 mock(#158)이 기업 · 파일을 구분하도록 기업 번호와 임의 표식만 더 적는다(내용은 저장하지 않는다)
+    const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    write(UPLOADS_KEY, JSON.stringify({ ...uploads, [id]: { ...saved, orgId: me.org?.id ?? null, token } }));
     return ok(saved, 201);
   }
 

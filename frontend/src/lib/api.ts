@@ -128,6 +128,34 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   );
 }
 
+/** 그림 응답(쪽 미리보기 JPEG). 인증 · 재발급은 request() 와 같고, 실패하면 같은 ApiError 를 던진다 */
+async function requestBlob(path: string): Promise<Blob> {
+  const sendBlob = async (): Promise<{ status: number; data: unknown; blob?: Blob }> => {
+    if (USE_MOCK) {
+      const res = await mockSend('GET', path);
+      return res.data instanceof Blob ? { ...res, blob: res.data } : res;
+    }
+    let res: Response;
+    try {
+      res = await fetch(BASE + path, { method: 'GET', credentials: 'include', cache: 'no-store' });
+    } catch {
+      throw new ApiError(0, '서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.');
+    }
+    if (res.ok) return { status: res.status, data: undefined, blob: await res.blob() };
+    let data: unknown;
+    try { data = JSON.parse(await res.text()); } catch { data = undefined; }
+    return { status: res.status, data };
+  };
+  const seen = refreshedCount;
+  let res = await sendBlob();
+  if (res.status === 401 && (refreshedCount !== seen || (await refreshSession()))) res = await sendBlob();
+  if (res.status >= 200 && res.status < 300 && res.blob) return res.blob;
+  if (res.status === 401) onUnauthorized?.();
+  const { message, code } = (res.data ?? {}) as Partial<ApiErrorBody>;
+  throw new ApiError(res.status, typeof message === 'string' && message ? message : defaultMessage(res.status),
+    typeof code === 'string' ? code : undefined, res.data);
+}
+
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
@@ -213,6 +241,38 @@ export const uploadApi = {
     form.append('file', file);
     return api.post<UploadedFile>('/uploads', form);
   },
+};
+
+// ── PDF 근거 후보 분석(#135 · #136 · #146, 화면 #158) ─────────────────────
+// 주소 · 필드는 backend PdfAnalysisController · PdfAnalysisResponse · RangeEvidenceResponse 와 같다(docs/pdf-evidence-screening.md).
+// 분석 POST 는 최대 900초 걸리는 동기 요청이다. 끝난 실행은 200, 같은 실행이 이미 처리 중이면 202(status PROCESSING).
+// 원문 · 측정값은 화면 상태에만 두고 주소 · 콘솔 · 브라우저 저장소에 남기지 않는다.
+export const PDF_ANALYSIS_LIMITS = {
+  /** 한 번에 고를 수 있는 활성 지표 수 */
+  maxIndicators: 100,
+  /** 분석 · 미리보기 쪽 수 상한 */
+  maxPages: 500,
+  /** 범위 등록 한 번에 고를 수 있는 범위 수 */
+  maxRangeOrdinals: 50,
+  /** 서버 분석 전체 기한(초). 안내 문구에만 쓰고 진행률을 만들지 않는다 */
+  requestSeconds: 900,
+};
+
+export const screeningApi = {
+  analyze: (uploadId: number, indicatorIds: number[], retry: boolean) =>
+    api.post<PdfAnalysis>(`/uploads/${uploadId}/screenings`, { indicatorIds, retry }),
+  /** 그 파일의 실행 이력. 최신순 */
+  history: (uploadId: number) => api.get<PdfAnalysis[]>(`/uploads/${uploadId}/screenings`),
+  read: (analysisId: number) => api.get<PdfAnalysis>(`/screenings/${analysisId}`),
+  /** 분석 당시 파일 지문과 대조한 쪽 그림. 원본이 바뀌거나 사라지면 404 */
+  page: (analysisId: number, page: number) => requestBlob(`/screenings/${analysisId}/pages/${page}`),
+  /** 이미 등록한 범위 근거. 없으면 404 */
+  rangeEvidence: (analysisId: number, ordinal: number, siteId: number | null) =>
+    api.get<RangeEvidence>(`/screenings/${analysisId}/candidates/${ordinal}/range-evidence${query({ siteId })}`),
+  /** 범위 등록. 수치는 다시 보내지 않고 범위 순번만 보낸다 */
+  registerRanges: (analysisId: number, ordinal: number, rangeOrdinals: number[], siteId: number | null) =>
+    api.post<RangeEvidence>(`/screenings/${analysisId}/candidates/${ordinal}/range-evidence`,
+      siteId != null ? { siteId, rangeOrdinals } : { rangeOrdinals }),
 };
 
 // ── 고객 프로젝트(#67, 화면명세서 S-21 · 기능명세 F-25 · F-26) ───────────────
@@ -904,6 +964,58 @@ export interface UploadedFile {
   id: number;
   fileName: string;
   sizeBytes: number;
+}
+
+/** PDF 분석 실행 상태 */
+export type PdfAnalysisStatus =
+  | 'PROCESSING' | 'SUCCEEDED' | 'PARTIAL' | 'NO_EVIDENCE' | 'NO_TEXT' | 'UNSUPPORTED' | 'INVALID_FILE' | 'FAILED';
+/** 처리 단위 상태 */
+export type PdfUnitStatus = 'SUCCEEDED' | 'NO_EVIDENCE' | 'FAILED';
+export type PdfStatementKind = 'DOCUMENTED' | 'NEGATIVE' | 'PLANNED' | 'NOT_MEASURED' | 'UNCLEAR';
+export type PdfMeasurementKind = 'ACTUAL' | 'BASELINE' | 'TARGET' | 'PLANNED' | 'NOT_MEASURED' | 'UNKNOWN';
+export type PdfEvidenceType = 'TEXT' | 'OCR' | 'IMAGE' | 'MIXED';
+export type PdfRangeStatus = 'OCR_MATCHED' | 'REVIEW_REQUIRED';
+
+/** 분석 당시 지표 정의 */
+export interface PdfAnalysisDefinition {
+  id: number; framework: string; code: string; name: string; requirements: string | null;
+  inputType: string | null; siteScoped: boolean;
+}
+/** 측정값. value 는 원문 문자열 그대로(숫자로 바꾸지 않는다) */
+export interface PdfMeasurement {
+  sourceQuote: string | null; metric: string | null; value: string | null; unit: string | null;
+  period: string | null; scope: string | null; kind: PdfMeasurementKind; aggregation: string | null;
+}
+export interface PdfVisualEvidence {
+  page: number; observation: string | null; transcribedText: string | null; previewUrl: string; verification: string;
+}
+/** 범위값. JSON 숫자는 정밀도를 잃을 수 있어 화면은 원문 quote 를 함께 보여 주고, 등록은 순번만 보낸다 */
+export interface PdfVisualRange {
+  metric: string | null; lowerBound: number | string | null; upperBound: number | string | null; unit: string | null;
+  period: string | null; page: number; region: number[] | null; status: PdfRangeStatus;
+}
+export interface PdfCandidate {
+  ordinal: number; indicatorId: number; page: number; quote: string; valueText: string | null;
+  statementKind: PdfStatementKind; period: string | null; scope: string | null; measurements: PdfMeasurement[];
+  verification: string; requiresInputReview: boolean; evidenceType: PdfEvidenceType;
+  visualEvidence: PdfVisualEvidence[]; visualRanges: PdfVisualRange[]; ocrRegions: number[][];
+}
+export interface PdfAnalysisUnit {
+  firstPage: number; lastPage: number; indicatorIds: number[]; status: PdfUnitStatus; errorCode: string | null; attempts: number;
+}
+/** POST · GET 분석 응답 */
+export interface PdfAnalysis {
+  id: number; uploadId: number; status: PdfAnalysisStatus; extractor: string; pageCount: number;
+  errorCode: string | null; warnings: string[]; candidates: PdfCandidate[]; indicators: PdfAnalysisDefinition[];
+  fileSha256: string; attempts: number; createdAt: string; updatedAt: string; units: PdfAnalysisUnit[];
+}
+/** 범위 등록 · 조회 응답 */
+export interface RangeEvidence {
+  id: number; uploadId: number; indicatorId: number; siteId: number | null; valueText: string | null; reviewedAt: string;
+  details: {
+    analysisId: number; ordinal: number; reviewedBy: number; ranges: PdfVisualRange[];
+    statementKind: PdfStatementKind; quote: string | null; period: string | null; scope: string | null;
+  } | null;
 }
 
 // TODO(API 협의): 사용자 유형 선택지. 임시값을 화면 상수로 둠(서버가 목록을 줄지 정해야 함). value 가 member.user_type 에 저장

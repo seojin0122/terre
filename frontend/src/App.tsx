@@ -18,6 +18,7 @@ import { Report } from './pages/Report';
 import { Projects, ProjectsDenied } from './pages/Projects';
 import { ProjectDetailPage } from './pages/ProjectDetail';
 import { AdminIsic5Mappings } from './pages/AdminIsic5Mappings';
+import { AdminUploads } from './pages/AdminUploads';
 import { AdminFrameworks } from './pages/AdminFrameworks';
 import { AdminServiceSettings } from './pages/AdminServiceSettings';
 
@@ -71,7 +72,8 @@ export function App() {
               <Route path="tables" element={<Blank title="대조표" desc="진단에 쓰는 대조표와 가중치를 관리합니다." />} />
               {/* ISIC5 연계 파일(#128). 압력 대조표 · 공시 기준과 따로 둔다 */}
               <Route path="isic5" element={<AdminIsic5Mappings />} />
-              <Route path="uploads" element={<Blank title="업로드 현황" desc="올라온 파일과 분석 상태를 확인합니다." />} />
+              {/* PDF 분석 검토(#158): 관리자는 보고서 경로 대신 이 화면에서 업로드 번호로 연다 */}
+              <Route path="uploads" element={<AdminUploads />} />
               <Route path="frameworks" element={<AdminFrameworks />} />
               {/* 무료 열람 범위 · 역할별 종 정보 표시 항목(#98) */}
               <Route path="settings" element={<AdminServiceSettings />} />

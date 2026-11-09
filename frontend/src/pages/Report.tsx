@@ -169,7 +169,8 @@ function ReportContent() {
             <ReportEvidenceList key={`items:${orgId}:${current.code}:${sp.get('site')}:${sp.get('assessment')}:${sp.get('issue')}:${sp.get('activity')}`}
               framework={current.code} org={org} rev={rev} preparingEvidence={selectedEvidenceId} focusReady={!flowLoading}
               evidenceRequested={sp.has('evidence') && frameworkAllowed && (!hasFlow || !!flowContext)}
-              renderAction={canInput ? (it, site) => <ReportItemAction item={it} scope={{ org, site }} onSaved={() => setRev(r => r + 1)} /> : undefined} />
+              renderAction={canInput || me?.role === 'CONSULTANT' ? (it, site, all) => <ReportItemAction item={it} scope={{ org, site }}
+                onSaved={() => setRev(r => r + 1)} role={me?.role} items={all} orgName={corp ? me?.org?.name : null} /> : undefined} />
             {/* #66 TNFD LEAP 요약(S-20): 보고서 하단, 이해상충 고지 바로 위 */}
             <ReportLeap org={org} rev={rev} />
             </>}

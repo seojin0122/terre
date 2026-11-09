@@ -26,7 +26,7 @@ const MENU: Record<Role, MenuItem[]> = {
     { to: '/admin/accounts', label: '계정 관리', icon: '☺' },
     { to: '/admin/layers', label: '레이어 설정', icon: '◫' },
     { to: '/admin/tables', label: '활동유형 · 대조표 관리', icon: '▥' },
-    { to: '/admin/uploads', label: '업로드 현황', icon: '⇪' },
+    { to: '/admin/uploads', label: '업로드 분석 검토', icon: '⇪' },
     { to: '/admin/isic5', label: 'ISIC5 연계', icon: '▥' },
     { to: '/admin/frameworks', label: '공시 기준', icon: '▤' },
   ],
