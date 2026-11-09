@@ -2,14 +2,11 @@ package kr.terre.domain.site.application;
 
 import java.math.BigDecimal;
 import java.util.List;
-import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.site.model.AreaHit;
 import kr.terre.domain.site.model.IndustryCatalog;
 import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
-import kr.terre.global.exception.CustomException;
-import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -152,11 +149,7 @@ public class SiteAccess {
 
     /** 사업장을 읽고 소유권(다른 기업 데이터면 404)까지 확인한 뒤 돌려준다. readPoint·industryProfile 이 같이 쓴다. */
     private Site findOwned(Actor actor, long id) {
-        var site = sites.findById(id).orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
-        if (actor.role() == MemberRole.CORP && (actor.orgId() == null || site.orgId() != actor.orgId())) {
-            throw new CustomException(ErrorCode.SITE_NOT_FOUND);
-        }
-        return site;
+        return SiteVisibility.find(sites, actor, id);
     }
 
     /** 사업장이 그 기업 것인지. 없는 번호 · 지운 사업장 · 다른 기업의 사업장이면 false 다(근거 입력이 사업장 소유를 확인할 때 쓴다). */
