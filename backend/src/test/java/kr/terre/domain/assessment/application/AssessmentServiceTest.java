@@ -38,12 +38,15 @@ import kr.terre.domain.species.application.NearbySpeciesService;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.security.actor.Actor;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class AssessmentServiceTest {
@@ -90,9 +93,50 @@ class AssessmentServiceTest {
     @Mock
     EvidenceAssessmentService evidenceAssessmentService;
 
+    // 반경 안 보호종을 근거로 남기는 서비스. 여기서는 호출된다는 것만 보고 내용은 통합 테스트에서 본다.
+    @Mock
+    AssessmentSpeciesEvidenceService speciesEvidence;
+
+    // 스냅샷 줄(record)을 Map 으로 바꾸는 데만 쓴다. 가짜로 바꾸면 변환이 실제로 되는지 볼 수 없어
+    // 진짜를 넣는다(운영에서도 Spring 이 넣어 주는 것과 같은 기본 설정이다).
+    @Spy
+    ObjectMapper json = new ObjectMapper();
+
     // 위 가짜들을 넣어 테스트 대상 서비스를 만든다.
     @InjectMocks
     AssessmentService service;
+
+    /**
+     * 가짜 저장소가 "저장한 요약"을 그대로 돌려주게 한다.
+     *
+     * <p>실제 어댑터는 스냅샷을 붙인 뒤 DB 에서 다시 읽은 요약을 돌려준다. 거기에는 종 근거가 raw SQL 로
+     * 더해 둔 칸까지 들어 있다. 단위 테스트에는 DB 도 종 근거도 없으므로, 적어도 "저장을 요청한 요약"은
+     * 돌아오게 해 둔다. 아무것도 안 돌려주면 응답의 요약이 통째로 비어 검증이 엉뚱하게 깨진다.
+     */
+    @BeforeEach
+    void 저장한_요약을_돌려주는_가짜_저장소() {
+        org.mockito.Mockito.lenient()
+                .when(repository.attachResultSnapshot(org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> org.mockito.Mockito.mockingDetails(repository).getInvocations().stream()
+                        .filter(call -> call.getMethod().getName().equals("saveAssessment"))
+                        .map(call -> ((AssessmentRepository.NewAssessment) call.getArgument(0)).summary())
+                        .reduce((first, last) -> last)
+                        .orElse(Map.of()));
+    }
+
+    /**
+     * 진단 저장이 나중에 붙인 결과 스냅샷을 꺼낸다.
+     *
+     * <p>종 근거를 먼저 써야 해서 진단 행은 스냅샷 없이 만들고, 스냅샷은 {@code attachResultSnapshot}
+     * 으로 따로 붙인다. 그래서 {@code NewAssessment.resultSnapshot()} 이 아니라 여기서 본다.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> attachedResultSnapshot(long assessmentId) {
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(repository).attachResultSnapshot(org.mockito.ArgumentMatchers.eq(assessmentId), captor.capture());
+        return captor.getValue();
+    }
 
     static Map<String, String> settingsMap() {
         return Map.of(
@@ -101,9 +145,53 @@ class AssessmentServiceTest {
                 "priority.no_location.first_min", "4", "priority.no_location.check_min", "3");
     }
 
+    /**
+     * 진단 저장(saveAssessment)이 끝까지 도는 데 필요한 최소 스텁을 한 번에 깐다.
+     *
+     * @param level 이슈에 걸린 압력 CLIMATE 의 대조표 수준("H4" 면 확인 우선, "ND" 면 산정 불가)
+     * @param score 그 수준의 점수. 데이터없음(ND)이면 null 이다.
+     */
+    private void givenSavableSite(Actor actor, String level, BigDecimal score) {
+        given(siteAccess.industryCodeOf(actor, 9L)).willReturn("35112");
+        given(industries.schemeOf("35112")).willReturn(Optional.of("KSIC11"));
+        given(siteAccess.industryProfile(actor, 9L))
+                .willReturn(new SiteAccess.IndustryProfile(9L, "35112", null, 5L));
+        given(siteAccess.orgIdOf(actor, 9L)).willReturn(6L);
+        given(siteAccess.headerOf(actor, 9L)).willReturn(new SiteAccess.SiteHeader(9L, 3L, "테스트 사업장"));
+        given(siteAccess.inputSnapshot(actor, 9L)).willReturn(new SiteAccess.SiteInputSnapshot(
+                new BigDecimal("2.50"), "공정", "규모", "원료", "활동 설명", "11000"));
+        given(siteAccess.readPoint(actor, 9L)).willReturn(new SiteAccess.Point(9L, 37.0, 127.0));
+        given(repository.pressureCodesInOrder()).willReturn(List.of("CLIMATE"));
+        given(repository.industryPressureRows("35112"))
+                .willReturn(List.of(new IndustryPressureRow("CLIMATE", level, score)));
+        given(repository.issueDefinitionsInOrder()).willReturn(
+                List.of(new IssuePriorityRules.IssueDefinition("ISSUE1", "이슈1", List.of("CLIMATE"))));
+        given(repository.pressureLevelScores()).willReturn(Map.of("H4", 4));
+        given(repository.locationLevelScores()).willReturn(Map.of("HIGH", 3));
+        given(repository.priorityMatrix()).willReturn(Map.of());
+        given(repository.pressureNames()).willReturn(Map.of("CLIMATE", "기후"));
+        given(repository.pressureLevelLabels()).willReturn(Map.of("H4", "높음"));
+        given(repository.saveAssessment(any())).willReturn(100L);
+        given(hexMap.settings()).willReturn(settingsMap());
+        given(industries.nameOf("35112")).willReturn(Optional.of("섬유제품 제조업"));
+        given(industries.classificationOf("35112")).willReturn(Optional.empty());
+        given(tableVersions.active()).willReturn(Map.of("INDUSTRY_PRESSURE", 10L));
+        given(appSettings.get("analysis.radii_km")).willReturn("1,3,5");
+        // 기준 반경·최소 공개 반경은 테스트마다 다를 수 있어 lenient 로 둔다(따로 지정하면 그 값이 이긴다).
+        org.mockito.Mockito.lenient().when(appSettings.get("analysis.core_radius_km")).thenReturn("5");
+        org.mockito.Mockito.lenient().when(appSettings.get("species.min_display_radius_km")).thenReturn("5");
+        org.mockito.Mockito.lenient().when(siteAccess.locationFacts(actor, 9L, 5000))
+                .thenReturn(new SiteAccess.LocationFacts(0d, true));
+        org.mockito.Mockito.lenient().when(speciesService.summarize(37.0, 127.0, List.of(5000)))
+                .thenReturn(new NearbySpeciesSummary(true, List.of(new NearbySpeciesSummary.Count(5000, 3, 1, 2))));
+    }
+
     /** 위치 민감도 계산(locationContext)에 필요한 analysis.core_radius_km·대표점·보호종 조회를 준비한다. */
     private void givenLocationContext(Actor actor, long siteId, double nearestM, boolean protectedLayer) {
         given(appSettings.get("analysis.core_radius_km")).willReturn("5");
+        // 보호종 수를 내보낼 수 있는 최소 반경. 기준 반경과 같게 둬서 가리지 않는 상태로 본다.
+        // 관측 자료가 아예 없으면 단축 평가로 이 설정을 읽지 않으므로 lenient 로 둔다.
+        org.mockito.Mockito.lenient().when(appSettings.get("species.min_display_radius_km")).thenReturn("5");
         given(siteAccess.locationFacts(actor, siteId, 5000))
                 .willReturn(new SiteAccess.LocationFacts(nearestM, protectedLayer));
         given(siteAccess.readPoint(actor, siteId)).willReturn(new SiteAccess.Point(siteId, 37.0, 127.0));
@@ -206,6 +294,8 @@ class AssessmentServiceTest {
         given(repository.priorityMatrix()).willReturn(Map.of());
         given(hexMap.settings()).willReturn(settingsMap());
         given(appSettings.get("analysis.core_radius_km")).willReturn("5");
+        // 기준 반경과 최소 공개 반경이 같으므로 보호종 수를 가리지 않는다.
+        given(appSettings.get("species.min_display_radius_km")).willReturn("5");
         given(siteAccess.locationFacts(actor, 9L, 5000)).willReturn(new SiteAccess.LocationFacts(null, false));
         given(siteAccess.readPoint(actor, 9L)).willReturn(new SiteAccess.Point(9L, 37.0, 127.0));
         // 준비(Given): 반경 안에 멸종위기 등급 보호종 1종의 실제 양성 관측이 있다(total=1).
@@ -290,14 +380,22 @@ class AssessmentServiceTest {
                 .containsEntry("protectedWithinCore", 2).containsEntry("endangeredWithinCore", 3L);
         assertThat((List<?>) saved.spatial().get("nearest")).hasSize(1);
         assertThat((List<?>) saved.spatial().get("locationReasons")).isNotEmpty();
+        // 요약에도 같은 위치 근거가 담겨야 한다. 종 근거를 저장하는 SQL 이 승인 종 문장을 summary.locationReasons
+        // 에 이어 붙이는데, 요약에 위치 문장이 없으면 거기엔 빈 배열만 생긴다. 그러면 조회(GET) 응답이
+        // summary 를 먼저 보기 때문에(AssessmentResponse.firstStrings) 위치 문장이 통째로 안 보인다.
+        assertThat((List<?>) saved.summary().get("locationReasons"))
+                .as("요약에도 담겨야 할 위치 근거")
+                .isEqualTo(saved.spatial().get("locationReasons"));
         // 전체 관측종과 승인 수는 이 집계에 없으므로 0 또는 보호종 수로 만들어 넣지 않는다.
         assertThat(saved.spatial()).doesNotContainKeys("speciesWithinCore", "endangeredVerified");
-        assertThat((List<?>) saved.resultSnapshot().get("pressures")).hasSize(1);
-        assertThat((List<?>) saved.resultSnapshot().get("issues")).hasSize(1);
+        // 결과 스냅샷은 행을 만든 뒤 따로 붙인다(종 근거를 먼저 써야 해서). 붙일 때 넘긴 값을 본다.
+        var resultSnapshot = attachedResultSnapshot(100L);
+        assertThat((List<?>) resultSnapshot.get("pressures")).hasSize(1);
+        assertThat((List<?>) resultSnapshot.get("issues")).hasSize(1);
         // 열람 제한 없는 조회에서도 근거를 보여줄 수 있도록, 결과 스냅샷의 이슈 행에도 근거가 담겨야 한다.
         // 근거에는 연결 압력의 이름·수준과, 위치 판정 근거(이 사례는 보호지역 안=거리0)가 담겨야 한다.
         @SuppressWarnings("unchecked")
-        var issueSnapshotRow = (Map<String, Object>) ((List<?>) saved.resultSnapshot().get("issues")).get(0);
+        var issueSnapshotRow = (Map<String, Object>) ((List<?>) resultSnapshot.get("issues")).get(0);
         @SuppressWarnings("unchecked")
         List<String> snapshotEvidence = (List<String>) issueSnapshotRow.get("evidence");
         assertThat(snapshotEvidence).isNotEmpty();
@@ -336,6 +434,49 @@ class AssessmentServiceTest {
         assertThat(evidenceFactsCaptor.getValue().siteName()).isEqualTo("테스트 사업장");
         assertThat(evidenceFactsCaptor.getValue().areaHa()).isEqualByComparingTo("2.50");
         assertThat(evidenceFactsCaptor.getValue().firstIssues()).containsExactly("이슈1");
+    }
+
+    @Test
+    void 요약의_그룹_건수에_산정_불가도_센다() {
+        // 준비(Given): 대조표에 수준이 "데이터없음(ND)" 인 압력만 걸린 이슈 하나. 산정 불가(INCALCULABLE) 가 된다.
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
+        givenSavableSite(actor, "ND", null);
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 요약이 네 그룹을 모두 세야 한다(F-14). 산정 불가를 빼면 요약이 설명하는 건수가
+        // 실제 이슈 수보다 적어져, 저장된 요약만 읽는 보고서에서 그만큼이 사라진다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        @SuppressWarnings("unchecked")
+        var issues = (Map<String, Object>) captor.getValue().summary().get("issues");
+        assertThat(issues).as("요약의 산정 불가 건수").containsEntry("incalculable", 1);
+        // 네 그룹 건수의 합이 실제 이슈 수(1)와 같아야 한다.
+        assertThat(List.of("first", "check", "reference", "incalculable").stream()
+                .mapToInt(key -> (int) issues.get(key)).sum()).isEqualTo(1);
+    }
+
+    @Test
+    void 기준_반경이_최소_공개_반경보다_좁으면_보호종_수를_내보내지_않는다() {
+        // 준비(Given): 기준 반경 1km 인데 최소 공개 반경은 5km 다. 관측 위치를 역추적할 수 있는 넓이라
+        // 보호종 수를 내보내면 안 된다(F-09).
+        Actor actor = new Actor(7L, MemberRole.CONSULTANT, null);
+        givenSavableSite(actor, "H4", new BigDecimal("0.800"));
+        given(appSettings.get("analysis.core_radius_km")).willReturn("1");
+        given(appSettings.get("species.min_display_radius_km")).willReturn("5");
+        given(siteAccess.locationFacts(actor, 9L, 1000)).willReturn(new SiteAccess.LocationFacts(0d, true));
+        given(speciesService.summarize(37.0, 127.0, List.of(1000)))
+                .willReturn(new NearbySpeciesSummary(true, List.of(new NearbySpeciesSummary.Count(1000, 3, 1, 2))));
+
+        // 실행(When): 9번 사업장의 진단을 저장한다.
+        service.saveAssessment(actor, 9L);
+
+        // 검증(Then): 공간 분석 값에 보호종 수가 담기면 안 된다. 사업장 주변 조회가 쓰는 바닥을 진단도 같이 쓴다.
+        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
+        verify(repository).saveAssessment(captor.capture());
+        assertThat(captor.getValue().spatial().get("endangeredWithinCore"))
+                .as("가려야 할 보호종 수").isNull();
     }
 
     @Test
@@ -467,11 +608,15 @@ class AssessmentServiceTest {
 
         // 검증(Then): 결과 스냅샷의 압력 행에 그때 동인(driver)이 고정돼야 한다 — 나중에 기준정보가 바뀌어도
         // 조회 응답은 이 값을 그대로 쓴다.
-        var captor = ArgumentCaptor.forClass(AssessmentRepository.NewAssessment.class);
-        verify(repository).saveAssessment(captor.capture());
-        var snapshot = captor.getValue().resultSnapshot();
+        // 결과 스냅샷은 행을 만든 뒤 따로 붙이므로 붙일 때 넘긴 값을 본다.
+        var snapshot = attachedResultSnapshot(100L);
         var pressureRows = (List<Map<String, Object>>) snapshot.get("pressures");
         assertThat(pressureRows.get(0)).containsEntry("driver", "기후 변화");
+        // 점수는 자릿수까지 그대로여야 한다. BigDecimal 이 double 로 바뀌면 0.800 이 0.8 로 저장돼
+        // 보고서 PDF·엑셀의 출력 문자열이 달라진다.
+        assertThat(pressureRows.get(0))
+                .as("자릿수까지 보존돼야 할 압력 점수")
+                .containsEntry("score", new BigDecimal("0.800"));
         // 검증(Then): 그때 활성이던 대조표 버전의 종류·번호·라벨도 결과 스냅샷에 고정돼야 한다.
         var versionRows = (List<Map<String, Object>>) snapshot.get("tableVersions");
         assertThat(versionRows).hasSize(1);

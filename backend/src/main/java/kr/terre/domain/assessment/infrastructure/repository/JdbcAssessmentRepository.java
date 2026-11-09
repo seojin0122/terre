@@ -10,6 +10,7 @@ import kr.terre.domain.assessment.infrastructure.entity.IssueResultId;
 import kr.terre.domain.assessment.infrastructure.entity.PressureResultEntity;
 import kr.terre.domain.assessment.infrastructure.entity.PressureResultId;
 import kr.terre.domain.assessment.model.AssessmentRepository;
+import jakarta.persistence.EntityManager;
 import kr.terre.domain.assessment.model.AssessmentRepository.IssueResultRow;
 import kr.terre.domain.assessment.model.AssessmentRepository.NewAssessment;
 import kr.terre.domain.assessment.model.AssessmentRepository.PressureResultRow;
@@ -38,6 +39,7 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 	private static final String ISSUE_ACTIVITY_KIND = "ISSUE_ACTIVITY";
 
 	private final JdbcTemplate jdbc;
+	private final EntityManager entityManager;
 	private final AssessmentJpaRepository assessmentJpa;
 	private final PressureResultJpaRepository pressureResultJpa;
 	private final IssueResultJpaRepository issueResultJpa;
@@ -165,6 +167,23 @@ class JdbcAssessmentRepository implements AssessmentRepository {
 				.resultSnapshot(data.resultSnapshot())
 				.build();
 		return assessmentJpa.save(entity).getId();
+	}
+
+	@Override
+	public Map<String, Object> attachResultSnapshot(long assessmentId, Map<String, Object> resultSnapshot) {
+		// 바로 앞에서 종 근거가 raw SQL 로 summary 를 고쳤다. JPA 는 그 사실을 모르고 예전 summary 를
+		// 들고 있으므로, 그대로 저장하면 종 근거가 적어 둔 내용이 통째로 지워진다.
+		// 그래서 DB 에서 다시 읽어(refresh) 바뀐 summary 를 받은 뒤에 스냅샷 칸을 채운다.
+		// flush 를 먼저 부르면 안 된다. JSONB 로 변환해 저장하는 summary 는 Hibernate 가 바뀐 것으로 보고
+		// 들고 있던 옛 값을 먼저 써 버린다. 바로 refresh 해서 DB 쪽 값을 가져온다.
+		var entity = assessmentJpa.findById(assessmentId)
+				.orElseThrow(() -> new IllegalStateException("진단을 찾을 수 없습니다: " + assessmentId));
+		entityManager.refresh(entity);
+		entity.attachResultSnapshot(resultSnapshot);
+		assessmentJpa.save(entity);
+		// refresh 로 막 읽어 온 요약을 돌려준다. 부르는 쪽이 저장 전에 만든 요약을 그대로 응답에 쓰면
+		// 종 근거가 더해 둔 값이 빠져, 방금 저장한 화면과 다시 연 화면의 답이 달라진다.
+		return entity.getSummary();
 	}
 
 	@Override

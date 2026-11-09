@@ -82,4 +82,14 @@ public class AssessmentEntity extends BaseTimeEntity {
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "result_snapshot", columnDefinition = "jsonb")
 	private Map<String, Object> resultSnapshot;
+
+	/**
+	 * 결과 스냅샷을 나중에 붙인다.
+	 *
+	 * <p>진단 저장은 두 걸음으로 나뉜다. 종 근거를 저장하는 쪽이 "아직 스냅샷이 붙지 않은 행"만
+	 * 건드리도록 막아 놔서(과거 진단 소급 적용 차단), 종 근거를 먼저 쓰고 스냅샷을 그다음에 붙인다.
+	 */
+	public void attachResultSnapshot(Map<String, Object> value) {
+		this.resultSnapshot = value;
+	}
 }

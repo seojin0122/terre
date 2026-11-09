@@ -1,5 +1,6 @@
 package kr.terre.domain.assessment.application;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,6 +38,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 /** 사업장 하나의 압력 13개 수준·이슈별 확인 우선 그룹을 계산하고, 진단으로 저장하는 유스케이스. */
 @Service
@@ -64,8 +67,12 @@ public class AssessmentService {
     private final NearbySpeciesService speciesService;
     // 진단 저장 때 map·diag·site 규칙 지표의 자동 근거를 남기는 근거(evidence) 도메인 공개 서비스.
     private final EvidenceAssessmentService evidenceAssessmentService;
+    // 반경 안 보호종을 근거로 남기고, 검토에서 승인된 종에 Verified 를 매긴다(F-30).
+    private final AssessmentSpeciesEvidenceService speciesEvidence;
     private final ActivityRecommendationCatalog activityCatalog;
     private final ActionRecommendationRepository actionRecommendations;
+    // 스냅샷 줄(record)을 저장·응답이 함께 쓰는 Map 모양으로 바꾼다. rows(...) 한곳에서만 쓴다.
+    private final ObjectMapper json;
 
     /**
      * 사업장의 업종(KSIC)으로 압력 13개의 수준을 계산한다. 발전원을 골랐고(energySource != null) 그
@@ -143,7 +150,19 @@ public class AssessmentService {
         // 0) 업종을 선택했는지, KSIC11 분류인지 미리 확인한다. industryCodeOf 는 industryProfile 과 달리
         // 발전원 처리 방식(energyModeOf)을 조회하지 않아서, 업종이 null 이어도 예외 없이 그대로 돌려준다 —
         // 그래서 이 사전조건을 다른 어떤 조회보다도 먼저 안전하게 검사할 수 있다.
-        requireDiagnosableIndustry(siteAccess.industryCodeOf(actor, siteId));
+
+        // 0-1) 사업장의 업종 코드를 읽는다. 이 호출이 사업장 소유권도 같이 본다 — 남의 기업 사업장이면 여기서 404.
+        String industryCode = siteAccess.industryCodeOf(actor, siteId);
+        // 0-2) 업종을 아직 고르지 않았으면(빈 문자열 포함) 읽어 올 대조표 행 자체가 없으므로 여기서 멈춘다.
+        if (industryCode == null || industryCode.isBlank()) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "업종을 먼저 선택해 주세요.");
+        }
+        // 0-3) 그 업종이 어느 분류 체계인지 읽는다. 기준표에 없는 코드면 빈 Optional 이라 null 이 된다.
+        String scheme = industries.schemeOf(industryCode).orElse(null);
+        // 0-4) 압력 대조표는 KSIC11 기준으로만 있다. 옛 분류(LEGACY)·기본값(BASIC)·없는 코드(null)는 모두 거절한다.
+        if (!KSIC11_SCHEME.equals(scheme)) {
+            throw new CustomException(ErrorCode.INVALID_REQUEST, "KSIC11 분류가 아닌 업종은 진단할 수 없습니다.");
+        }
 
         // 1) 압력 13개와 이슈별 확인 우선 그룹을 계산한다(같은 트랜잭션, 대조표 버전이 중간에 안 바뀐다).
         List<PressureResult> pressureResults = pressures(actor, siteId);
@@ -180,15 +199,10 @@ public class AssessmentService {
         // 5-1) 조회 화면에 보여 줄 대조표 버전 표시값(종류·번호·라벨 등)도 지금 값으로 함께 고정한다 — 나중에
         // 관리자가 다른 버전을 활성화해도 이 진단은 그때 쓴 버전 라벨을 보여 줘야 한다. 같은 트랜잭션이라
         // 위 종류별 id 와 같은 시점의 값이다. (table_versions 칼럼은 다른 곳이 종류→id 모양으로 읽어서 바꾸지 않는다.)
-        List<Map<String, Object>> tableVersionLabels = tableVersions.allActive().stream().map(v -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("kind", v.kind());
-            row.put("id", v.id());
-            row.put("label", v.label());
-            row.put("dataVersion", v.dataVersion());
-            row.put("refDate", v.refDate() == null ? null : v.refDate().toString());
-            return row;
-        }).toList();
+        List<Map<String, Object>> tableVersionLabels = rows(tableVersions.allActive().stream()
+                .map(v -> new TableVersionRow(v.kind(), v.id(), v.label(), v.dataVersion(),
+                        v.refDate() == null ? null : v.refDate().toString()))
+                .toList());
 
         // 7) 압력 결과를 이름·수준표시(levelLabel)·출처까지 채워 결과 스냅샷을 만든다(핵사곤 지도가 읽는 모양과 같다).
         Map<String, String> pressureNames = repository.pressureNames();
@@ -206,29 +220,16 @@ public class AssessmentService {
         // 않도록 Collectors.toMap(값 null 이면 예외) 대신 HashMap 에 그대로 넣는다.
         Map<String, String> driverByCode = new HashMap<>();
         pressureTypes.all().forEach(type -> driverByCode.put(type.code(), type.driver()));
-        List<Map<String, Object>> pressureSnapshot = pressureResults.stream().map(p -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("code", p.pressureCode());
-            row.put("name", pressureNames.get(p.pressureCode()));
-            row.put("driver", driverByCode.get(p.pressureCode()));
-            row.put("level", p.level());
-            row.put("levelLabel", levelLabels.get(p.level()));
-            row.put("score", p.score());
-            row.put("source", pressureSource);
-            return row;
-        }).toList();
-        List<Map<String, Object>> issueSnapshot = sortedIssues.stream().map(r -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("code", r.issueCode());
-            row.put("name", r.name());
-            row.put("group", r.priority().group().name());
-            row.put("pressureLevel", r.priority().pressureLevel());
-            row.put("noLocation", r.priority().noLocation());
-            // 열람 제한 없는 조회에서 근거를 보여줄 수 있도록, DB(issue_result.evidence)에 남기는 것과
-            // 같은 값을 결과 스냅샷에도 그대로 담는다(둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
-            row.put("evidence", evidenceByIssue.get(r.issueCode()));
-            return row;
-        }).toList();
+        List<Map<String, Object>> pressureSnapshot = rows(pressureResults.stream()
+                .map(p -> new PressureRow(p.pressureCode(), pressureNames.get(p.pressureCode()),
+                        driverByCode.get(p.pressureCode()), p.level(), levelLabels.get(p.level()),
+                        p.score(), pressureSource))
+                .toList());
+        List<Map<String, Object>> issueSnapshot = rows(sortedIssues.stream()
+                .map(r -> new IssueRow(r.issueCode(), r.name(), r.priority().group().name(),
+                        r.priority().pressureLevel(), r.priority().noLocation(),
+                        evidenceByIssue.get(r.issueCode())))
+                .toList());
         Map<String, Object> resultSnapshot = new LinkedHashMap<>();
         resultSnapshot.put("pressures", pressureSnapshot);
         resultSnapshot.put("issues", issueSnapshot);
@@ -248,27 +249,24 @@ public class AssessmentService {
         resultSnapshot.put("recommendations", rankedActions);
 
         // 8) 확인 우선 그룹별 이슈 수와, 우선 확인(FIRST) 이슈 코드 목록을 모은다.
-        int first = 0, check = 0, ref = 0;
+        //    네 그룹을 모두 센다(F-14). 해당 없음(NOT_RELEVANT)만 건수에서 빠진다.
+        //    산정 불가를 빼면 요약이 설명하는 건수가 실제 이슈 수보다 적어져, 보고서에서 그만큼이 사라진다.
+        int first = 0, check = 0, ref = 0, incalculable = 0;
         List<String> priorityIssueCodes = new ArrayList<>();
         for (IssuePriorityRules.IssueResult r : sortedIssues) {
             switch (r.priority().group()) {
                 case FIRST -> { first++; priorityIssueCodes.add(r.issueCode()); }
                 case CHECK -> check++;
                 case REFERENCE -> ref++;
-                default -> { }
+                case INCALCULABLE -> incalculable++;
+                case NOT_RELEVANT -> { }
             }
         }
 
         // 9) 진단 입력 전체(업종코드·발전원·사업 활동 정보·ISIC5 연결)를 만든다.
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("industryCode", profile.industryCode());
-        input.put("energySource", profile.energySource());
-        input.put("areaHa", siteInput.areaHa());
-        input.put("processText", siteInput.processText());
-        input.put("scaleText", siteInput.scaleText());
-        input.put("materialText", siteInput.materialText());
-        input.put("activityNote", siteInput.activityNote());
-        input.put("regionCode", siteInput.regionCode());
+        Map<String, Object> input = map(new InputSnapshot(profile.industryCode(), profile.energySource(),
+                siteInput.areaHa(), siteInput.processText(), siteInput.scaleText(), siteInput.materialText(),
+                siteInput.activityNote(), siteInput.regionCode()));
         Map<String, Object> industryMappingSnapshot = classification != null && classification.industryMapping() != null
                 ? industryMappingSnapshot(classification.industryMapping()) : null;
         if (industryMappingSnapshot != null) {
@@ -279,68 +277,79 @@ public class AssessmentService {
         String isicCodes = classification == null || classification.pressureIsics().isEmpty() ? null
                 : classification.pressureIsics().stream()
                         .map(IndustryClassificationView.Isic::code).collect(Collectors.joining(","));
-        Map<String, Object> industrySummary = new LinkedHashMap<>();
-        industrySummary.put("code", profile.industryCode());
-        industrySummary.put("name", industryName);
-        industrySummary.put("isicCodes", isicCodes);
-        industrySummary.put("multiIsic", classification != null && classification.pressureIsics().size() > 1);
         // ENCORE 기준 활동이 여러 개 걸려 대조표 적용 때 최댓값으로 합쳤는지(industry.encore_rows>=2) 표시한다.
         // 발전원 맵을 실제로 썼으면(energySourceRows 가 있어 pressureSource 가 업종이 아니면) 이 업종-ENCORE
         // 연결과 무관하므로 false 로 둔다.
         Integer encoreRows = industries.findByCode(profile.industryCode()).map(m -> m.encoreRows()).orElse(null);
         boolean multiActivity = INDUSTRY_SOURCE.equals(pressureSource) && encoreRows != null && encoreRows >= 2;
-        industrySummary.put("multiActivity", multiActivity);
-        industrySummary.put("energySource", profile.energySource());
+        Map<String, Object> industrySummary = map(new IndustrySummary(profile.industryCode(), industryName,
+                isicCodes, classification != null && classification.pressureIsics().size() > 1,
+                multiActivity, profile.energySource()));
         if (industryMappingSnapshot != null) {
             industrySummary.put("industryMapping", industryMappingSnapshot);
         }
-        Map<String, Object> issuesSummary = new LinkedHashMap<>();
-        issuesSummary.put("first", first);
-        issuesSummary.put("check", check);
-        issuesSummary.put("reference", ref);
-        issuesSummary.put("priorityIssueCodes", priorityIssueCodes);
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("industry", industrySummary);
-        summary.put("issues", issuesSummary);
+        summary.put("issues", map(new IssuesSummary(first, check, ref, incalculable, priorityIssueCodes)));
+        // 위치 근거는 공간 분석 값(spatial)과 요약(summary) 두 곳에 같은 값으로 둔다. 종 근거를 쓰는 SQL 이
+        // 승인 종 문장을 summary.locationReasons 에 "이어 붙이기" 때문이다 — 요약에 바탕 문장이 없으면
+        // 거기엔 빈 배열만 생기고, 조회(GET) 응답은 요약을 먼저 보므로(AssessmentResponse.firstStrings)
+        // 그 빈 배열이 위치 문장을 통째로 가려 버린다.
+        summary.put("locationReasons", List.of(locationReasonOf(ctx)));
 
-        Map<String, Object> spatial = new LinkedHashMap<>();
-        spatial.put("locationLevel", ctx.location().name());
-        spatial.put("nearestSensitiveAreaM", ctx.facts().nearestSensitiveAreaM());
-        spatial.put("protectedLayerAvailable", ctx.facts().protectedLayerAvailable());
-        spatial.put("speciesPresent", ctx.speciesPresent());
-        spatial.put("coreRadiusM", ctx.coreRadiusM());
         // 이 진단을 계산할 때 이미 읽은 공간 사실만 고정한다. 과거 조회에서는 다시 계산하지 않는다.
-        spatial.put("insideSensitive", ctx.facts().insideSensitive());
-        spatial.put("protectedWithinCore", ctx.facts().protectedWithinCore());
-        spatial.put("nearest", ctx.facts().nearest().stream().map(area -> {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("kind", area.kind()); row.put("kindName", area.kindName()); row.put("name", area.name());
-            row.put("distanceM", area.distanceM()); row.put("inside", area.inside());
-            return row;
-        }).toList());
-        spatial.put("endangeredWithinCore", ctx.endangeredWithinCore());
-        spatial.put("locationReasons", List.of(locationReasonOf(ctx)));
+        Map<String, Object> spatial = map(new SpatialSnapshot(ctx.location().name(),
+                ctx.facts().nearestSensitiveAreaM(), ctx.facts().protectedLayerAvailable(), ctx.speciesPresent(),
+                ctx.coreRadiusM(), ctx.facts().insideSensitive(), ctx.facts().protectedWithinCore(),
+                ctx.facts().nearest().stream()
+                        .map(area -> new NearAreaRow(area.kind(), area.kindName(), area.name(),
+                                area.distanceM(), area.inside()))
+                        .toList(),
+                ctx.endangeredWithinCore(), List.of(locationReasonOf(ctx))));
 
         // 11) 분석 반경들(analysis.radii_km, m 단위)과 이번에 쓴 설정값을 만든다.
+        //     m 로 바꾼 뒤 한 번만 정렬·중복 제거한다. 종 근거(SpeciesEvidence.Input)와 사업장 주변 조회
+        //     (SiteNearbyRadii)가 같은 설정을 이렇게 다듬어 쓰고, 종 근거 저장은 진단 행의 radius_m 과 배열이
+        //     같은지 비교한다. 여기서 적힌 순서 그대로 두면 설정이 10,5,1 이나 1,5,5,10 일 때 저장이 거절된다.
+        //     아래 진단 행 · 설정 스냅샷 · 종 근거 준비가 모두 이 목록 하나를 쓴다.
         List<Integer> radiusM = Arrays.stream(appSettings.get("analysis.radii_km").split(","))
-                .map(String::trim).filter(s -> !s.isBlank()).map(AssessmentService::kmToM).toList();
+                .map(String::trim).filter(s -> !s.isBlank()).map(AssessmentService::kmToM)
+                .distinct().sorted().toList();
         HexSettings priorityThresholds = hexSettings();
-        Map<String, Object> settingsSnapshot = new LinkedHashMap<>();
-        settingsSnapshot.put("coreRadiusM", ctx.coreRadiusM());
-        settingsSnapshot.put("radiiM", radiusM);
-        settingsSnapshot.put("priorityFirstMin", priorityThresholds.firstMin());
-        settingsSnapshot.put("priorityCheckMin", priorityThresholds.checkMin());
-        settingsSnapshot.put("priorityNoLocationFirstMin", priorityThresholds.noLocationFirstMin());
-        settingsSnapshot.put("priorityNoLocationCheckMin", priorityThresholds.noLocationCheckMin());
+        Map<String, Object> settingsSnapshot = map(new SettingsSnapshot(ctx.coreRadiusM(), radiusM,
+                priorityThresholds.firstMin(), priorityThresholds.checkMin(),
+                priorityThresholds.noLocationFirstMin(), priorityThresholds.noLocationCheckMin()));
 
-        // 12) 스냅샷 전체를 저장한다.
+        // 12) 진단 행을 먼저 만든다. 결과 스냅샷은 아직 붙이지 않는다 — 종 근거를 쓰는 쪽이
+        //     "아직 스냅샷이 없는, 이 트랜잭션에서 만든 행" 만 건드리도록 막혀 있기 때문이다.
         var newAssessment = new AssessmentRepository.NewAssessment(siteId, actor.memberId(), tableVersionsSnapshot,
-                radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), resultSnapshot);
+                radiusM, summary, input, spatial, settingsSnapshot, profile.inputRevision(), null);
         long assessmentId = repository.saveAssessment(newAssessment);
+
+        SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
+        // 12-0) 반경 안 보호종을 근거로 남긴다. 검토에서 후보유지된 종은 여기서 Verified 가 된다(F-30).
+        //       이 호출이 없으면 아무리 승인해도 신뢰도가 올라올 자리가 생기지 않는다.
+        //
+        //       단, 기준 반경이 최소 공개 반경보다 좁으면 남기지 않는다. 종 근거는 요약에 승인 보호종 수
+        //       (endangeredVerified)와 종 묶음(speciesEvidence)을 함께 적는데, 그건 관측 위치를 역추적할 수
+        //       있는 넓이에서 내보내면 안 되는 값이다(F-09). endangeredWithinCore 한 칸만 가리고 이쪽을 두면
+        //       화면·보고서가 다른 칸에서 같은 숫자를 그대로 보여 준다.
+        //
+        //       맞바꾼 것: 이 반경에서는 승인된 종이 Verified 로 올라오지 못한다. 가리면서 기록만 남기려면
+        //       종 근거 쪽(JdbcSpeciesEvidenceRepository, S15P31C107-61)이 반경을 알아야 하는데 그건 다른
+        //       담당이라, 여기서는 아예 부르지 않는 쪽을 골랐다.
+        if (ctx.coreRadiusM() >= speciesMinDisplayRadiusM()) {
+            speciesEvidence.save(assessmentId,
+                    speciesEvidence.prepare(point.lat(), point.lng(), radiusM, ctx.coreRadiusM()));
+        }
+
+        // 12-½) 종 근거가 자리를 잡은 뒤에 결과 스냅샷을 붙인다. 같은 트랜잭션이라 밖에서는 한 번에 저장된 것으로 보인다.
+        // 저장이 끝난 요약을 받는다. 종 근거가 raw SQL 로 더해 둔 speciesEvidence · endangeredVerified 와
+        // 승인 종 문장이 여기 들어 있다. 아래 응답에 이것을 써야 방금 저장한 화면과 다시 연 화면이 같아진다.
+        Map<String, Object> savedSummary = repository.attachResultSnapshot(assessmentId, resultSnapshot);
 
         // 12-1) 방금 계산한 불변 사실을 넘겨 자동 근거를 만든다. pressure_result/issue_result는 아직 저장 전이라 다시 읽지 않는다.
         SiteAccess.SiteHeader siteHeader = siteAccess.headerOf(actor, siteId);
-        SiteAccess.Point point = siteAccess.readPoint(actor, siteId);
         List<String> namedPressures = pressureResults.stream()
                 .filter(p -> p.level() != null && !"ND".equals(p.level()) && !"NA".equals(p.level()))
                 .map(p -> pressureNames.getOrDefault(p.pressureCode(), p.pressureCode()) + " "
@@ -384,10 +393,13 @@ public class AssessmentService {
         // 14) 사업장 목록 정렬·표시용 캐시(위치 민감도, 그룹별 이슈 수)를 갱신한다.
         siteAccess.recordDiagnosisSummary(actor, siteId, ctx.location().name(), first, check, ref);
 
-        // 15) 방금 만든 스냅샷 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
+        // 15) 방금 저장한 그대로 돌려준다(막 저장했으므로 stale=false). created_at 은 DB 시계 대신
         // 지금 시각으로 근사한다 — 같은 요청 안이라 차이가 없고, 저장을 위해 다시 읽는 조회를 하나 줄인다.
+        //
+        // 요약은 메모리에 만들어 둔 것이 아니라 저장이 끝난 값(savedSummary)을 쓴다. 종 근거가 raw SQL 로
+        // 더해 둔 칸은 메모리 쪽에 없어서, 그대로 돌려주면 다시 연 화면과 답이 달라진다.
         return new AssessmentView(assessmentId, OffsetDateTime.now(), false, null,
-                siteHeader, input, summary, spatial, resultSnapshot);
+                siteHeader, input, savedSummary, spatial, resultSnapshot);
     }
 
     /**
@@ -489,20 +501,6 @@ public class AssessmentService {
             SiteAccess.SiteHeader site, Map<String, Object> input, Map<String, Object> summary,
             Map<String, Object> spatial, Map<String, Object> resultSnapshot) {}
 
-    /**
-     * 업종을 선택했는지, 그 업종이 KSIC11 분류인지 확인한다. 업종 미선택이거나 KSIC11이 아닌 분류(LEGACY 등)면
-     * 압력·이슈 계산을 시작하기 전에 거절한다.
-     */
-    private void requireDiagnosableIndustry(String industryCode) {
-        if (industryCode == null || industryCode.isBlank()) {
-            throw new CustomException(ErrorCode.INVALID_REQUEST, "업종을 먼저 선택해 주세요.");
-        }
-        String scheme = industries.schemeOf(industryCode).orElse(null);
-        if (!KSIC11_SCHEME.equals(scheme)) {
-            throw new CustomException(ErrorCode.INVALID_REQUEST, "KSIC11 분류가 아닌 업종은 진단할 수 없습니다.");
-        }
-    }
-
     /** 업종의 ISIC5 연결 현황(후보 전체·상태·버전·출처)을 JSONB 에 담을 수 있는 모양으로 바꾼다. */
     private static Map<String, Object> industryMappingSnapshot(IndustryClassificationView.IndustryMappingView mapping) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -532,13 +530,83 @@ public class AssessmentService {
         HexMapRules.Location location = HexMapRules.location(
                 facts.nearestSensitiveAreaM(), species, facts.protectedLayerAvailable(), coreRadiusM);
         int locationScore = repository.locationLevelScores().getOrDefault(location.name(), 0);
-        return new LocationContext(location, locationScore, facts, species, coreRadiusM,
-                speciesSummary.datasetPresent() ? coreSpecies.map(count -> count.total()).orElse(null) : null);
+        // 보호종 수는 관측 위치를 역추적할 수 없는 넓이에서만 내보낸다(F-09). 사업장 주변 조회가 쓰는
+        // species.min_display_radius_km 를 진단도 같은 바닥으로 쓴다 — 경로마다 다르면 한쪽으로 새 나간다.
+        // 위치 민감도 판정은 그대로 둔다. 가리는 것은 내보내는 수이지 판단 근거가 아니다.
+        Long endangered = speciesSummary.datasetPresent() && coreRadiusM >= speciesMinDisplayRadiusM()
+                ? coreSpecies.map(count -> count.total()).orElse(null) : null;
+        return new LocationContext(location, locationScore, facts, species, coreRadiusM, endangered);
+    }
+
+    /** 보호종 수를 내보낼 수 있는 최소 반경(species.min_display_radius_km, m 단위). */
+    private int speciesMinDisplayRadiusM() {
+        return kmToM(appSettings.get("species.min_display_radius_km"));
     }
 
     /** 위치 민감도 판정에 쓰는 모든 값을 한곳에 묶은 값. */
     private record LocationContext(HexMapRules.Location location, int locationScore,
             SiteAccess.LocationFacts facts, boolean speciesPresent, int coreRadiusM, Long endangeredWithinCore) {}
+
+    /**
+     * 스냅샷에 넣을 줄(record)을 Map 목록으로 바꾼다.
+     *
+     * <p>record 를 그대로 넣으면 안 된다. 방금 저장한 진단은 이 메모리 객체를 그대로 돌려주고(POST),
+     * 과거 진단은 DB 를 거쳐 Map 으로 돌아온다(GET). 같은 칸이 경로마다 다른 타입이면 읽는 쪽
+     * ({@code AssessmentResponse})이 한쪽에서만 깨진다. 그래서 저장 전에 여기서 한 번 Map 으로 맞춘다.
+     */
+    private List<Map<String, Object>> rows(List<?> snapshotRows) {
+        return json.convertValue(snapshotRows, new TypeReference<List<Map<String, Object>>>() {});
+    }
+
+    /**
+     * 스냅샷 한 덩어리(record)를 Map 으로 바꾼다. {@link #rows} 와 같은 이유로 record 를 그대로 두지 않는다.
+     *
+     * <p>고칠 수 있는 Map 을 돌려준다. 있을 때만 넣는 칸(industryMapping)을 뒤에 더 넣어야 하기 때문이다.
+     * record 전체에 NON_NULL 을 걸어 처리하지 않는다 — 그러면 지금 늘 있는 칸(energySource 등)까지
+     * 값이 null 일 때 사라져, 저장되는 JSON 이 달라진다.
+     */
+    private Map<String, Object> map(Object snapshot) {
+        return json.convertValue(snapshot, new TypeReference<LinkedHashMap<String, Object>>() {});
+    }
+
+    /** 진단 입력 스냅샷. ISIC5 연결(industryMapping)은 있을 때만 뒤에 더 넣는다. */
+    private record InputSnapshot(String industryCode, String energySource, BigDecimal areaHa, String processText,
+            String scaleText, String materialText, String activityNote, String regionCode) {}
+
+    /** 요약의 업종 칸. industryMapping 은 있을 때만 뒤에 더 넣는다. */
+    private record IndustrySummary(String code, String name, String isicCodes, boolean multiIsic,
+            boolean multiActivity, String energySource) {}
+
+    /** 요약의 이슈 칸. 네 그룹을 모두 센다(F-14) — 해당 없음만 건수에서 빠진다. */
+    private record IssuesSummary(int first, int check, int reference, int incalculable,
+            List<String> priorityIssueCodes) {}
+
+    /** 공간 분석 값. 진단할 때 이미 읽은 사실만 담는다 — 과거 조회에서 다시 계산하지 않는다. */
+    private record SpatialSnapshot(String locationLevel, Double nearestSensitiveAreaM,
+            boolean protectedLayerAvailable, boolean speciesPresent, int coreRadiusM, Boolean insideSensitive,
+            Integer protectedWithinCore, List<NearAreaRow> nearest, Long endangeredWithinCore,
+            List<String> locationReasons) {}
+
+    /** 이번 진단에 쓴 기준 숫자(분석 반경과 확인 우선 그룹 임계값). */
+    private record SettingsSnapshot(int coreRadiusM, List<Integer> radiiM, int priorityFirstMin,
+            int priorityCheckMin, int priorityNoLocationFirstMin, int priorityNoLocationCheckMin) {}
+
+    /** 결과 스냅샷의 압력 한 줄. 칸을 적은 순서가 곧 저장되는 JSON 의 순서다. */
+    private record PressureRow(String code, String name, String driver, String level, String levelLabel,
+            BigDecimal score, String source) {}
+
+    /**
+     * 결과 스냅샷의 이슈 한 줄. evidence 는 DB(issue_result.evidence)에 남기는 것과 같은 값이다
+     * (둘이 따로 어긋나지 않게 한곳(evidenceOf)에서만 만든다).
+     */
+    private record IssueRow(String code, String name, String group, String pressureLevel, boolean noLocation,
+            List<String> evidence) {}
+
+    /** 결과 스냅샷의 대조표 버전 한 줄(조회 화면에 보여 줄 표시값). refDate 는 날짜 그대로가 아니라 문자열로 넣는다. */
+    private record TableVersionRow(String kind, long id, String label, String dataVersion, String refDate) {}
+
+    /** 공간 분석의 주변 보호지역 한 줄. 관측종 위치는 담지 않는다. */
+    private record NearAreaRow(String kind, String kindName, String name, double distanceM, boolean inside) {}
 
     /** 핵사곤 지도와 공유하는 확인 우선 그룹 임계값(priority.*)을 읽는다. */
     private HexSettings hexSettings() {
