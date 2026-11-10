@@ -10,6 +10,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -177,9 +179,13 @@ public class MaterialUploadService {
     public void cancel(Actor actor, UUID token) throws IOException {
         MaterialAccess.rejectConsultant(actor);
         MaterialAccess.requireCorp(actor);
-        Session s = session(actor, token);
-        if ("USED".equals(s.status())) throw new ApiException(HttpStatus.CONFLICT, "자료에 등록된 파일은 취소할 수 없습니다");
-        discard(s);
+        List<DiscardedFile> removed = deleteUnused(token, actor.orgId());
+        if (removed.isEmpty()) {
+            // 삭제 조건은 등록 트랜잭션의 행 잠금 뒤에 다시 평가된다. USED 파일은 결코 지우지 않는다.
+            session(actor, token); // 다른 기업의 토큰과 이미 사라진 토큰은 기존처럼 404.
+            throw new ApiException(HttpStatus.CONFLICT, "자료에 등록된 파일은 취소할 수 없습니다");
+        }
+        removeAfterCommit(removed);
     }
 
     private Session session(Actor actor, UUID token) {
@@ -194,21 +200,53 @@ public class MaterialUploadService {
     }
 
     private void discard(Session s) throws IOException {
-        Files.deleteIfExists(Paths.get(s.tempPath()));
-        if (s.storagePath() != null) store.delete(s.storagePath());
-        db.update("DELETE FROM rnw_material_upload WHERE token = ?", s.token());
+        removeAfterCommit(deleteUnused(s.token(), s.orgId()));
+    }
+
+    private record DiscardedFile(UUID token, String tempPath, String storagePath) {}
+
+    /** 조회한 옛 상태로 파일을 지우지 않는다. 등록의 FOR UPDATE와 같은 행에서 삭제 권한을 결정한다. */
+    private List<DiscardedFile> deleteUnused(UUID token, long orgId) {
+        return db.query("""
+                DELETE FROM rnw_material_upload
+                WHERE token = ? AND org_id = ? AND status <> 'USED'
+                RETURNING token, temp_path, storage_path""", MaterialUploadService::discardedFile, token, orgId);
+    }
+
+    private static DiscardedFile discardedFile(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        return new DiscardedFile(rs.getObject("token", UUID.class), rs.getString("temp_path"), rs.getString("storage_path"));
+    }
+
+    /** 행 삭제가 커밋된 뒤에만 원본을 정리한다. 상위 트랜잭션이 롤백되면 파일도 그대로 남는다. */
+    private void removeAfterCommit(List<DiscardedFile> files) {
+        if (files.isEmpty()) return;
+        Runnable cleanup = () -> {
+            for (DiscardedFile file : files) {
+                try { Files.deleteIfExists(Paths.get(file.tempPath())); }
+                catch (IOException | RuntimeException e) { log.warn("취소한 업로드의 임시 파일을 지우지 못함 token={}", file.token(), e); }
+                if (file.storagePath() != null) {
+                    try { store.delete(file.storagePath()); }
+                    catch (RuntimeException e) { log.warn("취소한 업로드의 원본을 지우지 못함 token={}", file.token(), e); }
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { cleanup.run(); }
+            });
+        } else {
+            // 독립 SQL 호출은 JdbcTemplate이 반환될 때 이미 자동 커밋됐다.
+            cleanup.run();
+        }
     }
 
     /** 등록하지 않고 하루가 지난 조각과 파일을 치운다. 등록에 쓴 파일(USED)은 건드리지 않는다 */
     private void removeExpired(long orgId) throws IOException {
-        List<String[]> old = db.query("""
-                SELECT token::text, temp_path, storage_path FROM rnw_material_upload
-                WHERE org_id = ? AND status <> 'USED' AND updated_at < now() - cast(? AS interval)""",
-                (rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)}, orgId, EXPIRY);
-        for (String[] row : old) {
-            Files.deleteIfExists(Paths.get(row[1]));
-            if (row[2] != null) store.delete(row[2]);
-            db.update("DELETE FROM rnw_material_upload WHERE token = ?", UUID.fromString(row[0]));
-        }
+        List<DiscardedFile> old = db.query("""
+                DELETE FROM rnw_material_upload
+                WHERE org_id = ? AND status <> 'USED' AND updated_at < now() - cast(? AS interval)
+                RETURNING token, temp_path, storage_path""", MaterialUploadService::discardedFile, orgId, EXPIRY);
+        removeAfterCommit(old);
     }
 }
