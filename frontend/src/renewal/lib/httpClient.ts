@@ -1,7 +1,8 @@
 // 쿠키 인증 공통 통신. JSON·파일 업로드·다운로드가 같은 재발급 규칙을 사용한다.
 import { ApiError } from '../../lib/httpError';
-import { assertSessionVersion, browserCoordinator, confirmSession, manualReplayRequired, requireSessionBinding,
-  requestLockOptions, requiresManualReplay, sessionState, type SessionChange, type SessionLockOptions } from '../../lib/authSession';
+import { assertSessionVersion, assertWriteContext, browserCoordinator, captureWriteContext, clearConfirmedSession,
+  confirmSession, manualReplayRequired, requireSessionBinding, requestLockOptions, requiresManualReplay,
+  sessionState, type SessionChange, type SessionLockOptions, type WriteContext } from '../../lib/authSession';
 export { ApiError } from '../../lib/httpError';
 export type { SessionCoordinator } from '../../lib/authSession';
 
@@ -66,8 +67,10 @@ export function createHttpClient(fetcher: typeof fetch = (...args) => fetch(...a
     return session.refreshing;
   }
 
-  async function response(method: string, path: string, body?: unknown): Promise<Response> {
+  async function response(method: string, path: string, body?: unknown, context?: WriteContext): Promise<Response> {
     const route = path.split('?')[0];
+    const guardDraft = () => { if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) assertWriteContext(session, context); };
+    guardDraft();
     if (AUTH_ACTIONS.has(route)) {
       const previousAllowed = session.refreshAllowed;
       const previousTrusted = session.trustedVersion;
@@ -93,7 +96,7 @@ export function createHttpClient(fetcher: typeof fetch = (...args) => fetch(...a
           }
           session.refreshAllowed = route !== '/auth/logout';
           await coordinator?.changed(session.refreshAllowed ? 'signed-in' : 'signed-out');
-          if (!session.refreshAllowed) session.trustedVersion = undefined;
+          if (!session.refreshAllowed) clearConfirmedSession(session);
           revisions.set(res, await coordinator?.version());
           return res;
         });
@@ -106,22 +109,28 @@ export function createHttpClient(fetcher: typeof fetch = (...args) => fetch(...a
     const seenRefresh = session.refreshedCount;
     const seenSession = session.version;
     const seenSharedSession = await coordinator?.version();
+    guardDraft();
     requireSessionBinding(session, coordinator, method, route, seenSharedSession);
     const guardedWrite = !['GET', 'HEAD', 'OPTIONS'].includes(method);
     let res = guardedWrite ? await exclusive(async signal => {
+      guardDraft();
       await assertSessionVersion(coordinator, seenSharedSession);
       requireSessionBinding(session, coordinator, method, route, seenSharedSession);
+      guardDraft();
       return send(method, path, body, signal);
     }, requestLockOptions(method, route, body)) : await send(method, path, body);
     await assertSessionVersion(coordinator, seenSharedSession);
     if (res.status === 401 && !NO_REFRESH.has(route) && !session.changing && session.refreshAllowed && seenSession === session.version) {
       const restore = async (signal?: AbortSignal) => {
+        guardDraft();
         await assertSessionVersion(coordinator, seenSharedSession);
         requireSessionBinding(session, coordinator, method, route, seenSharedSession);
         if (session.changing || seenSession !== session.version) throw sessionChanged();
+        guardDraft();
         const ready = session.refreshedCount !== seenRefresh || await refreshSession(seenSharedSession, signal);
         await assertSessionVersion(coordinator, seenSharedSession);
         if (session.changing || seenSession !== session.version) throw sessionChanged();
+        guardDraft();
         return ready;
       };
       if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -132,11 +141,13 @@ export function createHttpClient(fetcher: typeof fetch = (...args) => fetch(...a
         res = await exclusive(async signal => {
           if (!await restore(signal)) return res;
           if (requiresManualReplay(method, route, body)) throw manualReplayRequired();
+          guardDraft();
           return send(method, path, body, signal);
         });
       }
     }
     await assertSessionVersion(coordinator, seenSharedSession);
+    guardDraft();
     if (res.ok) { revisions.set(res, seenSharedSession); return res; }
     if (res.status === 401 && !session.changing && seenSession === session.version) {
       session.refreshAllowed = false;
@@ -146,20 +157,23 @@ export function createHttpClient(fetcher: typeof fetch = (...args) => fetch(...a
   }
 
   return {
+    captureWriteContext() { return captureWriteContext(session); },
+    assertWriteContext(context: WriteContext) { assertWriteContext(session, context); },
     setUnauthorizedHandler(fn: (() => void) | null) { onUnauthorized = fn; },
     setSessionChangeHandler(fn: ((kind: SessionChange) => void) | null) {
       if (onSessionChange) session.changeHandlers.delete(onSessionChange);
       onSessionChange = fn;
       if (fn) session.changeHandlers.add(fn);
     },
-    async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-      const res = await response(method, path, body);
+    async request<T>(method: string, path: string, body?: unknown, context?: WriteContext): Promise<T> {
+      const res = await response(method, path, body, context);
       if (res.status === 204) return undefined as T;
       const text = await res.text();
       if (!text) return undefined as T;
       try {
         const data = JSON.parse(text) as T;
         await confirmSession(session, coordinator, path.split('?')[0], data, revisions.get(res));
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) assertWriteContext(session, context);
         return data;
       }
       catch (error) {

@@ -40,6 +40,21 @@ export const api = {
   },
 };
 
+/** 양식이 열린 계정에 쓰기를 고정한다. 계정이 바뀐 뒤 남은 비동기 콜백도 재사용하지 않는다. */
+export function bindApiToCurrentSession() {
+  const context = client.captureWriteContext();
+  return {
+    ...api,
+    post: <T>(p: string, b?: unknown) => call<T>('POST', p, b ?? {}, context),
+    put: <T>(p: string, b?: unknown) => call<T>('PUT', p, b ?? {}, context),
+    del: <T>(p: string) => call<T>('DELETE', p, undefined, context),
+    patch: <T>(p: string, b?: unknown) => call<T>('PATCH', p, b ?? {}, context),
+    upload: <T>(p: string, form: FormData) => call<T>('POST', p, form, context),
+    putBytes: <T>(p: string, bytes: Blob) => call<T>('PUT', p, bytes, context),
+    assertCurrent: () => client.assertWriteContext(context),
+  };
+}
+
 // ── 응답 모양 ───────────────────────────────────────────────
 export type Role = 'CORP' | 'CONSULTANT' | 'ADMIN';
 export interface Me {

@@ -2,7 +2,8 @@
 // 주소를 좌표로 바꾸는 지오코딩은 쓰지 않는다. 영역을 그리면 서버가 위치를 영역 안의 점으로 바꾸고, 면적을 비우면 영역 면적으로 저장한다.
 
 import { lazy, Suspense, useState } from 'react';
-import { api, type IndustryHit, type RegionHit, type Site, type SiteBody, type SiteDetail } from '../lib/api';
+import type { IndustryHit, RegionHit, Site, SiteBody, SiteDetail } from '../lib/api';
+import { useBoundApi } from '../lib/useBoundApi';
 import { useUI } from '../lib/ui';
 import { AREA_HINT } from '../copy/diagnosis';
 import { IndustryPicker, industryOf } from './IndustryPicker';
@@ -83,8 +84,10 @@ export function SiteForm({ initial, submitLabel, onSubmit }: {
 /** 사업장 등록 대화상자. 저장하면 그 사업장을 고른다 */
 export function AddSiteModal({ onDone }: { onDone: (s: Site) => void }) {
   const ui = useUI();
+  const api = useBoundApi();
   const save = async (body: SiteBody) => {
     const s = await api.post<Site>('/sites', body);
+    api.assertCurrent();
     ui.closeModal();
     ui.toast('사업장을 등록했습니다.');
     onDone(s);
@@ -94,8 +97,10 @@ export function AddSiteModal({ onDone }: { onDone: (s: Site) => void }) {
 
 export function EditSiteModal({ s, onDone }: { s: SiteDetail; onDone: () => void }) {
   const ui = useUI();
+  const api = useBoundApi();
   const save = async (body: SiteBody) => {
     await api.put(`/sites/${s.id}`, body);
+    api.assertCurrent();
     ui.closeModal();
     ui.toast('사업장 정보를 저장했습니다. 진단 입력이 바뀌었다면 다시 진단하세요.');
     onDone();

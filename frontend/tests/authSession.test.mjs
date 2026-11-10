@@ -83,9 +83,9 @@ function rotatingServer() {
       return new Response(null, { status: 204 });
     }
     if (url.endsWith('/auth/logout')) { if (state.failLogout) return json({},503); state.access = false; return new Response(null, { status: 204 }); }
-    if (url.endsWith('/auth/login')) { if (state.failLogin) return json({},401); state.account = JSON.parse(init.body || '{}').email === 'B' ? 'B' : 'A'; state.access = true; state.refresh = `r${state.next++}`; return json({ id: state.account === 'A' ? 1 : 2 }); }
+    if (url.endsWith('/auth/login')) { if (state.failLogin) return json({},401); state.account = JSON.parse(init.body || '{}').email === 'B' ? 'B' : 'A'; state.access = true; state.refresh = `r${state.next++}`; return json({ id: state.account === 'A' ? 1 : 2, org: { id: state.account === 'A' ? 100 : 200 }, role: 'CORP' }); }
     if (!state.access || state.revoked) return json({ code: 'ACCESS_EXPIRED' }, 401);
-    if (url.endsWith('/me')) return json({ id: state.account === 'A' ? 1 : 2, orgId: state.account === 'A' ? 100 : 200 });
+    if (url.endsWith('/me')) return json({ id: state.account === 'A' ? 1 : 2, orgId: state.account === 'A' ? 100 : 200, role: 'CORP' });
     if (init.method === 'POST' && url.endsWith('/proof')) state.writes.push({ account: state.account, body: init.body });
     if (url.includes('/pages/')) return new Response('page image');
     return json({ ready: true });
@@ -109,8 +109,10 @@ async function environment(run, options = {}) {
   try {
     const native = await server.ssrLoadModule('/src/lib/api.ts');
     const renewalModule = await server.ssrLoadModule('/src/renewal/lib/httpClient.ts');
+    const renewalApi = await server.ssrLoadModule('/src/renewal/lib/api.ts');
+    const { uploadFile } = await server.ssrLoadModule('/src/renewal/lib/materials.ts');
     const shared = await server.ssrLoadModule('/src/lib/authSession.ts');
-    await run({ native, ...renewalModule, ...shared, idb, storage, storageFaults });
+    await run({ native, renewalApi, uploadFile, ...renewalModule, ...shared, idb, storage, storageFaults });
   } finally {
     await server.close();
     for (const [key, descriptor] of previous) {
@@ -462,3 +464,189 @@ for (const client of ['native', 'renewal']) {
     });
   }
 }
+
+test('자동 /me가 다른 계정으로 바뀌어도 열린 사업장 양식의 API는 새 기업에 재바인딩되지 않는다', async () => {
+  await environment(async ({ native, renewalApi, createHttpClient, browserCoordinator }) => {
+    const auth = rotatingServer(); auth.access = true; globalThis.fetch = auth.fetcher;
+    await native.authApi.me();
+    const oldForm = renewalApi.bindApiToCurrentSession();
+    const otherTab = createHttpClient(auth.fetcher, { ...browserCoordinator() });
+    await otherTab.request('POST', '/auth/login', { email: 'B' });
+    await renewalApi.api.get('/me'); // AuthProvider의 세션 알림 뒤 자동 재조회와 같은 실제 호출
+    await assert.rejects(oldForm.post('/proof', { intendedFor: 'A' }), error => error.code === 'SESSION_CHANGED');
+    assert.equal(auth.writes.length, 0);
+    const newForm = renewalApi.bindApiToCurrentSession();
+    await newForm.post('/proof', { intendedFor: 'B' });
+    assert.deepEqual(auth.writes.map(row => row.account), ['B']);
+  });
+});
+
+test('같은 주체의 /me 새 객체·동일 계정 재로그인·토큰 갱신은 양식의 쓰기 맥락을 유지한다', async () => {
+  await environment(async ({ native, renewalApi, createHttpClient, browserCoordinator }) => {
+    const auth = rotatingServer(); auth.access = true; globalThis.fetch = auth.fetcher;
+    await renewalApi.api.get('/me');
+    const form = renewalApi.bindApiToCurrentSession();
+    await native.authApi.me();
+    await form.post('/proof', { stage: 'same-me' });
+    await createHttpClient(auth.fetcher, { ...browserCoordinator() }).request('POST', '/auth/login', { email: 'A' });
+    await renewalApi.api.get('/me');
+    await form.post('/proof', { stage: 'same-login' });
+    auth.access = false;
+    await form.post('/proof', { stage: 'refreshed' });
+    assert.equal(auth.posts.length, 1);
+    assert.equal(auth.writes.length, 3);
+    assert.ok(auth.writes.every(row => row.account === 'A'));
+  });
+});
+
+for (const changed of ['org', 'role']) {
+  test(`같은 회원이라도 ${changed} 변경을 /me에서 확인하면 기존 초안의 쓰기를 차단한다`, async () => {
+    await environment(async ({ native, renewalApi }) => {
+      const auth = rotatingServer(); auth.access = true;
+      let me = { id: 1, org: { id: 100 }, role: 'CORP' };
+      globalThis.fetch = (url, init) => url.endsWith('/me') ? Promise.resolve(json(me)) : auth.fetcher(url, init);
+      await native.authApi.me();
+      const form = renewalApi.bindApiToCurrentSession();
+      me = changed === 'org' ? { ...me, org: { id: 300 } } : { ...me, role: 'CONSULTANT' };
+      await renewalApi.api.get('/me');
+      await assert.rejects(form.post('/proof', { oldDraft: true }), error => error.code === 'SESSION_CHANGED');
+      assert.equal(auth.writes.length, 0);
+      await renewalApi.bindApiToCurrentSession().post('/proof', { newDraft: true });
+      assert.equal(auth.writes.length, 1);
+    });
+  });
+}
+
+test('성공 logout 후 같은 계정으로 다시 로그인해도 이전 양식 맥락은 폐기된다', async () => {
+  await environment(async ({ native, renewalApi }) => {
+    const auth = rotatingServer(); auth.access = true; globalThis.fetch = auth.fetcher;
+    await native.authApi.me(); const form = renewalApi.bindApiToCurrentSession();
+    await native.authApi.logout();
+    await native.authApi.login({ email: 'A', password: 'synthetic' });
+    await renewalApi.api.get('/me');
+    await assert.rejects(form.post('/proof', { oldDraft: true }), error => error.code === 'SESSION_CHANGED');
+    assert.equal(auth.writes.length, 0);
+    await renewalApi.bindApiToCurrentSession().post('/proof', {});
+    assert.equal(auth.writes.length, 1);
+  });
+});
+
+test('원격 signed-out 알림도 기존 양식 맥락을 폐기한다', async () => {
+  await environment(async ({ sessionState, confirmSession, captureWriteContext, assertWriteContext }) => {
+    let notify;
+    const coordinator = { exclusive: work => work(), version: () => 'same', changed() {}, subscribe(fn) { notify = fn; } };
+    const state = sessionState(coordinator), me = { id: 1, org: { id: 100 }, role: 'CORP' };
+    await confirmSession(state, coordinator, '/me', me, 'same');
+    const form = captureWriteContext(state);
+    notify('signed-out');
+    await confirmSession(state, coordinator, '/me', me, 'same');
+    assert.throws(() => assertWriteContext(state, form), error => error.code === 'SESSION_CHANGED');
+  });
+});
+
+test('workspace 키는 회원·기업·역할에만 따라 바뀌고 표시명·일반 정보 재조회에는 유지된다', async () => {
+  await environment(async ({ principalKey }) => {
+    const original = { id: 1, org: { id: 100, name: 'before' }, role: 'CORP', name: 'before' };
+    assert.equal(principalKey(original), principalKey({ ...original, name: 'after', org: { id: 100, name: 'after' } }));
+    assert.equal(principalKey(original), principalKey({ id: 1, orgId: 100, role: 'CORP' }));
+    for (const changed of [{ ...original, id: 2 }, { ...original, org: { id: 200 } }, { ...original, role: 'ADMIN' }, null]) {
+      assert.notEqual(principalKey(original), principalKey(changed));
+    }
+  });
+});
+
+test('잠금 안 공유 버전 조회 중 같은 revision에서 기업이 바뀌어도 실제 쓰기 전 다시 확인한다', async () => {
+  await environment(async ({ createHttpClient, browserCoordinator }) => {
+    const auth = rotatingServer(); auth.access = true;
+    let me = { id: 1, org: { id: 100 }, role: 'CORP' }, pause = false, reads = 0;
+    const checking = deferred(), release = deferred(), base = browserCoordinator();
+    const coordinator = { ...base, version: async () => {
+      if (pause && ++reads === 2) { checking.resolve(); await release.promise; }
+      return base.version();
+    } };
+    const client = createHttpClient((url, init) => url.endsWith('/me') ? Promise.resolve(json(me)) : auth.fetcher(url, init), coordinator);
+    await client.request('GET', '/me'); const context = client.captureWriteContext();
+    pause = true;
+    const writing = client.request('POST', '/proof', { oldDraft: true }, context);
+    const rejected = assert.rejects(writing, error => error.code === 'SESSION_CHANGED');
+    await checking.promise;
+    me = { ...me, org: { id: 200 } }; await client.request('GET', '/me');
+    release.resolve(); await rejected;
+    assert.equal(auth.writes.length, 0);
+  });
+});
+
+test('401 갱신 대기 중 /me가 다른 기업을 확인하면 원래 초안을 재전송하지 않는다', async () => {
+  await environment(async ({ createHttpClient }) => {
+    const auth = rotatingServer(); auth.access = true;
+    let orgId = 100;
+    const refreshing = deferred(), release = deferred();
+    const client = createHttpClient(async (url, init) => {
+      if (url.endsWith('/auth/refresh')) { refreshing.resolve(); await release.promise; }
+      if (url.endsWith('/me') && auth.access) return json({ id: 1, org: { id: orgId }, role: 'CORP' });
+      return auth.fetcher(url, init);
+    });
+    await client.request('GET', '/me'); const context = client.captureWriteContext();
+    auth.access = false;
+    const writing = client.request('POST', '/proof', { oldDraft: true }, context);
+    const rejected = assert.rejects(writing, error => error.code === 'SESSION_CHANGED');
+    await refreshing.promise;
+    orgId = 200; auth.access = true; await client.request('GET', '/me');
+    release.resolve(); await rejected;
+    assert.equal(auth.calls.filter(call => call.url.endsWith('/proof')).length, 1);
+    assert.equal(auth.writes.length, 0);
+  });
+});
+
+test('공통 근거 입력의 업로드 뒤 계정이 바뀌면 후속 기업 근거 PUT은 전송하지 않는다', async () => {
+  await environment(async ({ renewalApi, createHttpClient, browserCoordinator }) => {
+    const auth = rotatingServer(); auth.access = true;
+    globalThis.fetch = async (url, init) => {
+      if (url.endsWith('/uploads')) return json({ id: 41 });
+      return auth.fetcher(url, init);
+    };
+    await renewalApi.api.get('/me');
+    const form = renewalApi.bindApiToCurrentSession();
+    const bytes = new FormData(); bytes.append('file', new Blob(['synthetic']), 'proof.pdf');
+    const uploaded = await form.upload('/uploads', bytes);
+    assert.equal(uploaded.id, 41);
+    await createHttpClient(auth.fetcher, { ...browserCoordinator() }).request('POST', '/auth/login', { email: 'B' });
+    await renewalApi.api.get('/me');
+    await assert.rejects(form.put('/evidence/indicators/7', { valueText: 'old A draft', uploadId: uploaded.id }),
+      error => error.code === 'SESSION_CHANGED');
+    assert.equal(auth.calls.filter(call => call.init.method === 'PUT' && call.url.endsWith('/evidence/indicators/7')).length, 0);
+  });
+});
+
+test('다중 자료 업로드 도중 계정이 바뀌면 다음 파일 start와 원본 바이트를 새 기업에 보내지 않는다', async () => {
+  await environment(async ({ renewalApi, uploadFile, createHttpClient, browserCoordinator }) => {
+    const auth = rotatingServer(); auth.access = true;
+    const starts = [], chunks = [];
+    globalThis.fetch = async (url, init) => {
+      if (url.endsWith('/site-materials/uploads') && init.method === 'POST') {
+        starts.push({ account: auth.account, body: init.body });
+        return json({ token: `t${starts.length}`, chunkBytes: 100, totalChunks: 1 });
+      }
+      if (/\/site-materials\/uploads\/t\d+\/chunks\/0$/.test(url)) {
+        chunks.push({ account: auth.account, bytes: init.body }); return json({});
+      }
+      if (/\/site-materials\/uploads\/t\d+\/complete$/.test(url)) return json({});
+      return auth.fetcher(url, init);
+    };
+    await renewalApi.api.get('/me'); const form = renewalApi.bindApiToCurrentSession();
+    const deps = {
+      start: (fileName, sizeBytes) => form.post('/site-materials/uploads', { fileName, sizeBytes }),
+      status: token => { form.assertCurrent(); return form.get(`/site-materials/uploads/${token}`); },
+      chunk: (token, index, bytes) => form.putBytes(`/site-materials/uploads/${token}/chunks/${index}`, bytes),
+      complete: token => form.post(`/site-materials/uploads/${token}/complete`),
+      cancel: token => form.del(`/site-materials/uploads/${token}`),
+    };
+    await uploadFile(new File(['first A'], 'first.pdf'), {}, undefined, deps);
+    await createHttpClient(auth.fetcher, { ...browserCoordinator() }).request('POST', '/auth/login', { email: 'B' });
+    await renewalApi.api.get('/me');
+    await assert.rejects(uploadFile(new File(['second A'], 'second.pdf'), {}, undefined, deps),
+      error => error.code === 'SESSION_CHANGED');
+    assert.equal(starts.length, 1); assert.equal(chunks.length, 1);
+    assert.ok([...starts, ...chunks].every(call => call.account === 'A'));
+  });
+});

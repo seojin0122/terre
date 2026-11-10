@@ -215,11 +215,13 @@ interface SessionState {
   changing: number;
   refreshAllowed: boolean;
   trustedVersion: string | undefined;
+  principal: string | undefined;
+  writeScope: object;
   changeHandlers: Set<(kind: SessionChange) => void>;
 }
 const sessions = new WeakMap<SessionCoordinator, SessionState>();
 const initial = (): SessionState => ({ refreshing: null, refreshedCount: 0, version: 0, changing: 0,
-  refreshAllowed: true, trustedVersion: undefined, changeHandlers: new Set() });
+  refreshAllowed: true, trustedVersion: undefined, principal: undefined, writeScope: {}, changeHandlers: new Set() });
 
 /** 같은 탭의 기존/리뉴얼 client도 하나의 갱신 결과와 세션 변경 번호를 공유한다. */
 export function sessionState(coordinator: SessionCoordinator | undefined): SessionState {
@@ -231,6 +233,7 @@ export function sessionState(coordinator: SessionCoordinator | undefined): Sessi
   coordinator.subscribe(kind => {
     state.version += 1;
     state.refreshAllowed = kind === 'signed-in';
+    if (kind === 'signed-out') clearConfirmedSession(state);
     if (!state.changing) state.changeHandlers.forEach(handler => handler(kind));
   });
   return state;
@@ -258,7 +261,34 @@ export async function confirmSession(state: SessionState, coordinator: SessionCo
     return;
   }
   await assertSessionVersion(coordinator, revision);
+  const principal = principalKey(data);
+  if (state.principal !== principal) {
+    state.principal = principal;
+    state.writeScope = {};
+  }
   state.trustedVersion = revision;
+}
+
+/** 화면 상태와 쓰기 초안이 귀속되는 주체. 표시명이나 일반 재조회 객체 변경은 포함하지 않는다. */
+export function principalKey(data: unknown): string {
+  if (!data || typeof data !== 'object' || !('id' in data)) return 'anonymous';
+  const me = data as { id: unknown; role?: unknown; orgId?: unknown; org?: { id?: unknown } | null };
+  const orgId = me.org?.id ?? me.orgId;
+  return JSON.stringify([String(me.id), orgId == null ? null : String(orgId), me.role ?? null]);
+}
+
+export function clearConfirmedSession(state: SessionState) {
+  state.trustedVersion = undefined;
+  state.principal = undefined;
+  state.writeScope = {};
+}
+
+export interface WriteContext { readonly scope: object | null }
+export function captureWriteContext(state: SessionState): WriteContext {
+  return { scope: state.principal ? state.writeScope : null };
+}
+export function assertWriteContext(state: SessionState, context?: WriteContext) {
+  if (context && (context.scope === null || context.scope !== state.writeScope)) throw changedSession();
 }
 
 /** 긴 파일 전송·기존 동기 PDF 분석은 401 뒤 자동 재전송하지 않는다. */

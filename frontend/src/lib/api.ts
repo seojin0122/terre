@@ -5,7 +5,7 @@
 import type { MultiPolygon, Polygon } from 'geojson';
 import { mockSend } from './mockApi';
 import { ApiError } from './httpError';
-import { assertSessionVersion, browserCoordinator, confirmSession, manualReplayRequired, requireSessionBinding,
+import { assertSessionVersion, browserCoordinator, clearConfirmedSession, confirmSession, manualReplayRequired, requireSessionBinding,
   requestLockOptions, requiresManualReplay, sessionState, type SessionLockOptions } from './authSession';
 export { ApiError } from './httpError';
 
@@ -135,7 +135,7 @@ async function response<R extends RawResponse>(method: string, path: string, bod
         }
         session.refreshAllowed = route !== '/auth/logout';
         await coordinator?.changed(session.refreshAllowed ? 'signed-in' : 'signed-out');
-        if (!session.refreshAllowed) session.trustedVersion = undefined;
+        if (!session.refreshAllowed) clearConfirmedSession(session);
         revisions.set(res, await coordinator?.version());
         return res;
       });

@@ -3,7 +3,8 @@
 import { canSaveFrameworks, frameworkChoices } from '../lib/frameworkChoice';
 import type { Draft } from '../lib/docai';
 import { useState } from 'react';
-import { api, type ActionGroup, type Framework, type IndicatorRow, type Me } from '../lib/api';
+import type { ActionGroup, Framework, IndicatorRow, Me } from '../lib/api';
+import { useBoundApi } from '../lib/useBoundApi';
 import { numericParts, validEvidenceNumber } from '../lib/evidenceInput';
 import { byFw, fwShort } from '../lib/format';
 import { useAuth } from '../lib/auth';
@@ -34,6 +35,7 @@ export function InquiryModal({ group, groups = [], siteId, kind = 'PROJECT', onS
   group?: string; groups?: ActionGroup[]; siteId?: number; kind?: 'PROJECT' | 'PLAN' | 'CONSULTING'; onSent?: () => void; initialMessage?: string;
 }) {
   const ui = useUI();
+  const api = useBoundApi();
   const { me } = useAuth();
   // 활동 그룹은 이슈마다 따로 오므로 같은 이름은 한 번만 보여 준다
   const options = [...new Map(groups.map(g => [g.code, g.name])).entries()];
@@ -46,6 +48,7 @@ export function InquiryModal({ group, groups = [], siteId, kind = 'PROJECT', onS
     setSending(true);
     try {
       const r = await api.post<{ ticketNo: string }>('/inquiries', { ...f, activityGroup: f.activityGroup || null, siteId: siteId ?? null });
+      api.assertCurrent();
       const g = groups.find(x => x.code === f.activityGroup);
       onSent?.();
       ui.openModal(
@@ -100,6 +103,7 @@ export function ExplainModal({ row, framework, orgQ, site, onSaved }: {
   row: IndicatorRow; framework: string; orgQ: string; site?: { siteId: number; siteName: string } | null; onSaved: () => void;
 }) {
   const ui = useUI();
+  const api = useBoundApi();
   const ex = site ? row.sites.find(s => s.siteId === site.siteId)?.explanation ?? null : row.explanation;
   const [kind, setKind] = useState<'NOT_MATERIAL' | 'NOT_MEASURABLE' | 'ESTIMATE'>(ex?.kind ?? 'NOT_MATERIAL');
   const [estimate, setEstimate] = useState(ex?.estimateValue ?? '');
@@ -117,6 +121,7 @@ export function ExplainModal({ row, framework, orgQ, site, onSaved }: {
         estimateValue: kind === 'ESTIMATE' ? estimate.trim() : null,
         method: kind === 'ESTIMATE' ? method.trim() : null, assumption: kind === 'ESTIMATE' ? assumption.trim() : null,
       });
+      api.assertCurrent();
       ui.closeModal();
       ui.toast('사유 또는 추정값을 저장했습니다');
       onSaved();
@@ -126,6 +131,7 @@ export function ExplainModal({ row, framework, orgQ, site, onSaved }: {
     setSaving(true);
     try {
       await api.del(`/evidence/indicators/${row.indicatorId}/explanation${q}`);
+      api.assertCurrent();
       ui.closeModal();
       ui.toast('설명을 삭제했습니다');
       onSaved();
@@ -175,6 +181,7 @@ export function InputModal({ row, framework, orgQ = '', site, onSaved, draft, do
   doc?: { fileId: number; page: number; title?: string } | null;
 }) {
   const ui = useUI();
+  const api = useBoundApi();
   const mine = row.evidence.find(e => e.origin === 'manual' && (site ? e.siteId === site.siteId : e.siteId == null));
   const kind = row.inputType === 'number' ? 'number' : row.inputType === 'file' ? 'file' : 'text';
   const number = numericParts(mine?.valueText, mine?.valueNum, mine?.unit);
@@ -213,6 +220,7 @@ export function InputModal({ row, framework, orgQ = '', site, onSaved, draft, do
         // 근거 하나에는 원문 출처 하나: 파일을 새로 첨부하면 그 파일이 출처다(문서 출처는 보내지 않는다)
         materialFileId: applied && doc && !file ? doc.fileId : null, pageRef: applied && doc && !file ? `${doc.page}쪽` : null,
       });
+      api.assertCurrent();
       ui.closeModal();
       ui.toast(fills ? '근거를 저장했습니다' : '입력 내용을 저장했습니다. 준비 상태는 보고서에서 확인하세요.');
       onSaved();
@@ -263,6 +271,7 @@ function query(orgQ: string, siteId?: number) {
 /** 첫 설정 뒤 보고서의 공시 기준 바꾸기(기업 단위, 하나 이상). 첫 설정 화면과 같은 고르기 칸 */
 export function FrameworksModal({ all, onDone }: { all: Framework[]; onDone: (m: Me) => void }) {
   const ui = useUI();
+  const api = useBoundApi();
   const { me } = useAuth();
   const choices = frameworkChoices(all, me?.frameworks ?? []);
   const [pick, setPick] = useState<Set<string>>(new Set(choices.initial));
@@ -272,6 +281,7 @@ export function FrameworksModal({ all, onDone }: { all: Framework[]; onDone: (m:
     setBusy(true);
     try {
       const m = await api.put<Me>('/me/frameworks', { frameworks: [...pick].sort(byFw) });
+      api.assertCurrent();
       ui.closeModal(); ui.toast('공시 기준을 변경했습니다'); onDone(m);
     } catch (e) { ui.fail(e); } finally { setBusy(false); }
   };

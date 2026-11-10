@@ -14,6 +14,7 @@ import { SitePicker, useSites } from '../components/SitePicker';
 import { MaterialAiPanel, RequestModal } from '../components/DocRequest';
 import { docai, leadFramework, type RunStatus } from '../lib/docai';
 import { useAuth } from '../lib/auth';
+import { useBoundApi } from '../lib/useBoundApi';
 import { LegacyMaterialsList } from './LegacyMaterials';
 import {
   CRITERION_TEXT, fileSize, fileUrl, ibatSpeciesText, KIND_NAME, KINDS, missingParts, referenceText, REVIEW_TEXT, ROLE_TEXT, STATUS_TEXT, SURVEY_ITEMS, uploadFile, VALUE_STATE_TEXT, valueText,
@@ -482,6 +483,15 @@ interface PickedFile { file: File; role: FileRole; upload: UploadState }
 /** 문서 올리기와 다시 올리기. 파일을 먼저 나눠 올린 뒤 자료를 저장하므로, 중간에 실패해도 지금 자료는 그대로다 */
 function RegisterModal({ kind, site, material, materialId, onDone }: { kind: MaterialKind; site?: Site; material?: MaterialDetail; materialId?: number; onDone: (r: RegisterResult) => void }) {
   const ui = useUI();
+  const api = useBoundApi();
+  // 분할·다중 파일의 다음 단계도 양식을 연 계정에 묶는다. 전역 업로드 기본값은 사용하지 않는다.
+  const uploadDeps: NonNullable<Parameters<typeof uploadFile>[3]> = {
+    start: (fileName, sizeBytes) => api.post('/site-materials/uploads', { fileName, sizeBytes }),
+    status: token => { api.assertCurrent(); return api.get(`/site-materials/uploads/${token}`); },
+    chunk: (token, index, bytes) => api.putBytes(`/site-materials/uploads/${token}/chunks/${index}`, bytes),
+    complete: token => api.post(`/site-materials/uploads/${token}/complete`),
+    cancel: token => api.del(`/site-materials/uploads/${token}`),
+  };
   const survey = kind === 'POST_EIA';
   const doc = kind === 'DOCUMENT';
   const [year, setYear] = useState(String(material?.reportYear ?? ''));
@@ -519,13 +529,14 @@ function RegisterModal({ kind, site, material, materialId, onDone }: { kind: Mat
     setBusy(true); setProblem(null);
     try {
       const refs = [];
-      for (const p of picked) refs.push({ token: await uploadFile(p.file, p.upload, setProgress), role: p.role });
+      for (const p of picked) refs.push({ token: await uploadFile(p.file, p.upload, setProgress, uploadDeps), role: p.role });
       setProgress(null);
       const body = { kind, reportYear: survey || (doc && year.trim()) ? Number(year) : undefined, surveyRound: survey ? Number(round) : undefined, surveyScope: survey ? scope : undefined, referenceDate: survey ? undefined : date, files: refs, keepFileIds: [...keep],
         title: doc && !material ? title.trim() || undefined : undefined };
       const result = material && materialId != null
         ? await api.post<RegisterResult>(`/site-materials/${materialId}/revisions`, body)
         : await api.post<RegisterResult>(`/sites/${site!.id}/materials`, body);
+      api.assertCurrent();
       ui.closeModal();
       ui.toast(result.applied ? result.message ?? '저장했습니다' : result.message ?? '기존 값을 그대로 두었습니다');
       result.warnings.forEach(w => ui.toast(w));
