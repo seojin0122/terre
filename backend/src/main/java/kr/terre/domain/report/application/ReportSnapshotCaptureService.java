@@ -47,14 +47,22 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> capture(long orgId, String framework, Long siteId, Viewer viewer) {
+        return captureScoped(orgId,framework,siteId,viewer,null);
+    }
+
+    /** Explicit report scope is independent of the optional site used for a map attachment. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> captureScoped(long orgId,String framework,Long siteId,Viewer viewer,Long scopeSiteId) {
         Actor actor = actor(viewer, orgId);
         if (siteId != null && !sites.belongsToOrg(siteId, orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+        if(scopeSiteId!=null && !sites.belongsToOrg(scopeSiteId,orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
         String orgName = organizations.nameOf(orgId).orElseThrow(() -> new CustomException(ErrorCode.INVALID_REQUEST));
-        var summary = reports.summary(actor, framework, orgId, null);
-        var items = reports.items(actor, framework, orgId, null, null);
+        var summary = reports.summary(actor, framework, orgId, scopeSiteId);
+        var items = reports.items(actor, framework, orgId, scopeSiteId, null);
         // LEAP은 출력 기준이 GRI 등이어도 TNFD의 같은 판정 결과를 사용한다.
-        var tnfd = "TNFD".equals(framework) ? items : reports.items(actor, "TNFD", orgId, null, null);
-        var profiles = sites.sitesOf(orgId).stream().map(s -> sites.exportProfile(actor, s.id())).toList();
+        var tnfd = "TNFD".equals(framework) ? items : reports.items(actor, "TNFD", orgId, scopeSiteId, null);
+        var profiles = sites.sitesOf(orgId).stream().filter(s->scopeSiteId==null || s.id()==scopeSiteId)
+                .map(s -> sites.exportProfile(actor, s.id())).toList();
         var regionCodes = profiles.stream().map(SiteAccess.ExportProfile::regionCode).filter(Objects::nonNull).distinct().toList();
         var hierarchy = regionCodes.isEmpty() ? Map.<String, kr.terre.domain.region.application.RegionReference>of()
                 : regions.hierarchies(regionCodes);

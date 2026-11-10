@@ -21,6 +21,9 @@ public class MaterialAccessService {
     private final SiteAccess sites;
     private final IndicatorInputService indicators;
     private final ObjectMapper json;
+    private final org.springframework.beans.factory.ObjectProvider<kr.terre.renewal.material.RenewalMaterialPolicy> renewalPolicies;
+
+    private kr.terre.renewal.material.RenewalMaterialPolicy renewal(){return renewalPolicies==null?null:renewalPolicies.getIfAvailable();}
 
     public boolean canReadUpload(Actor actor, long uploadId) {
         try { checkUploadRead(actor,uploadId); return true; }
@@ -29,6 +32,15 @@ public class MaterialAccessService {
 
     public void checkEvidenceLink(Actor actor,long uploadId,Long siteId,long indicatorId) {
         checkUploadRead(actor,uploadId);
+        if(renewal()!=null) for(var material:renewal().of(uploadId)) {
+            if(!"DOCUMENT".equals(material.kind())) {
+                if(siteId==null || siteId!=material.siteId()) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+                if(!"POST_EIA".equals(material.kind())) throw new CustomException(ErrorCode.MATERIAL_ANALYSIS_NOT_ALLOWED);
+                var d=indicators.screeningDefinitions(java.util.List.of(indicatorId)).stream().findFirst().orElseThrow(()->new CustomException(ErrorCode.INDICATOR_NOT_FOUND));
+                if(kr.terre.domain.evidence.model.CompanyReviewRules.requiresEmissionQuantity(d.framework(),d.code(),d.name(),d.requirements()))
+                    throw new CustomException(ErrorCode.INVALID_REQUEST,"주변 환경 조사값을 오염물질 배출량으로 등록할 수 없습니다.");
+            }
+        }
         materials.findByUpload(uploadId).ifPresent(material -> {
             if(siteId==null || siteId!=material.siteId()) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
             if(material.type()!=SiteMaterial.Type.POST_SURVEY)
@@ -42,6 +54,8 @@ public class MaterialAccessService {
     }
 
     public void checkUploadRead(Actor actor, long uploadId) {
+        if(renewal()!=null && renewal().of(uploadId).stream().anyMatch(m -> !renewal().canRead(actor,m)))
+            throw new CustomException(ErrorCode.UPLOAD_NOT_FOUND);
         materials.findByUpload(uploadId).ifPresent(material -> {
             if (!allowed(actor, material.orgId()) || !sites.belongsToOrg(material.siteId(), material.orgId()))
                 throw new CustomException(ErrorCode.UPLOAD_NOT_FOUND);
@@ -50,6 +64,8 @@ public class MaterialAccessService {
 
     public void checkAnalysis(Actor actor, long uploadId) {
         checkUploadRead(actor, uploadId);
+        if(renewal()!=null && renewal().of(uploadId).stream().anyMatch(m -> "IBAT".equals(m.kind()) || "WWF_BRF".equals(m.kind()) || m.archived()))
+            throw new CustomException(ErrorCode.MATERIAL_ANALYSIS_NOT_ALLOWED);
         if (materials.findByUpload(uploadId).filter(m -> m.type() != SiteMaterial.Type.POST_SURVEY).isPresent())
             throw new CustomException(ErrorCode.MATERIAL_ANALYSIS_NOT_ALLOWED);
     }
@@ -57,11 +73,11 @@ public class MaterialAccessService {
     /** 등록된 사후조사도 회사 검토에서는 요약표를 읽고, 원본 OCR은 명시적 요청에서만 실행한다. */
     public boolean automaticAnalysisAllowed(Actor actor, long uploadId) {
         checkUploadRead(actor, uploadId);
-        return materials.findByUpload(uploadId).isEmpty();
+        return materials.findByUpload(uploadId).isEmpty() && (renewal()==null || renewal().of(uploadId).stream().allMatch(m -> "DOCUMENT".equals(m.kind()) && !m.archived()));
     }
 
     public void checkCompanyStart(Actor actor, long orgId) {
-        if (!allowed(actor, orgId) && materials.hasForOrg(orgId))
+        if (!allowed(actor, orgId) && (materials.hasForOrg(orgId) || renewal()!=null && renewal().hasForOrg(orgId)))
             throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);
     }
 
@@ -72,7 +88,7 @@ public class MaterialAccessService {
                         || !readableSourceReferences(actor,s));
         boolean privateDocuments = review.snapshot().documents().stream()
                 .filter(d -> d.kind() == CompanyEvidenceReview.DocumentKind.UPLOAD)
-                .anyMatch(d -> materials.findByUpload(d.id()).isPresent());
+                .anyMatch(d -> materials.findByUpload(d.id()).isPresent() || renewal()!=null && !renewal().of(d.id()).isEmpty());
         if (privateSources || privateDocuments) throw new CustomException(ErrorCode.COMPANY_REVIEW_NOT_FOUND);
     }
 

@@ -30,6 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 @RequiredArgsConstructor
 public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
     private final JdbcTemplate jdbc;
+    private final org.springframework.beans.factory.ObjectProvider<kr.terre.renewal.material.RenewalMaterialPolicy> renewalPolicies;
     private final ObjectMapper json;
     private final AttachmentStore files;
 
@@ -79,6 +80,7 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 """,(r,n) -> new Document(r.getLong(1),DocumentKind.PROJECT_DOCUMENT,
                 "project-document-"+r.getLong(1)+r.getString(3),r.getString(2)),orgId));
         List<Source> sources=new ArrayList<>();
+        if(renewalPolicies!=null && renewalPolicies.getIfAvailable()!=null) sources.addAll(renewalPolicies.getIfAvailable().reviewSources(orgId));
         Map<Long,String> materialFingerprints=new HashMap<>();
         for(var registered:registeredSites) {
             long id=registered.site().id();
@@ -108,7 +110,9 @@ public class JdbcCompanyEvidenceSources implements CompanyEvidenceSources {
                 FROM survey_summary q JOIN site_material m ON m.id=q.material_id AND m.type='POST_SURVEY'
                 JOIN upload u ON u.id=m.upload_id AND u.org_id=m.org_id
                 JOIN site s ON s.id=m.site_id AND s.org_id=m.org_id AND s.deleted_at IS NULL
-                WHERE m.org_id=? ORDER BY m.id,q.ordinal
+                WHERE m.org_id=?
+                  AND NOT EXISTS (SELECT 1 FROM rnw_material n WHERE n.legacy_material_id=m.id)
+                ORDER BY m.id,q.ordinal
                 """,(r,n) -> new Source("survey:"+r.getLong("id")+":"+r.getInt("ordinal"),"SURVEY_SUMMARY",
                 materialContent(r.getString("content"),orgId,r.getLong("upload_id"),materialFingerprints),
                 true,"USER_RECORDED",r.getLong("site_id"),"REVIEW_REQUIRED",null,false),orgId));

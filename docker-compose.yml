@@ -119,6 +119,11 @@ services:
       # screening 이 UPLOAD_DIR 안의 경로만 받아들여서 캐시도 그 안에 둔다
       STORAGE_CACHE_DIR: /data/uploads/.cache
       SCREENING_URL: http://screening:8000
+      # 사용자 요청으로 생성된 리뉴얼 문서 작업만 처리한다. 기존 GMS 설정을 재사용한다.
+      LLM_PROVIDER: ${LLM_PROVIDER:-rules}
+      LLM_MODEL: ${LLM_MODEL:-}
+      DOC_ANALYSIS_ENABLED: ${DOC_ANALYSIS_ENABLED:-}
+      OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
       DEM_DIR: /tiles/dem
       TZ: Asia/Seoul
     volumes:
@@ -163,6 +168,7 @@ services:
       LLM_API_BASE: ${LLM_API_BASE:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      DOC_ANALYSIS_ENABLED: ${DOC_ANALYSIS_ENABLED:-}
     volumes:
       - files:/data
     mem_limit: 1g

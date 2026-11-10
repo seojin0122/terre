@@ -11,4 +11,11 @@ final class ReportSites {
         if (snapshot.get("sites") instanceof List<?>) return ReportLabels.maps(snapshot.get("sites"));
         return snapshot.get("site") instanceof Map<?, ?> ? List.of(ReportLabels.map(snapshot.get("site"))) : List.of();
     }
+
+    /** New snapshots carry an explicit scope; older snapshots keep their original corporate label. */
+    static String scopeLine(Map<String,Object> snapshot) {
+        Map<String,Object> scope=ReportLabels.map(snapshot.get("scope"));
+        if("SITE".equals(scope.get("type"))) return "사업장 · "+ReportLabels.nz(scope.get("siteName"));
+        return snapshot.get("sites") instanceof List<?> ? "기업 전체 · 등록 사업장 "+from(snapshot).size()+"곳" : "저장된 보고서 기준";
+    }
 }

@@ -75,6 +75,26 @@ public class SiteService {
 				.toList();
 	}
 
+	/** 리뉴얼의 고객사 선택용 읽기. 기존 기업 담당자의 관리 API 권한은 바꾸지 않는다. */
+	@RequireRole({MemberRole.CONSULTANT, MemberRole.ADMIN})
+	public List<SiteView> listForStaff(Actor actor, long orgId) {
+		if (actor.role() != MemberRole.CONSULTANT && actor.role() != MemberRole.ADMIN)
+			throw new CustomException(ErrorCode.FORBIDDEN);
+		String orgName = organizations.nameOf(orgId).orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
+		return siteRepository.findAllByOrgId(orgId).stream()
+				.map(site -> viewOf(site, orgName, lookupIndustryName(site.industryCode()), lookupEnergyMode(site.industryCode())))
+				.toList();
+	}
+
+	@RequireRole({MemberRole.CONSULTANT, MemberRole.ADMIN})
+	public SiteView getForStaff(Actor actor, long siteId) {
+		if (actor.role() != MemberRole.CONSULTANT && actor.role() != MemberRole.ADMIN)
+			throw new CustomException(ErrorCode.FORBIDDEN);
+		Site site = SiteVisibility.find(siteRepository, actor, siteId);
+		return viewOf(site, organizations.nameOf(site.orgId()).orElse(null),
+				lookupIndustryName(site.industryCode()), lookupEnergyMode(site.industryCode()));
+	}
+
 	/** 내 기업의 사업장 하나를 상세 조회한다(영역 포함). 없는 번호와 다른 기업의 사업장은 똑같이 SITE_NOT_FOUND 로 거절한다. 기업 담당자이면서 소속 기업이 있어야 한다(AOP 가 확인). */
 	@RequireRole(MemberRole.CORP)
 	@RequireOrg

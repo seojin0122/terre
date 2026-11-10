@@ -1,0 +1,171 @@
+package kr.terre.renewal.material;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import kr.terre.domain.evidence.application.MaterialAccessService;
+import kr.terre.domain.member.model.TokenStore;
+import kr.terre.global.security.actor.ActorAuthenticationToken;
+import kr.terre.global.storage.AttachmentStore;
+import kr.terre.renewal.docai.*;
+import kr.terre.renewal.security.Actor;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.ObjectMapper;
+
+/** Real migrations, SQL, local AttachmentStore and native upload policy. Synthetic bytes only; no model calls. */
+@Tag("integration") @SpringBootTest @DirtiesContext @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class RenewalMaterialIntegrationTest {
+    static final String SCHEMA="renewal_material_"+UUID.randomUUID().toString().replace("-","");
+    static final Actor CORP=new Actor(1000,"CORP",100L,"PRO","materials@example.invalid","검증 담당",false);
+    static final Actor OTHER=new Actor(1001,"CORP",200L,"PRO","other@example.invalid","다른 기업",false);
+    @Autowired JdbcTemplate db;
+    @Autowired MaterialUploadService uploads;
+    @Autowired MaterialService materials;
+    @Autowired MaterialRepository repo;
+    @Autowired LegacyMaterialBridge legacy;
+    @Autowired AttachmentStore store;
+    @Autowired MaterialAccessService nativePolicy;
+    @Autowired DocAnalysisService analyses;
+    @Autowired DocAnalysisRepository jobs;
+    @Autowired DocOcrService ocrService;
+    @Autowired kr.terre.renewal.RenewalProperties properties;
+    @Autowired ObjectMapper json;
+    @MockitoBean TokenStore tokens;
+    @MockitoBean DocScreeningClient screening;
+    @MockitoBean DocAnalysisWorker worker;
+
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry p){
+        String url=System.getenv("RENEWAL_AUX_JDBC_URL");
+        if(url==null)url=System.getenv("SPRING_DATASOURCE_URL");
+        if(url==null || !url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|localhost|postgres):[0-9]+/terre_(?:renewal|tiles)_test(?:\\?.*)?"))
+            throw new IllegalStateException("A dedicated local/CI terre renewal or tiles test database is required");
+        final String testUrl=url;
+        p.add("spring.datasource.url",()->testUrl+(testUrl.contains("?")?"&":"?")+"currentSchema="+SCHEMA+",public");
+        p.add("spring.flyway.schemas",()->SCHEMA);p.add("spring.flyway.default-schema",()->SCHEMA);
+        p.add("spring.jpa.properties.hibernate.default_schema",()->SCHEMA);
+        p.add("terre.company-dir",()->Path.of("build",SCHEMA,"empty-company").toAbsolutePath().toString());
+        p.add("terre.company-mapping-file",()->"");p.add("terre.admin-password",()->"");
+        p.add("terre.upload-dir",()->Path.of("build",SCHEMA,"uploads").toAbsolutePath().toString());
+        p.add("terre.storage.kind",()->"local");p.add("renewal.enabled",()->true);p.add("DOC_ANALYSIS_ENABLED",()->true);
+    }
+    @BeforeEach void fixtures(){
+        assertThat(db.queryForObject("SELECT current_schema()",String.class)).isEqualTo(SCHEMA);
+        db.execute("TRUNCATE organization,member,industry,indicator CASCADE");
+        db.update("INSERT INTO organization(id,name,contract_status,plan) VALUES(100,'자료 검증 기업','ACTIVE','PRO'),(200,'다른 기업','ACTIVE','PRO')");
+        db.update("INSERT INTO member(id,email,password_hash,name,role,status,org_id) VALUES(1000,'materials@example.invalid','unused','검증 담당','CORP','ACTIVE',100),(1001,'other@example.invalid','unused','다른 기업','CORP','ACTIVE',200)");
+        db.update("INSERT INTO site(id,org_id,name,geom) VALUES(1,100,'검증 사업장',ST_SetSRID(ST_MakePoint(127,35),4326)),(2,200,'다른 사업장',ST_SetSRID(ST_MakePoint(128,35),4326))");
+        db.update("INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped,input_type) VALUES(9101,'TNFD','TEST-MATERIAL','자료 입력','corp',990,true,true,'text')");
+        db.update("INSERT INTO app_setting(key,value) VALUES('plan.paywall_enabled','false') ON CONFLICT(key) DO UPDATE SET value='false'");
+        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(
+            Jwt.withTokenValue("isolated-synthetic").header("alg","none").subject("1000").build(),
+            List.of(new SimpleGrantedAuthority("ROLE_CORP")),CORP.toNative()));
+        reset(screening);when(screening.relative(anyString())).thenAnswer(i->i.getArgument(0));
+    }
+    @AfterEach void authClear(){SecurityContextHolder.clearContext();}
+    @AfterAll void cleanup(){db.execute("DROP SCHEMA "+SCHEMA+" CASCADE");}
+    byte[] pdf(String text)throws Exception{
+        var bytes=new ByteArrayOutputStream();var doc=new com.lowagie.text.Document();
+        com.lowagie.text.pdf.PdfWriter.getInstance(doc,bytes);doc.open();doc.add(new com.lowagie.text.Paragraph(text));doc.close();return bytes.toByteArray();
+    }
+    MaterialViews.FileRef upload(String name,byte[] bytes)throws Exception{
+        var start=uploads.start(CORP,name,bytes.length);UUID token=UUID.fromString(start.token());
+        uploads.chunk(CORP,token,0,new ByteArrayInputStream(bytes));uploads.complete(CORP,token);
+        return new MaterialViews.FileRef(token.toString(),"ORIGINAL");
+    }
+    MaterialViews.MaterialDetail document(String title)throws Exception{
+        return materials.create(CORP,1,new MaterialViews.MaterialRequest("DOCUMENT",null,null,null,null,
+            List.of(upload(title+".pdf",pdf(title))),List.of(),title)).material();
+    }
+    @Test void actualChunksStorageAndUnusedDeletionReleaseQuota()throws Exception{
+        byte[] bytes=pdf("synthetic source");var ref=upload("source.pdf",bytes);
+        var d=materials.create(CORP,1,new MaterialViews.MaterialRequest("DOCUMENT",null,null,null,null,List.of(ref),List.of(),"보관 문서")).material();
+        var file=materials.file(CORP,d.files().get(0).id());
+        try(var local=store.open(file.storagePath()).orElseThrow()){assertThat(Files.readAllBytes(local.path())).isEqualTo(bytes);}
+        assertThatThrownBy(()->materials.detail(OTHER,d.summary().id(),null)).isInstanceOf(RuntimeException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM upload",Integer.class)).isZero();
+        var paths=materials.deleteDocument(CORP,d.summary().id());materials.removeStoredFiles(paths);
+        assertThat(store.open(file.storagePath())).isEmpty();
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_material_upload",Integer.class)).isZero();
+    }
+    @Test void projectedNativeSourceIsStableAndHistoricalBytesSurviveLibraryDelete()throws Exception{
+        var d=document("역사 보존");long fileId=d.files().get(0).id();var original=materials.file(CORP,fileId);
+        var linked=materials.evidenceFile(CORP,fileId);assertThat(materials.evidenceFile(CORP,fileId).uploadId()).isEqualTo(linked.uploadId());
+        assertThat(db.queryForObject("SELECT storage_path FROM upload WHERE id=?",String.class,linked.uploadId())).isEqualTo(original.storagePath());
+        nativePolicy.checkUploadRead(CORP.toNative(),linked.uploadId());
+        assertThatThrownBy(()->nativePolicy.checkUploadRead(OTHER.toNative(),linked.uploadId())).isInstanceOf(RuntimeException.class);
+        db.update("INSERT INTO rnw_evidence_source(org_id,indicator_id,site_key,material_file_id,upload_id,page_ref) VALUES(100,9101,1,?,?,?)",fileId,linked.uploadId(),"1쪽");
+        db.update("INSERT INTO evidence(org_id,indicator_id,site_id,upload_id,source_kind) VALUES(100,9101,1,?,'MANUAL')",linked.uploadId());
+        assertThatThrownBy(()->materials.deleteDocument(CORP,d.summary().id())).isInstanceOf(RuntimeException.class);
+        db.update("DELETE FROM rnw_evidence_source");
+        db.update("DELETE FROM evidence");
+        var freed=materials.deleteDocument(CORP,d.summary().id());materials.removeStoredFiles(freed);
+        assertThat(freed).isEmpty();assertThat(db.queryForObject("SELECT count(*) FROM upload WHERE id=?",Integer.class,linked.uploadId())).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_material_upload",Integer.class)).isZero();
+        try(var local=store.open(original.storagePath()).orElseThrow()){assertThat(Files.size(local.path())).isPositive();}
+        assertThatThrownBy(()->nativePolicy.checkUploadRead(new kr.terre.global.security.actor.Actor(1002,kr.terre.global.security.actor.MemberRole.CONSULTANT,null),linked.uploadId())).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->nativePolicy.checkAnalysis(CORP.toNative(),linked.uploadId())).isInstanceOf(RuntimeException.class);
+    }
+    @Test void selectedSecondPdfAndArchiveStopRealPersistedOcrLeases()throws Exception{
+        var d=materials.create(CORP,1,new MaterialViews.MaterialRequest("POST_EIA",2025,1,"전체 사업지구",null,
+            List.of(upload("first.pdf",pdf("first")),upload("second.pdf",pdf("second"))),List.of())).material();
+        long second=d.files().stream().filter(f->f.fileName().equals("second.pdf")).findFirst().orElseThrow().id();
+        var f=materials.file(CORP,second);
+        when(screening.inspect(eq(f.storagePath()),eq(f.sha256()))).thenReturn(json.readTree("{\"pageCount\":2,\"pages\":[{\"kind\":\"TEXT\"},{\"kind\":\"SCAN\"}]}"));
+        assertThat(analyses.pagesInfo(CORP,d.summary().id(),second).pageCount()).isEqualTo(2);
+        var request=new DocAnalysisService.RequestBody("TNFD",List.of(9101L),second);
+        var run=analyses.request(CORP,d.summary().id(),request).brief();
+        assertThat(run.fileId()).isEqualTo(second);assertThat(analyses.request(CORP,d.summary().id(),request).brief().id()).isEqualTo(run.id());
+        UUID lease=UUID.randomUUID();assertThat(jobs.claim(lease,900)).contains(run.id());
+        assertThat(jobs.saveInspection(run.id(),lease,1,0,1,List.of(new DocAnalysisRepository.Page(1,"SCAN",0,1,"WAIT","NONE",null)),List.of(new int[]{0,1,1}))).isTrue();
+        jobs.enqueueOcr(run.id(),1);var ocr=jobs.claimOcr(UUID.randomUUID(),600).orElseThrow();
+        assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).contains(f.storagePath());
+        assertThat(jobs.ocrSource(ocr.id(),UUID.randomUUID())).isEmpty();
+        materials.archive(CORP,d.summary().id());
+        assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).isEmpty();
+        assertThat(jobs.completeOcr(ocr.id(),ocr.lease(),true,"[]",null,1)).isEmpty();
+        assertThat(jobs.claimOcr(UUID.randomUUID(),600)).isEmpty();
+        verify(screening).inspect(f.storagePath(),f.sha256());verify(screening,never()).unit(anyMap());
+    }
+    @Test void existingNativeMaterialAndManualRowsImportOnceWithoutChangingNativeRows()throws Exception{
+        byte[] bytes=pdf("legacy real path");AttachmentStore.Stored stored=store.save(100,"pdf",new ByteArrayInputStream(bytes));
+        String sha;try(var local=store.open(stored.storagePath()).orElseThrow()){sha=store.fingerprint(local.path());}
+        db.update("INSERT INTO upload(id,org_id,file_name,mime,size_bytes,storage_path,uploaded_by,sha256,uploaded_at) VALUES(77,100,'기존조사.pdf','application/pdf',?,?,1000,?,now())",bytes.length,stored.storagePath(),sha);
+        db.update("INSERT INTO site_material(id,org_id,site_id,upload_id,type,report_year,survey_year_label,report_scope,page_count,revision,created_by,updated_by) VALUES(88,100,1,77,'POST_SURVEY',2024,'2차년도','기존 조사 범위',1,1,1000,1000)");
+        db.update("INSERT INTO survey_summary(material_id,ordinal,item,period,baseline_year,baseline_value,current_value,unit,compliance,measures,method,source_page) VALUES(88,1,'BOD','2024년',2020,'1.0','2.0','mg/L','기준 만족','유지','분석법',1)");
+        var list=materials.listSite(CORP,1);assertThat(materials.listSite(CORP,1)).hasSize(1);
+        var imported=materials.detail(CORP,list.get(0).id(),null);
+        assertThat(imported.surveyRows()).hasSize(1);assertThat(imported.surveyRows().get(0).currentValue()).isEqualTo("2.0");
+        assertThat(imported.files().get(0).fileName()).isEqualTo("기존조사.pdf");
+        assertThat(db.queryForObject("SELECT survey_year_label FROM site_material WHERE id=88",String.class)).isEqualTo("2차년도");
+        assertThat(db.queryForObject("SELECT current_value FROM survey_summary WHERE material_id=88",String.class)).isEqualTo("2.0");
+        assertThat(legacy.uploads(CORP).get(0).id()).isEqualTo(77);
+    }
+    @Test void workerPersistsInspectionUnitCandidatesAndCompletionWithoutExternalModel()throws Exception{
+        var d=document("분석 작업");long fileId=d.files().get(0).id();var file=materials.file(CORP,fileId);
+        when(screening.inspect(file.storagePath(),file.sha256())).thenReturn(json.readTree("{\"pageCount\":1,\"pages\":[{\"page\":1,\"kind\":\"TEXT\",\"chars\":200,\"images\":0}]}"));
+        when(screening.unit(anyMap())).thenReturn(json.readTree("{\"status\":\"DONE\",\"facts\":{},\"candidates\":[{\"indicatorId\":9101,\"page\":1,\"quote\":\"Synthetic policy\",\"statementKind\":\"DOCUMENTED\",\"source\":\"TEXT\",\"checkState\":\"TEXT_MATCHED\"}],\"usage\":{\"calls\":2,\"inputTokens\":10,\"outputTokens\":5}}"));
+        var run=analyses.request(CORP,d.summary().id(),new DocAnalysisService.RequestBody("TNFD",List.of(9101L),fileId)).brief();
+        var actualWorker=new DocAnalysisWorker(jobs,screening,ocrService,properties,json);
+        actualWorker.tick();actualWorker.tick();actualWorker.tick();
+        var result=analyses.detail(CORP,run.id());
+        assertThat(result.brief().status()).isEqualTo("SUCCEEDED");assertThat(result.brief().pagesDone()).isEqualTo(1);
+        assertThat(result.candidates()).hasSize(1);assertThat(result.candidates().get(0).ordinal()).isZero();
+        assertThat(result.usage().calls()).isEqualTo(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence",Integer.class)).isZero();
+        verify(screening,times(1)).unit(anyMap());
+    }
+}
+
