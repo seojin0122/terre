@@ -62,6 +62,8 @@ public class DocOcrService {
 
     /** Default worker uses the shared screening service and the same storage port. External GPU workers remain supported. */
     public void runNext() {
+        // 외부 작업자가 멈췄어도 서버의 정기 실행이 마지막 만료 임대를 정리한다.
+        repo.expireOcrLeases();
         // A configured pull worker owns OCR; do not consume its queue on a CPU-only screening container.
         if(props.ocrWorkerToken()!=null && !props.ocrWorkerToken().isBlank()) return;
         var job = repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS);
@@ -78,6 +80,7 @@ public class DocOcrService {
     }
 
     public Optional<Claimed> claim() {
+        repo.expireOcrLeases();
         return repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS)
                 .map(j -> new Claimed(j.id(), j.lease().toString(), screening.relative(j.storagePath()), j.sha256(), j.page()));
     }

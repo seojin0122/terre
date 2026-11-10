@@ -16,6 +16,8 @@ import java.util.UUID;
 @Repository("renewalDocAnalysisRepository")
 public class DocAnalysisRepository {
 
+    private static final int OCR_MAX_ATTEMPTS = 3;
+
     private final JdbcTemplate db;
     private final org.springframework.transaction.support.TransactionTemplate tx;
 
@@ -349,17 +351,45 @@ public class DocAnalysisRepository {
         if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED' WHERE analysis_id = ? AND page = ?", id, page);
     }
 
+    /** 마지막 임대까지 응답이 없으면 대기를 끝낸다. 작업 행 잠금을 쪽·후보 정리까지 유지해 늦은 완료와 엇갈리지 않게 한다. */
+    public int expireOcrLeases() {
+        return tx.execute(st -> {
+            List<long[]> expired = db.query("""
+                    UPDATE rnw_doc_ocr_job j
+                       SET status = 'FAILED', error_code = 'OCR_LEASE_EXPIRED', lease_token = NULL,
+                           lease_until = NULL, finished_at = now()
+                     WHERE j.id IN (
+                         SELECT q.id FROM rnw_doc_ocr_job q
+                         JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
+                         WHERE q.status = 'RUNNING' AND q.lease_until < now() AND q.attempts >= ?
+                           AND m.archived_at IS NULL
+                         FOR UPDATE OF q SKIP LOCKED)
+                    RETURNING j.analysis_id, j.page""",
+                    (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, OCR_MAX_ATTEMPTS);
+            for (long[] page : expired) {
+                db.update("""
+                        UPDATE rnw_doc_analysis_page SET ocr_state = 'FAILED'
+                         WHERE analysis_id = ? AND page = ? AND ocr_state = 'QUEUED'""", page[0], (int) page[1]);
+                db.update("""
+                        UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                         WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'""",
+                        page[0], (int) page[1]);
+            }
+            return expired.size();
+        });
+    }
+
     public Optional<OcrJob> claimOcr(UUID lease, int leaseSeconds) {
         return db.query("""
                 UPDATE rnw_doc_ocr_job j SET status = 'RUNNING', lease_token = ?, lease_until = now() + make_interval(secs => ?),
                        attempts = attempts + 1
                  WHERE j.id = (SELECT q.id FROM rnw_doc_ocr_job q
                                  JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
-                                WHERE (q.status = 'QUEUED' OR (q.status = 'RUNNING' AND q.lease_until < now())) AND q.attempts < 3
+                                WHERE (q.status = 'QUEUED' OR (q.status = 'RUNNING' AND q.lease_until < now())) AND q.attempts < ?
                                   AND m.archived_at IS NULL
                                 ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
                 RETURNING j.id, j.analysis_id, j.page""", (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getInt(3)},
-                lease, leaseSeconds).stream().findFirst()
+                lease, leaseSeconds, OCR_MAX_ATTEMPTS).stream().findFirst()
                 .flatMap(r -> db.query("""
                         SELECT f.storage_path, a.file_sha256 FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id = a.file_id WHERE a.id = ?""",
                         (rs, i) -> new OcrJob(r[0], r[1], (int) r[2], lease, rs.getString(1), rs.getString(2)), r[1]).stream().findFirst());
