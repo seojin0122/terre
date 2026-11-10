@@ -1,0 +1,10 @@
+/* 기존 관리자 기능은 팀 API·입력 규칙을 유지하며 새 화면 틀 안에서 연다. */
+.legacy-admin { --crit: #b42318; --crit-soft: #fef3f2; }
+.legacy-admin .page-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:20px; }
+.legacy-admin .page-head h1 { margin:0; font-size:24px; }
+.legacy-admin .page-head p { color:var(--ink-3); margin-top:6px; }
+.legacy-admin .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; font:inherit; cursor:pointer; }
+.legacy-admin .btn.primary { color:#fff; background:var(--blue); border-color:var(--blue); }
+.legacy-admin .btn:disabled { opacity:.5; cursor:default; }
+.legacy-admin input:not([type=checkbox]):not([type=file]), .legacy-admin select, .legacy-admin textarea { border:1px solid var(--line); border-radius:8px; padding:9px 10px; background:#fff; color:var(--ink); font:inherit; max-width:100%; }
+.legacy-admin .actions { display:flex; gap:8px; flex-wrap:wrap; }

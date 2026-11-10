@@ -1,0 +1,15 @@
+.service-settings{max-width:1120px}
+.settings-open{color:#18754b;font-size:13px;background:#eaf6ee;padding:5px 10px;border-radius:6px}
+.settings-limited{color:#995c16;font-size:13px;background:#fff3df;padding:5px 10px;border-radius:6px}
+.settings-policy,.settings-roles fieldset{border:1px solid var(--line,#dce2e6);border-radius:8px;padding:16px;margin-top:16px;min-width:0}
+.settings-policy legend,.settings-roles legend{font-weight:600;padding:0 6px}
+.settings-policy:disabled{opacity:.6}
+.settings-options{display:flex;flex-wrap:wrap;gap:12px 20px;margin:14px 0 20px}
+.settings-count{max-width:460px}
+.settings-count .inp-unit{max-width:160px}
+.settings-roles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.settings-field-options{display:grid;gap:10px;align-content:start}
+.settings-field-options .chk{align-items:flex-start;overflow-wrap:anywhere}
+.settings-save{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 0 24px}
+@media(max-width:850px){.settings-roles{grid-template-columns:1fr}.settings-field-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.settings-field-options{grid-template-columns:1fr}}
