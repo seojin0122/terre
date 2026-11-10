@@ -10,8 +10,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,7 +22,6 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Set;
@@ -64,15 +65,18 @@ public class MaterialUploadService {
 
     private final JdbcTemplate db;
     private final kr.terre.global.storage.AttachmentStore store;
+    private final TransactionTemplate completionTx;
     private final Path root;
     private final long maxFileBytes;
     private final long orgQuotaBytes;
 
     public MaterialUploadService(JdbcTemplate db, RenewalProperties props, kr.terre.global.storage.AttachmentStore store,
+                                 PlatformTransactionManager transactions,
                                  @Value("${terre.material-max-file-mb:512}") long maxFileMb,
                                  @Value("${terre.material-org-quota-gb:20}") long orgQuotaGb) {
         this.db = db;
         this.store = store;
+        this.completionTx = new TransactionTemplate(transactions);
         this.root = Paths.get(props.uploadDir()).toAbsolutePath().normalize().resolve("site-materials");
         this.maxFileBytes = maxFileMb * 1024 * 1024;
         this.orgQuotaBytes = orgQuotaGb * 1024 * 1024 * 1024;
@@ -149,31 +153,103 @@ public class MaterialUploadService {
         MaterialAccess.rejectConsultant(actor);
         MaterialAccess.requireCorp(actor);
         Session s = session(actor, token);
-        if ("COMPLETED".equals(s.status()) || "USED".equals(s.status())) {
-            return new UploadDone(token.toString(), s.fileName(), s.size(), s.sha256());
-        }
-        if (s.nextChunk() < s.totalChunks()) throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_UPLOAD_INCOMPLETE", "아직 받지 못한 조각이 있습니다");
         Path temp = Paths.get(s.tempPath());
-        if (!Files.exists(temp) || Files.size(temp) != s.size()) {
-            throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_UPLOAD_INCOMPLETE", "받은 크기가 약속한 크기와 다릅니다. 다시 올려 주세요");
+        try {
+            if (completed(s)) return done(s);
+            if (s.nextChunk() < s.totalChunks()) throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_UPLOAD_INCOMPLETE", "아직 받지 못한 조각이 있습니다");
+            if (!Files.exists(temp) || Files.size(temp) != s.size()) {
+                Session current = session(actor, token);
+                if (completed(current)) return done(current); // 먼저 끝난 요청이 임시 파일을 이미 치웠다.
+                throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_UPLOAD_INCOMPLETE", "받은 크기가 약속한 크기와 다릅니다. 다시 올려 주세요");
+            }
+            byte[] head;
+            try (InputStream in = Files.newInputStream(temp)) { head = in.readNBytes(8); }
+            if (!UploadRules.contentMatches(s.extension(), head, head.length)) {
+                discard(s);
+                throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "MATERIAL_FILE_MISMATCH", "파일 내용이 확장자와 맞지 않습니다");
+            }
+            String sha = UploadRules.sha256(temp);
+            kr.terre.global.storage.AttachmentStore.Stored saved = null;
+            try (InputStream content = Files.newInputStream(temp)) { saved = store.save(s.orgId(), s.extension(), content); }
+            catch (IOException | RuntimeException failure) {
+                if (saved != null) removeCreatedCopy(saved.storagePath(), null, token);
+                throw failure;
+            }
+            return publishCompletion(actor, s, saved, sha);
+        } catch (IOException failure) {
+            // 같은 토큰의 다른 완료 요청이 원본을 확정했다면, 사라진 임시 파일 때문에 실패시키지 않는다.
+            Session current = session(actor, token);
+            if (completed(current)) return done(current);
+            throw failure;
+        } finally {
+            // 이 요청의 스트림을 먼저 닫는다. Windows에서 다른 요청이 열고 있으면 마지막 요청이 다시 정리한다.
+            removeTempWhenFinal(s);
         }
-        byte[] head;
-        try (InputStream in = Files.newInputStream(temp)) {
-            head = in.readNBytes(8);
+    }
+
+    private static boolean completed(Session s) { return "COMPLETED".equals(s.status()) || "USED".equals(s.status()); }
+    private static UploadDone done(Session s) { return new UploadDone(s.token().toString(), s.fileName(), s.size(), s.sha256()); }
+
+    private static class Publication { boolean synchronizedCleanup; boolean published; String retainedKey; }
+
+    /** 파일 복사 중에는 행을 점유하지 않고, 저장 위치를 확정하는 순간에만 상태를 경쟁한다. */
+    private UploadDone publishCompletion(Actor actor, Session snapshot, kr.terre.global.storage.AttachmentStore.Stored saved, String sha) {
+        Publication result = new Publication();
+        try {
+            return completionTx.execute(status -> {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void afterCompletion(int outcome) {
+                        if (outcome == STATUS_UNKNOWN) {
+                            log.warn("업로드 완료의 커밋 결과를 확인할 수 없음 token={}", snapshot.token());
+                        } else if (outcome != STATUS_COMMITTED || !result.published) {
+                            removeCreatedCopy(saved.storagePath(), result.retainedKey, snapshot.token());
+                        }
+                    }
+                });
+                result.synchronizedCleanup = true;
+                int changed = db.update("""
+                        UPDATE rnw_material_upload SET status = 'COMPLETED', storage_path = ?, sha256 = ?, updated_at = now()
+                        WHERE token = ? AND org_id = ? AND status = 'RECEIVING'""",
+                        saved.storagePath(), sha, snapshot.token(), snapshot.orgId());
+                if (changed == 1) {
+                    result.published = true;
+                    log.info("사업장 자료 파일 수신 기업={} 크기={}", snapshot.orgId(), snapshot.size());
+                    return new UploadDone(snapshot.token().toString(), snapshot.fileName(), snapshot.size(), sha);
+                }
+                Session current = session(actor, snapshot.token());
+                result.retainedKey = current.storagePath();
+                if (completed(current)) return done(current);
+                throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_UPLOAD_NOT_READY", "업로드 상태가 바뀌었습니다. 다시 확인해 주세요");
+            });
+        } catch (RuntimeException | Error failure) {
+            // 트랜잭션 시작 전에 실패했다면 어떤 행에도 연결되지 않은 새 복사본만 정리한다.
+            if (!result.synchronizedCleanup) removeCreatedCopy(saved.storagePath(), null, snapshot.token());
+            throw failure;
         }
-        if (!UploadRules.contentMatches(s.extension(), head, head.length)) {
-            discard(s);
-            throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "MATERIAL_FILE_MISMATCH", "파일 내용이 확장자와 맞지 않습니다");
-        }
-        String sha = UploadRules.sha256(temp);
-        kr.terre.global.storage.AttachmentStore.Stored saved;
-        try (InputStream content = Files.newInputStream(temp)) { saved = store.save(s.orgId(), s.extension(), content); }
-        db.update("UPDATE rnw_material_upload SET status = 'COMPLETED', storage_path = ?, sha256 = ?, updated_at = now() WHERE token = ?",
-                saved.storagePath(), sha, token);
-        Files.deleteIfExists(temp);
-        // 파일 이름에 회사명이 있을 수 있어 남기지 않는다
-        log.info("사업장 자료 파일 수신 기업={} 크기={}", s.orgId(), s.size());
-        return new UploadDone(token.toString(), s.fileName(), s.size(), sha);
+    }
+
+    private void removeCreatedCopy(String createdKey, String retainedKey, UUID token) {
+        if (createdKey.equals(retainedKey)) return;
+        try { store.delete(createdKey); }
+        catch (RuntimeException failure) { log.warn("확정하지 못한 업로드 복사본을 지우지 못함 token={}", token, failure); }
+    }
+
+    private void removeTempWhenFinal(Session snapshot) {
+        Runnable cleanup = () -> {
+            try {
+                List<String> states = db.queryForList("SELECT status FROM rnw_material_upload WHERE token = ? AND org_id = ?",
+                        String.class, snapshot.token(), snapshot.orgId());
+                if (!states.isEmpty() && "RECEIVING".equals(states.get(0))) return;
+                Files.deleteIfExists(Paths.get(snapshot.tempPath()));
+            } catch (IOException | RuntimeException failure) {
+                log.warn("완료한 업로드의 임시 파일을 지우지 못함 token={}", snapshot.token(), failure);
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive() && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCompletion(int outcome) { if (outcome != STATUS_UNKNOWN) cleanup.run(); }
+            });
+        } else cleanup.run();
     }
 
     public void cancel(Actor actor, UUID token) throws IOException {
