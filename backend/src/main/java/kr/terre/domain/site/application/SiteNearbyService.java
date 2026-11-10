@@ -3,6 +3,7 @@ package kr.terre.domain.site.application;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import kr.terre.global.security.actor.MemberRole;
 import kr.terre.domain.species.application.NearbySpeciesService;
 import kr.terre.domain.species.model.NearbySpeciesSummary;
@@ -12,8 +13,6 @@ import kr.terre.domain.site.model.Site;
 import kr.terre.domain.site.model.SiteNearbyRadii;
 import kr.terre.domain.site.model.SiteNearbySpatialRepository;
 import kr.terre.domain.site.model.SiteRepository;
-import kr.terre.global.exception.CustomException;
-import kr.terre.global.exception.ErrorCode;
 import kr.terre.global.security.actor.Actor;
 import kr.terre.global.security.permission.RequireRole;
 import lombok.RequiredArgsConstructor;
@@ -36,14 +35,8 @@ public class SiteNearbyService {
     @RequireRole({MemberRole.CORP, MemberRole.CONSULTANT, MemberRole.ADMIN})
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SiteNearbyView nearby(Actor actor, long siteId) {
-        // 1) 번호로 사업장을 찾는다. 없으면 빈 Optional이 오며 SITE_NOT_FOUND로 거절한다.
-        Site site = siteRepository.findById(siteId)
-                .orElseThrow(() -> new CustomException(ErrorCode.SITE_NOT_FOUND));
-        // 2) 기업 담당자만 자기 기업 사업장으로 제한한다. 직원은 기업 번호가 없어도 고객 사업장을 조회한다.
-        if (actor.role() == MemberRole.CORP && (actor.orgId() == null || site.orgId() != actor.orgId())) {
-            // 2-1) 예: 사업장 기업 9, 요청자 기업 3이면 SITE_NOT_FOUND를 던진다.
-            throw new CustomException(ErrorCode.SITE_NOT_FOUND);
-        }
+        // 1~2) 사업장을 찾고, 요청한 사람이 볼 수 있는지 확인한다(진단과 같은 규칙, SiteVisibility).
+        Site site = SiteVisibility.find(siteRepository, actor, siteId);
         // 3) 이번 요청에 적용할 분석 원·민감 판정 원·보호종 최소 공개 반경을 읽는다.
         SiteNearbyRadii radii = radiiLoader.load();
         // 4) 대표점 최대 원 또는 부지와 교차한 공개 보호지역 후보를 읽는다.
@@ -71,22 +64,15 @@ public class SiteNearbyService {
                 .map(count -> new SiteNearbyView.SpeciesCount(count.radiusM(), count.total(),
                         count.grade1(), count.grade2()))
                 .toList();
-        // 13) 실제 공개 지정 출처를 입력 순서대로 중복 없이 모은다.
-        Set<String> sources = new LinkedHashSet<>();
-        // 14) 참고 버퍼 출처가 목록에 들어오지 않도록 지정 후보만 순회한다.
-        for (AreaHit area : designated) {
-            // 15) 빈 출처가 아니면 공개된 지정 자료의 출처를 남긴다.
-            if (area.source() != null && !area.source().isBlank()) {
-                // 16) 같은 출처는 집합에서 자동으로 한 번만 남는다.
-                sources.add(area.source());
-            }
-        }
-        // 17) 위치가 있는 관측 자료가 있으면 보호종 집계의 자료원도 표시한다.
+        // 13) 공개 지정 자료의 출처를 입력 순서대로 중복 없이 모은다. 참고 버퍼는 지정 목록이 아니라 빠진다.
+        Set<String> sources = designated.stream().map(AreaHit::source)
+                .filter(source -> source != null && !source.isBlank())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        // 14) 위치가 있는 관측 자료가 있으면, 종별 원본 대신 기업 프로젝트 관측이라는 자료원만 더한다.
         if (species.datasetPresent()) {
-            // 18) 종별 원본 정보 대신 기업 프로젝트 관측이라는 자료원만 추가한다.
             sources.add("기업 프로젝트 관측");
         }
-        // 19) 원·목록·합집합 면적·자료 존재 여부를 같은 응답 모델에 담는다.
+        // 15) 원·목록·합집합 면적·자료 존재 여부를 같은 응답 모델에 담는다.
         return new SiteNearbyView(site.id(), radii.radiiM(), radii.coreRadiusM(),
                 protectedAreas, sensitiveAreas, layers.protectedUnionM2(), speciesCounts,
                 radii.speciesMinRadiusM(), List.copyOf(sources), layers.protectedLayer(),

@@ -48,7 +48,7 @@ public final class PressureAssessmentRules {
         // 1) 발전원을 골랐고(energySourceCode != null) 그 발전원의 대조표 행이 하나라도 있으면 발전원 맵을 쓴다.
         // 발전원을 안 골랐거나, 골랐어도 대조표 자료가 아예 없으면(행 0개) 업종 맵으로 돌아간다.
         // 압력 코드 -> 그 압력의 level·score 로 미리 꺼내 둔다(둘을 섞지 않는다).
-        Map<String, LevelScore> chosen = energySourceCode != null && !energyMatrix.isEmpty()
+        Map<String, LevelScore> chosen = usesEnergySource(energySourceCode, energyMatrix)
                 ? energyMatrix.stream().collect(Collectors.toMap(EnergySourceRow::pressureCode,
                         row -> new LevelScore(row.level(), row.score())))
                 : industryMatrix.stream().collect(Collectors.toMap(IndustryPressureRow::pressureCode,
@@ -63,6 +63,18 @@ public final class PressureAssessmentRules {
                             : new PressureResult(code, "ND", null);
                 })
                 .toList();
+    }
+
+    /**
+     * {@link #assess} 가 발전원 맵을 쓰는지 판정한다. 발전원을 골랐고 그 발전원의 대조표 행이 하나라도 있어야 한다.
+     * 결과에 "어느 맵에서 나왔는지"를 적는 쪽도 이 판정을 그대로 써야 한다 — 따로 적으면 계산과 표시가 어긋난다.
+     *
+     * @param energySourceCode 사업장이 고른 발전원 코드. 안 골랐으면 null
+     * @param energyMatrix     조회해 온 발전원-압력 대조표 행(이미 발전원 코드로 걸러진 것)
+     * @return 발전원 맵을 쓰면 true, 업종 맵을 쓰면 false
+     */
+    public static boolean usesEnergySource(String energySourceCode, List<EnergySourceRow> energyMatrix) {
+        return energySourceCode != null && !energyMatrix.isEmpty();
     }
 
     private record LevelScore(String level, BigDecimal score) {}

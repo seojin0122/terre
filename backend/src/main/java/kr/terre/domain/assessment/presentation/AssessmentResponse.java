@@ -79,7 +79,7 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
      * @param selection 이번 조회자에게 지금 열어 줄 이슈 번호 목록(무료/유료 제한 반영, setting 도메인 공개 경계)
      */
     public static AssessmentResponse from(AssessmentView view, IssueAccessService.Selection selection) {
-        Map<String, Object> snapshot = view.resultSnapshot() == null ? Map.of() : view.resultSnapshot();
+        Map<String, Object> snapshot = snapshotOf(view);
         Map<String, Object> input = view.input();
         Map<String, Object> summary = view.summary();
         @SuppressWarnings("unchecked")
@@ -91,16 +91,11 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
                 string(industry, "isicCodes"), bool(industry, "multiIsic"), bool(industry, "multiActivity"),
                 string(industry, "energySource"), industry.get("industryMapping"));
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> pressureRows =
-                (List<Map<String, Object>>) snapshot.getOrDefault("pressures", List.of());
-        List<PressureView> pressures = pressureRows.stream().map(row -> new PressureView(
+        List<PressureView> pressures = rows(snapshot, "pressures").stream().map(row -> new PressureView(
                 string(row, "code"), string(row, "name"), string(row, "driver"),
                 string(row, "level"), string(row, "levelLabel"), string(row, "source"))).toList();
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> issueRows =
-                (List<Map<String, Object>>) snapshot.getOrDefault("issues", List.of());
+        List<Map<String, Object>> issueRows = rows(snapshot, "issues");
         List<String> openIssueIds = selection.openIssueIds();
         // limited=true 면 무료 전환벽에 막힌 기업이다 — 무료 할당 안에 든(openIssueIds) 이슈도 "미리보기"일
         // 뿐이라 근거(evidence)까지는 보여주지 않는다. ADMIN/CONSULTANT/PRO·전환벽이 꺼진 전체무료만 근거를 본다.
@@ -117,13 +112,10 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
                             string(row, "pressureLevel"), bool(row, "noLocation"), limited ? null : evidence(row))
                     : IssueView.lockedRow(rank, string(row, "group")));
         }
-        Integer issueLimit = selection.context().limited() ? selection.context().freeIssueLimit() : null;
+        Integer issueLimit = limited ? selection.context().freeIssueLimit() : null;
 
         // 저장 때 고정한 대조표 버전 표시값(라벨)만 옮긴다. 없으면(예전 진단) 빈 목록이다.
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> versionRows =
-                (List<Map<String, Object>>) snapshot.getOrDefault("tableVersions", List.of());
-        List<TableVersionView> tableVersions = versionRows.stream()
+        List<TableVersionView> tableVersions = rows(snapshot, "tableVersions").stream()
                 .map(v -> new TableVersionView(string(v, "label"))).toList();
 
         SiteView siteView = new SiteView(view.site().id(), view.site().orgId(), view.site().name());
@@ -145,16 +137,24 @@ public record AssessmentResponse(long id, OffsetDateTime createdAt, boolean stal
 
     /** 이슈 열람 제한에 쓸 Issue 목록(코드·순위·그룹)을 결과 스냅샷에서 뽑는다. rank 는 저장된 순서(1부터)다. */
     public static List<IssueAccessService.Issue> issueAccessRows(AssessmentView view) {
-        Map<String, Object> snapshot = view.resultSnapshot() == null ? Map.of() : view.resultSnapshot();
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> issueRows =
-                (List<Map<String, Object>>) snapshot.getOrDefault("issues", List.of());
+        List<Map<String, Object>> issueRows = rows(snapshotOf(view), "issues");
         List<IssueAccessService.Issue> rows = new ArrayList<>();
         for (int i = 0; i < issueRows.size(); i++) {
             Map<String, Object> row = issueRows.get(i);
             rows.add(new IssueAccessService.Issue(string(row, "code"), i + 1, string(row, "group")));
         }
         return rows;
+    }
+
+    /** 결과 스냅샷. 없으면(예전 자료) 빈 Map 이다. */
+    private static Map<String, Object> snapshotOf(AssessmentView view) {
+        return view.resultSnapshot() == null ? Map.of() : view.resultSnapshot();
+    }
+
+    /** 결과 스냅샷의 줄 목록(pressures·issues·tableVersions). 없으면(예전 자료) 빈 목록이다. */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rows(Map<String, Object> snapshot, String key) {
+        return (List<Map<String, Object>>) snapshot.getOrDefault(key, List.of());
     }
 
     private static String string(Map<String, Object> map, String key) {
