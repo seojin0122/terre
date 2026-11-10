@@ -77,3 +77,7 @@ def company_review(req: ReviewRequest) -> ReviewResponse:
 def ocr(req: OcrRequest, response: Response) -> OcrResponse:
     response.headers["Cache-Control"] = "no-store"
     return extract_pdf_region(req, app.state.settings.upload_dir)
+
+# Renewal internal document APIs share approved model settings; existing routes remain intact.
+from app.renewal_docai.routes import router as renewal_doc_router
+app.include_router(renewal_doc_router)

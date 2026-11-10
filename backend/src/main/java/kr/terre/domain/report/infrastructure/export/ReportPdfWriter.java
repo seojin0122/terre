@@ -69,9 +69,7 @@ public class ReportPdfWriter implements ReportExporter {
         paragraph(doc, ReportLabels.nz(org.get("name")) + " 자연 관련 공시 대응 보고서", f.title());
         paragraph(doc, ReportLabels.nz(framework.get("name")) + " (" + ReportLabels.nz(framework.get("version")) + ")", f.body());
         paragraph(doc, "생성 기준 시점: " + ReportLabels.withoutFraction(d.get("generatedAt")), f.note());
-        paragraph(doc, d.get("sites") instanceof List<?>
-                ? "보고 범위: 기업 전체 · 등록 사업장 " + sites.size() + "곳"
-                : "보고 범위: 저장된 보고서 기준", f.note());
+        paragraph(doc, "보고 범위: "+ReportSites.scopeLine(d), f.note());
 
         heading(doc, "1. 요약", f);
         PdfPTable summary = table(1.2f, 1.5f, 1.4f, 2.8f);
@@ -104,6 +102,7 @@ public class ReportPdfWriter implements ReportExporter {
             for (int index = 0; index < sites.size(); index++) {
                 if (index > 0) doc.newPage();
                 site(doc, sites.get(index), index + 1, f);
+                mapImage(doc,d,sites.get(index),f);
             }
         }
         doc.newPage();
@@ -122,6 +121,21 @@ public class ReportPdfWriter implements ReportExporter {
             paragraph(doc, "이 보고서의 저장본에는 이해상충 고지가 보존되지 않았습니다.", f.body());
         } else {
             for (Object line : ReportLabels.list(notice.get("body"))) paragraph(doc, ReportLabels.nz(line), f.body());
+        }
+    }
+
+    private static void mapImage(Document doc,Map<String,Object> snapshot,Map<String,Object> site,Fonts f) {
+        if(!(snapshot.get("mapImage") instanceof String encoded) || encoded.length()>12_000_000) return;
+        Map<String,Object> mapped=ReportLabels.map(snapshot.get("site"));
+        if(mapped.get("id")==null || site.get("id")==null || !mapped.get("id").toString().equals(site.get("id").toString())) return;
+        try {
+            byte[] bytes=java.util.Base64.getDecoder().decode(encoded);
+            com.lowagie.text.Image image=com.lowagie.text.Image.getInstance(bytes);
+            if(image.getWidth()<=0 || image.getHeight()<=0 || image.getWidth()*image.getHeight()>15_000_000) return;
+            paragraph(doc,"사업장 위치 지도",f.bold());
+            image.scaleToFit(500,320);doc.add(image);
+        } catch(java.io.IOException | IllegalArgumentException ex) {
+            // An unavailable optional screenshot must not invalidate the stored report evidence.
         }
     }
 

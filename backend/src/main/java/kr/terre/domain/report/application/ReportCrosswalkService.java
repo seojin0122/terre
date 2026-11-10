@@ -43,12 +43,18 @@ public class ReportCrosswalkService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Row> table(Actor actor, Long org) {
+        return tableScoped(actor,org,null);
+    }
+
+    /** Scope the initial permission-aware item query too; do not read unrelated sites before filtering. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<Row> tableScoped(Actor actor,Long org,Long siteId) {
         long orgId = targetOrg(actor, org);
         List<Definition> defs = catalog.definitions();
         Map<Long, String> states = new HashMap<>();
         Set<Long> hasInput = new HashSet<>();
         for (String fw : defs.stream().map(Definition::framework).distinct().toList()) {
-            reports.items(actor, fw, org, null, null).forEach(item -> states.put(item.indicatorId(), status(item.status())));
+            reports.items(actor, fw, org, siteId, null).forEach(item -> states.put(item.indicatorId(), status(item.status())));
             evidence.evidenceOf(orgId, fw).stream().filter(ReportCrosswalkService::manual)
                     .forEach(item -> hasInput.add(item.indicatorId()));
         }

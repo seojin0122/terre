@@ -68,7 +68,10 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // 오류 응답을 그리는 내부 경로(/error)는 로그인 없이 열어 둔다. 막으면 오류가 401 로 덮여 버린다.
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/renewal/meta").permitAll()
+                        // OCR worker endpoints enforce their own non-empty X-OCR-Worker-Token.
+                        .requestMatchers("/api/v1/renewal/internal/ocr/**").permitAll()
+                        .requestMatchers("/api/v1/admin/**", "/api/v1/renewal/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth
                         .bearerTokenResolver(cookieTokenResolver)
@@ -86,7 +89,8 @@ public class SecurityConfig {
             Converter<Jwt, AbstractAuthenticationToken> memberJwtConverter) {
         return request -> {
             // 공개 기준 지도는 MapLibre가 직접 요청하므로 만료·폐기 쿠키에 영향을 받지 않는다.
-            if (isPublicMapGet(request)) {
+            if (isPublicMapGet(request) || "/api/v1/renewal/meta".equals(request.getRequestURI())
+                    || request.getRequestURI().startsWith("/api/v1/renewal/internal/ocr/")) {
                 return null;
             }
             // 1) 쿠키 목록을 꺼낸다. 쿠키가 하나도 없으면 null 이다.
@@ -117,8 +121,9 @@ public class SecurityConfig {
     private static boolean isPublicMapGet(HttpServletRequest request) {
         return HttpMethod.GET.matches(request.getMethod())
                 && ("/api/v1/layers".equals(request.getRequestURI())
-                || VECTOR_TILE_PATH.matcher(request.getRequestURI()).matches()
-                || DEM_TILE_PATH.matcher(request.getRequestURI()).matches());
+                || "/api/v1/renewal/layers".equals(request.getRequestURI())
+                || VECTOR_TILE_PATH.matcher(request.getRequestURI().replace("/api/v1/renewal/tiles/", "/api/v1/tiles/")).matches()
+                || DEM_TILE_PATH.matcher(request.getRequestURI().replace("/api/v1/renewal/tiles/", "/api/v1/tiles/")).matches());
     }
 
     /**

@@ -1,0 +1,9 @@
+.industry-mapping { margin-top: 12px; padding: 12px; border: 1px solid var(--line, #dce2e8); border-radius: 10px; overflow-wrap: anywhere; }
+.industry-mapping .lbl { margin-bottom: 8px; }
+.industry-mapping ul { margin: 6px 0; padding-left: 20px; }
+.industry-mapping li + li { margin-top: 5px; }
+.industry-mapping .note { margin: 8px 0; }
+.industry-mapping-compact { display: block; overflow-wrap: anywhere; }
+.industry-mapping-compact small { display: block; }
+.isic5-admin .tbl-up { align-items: center; }
+.isic5-admin .version-file { max-width: 280px; overflow-wrap: anywhere; }

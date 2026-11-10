@@ -4,6 +4,10 @@
 
 import type { MultiPolygon, Polygon } from 'geojson';
 import { mockSend } from './mockApi';
+import { ApiError } from './httpError';
+import { assertSessionVersion, browserCoordinator, clearConfirmedSession, confirmSession, manualReplayRequired, requireSessionBinding,
+  requestLockOptions, requiresManualReplay, sessionState, type SessionLockOptions } from './authSession';
+export { ApiError } from './httpError';
 
 const BASE = '/api/v1';
 
@@ -17,19 +21,6 @@ export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_MOCK_API ===
  * API 오류는 모두 이 모양으로 던진다. status 0 은 서버에 닿지 못한 경우. code 는 서버가 준 오류 코드.
  * data 는 오류 응답 본문 그대로(종 관측 기록 업로드의 틀린 행 목록처럼 message 말고도 읽을 게 있을 때)
  */
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code?: string;
-  readonly data?: unknown;
-  constructor(status: number, message: string, code?: string, data?: unknown) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-    this.data = data;
-  }
-}
-
 /** 로그인이 풀렸을 때(401) 할 일. AuthProvider 가 등록한다 → 로그인 상태를 비우면 로그인 화면으로 간다 */
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
@@ -41,7 +32,7 @@ export interface RawResponse {
   data: unknown;
 }
 
-async function fetchSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
+async function fetchSend(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<RawResponse> {
   // 파일(FormData)은 그대로 보낸다. Content-Type(multipart 경계값 포함)은 브라우저가 붙인다
   const form = body instanceof FormData;
   let res: Response;
@@ -49,6 +40,7 @@ async function fetchSend(method: string, path: string, body?: unknown): Promise<
     res = await fetch(BASE + path, {
       method,
       credentials: 'include',
+      signal,
       headers: body !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
       body: form ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -74,70 +66,138 @@ function defaultMessage(status: number): string {
   return '요청을 처리하지 못했습니다.';
 }
 
-function send(method: string, path: string, body?: unknown): Promise<RawResponse> {
-  return USE_MOCK ? mockSend(method, path, body) : fetchSend(method, path, body);
+function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<RawResponse> {
+  return USE_MOCK ? mockSend(method, path, body) : fetchSend(method, path, body, signal);
 }
 
 /** 401 이어도 재발급하지 않는 주소. 로그인 · 로그아웃 · 재발급 자체를 다시 보내면 무한 루프가 된다 */
 const NO_REFRESH = new Set(['/auth/login', '/auth/logout', '/auth/refresh', '/auth/signup']);
+const AUTH_ACTIONS = new Set(['/auth/login', '/auth/logout', '/auth/signup']);
+const coordinator = USE_MOCK ? undefined : browserCoordinator();
+const session = sessionState(coordinator);
+const revisions = new WeakMap<RawResponse, string | undefined>();
+const exclusive = <T,>(work: (signal?: AbortSignal) => Promise<T>, options?: SessionLockOptions) => coordinator ? coordinator.exclusive(work, options) : work();
+const sessionChanged = () => new ApiError(409, '로그인 상태가 변경되었습니다. 다시 시도하세요.', 'SESSION_CHANGED');
 
-/**
- * 진행 중인 재발급. 여러 요청이 동시에 401 을 받아도 POST /auth/refresh 는 하나만 보내고 모두 그 결과를 기다린다.
- * 같은 재발급 토큰을 두 번 보내면 서버가 재사용으로 보고 그 회원의 토큰을 전부 폐기하기 때문이다.
- */
-let refreshing: Promise<boolean> | null = null;
-
-/**
- * 재발급에 성공한 횟수. 요청을 보낸 뒤 이 값이 바뀌었으면, 401 은 재발급 전 쿠키로 보낸 요청의 늦은 응답이다.
- * 이미 새 접속 토큰이 있으니 재발급하지 않고 바로 다시 보낸다.
- */
-let refreshedCount = 0;
+function errorOf({ status, data }: RawResponse): ApiError {
+  const { message, code } = (data ?? {}) as Partial<ApiErrorBody>;
+  return new ApiError(status, typeof message === 'string' && message ? message : defaultMessage(status),
+    typeof code === 'string' ? code : undefined, data);
+}
 
 /** 접속 토큰을 다시 받는다. 성공(204)이면 true. 서버에 닿지 못하면 ApiError(0) 를 던진다(로그아웃하지 않는다) */
-function refreshSession(): Promise<boolean> {
-  refreshing ??= send('POST', '/auth/refresh')
-    .then(res => {
+function refreshSession(expectedVersion: string | undefined, signal?: AbortSignal): Promise<boolean> {
+  // 같은 탭의 리뉴얼 요청과도 이 Promise를 공유하고, 다른 탭과는 origin 잠금을 공유한다.
+  session.refreshing ??= (async () => {
+      if (coordinator) {
+        await assertSessionVersion(coordinator, expectedVersion);
+        const current = await send('GET', '/me', undefined, signal);
+        if (current.status >= 200 && current.status < 300) { session.refreshedCount += 1; return true; }
+        if (current.status !== 401) throw errorOf(current);
+      }
+      const res = await send('POST', '/auth/refresh', undefined, signal);
       const ok = res.status >= 200 && res.status < 300;
-      if (ok) refreshedCount += 1;
-      return ok;
-    })
+      if (ok) { session.refreshedCount += 1; return true; }
+      if (res.status === 401 || res.status === 403) return false;
+      throw errorOf(res);
+    })()
     .finally(() => {
-      refreshing = null;
+      session.refreshing = null;
     });
-  return refreshing;
+  return session.refreshing;
+}
+
+async function response<R extends RawResponse>(method: string, path: string, body: unknown,
+                                               sendRequest: (signal?: AbortSignal) => Promise<R>): Promise<R | RawResponse> {
+  const route = path.split('?')[0];
+  if (AUTH_ACTIONS.has(route)) {
+    const previousAllowed = session.refreshAllowed;
+    const previousTrusted = session.trustedVersion;
+    session.version += 1;
+    session.changing += 1;
+    try {
+      await session.refreshing?.catch(() => undefined);
+      return await exclusive(async signal => {
+        let restoreTrusted = false;
+        if (coordinator && previousTrusted !== undefined) {
+          try { restoreTrusted = previousTrusted === await coordinator.version(); }
+          catch (error) {
+            // 불명확한 이전 인증 변경은 새 로그인으로 복구할 수 있지만 옛 신뢰를 복원하지 않는다.
+            if (!(error instanceof ApiError && error.code === 'SESSION_CHANGED')) throw error;
+          }
+        }
+        await coordinator?.beginChange?.();
+        const res = await send(method, path, body, signal);
+        if (res.status < 200 || res.status >= 300) {
+          await coordinator?.cancelChange?.(previousAllowed ? 'signed-in' : 'signed-out');
+          if (restoreTrusted) session.trustedVersion = await coordinator?.version();
+          throw errorOf(res);
+        }
+        session.refreshAllowed = route !== '/auth/logout';
+        await coordinator?.changed(session.refreshAllowed ? 'signed-in' : 'signed-out');
+        if (!session.refreshAllowed) clearConfirmedSession(session);
+        revisions.set(res, await coordinator?.version());
+        return res;
+      });
+    } catch (error) { session.refreshAllowed = previousAllowed; throw error; }
+    finally { session.changing -= 1; }
+  }
+  const seen = session.refreshedCount;
+  const seenSession = session.version;
+  const seenSharedSession = await coordinator?.version();
+  requireSessionBinding(session, coordinator, method, route, seenSharedSession);
+  const guardedWrite = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  let res = guardedWrite ? await exclusive(async signal => {
+    await assertSessionVersion(coordinator, seenSharedSession);
+    requireSessionBinding(session, coordinator, method, route, seenSharedSession);
+    return sendRequest(signal);
+  }, requestLockOptions(method, route, body)) : await sendRequest();
+  await assertSessionVersion(coordinator, seenSharedSession);
+  if (res.status === 401 && !NO_REFRESH.has(route) && !session.changing && session.refreshAllowed && seenSession === session.version) {
+    const restore = async (signal?: AbortSignal) => {
+      await assertSessionVersion(coordinator, seenSharedSession);
+      requireSessionBinding(session, coordinator, method, route, seenSharedSession);
+      if (session.changing || seenSession !== session.version) throw sessionChanged();
+      const ready = session.refreshedCount !== seen || await refreshSession(seenSharedSession, signal);
+      await assertSessionVersion(coordinator, seenSharedSession);
+      if (session.changing || seenSession !== session.version) throw sessionChanged();
+      return ready;
+    };
+    if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      if (await exclusive(restore)) res = await sendRequest();
+    } else {
+      res = await exclusive(async signal => {
+        if (!await restore(signal)) return res;
+        if (requiresManualReplay(method, route, body)) throw manualReplayRequired();
+        return sendRequest(signal);
+      });
+    }
+  }
+  await assertSessionVersion(coordinator, seenSharedSession);
+  if (res.status >= 200 && res.status < 300) { revisions.set(res, seenSharedSession); return res; }
+  if (res.status === 401 && !session.changing && seenSession === session.version) {
+    session.refreshAllowed = false;
+    onUnauthorized?.();
+  }
+  throw errorOf(res);
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const seen = refreshedCount;
-  let res = await send(method, path, body);
-  // 접속 토큰(30분)이 끝났으면 재발급 토큰으로 다시 받고, 원래 요청을 한 번만 다시 보낸다.
-  // 보낸 뒤 이미 재발급됐으면 재발급 없이 다시 보낸다
-  if (res.status === 401 && !NO_REFRESH.has(path) && (refreshedCount !== seen || (await refreshSession()))) {
-    res = await send(method, path, body);
-  }
-  const { status, data } = res;
-  if (status >= 200 && status < 300) return data as T;
-  // 재발급까지 실패했거나 다시 보낸 요청도 401 이면 로그인 상태를 비운다
-  if (status === 401) onUnauthorized?.();
-  const { message, code } = (data ?? {}) as Partial<ApiErrorBody>;
-  throw new ApiError(
-    status,
-    typeof message === 'string' && message ? message : defaultMessage(status),
-    typeof code === 'string' ? code : undefined,
-    data,
-  );
+  const res = await response(method, path, body, signal => send(method, path, body, signal));
+  await confirmSession(session, coordinator, path.split('?')[0], res.data, revisions.get(res));
+  return res.data as T;
 }
 
 /** 그림 응답(쪽 미리보기 JPEG). 인증 · 재발급은 request() 와 같고, 실패하면 같은 ApiError 를 던진다 */
 async function requestBlob(path: string): Promise<Blob> {
-  const sendBlob = async (): Promise<{ status: number; data: unknown; blob?: Blob }> => {
+  const sendBlob = async (signal?: AbortSignal): Promise<{ status: number; data: unknown; blob?: Blob }> => {
     if (USE_MOCK) {
       const res = await mockSend('GET', path);
       return res.data instanceof Blob ? { ...res, blob: res.data } : res;
     }
     let res: Response;
     try {
-      res = await fetch(BASE + path, { method: 'GET', credentials: 'include', cache: 'no-store' });
+      res = await fetch(BASE + path, { method: 'GET', credentials: 'include', cache: 'no-store', signal });
     } catch {
       throw new ApiError(0, '서버에 연결하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.');
     }
@@ -146,14 +206,9 @@ async function requestBlob(path: string): Promise<Blob> {
     try { data = JSON.parse(await res.text()); } catch { data = undefined; }
     return { status: res.status, data };
   };
-  const seen = refreshedCount;
-  let res = await sendBlob();
-  if (res.status === 401 && (refreshedCount !== seen || (await refreshSession()))) res = await sendBlob();
-  if (res.status >= 200 && res.status < 300 && res.blob) return res.blob;
-  if (res.status === 401) onUnauthorized?.();
-  const { message, code } = (res.data ?? {}) as Partial<ApiErrorBody>;
-  throw new ApiError(res.status, typeof message === 'string' && message ? message : defaultMessage(res.status),
-    typeof code === 'string' ? code : undefined, res.data);
+  const res = await response('GET', path, undefined, sendBlob);
+  if ('blob' in res && res.blob instanceof Blob) return res.blob;
+  throw errorOf(res);
 }
 
 export const api = {

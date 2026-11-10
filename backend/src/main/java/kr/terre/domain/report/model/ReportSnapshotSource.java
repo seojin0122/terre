@@ -10,6 +10,16 @@ import java.util.Map;
 public interface ReportSnapshotSource {
     Map<String, Object> capture(long orgId, String framework, Long siteId, Viewer viewer);
 
+    /**
+     * Optional report aggregation scope, independent of the map attachment's siteId.
+     * Existing corporate-wide implementations keep their capture contract. A collector that has not implemented
+     * site scoping must reject it instead of reading unrelated/private sites and filtering afterwards.
+     */
+    default Map<String,Object> captureScoped(long orgId,String framework,Long siteId,Viewer viewer,Long scopeSiteId) {
+        if(scopeSiteId!=null) throw new UnsupportedOperationException("사업장 범위 보고서 수집을 지원하지 않습니다.");
+        return capture(orgId,framework,siteId,viewer);
+    }
+
     /** 요청에서 확인한 실제 사용자를 전달한다. 수집을 위해 관리자 권한을 만들어 내지 않는다. */
     record Viewer(long memberId, String role, Long orgId) {}
 }

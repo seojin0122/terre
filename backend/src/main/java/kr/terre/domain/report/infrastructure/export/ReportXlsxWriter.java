@@ -82,7 +82,7 @@ public class ReportXlsxWriter implements ReportExporter {
             pr.getCell(1).setCellStyle(pct);
             r = kv(s1, r, hs, wrap, "계산식", "대응률 = 충족 ÷ 전체 근거항목 (B5/B4). 공시 통과 확률이 아니라 근거 준비 수준");
             if (d.get("sites") instanceof List<?>) {
-                r = kv(s1, r, hs, wrap, "보고 범위", "기업 전체 · 등록 사업장 " + reportSites.size() + "곳");
+                r = kv(s1, r, hs, wrap, "보고 범위", ReportSites.scopeLine(d));
             }
             r++;
             r = kv(s1, r, hs, wrap, "TNFD LEAP 요약", leap.get("basis") + " · 값은 위치 · 면적처럼 확인되는 것만 채웁니다");

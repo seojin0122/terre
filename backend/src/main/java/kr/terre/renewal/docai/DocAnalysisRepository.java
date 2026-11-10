@@ -1,0 +1,496 @@
+package kr.terre.renewal.docai;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/** AI 문서 분석 표(rnw_doc_analysis · _page · _unit · _candidate · rnw_doc_ocr_job) */
+@Repository("renewalDocAnalysisRepository")
+public class DocAnalysisRepository {
+
+    private static final int OCR_MAX_ATTEMPTS = 3;
+
+    private final JdbcTemplate db;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
+
+    public DocAnalysisRepository(JdbcTemplate db, org.springframework.transaction.support.TransactionTemplate tx) {
+        this.db = db;
+        this.tx = tx;
+    }
+
+    /** 이 작업자가 아직 실행을 맡고 있으면 실행 행을 잠근다(같은 트랜잭션 안에서만 쓴다) */
+    private boolean lockHeld(long id, UUID token) {
+        return !db.query("SELECT id FROM rnw_doc_analysis WHERE id = ? AND lease_token = ? AND lease_until > now() FOR UPDATE",
+                (rs, i) -> rs.getLong(1), id, token).isEmpty();
+    }
+
+    /** 실행 한 건의 머리 */
+    public record Run(long id, long orgId, long siteId, long materialId, long fileId, String fileSha256, String framework,
+                      String indicatorDefs, String analyzerVersion, String status, String phase, Integer pageCount,
+                      Integer pagesText, Integer pagesScan, String errorCode, int attempts, int calls, long inputTokens,
+                      long outputTokens, String createdAt, String startedAt, String finishedAt, String seenAt,
+                      String fileName, String siteName, String materialKind, String storagePath, String title, boolean archived) {
+    }
+
+    public record Page(int page, String kind, int chars, int images, String aiState, String ocrState, String errorCode) {
+    }
+
+    public record Unit(int seq, int firstPage, int lastPage, String status, String errorCode, int attempts, String facts,
+                       Integer ms, String finishedAt) {
+    }
+
+    public record Candidate(int ordinal, int unitSeq, long indicatorId, int page, String quote, String reason, String valueText,
+                            String statementKind, String period, String scope, String measurements, String ranges, String source,
+                            String checkState, String regions, String ocrReading, String reviewNotes, String dismissedAt) {
+    }
+
+    /** 새로 저장할 후보(순번은 저장할 때 붙인다) */
+    public record NewCandidate(long indicatorId, int page, String quote, String reason, String valueText, String statementKind,
+                               String period, String scope, String measurements, String ranges, String source, String checkState,
+                               String regions, String reviewNotes) {
+    }
+
+    public record OcrJob(long id, long analysisId, int page, UUID lease, String storagePath, String sha256) {
+    }
+
+    private static final String RUN_SELECT = """
+            SELECT a.id, a.org_id, a.site_id, a.material_id, a.file_id, a.file_sha256, a.framework, a.indicator_defs::text AS defs,
+                   a.analyzer_version, a.status, a.phase, a.page_count, a.pages_text, a.pages_scan, a.error_code, a.attempts,
+                   a.calls, a.input_tokens, a.output_tokens, a.created_at::text AS created_at, a.started_at::text AS started_at,
+                   a.finished_at::text AS finished_at, a.seen_at::text AS seen_at, f.file_name, s.name AS site_name,
+                   m.kind AS material_kind, f.storage_path, m.title, m.archived_at IS NOT NULL AS archived
+              FROM rnw_doc_analysis a
+              JOIN rnw_material_file f ON f.id = a.file_id
+              JOIN rnw_material m ON m.id = a.material_id
+              JOIN site s ON s.id = a.site_id
+            """;
+
+    private static Run run(ResultSet rs, int i) throws SQLException {
+        return new Run(rs.getLong("id"), rs.getLong("org_id"), rs.getLong("site_id"), rs.getLong("material_id"),
+                rs.getLong("file_id"), rs.getString("file_sha256"), rs.getString("framework"), rs.getString("defs"),
+                rs.getString("analyzer_version"), rs.getString("status"), rs.getString("phase"),
+                (Integer) rs.getObject("page_count"), (Integer) rs.getObject("pages_text"), (Integer) rs.getObject("pages_scan"),
+                rs.getString("error_code"), rs.getInt("attempts"), rs.getInt("calls"), rs.getLong("input_tokens"),
+                rs.getLong("output_tokens"), rs.getString("created_at"), rs.getString("started_at"), rs.getString("finished_at"),
+                rs.getString("seen_at"), rs.getString("file_name"), rs.getString("site_name"), rs.getString("material_kind"),
+                rs.getString("storage_path"), rs.getString("title"), rs.getBoolean("archived"));
+    }
+
+    public Optional<Run> run(long id) {
+        return db.query(RUN_SELECT + " WHERE a.id = ?", DocAnalysisRepository::run, id).stream().findFirst();
+    }
+
+    public Optional<Long> sameRun(long fileId, String defsHash, String version) {
+        return db.query("SELECT id FROM rnw_doc_analysis WHERE file_id = ? AND defs_hash = ? AND analyzer_version = ?",
+                (rs, i) -> rs.getLong(1), fileId, defsHash, version).stream().findFirst();
+    }
+
+    public long insertRun(long orgId, long siteId, long materialId, long fileId, String sha, String framework, String defsJson,
+                          String defsHash, String version, long userId) {
+        return db.queryForObject("""
+                INSERT INTO rnw_doc_analysis (org_id, site_id, material_id, file_id, file_sha256, framework, indicator_defs, defs_hash,
+                                          analyzer_version, requested_by, attempts)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, 1) RETURNING id""", Long.class,
+                orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId);
+    }
+
+    /** 기업의 진행 중 작업과, 끝났지만 알림을 아직 보지 않은 최근 작업 */
+    public List<Run> active(long orgId) {
+        return db.query(RUN_SELECT + """
+                 WHERE a.org_id = ? AND m.archived_at IS NULL AND (a.status IN ('QUEUED', 'RUNNING')
+                    OR (a.seen_at IS NULL AND a.finished_at > now() - interval '3 days')
+                    OR a.finished_at > now() - interval '1 day')
+                 ORDER BY a.created_at DESC LIMIT 10""", DocAnalysisRepository::run, orgId);
+    }
+
+    public List<Run> ofMaterial(long materialId) {
+        return db.query(RUN_SELECT + " WHERE a.material_id = ? AND m.archived_at IS NULL ORDER BY a.created_at DESC", DocAnalysisRepository::run, materialId);
+    }
+
+    /** 분석할 수 있는 사업장 문서(일반 문서 · 사후조사 원본 PDF)와 그 파일의 가장 최근 분석 */
+    public record Source(long materialId, long siteId, String siteName, String kind, Integer reportYear, long fileId, String fileName,
+                         long sizeBytes, String sha256, String storagePath, String createdAt, Long lastAnalysisId, String lastStatus,
+                         String title) {
+    }
+
+    public List<Source> sources(long orgId, Long siteId) {
+        return db.query("""
+                SELECT m.id, m.site_id, s.name, m.kind, r.report_year, f.id AS file_id, f.file_name, f.size_bytes, f.sha256,
+                       f.storage_path, m.created_at::text AS created_at,
+                       (SELECT a.id FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_id,
+                       (SELECT a.status FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_status,
+                       m.title
+                  FROM rnw_material m
+                  JOIN site s ON s.id = m.site_id
+                  JOIN rnw_material_revision r ON r.id = m.current_revision_id
+                  JOIN rnw_material_file f ON f.revision_id = r.id AND f.role = 'ORIGINAL' AND lower(f.file_name) LIKE '%.pdf'
+                 WHERE m.org_id = ? AND m.archived_at IS NULL AND m.kind IN ('DOCUMENT', 'POST_EIA')
+                   AND (?::bigint IS NULL OR m.site_id = ?)
+                 ORDER BY m.created_at DESC""",
+                (rs, i) -> new Source(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), (Integer) rs.getObject(5),
+                        rs.getLong(6), rs.getString(7), rs.getLong(8), rs.getString(9), rs.getString(10), rs.getString(11),
+                        (Long) rs.getObject(12), rs.getString(13), rs.getString(14)), orgId, siteId, siteId);
+    }
+
+    // ── 작업자 ─────────────────────────────────────────────
+
+    /** 처리할 실행 하나를 임대한다(다른 작업자가 잡고 있지 않거나 임대가 끝난 것) */
+    public Optional<Long> claim(UUID token, int leaseSeconds) {
+        return db.query("""
+                UPDATE rnw_doc_analysis SET lease_token = ?, lease_until = now() + make_interval(secs => ?), status = 'RUNNING',
+                       started_at = coalesce(started_at, now()), updated_at = now()
+                 WHERE id = (SELECT id FROM rnw_doc_analysis
+                              WHERE status IN ('QUEUED', 'RUNNING') AND (lease_until IS NULL OR lease_until < now())
+                                AND (next_retry_at IS NULL OR next_retry_at <= now())
+                              ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                RETURNING id""", (rs, i) -> rs.getLong(1), token, leaseSeconds).stream().findFirst();
+    }
+
+    /** 이 토큰이 아직 임대를 갖고 있는지(늦게 온 결과가 새 작업을 덮지 않게) */
+    public boolean holds(long id, UUID token) {
+        return db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE id = ? AND lease_token = ? AND lease_until > now()",
+                Integer.class, id, token) > 0;
+    }
+
+    public void release(long id, UUID token) {
+        db.update("UPDATE rnw_doc_analysis SET lease_until = now(), updated_at = now() WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'", id, token);
+    }
+
+    /** 유효한 현재 임대만 실패를 기록한다. 이전 작업자의 늦은 오류는 새 임대/일정을 바꾸지 않는다. */
+    public int deferFailure(long id, UUID token, String code) {
+        return db.update("""
+                WITH retry AS (
+                    SELECT id, automatic_failures + 1 AS failures,
+                           ?::integer AS max_failures, ?::integer AS first_delay, ?::integer AS max_delay
+                      FROM rnw_doc_analysis
+                     WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'
+                     FOR UPDATE
+                )
+                UPDATE rnw_doc_analysis a
+                   SET automatic_failures = retry.failures,
+                       status = CASE WHEN retry.failures >= retry.max_failures THEN 'FAILED' ELSE a.status END,
+                       phase = CASE WHEN retry.failures >= retry.max_failures THEN 'DONE' ELSE a.phase END,
+                       next_retry_at = CASE WHEN retry.failures >= retry.max_failures THEN NULL
+                           ELSE now() + make_interval(secs => least(retry.max_delay,
+                               retry.first_delay * power(2, least(retry.failures - 1, 10)))::integer) END,
+                       error_code = ?,
+                       finished_at = CASE WHEN retry.failures >= retry.max_failures THEN now() ELSE NULL END,
+                       lease_until = now(), updated_at = now(), seen_at = NULL
+                  FROM retry WHERE a.id = retry.id
+                """, DocAnalysisRetryPolicy.MAX_CONSECUTIVE_FAILURES, DocAnalysisRetryPolicy.FIRST_DELAY_SECONDS,
+                DocAnalysisRetryPolicy.MAX_DELAY_SECONDS, id, token, code);
+    }
+
+    public int fail(long id, UUID token, String status, String code) {
+        return db.update("""
+                UPDATE rnw_doc_analysis SET status = ?, phase = 'DONE', error_code = ?, finished_at = now(), lease_until = now(),
+                       updated_at = now(), seen_at = NULL, next_retry_at = NULL
+                 WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'""", status, code, id, token);
+    }
+
+    /** 파일 검사 결과(쪽 · 단위)를 한 번에 저장한다. 임대를 잃은 작업자면 쓰지 않고 false */
+    public boolean saveInspection(long id, UUID token, int pageCount, int text, int scan, List<Page> pages, List<int[]> units) {
+        return Boolean.TRUE.equals(tx.execute(st -> {
+            if (!lockHeld(id, token)) return false;
+            writeInspection(id, pageCount, text, scan, pages, units);
+            return true;
+        }));
+    }
+
+    private void writeInspection(long id, int pageCount, int text, int scan, List<Page> pages, List<int[]> units) {
+        db.update("""
+                UPDATE rnw_doc_analysis SET page_count = ?, pages_text = ?, pages_scan = ?, phase = 'AI',
+                       automatic_failures = 0, next_retry_at = NULL, error_code = NULL, updated_at = now() WHERE id = ?""",
+                pageCount, text, scan, id);
+        db.batchUpdate("INSERT INTO rnw_doc_analysis_page (analysis_id, page, kind, chars, images) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                pages, 200, (ps, p) -> {
+                    ps.setLong(1, id);
+                    ps.setInt(2, p.page());
+                    ps.setString(3, p.kind());
+                    ps.setInt(4, p.chars());
+                    ps.setInt(5, p.images());
+                });
+        db.batchUpdate("INSERT INTO rnw_doc_analysis_unit (analysis_id, seq, first_page, last_page) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                units, 200, (ps, u) -> {
+                    ps.setLong(1, id);
+                    ps.setInt(2, u[0]);
+                    ps.setInt(3, u[1]);
+                    ps.setInt(4, u[2]);
+                });
+    }
+
+    public Optional<Unit> nextUnit(long id) {
+        return db.query("""
+                SELECT seq, first_page, last_page, status, error_code, attempts, facts::text AS facts, ms, finished_at::text AS finished_at
+                  FROM rnw_doc_analysis_unit WHERE analysis_id = ? AND status = 'WAIT' ORDER BY attempts, seq LIMIT 1""",
+                DocAnalysisRepository::unit, id).stream().findFirst();
+    }
+
+    private static Unit unit(ResultSet rs, int i) throws SQLException {
+        return new Unit(rs.getInt("seq"), rs.getInt("first_page"), rs.getInt("last_page"), rs.getString("status"),
+                rs.getString("error_code"), rs.getInt("attempts"), rs.getString("facts"), (Integer) rs.getObject("ms"),
+                rs.getString("finished_at"));
+    }
+
+    /** 단위 결과 저장. 후보는 지금 마지막 순번 뒤에 붙인다. 쪽 상태 · 사용량도 같이 바꾼다 */
+    /**
+     * 단위 하나의 결과(단위 상태 · 쪽 상태 · 후보 · 사용량)를 한 트랜잭션으로 저장한다.
+     * 중간에 실패하면 모두 되돌려 단위가 '기다림'으로 남고 다음 차례에 다시 읽는다(후보만 빠진 채 끝남으로 남지 않게).
+     * 임대를 잃은 늦은 작업자는 쓰지 않고 false 를 돌려준다
+     */
+    public boolean saveUnit(long id, UUID token, int seq, String status, String errorCode, String factsJson, int ms,
+                            List<NewCandidate> cands, int calls, long in, long out, String pageState, String pageError) {
+        return Boolean.TRUE.equals(tx.execute(st -> {
+            if (!lockHeld(id, token)) return false;
+            writeUnit(id, seq, status, errorCode, factsJson, ms, cands, calls, in, out, pageState, pageError);
+            return true;
+        }));
+    }
+
+    private void writeUnit(long id, int seq, String status, String errorCode, String factsJson, int ms, List<NewCandidate> cands,
+                           int calls, long in, long out, String pageState, String pageError) {
+        db.update("""
+                UPDATE rnw_doc_analysis_unit SET status = ?, error_code = ?, attempts = attempts + 1, facts = coalesce(?::jsonb, facts),
+                       ms = ?, finished_at = now() WHERE analysis_id = ? AND seq = ?""",
+                status, errorCode, factsJson, ms, id, seq);
+        db.update("""
+                UPDATE rnw_doc_analysis_page p SET ai_state = ?, error_code = ?
+                  FROM rnw_doc_analysis_unit u WHERE u.analysis_id = ? AND u.seq = ? AND p.analysis_id = u.analysis_id
+                   AND p.page BETWEEN u.first_page AND u.last_page""", pageState, pageError, id, seq);
+        Integer last = db.queryForObject("SELECT max(ordinal) FROM rnw_doc_analysis_candidate WHERE analysis_id = ?", Integer.class, id);
+        int next = last == null ? 0 : last + 1;
+        List<Object[]> rows = new ArrayList<>();
+        for (NewCandidate c : cands) {
+            rows.add(new Object[]{id, next++, seq, c.indicatorId(), c.page(), c.quote(), c.reason(), c.valueText(), c.statementKind(),
+                    c.period(), c.scope(), c.measurements(), c.ranges(), c.source(), c.checkState(), c.regions(), c.reviewNotes()});
+        }
+        db.batchUpdate("""
+                INSERT INTO rnw_doc_analysis_candidate (analysis_id, ordinal, unit_seq, indicator_id, page, quote, reason, value_text,
+                       statement_kind, period, scope, measurements, ranges, source, check_state, regions, review_notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)""", rows);
+        db.update("""
+                UPDATE rnw_doc_analysis SET calls = calls + ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
+                        automatic_failures = 0, next_retry_at = NULL, error_code = NULL, updated_at = now() WHERE id = ?""", calls, in, out, id);
+    }
+
+    public void finish(long id, UUID token, String status, String errorCode) {
+        db.update("""
+                UPDATE rnw_doc_analysis SET status = ?, phase = 'DONE', error_code = ?, finished_at = now(), lease_until = now(),
+                       updated_at = now(), seen_at = NULL, automatic_failures = 0, next_retry_at = NULL
+                 WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'""", status, errorCode, id, token);
+    }
+
+    public int[] unitCounts(long id) {
+        return db.queryForObject("""
+                SELECT count(*) FILTER (WHERE status = 'WAIT'), count(*) FILTER (WHERE status IN ('DONE', 'NO_EVIDENCE')),
+                       count(*) FILTER (WHERE status = 'FAILED') FROM rnw_doc_analysis_unit WHERE analysis_id = ?""",
+                (rs, i) -> new int[]{rs.getInt(1), rs.getInt(2), rs.getInt(3)}, id);
+    }
+
+    public int candidateCount(long id) {
+        return db.queryForObject("SELECT count(*) FROM rnw_doc_analysis_candidate WHERE analysis_id = ?", Integer.class, id);
+    }
+
+    /** 실패한 단위만 다시: 단위 · 쪽을 기다림으로 돌리고 실행을 다시 줄에 세운다 */
+    public int retry(long id) {
+        int n = db.update("UPDATE rnw_doc_analysis_unit SET status = 'WAIT', error_code = NULL WHERE analysis_id = ? AND status = 'FAILED'", id);
+        db.update("UPDATE rnw_doc_analysis_page SET ai_state = 'WAIT', error_code = NULL WHERE analysis_id = ? AND ai_state = 'FAILED'", id);
+        db.update("""
+                UPDATE rnw_doc_analysis SET status = 'QUEUED', phase = CASE WHEN page_count IS NULL THEN 'INSPECT' ELSE 'AI' END,
+                       error_code = NULL, attempts = attempts + 1, finished_at = NULL, lease_token = NULL, lease_until = NULL,
+                       automatic_failures = 0, next_retry_at = NULL, seen_at = NULL,
+                       updated_at = now() WHERE id = ?""", id);
+        return n;
+    }
+
+    public List<Page> pages(long id) {
+        return db.query("SELECT page, kind, chars, images, ai_state, ocr_state, error_code FROM rnw_doc_analysis_page WHERE analysis_id = ? ORDER BY page",
+                (rs, i) -> new Page(rs.getInt(1), rs.getString(2), rs.getInt(3), rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7)), id);
+    }
+
+    public List<Unit> units(long id) {
+        return db.query("""
+                SELECT seq, first_page, last_page, status, error_code, attempts, NULL::text AS facts, ms, finished_at::text AS finished_at
+                  FROM rnw_doc_analysis_unit WHERE analysis_id = ? ORDER BY seq""", DocAnalysisRepository::unit, id);
+    }
+
+    public List<Candidate> candidates(long id) {
+        return db.query("""
+                SELECT ordinal, unit_seq, indicator_id, page, quote, reason, value_text, statement_kind, period, scope,
+                       measurements::text, ranges::text, source, check_state, regions::text, ocr_reading, review_notes::text,
+                       dismissed_at::text FROM rnw_doc_analysis_candidate WHERE analysis_id = ? ORDER BY ordinal""",
+                (rs, i) -> new Candidate(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
+                        rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
+                        rs.getString(13), rs.getString(14), rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18)), id);
+    }
+
+    /** 후보 빼기(userId) · 되살리기(null) */
+    public int dismiss(long id, int ordinal, Long userId) {
+        if (userId == null) {
+            return db.update("UPDATE rnw_doc_analysis_candidate SET dismissed_at = NULL, dismissed_by = NULL WHERE analysis_id = ? AND ordinal = ?", id, ordinal);
+        }
+        return db.update("UPDATE rnw_doc_analysis_candidate SET dismissed_at = now(), dismissed_by = ? WHERE analysis_id = ? AND ordinal = ?", userId, id, ordinal);
+    }
+
+    public void seen(long id) {
+        db.update("UPDATE rnw_doc_analysis SET seen_at = now() WHERE id = ? AND finished_at IS NOT NULL AND seen_at IS NULL", id);
+    }
+
+    // ── OCR 작업 ───────────────────────────────────────────
+
+    public void enqueueOcr(long id, int page) {
+        int n = db.update("INSERT INTO rnw_doc_ocr_job (analysis_id, page) VALUES (?, ?) ON CONFLICT DO NOTHING", id, page);
+        if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED' WHERE analysis_id = ? AND page = ?", id, page);
+    }
+
+    /** 마지막 임대까지 응답이 없으면 대기를 끝낸다. 작업 행 잠금을 쪽·후보 정리까지 유지해 늦은 완료와 엇갈리지 않게 한다. */
+    public int expireOcrLeases() {
+        return tx.execute(st -> {
+            List<long[]> expired = db.query("""
+                    UPDATE rnw_doc_ocr_job j
+                       SET status = 'FAILED', error_code = 'OCR_LEASE_EXPIRED', lease_token = NULL,
+                           lease_until = NULL, finished_at = now()
+                     WHERE j.id IN (
+                         SELECT q.id FROM rnw_doc_ocr_job q
+                         JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
+                         WHERE q.status = 'RUNNING' AND q.lease_until < now() AND q.attempts >= ?
+                           AND m.archived_at IS NULL
+                         FOR UPDATE OF q SKIP LOCKED)
+                    RETURNING j.analysis_id, j.page""",
+                    (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, OCR_MAX_ATTEMPTS);
+            for (long[] page : expired) {
+                db.update("""
+                        UPDATE rnw_doc_analysis_page SET ocr_state = 'FAILED'
+                         WHERE analysis_id = ? AND page = ? AND ocr_state = 'QUEUED'""", page[0], (int) page[1]);
+                db.update("""
+                        UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                         WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'""",
+                        page[0], (int) page[1]);
+            }
+            return expired.size();
+        });
+    }
+
+    public Optional<OcrJob> claimOcr(UUID lease, int leaseSeconds) {
+        return db.query("""
+                UPDATE rnw_doc_ocr_job j SET status = 'RUNNING', lease_token = ?, lease_until = now() + make_interval(secs => ?),
+                       attempts = attempts + 1
+                 WHERE j.id = (SELECT q.id FROM rnw_doc_ocr_job q
+                                 JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
+                                WHERE (q.status = 'QUEUED' OR (q.status = 'RUNNING' AND q.lease_until < now())) AND q.attempts < ?
+                                  AND m.archived_at IS NULL
+                                ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
+                RETURNING j.id, j.analysis_id, j.page""", (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getInt(3)},
+                lease, leaseSeconds, OCR_MAX_ATTEMPTS).stream().findFirst()
+                .flatMap(r -> db.query("""
+                        SELECT f.storage_path, a.file_sha256 FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id = a.file_id WHERE a.id = ?""",
+                        (rs, i) -> new OcrJob(r[0], r[1], (int) r[2], lease, rs.getString(1), rs.getString(2)), r[1]).stream().findFirst());
+    }
+
+    /** A GPU worker receives source bytes only for its current, unexpired job lease. */
+    public Optional<String> ocrSource(long jobId, UUID lease) {
+        return db.query("""
+                SELECT f.storage_path FROM rnw_doc_ocr_job j
+                JOIN rnw_doc_analysis a ON a.id=j.analysis_id JOIN rnw_material m ON m.id=a.material_id
+                JOIN rnw_material_file f ON f.id=a.file_id
+                WHERE j.id=? AND j.lease_token=? AND j.status='RUNNING' AND j.lease_until>now()
+                  AND m.archived_at IS NULL
+                """, (rs,n)->rs.getString(1), jobId, lease).stream().findFirst();
+    }
+
+    /** OCR 결과 저장. 임대가 맞을 때만(늦게 온 결과는 버린다). @return 저장한 작업의 실행 번호 · 쪽 */
+    public Optional<long[]> completeOcr(long jobId, UUID lease, boolean ok, String blocksJson, String errorCode, Integer ms) {
+        List<long[]> r = db.query("""
+                UPDATE rnw_doc_ocr_job SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?, finished_at = now(), lease_until = now()
+                 WHERE id = ? AND lease_token = ? AND status = 'RUNNING' RETURNING analysis_id, page""",
+                (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, ok ? "DONE" : "FAILED", ok ? blocksJson : null, errorCode, ms, jobId, lease);
+        r.forEach(x -> db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", ok ? "DONE" : "FAILED", x[0], (int) x[1]));
+        return r.stream().findFirst();
+    }
+
+    /** 글자 인식은 끝났는데 그 쪽 그림 후보가 아직 '대조 전'인 쪽(대조할 때 분석 서비스가 잠시 꺼져 있었던 경우) */
+    public Optional<long[]> staleOcrPage() {
+        return db.query("""
+                SELECT j.analysis_id, j.page FROM rnw_doc_ocr_job j
+                  JOIN rnw_doc_analysis a ON a.id = j.analysis_id JOIN rnw_material m ON m.id = a.material_id
+                 WHERE j.status = 'DONE' AND j.blocks IS NOT NULL AND j.finished_at < now() - interval '30 seconds'
+                   AND m.archived_at IS NULL
+                   AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c WHERE c.analysis_id = j.analysis_id AND c.page = j.page
+                                  AND c.source = 'IMAGE' AND c.check_state = 'IMAGE_ONLY' AND c.dismissed_at IS NULL)
+                 ORDER BY j.finished_at LIMIT 1""", (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}).stream().findFirst();
+    }
+
+    public Optional<String> ocrBlocks(long id, int page) {
+        return db.query("SELECT blocks::text FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'DONE'",
+                (rs, i) -> rs.getString(1), id, page).stream().findFirst();
+    }
+
+    public void updateCheck(long id, int ordinal, String checkState, String regions, String ocrReading, String reviewNotes) {
+        db.update("""
+                UPDATE rnw_doc_analysis_candidate SET check_state = ?, regions = coalesce(?::jsonb, regions), ocr_reading = ?,
+                       review_notes = coalesce(?::jsonb, review_notes) WHERE analysis_id = ? AND ordinal = ?""",
+                checkState, regions, ocrReading, reviewNotes, id, ordinal);
+    }
+
+    /** 글자 인식 원문으로 다시 대조해 통과한 후보: 원문에서 되살린 인용 · 측정값 · 범위 · 기간 · 대상으로 바꾼다(순번은 그대로) */
+    public void updateVerified(long id, int ordinal, String quote, String measurements, String ranges, String period, String scope,
+                               String statementKind) {
+        db.update("""
+                UPDATE rnw_doc_analysis_candidate SET quote = coalesce(?, quote), measurements = coalesce(?::jsonb, measurements),
+                       ranges = coalesce(?::jsonb, ranges), period = ?, scope = ?, statement_kind = coalesce(?, statement_kind)
+                 WHERE analysis_id = ? AND ordinal = ?""", quote, measurements, ranges, period, scope, statementKind, id, ordinal);
+    }
+
+    /** 항목 정의 원문(팀과 같이 요구자료 + 요약을 묶는다) */
+    public Map<Long, String[]> indicatorTexts(List<Long> ids) {
+        Map<Long, String[]> out = new java.util.HashMap<>();
+        if (ids.isEmpty()) return out;
+        db.query("SELECT id, framework_code, required_data, summary FROM indicator WHERE id = ANY(?)", rs -> {
+            out.put(rs.getLong(1), new String[]{rs.getString(2), rs.getString(3), rs.getString(4)});
+        }, (Object) ids.toArray(new Long[0]));
+        return out;
+    }
+
+    /** 목록(왼쪽 메뉴 '작업' · 문서별 지난 분석)용 개수. 실행마다 후보 원문 · 쪽 목록을 다시 읽지 않게 한 번에 센다.
+     *  확인 필요는 DocAnalysisViews.needsCheck 와 같은 상태(OCR_MISMATCH · OCR_FAILED)다 */
+    public record Counts(int done, int failed, int live, int check, int image, int ocrPending) {
+    }
+
+    public java.util.Map<Long, Counts> counts(List<Long> ids) {
+        if (ids.isEmpty()) return java.util.Map.of();
+        String in = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        java.util.Map<Long, Counts> out = new java.util.HashMap<>();
+        db.query("""
+                SELECT a.id,
+                       (SELECT count(*) FROM rnw_doc_analysis_page p WHERE p.analysis_id = a.id AND p.ai_state <> 'WAIT') AS done,
+                       (SELECT count(*) FROM rnw_doc_analysis_page p WHERE p.analysis_id = a.id AND p.ai_state = 'FAILED') AS failed,
+                       (SELECT count(*) FROM rnw_doc_analysis_candidate c WHERE c.analysis_id = a.id AND c.dismissed_at IS NULL) AS live,
+                       (SELECT count(*) FROM rnw_doc_analysis_candidate c WHERE c.analysis_id = a.id AND c.dismissed_at IS NULL
+                           AND c.check_state IN ('OCR_MISMATCH', 'OCR_FAILED')) AS chk,
+                       (SELECT count(*) FROM rnw_doc_analysis_candidate c WHERE c.analysis_id = a.id AND c.dismissed_at IS NULL
+                           AND c.check_state = 'IMAGE_ONLY') AS img,
+                       (SELECT count(*) FROM rnw_doc_ocr_job j WHERE j.analysis_id = a.id AND j.status IN ('QUEUED', 'RUNNING')) AS ocr
+                  FROM rnw_doc_analysis a WHERE a.id IN (""" + in + ")",
+                rs -> {
+                    out.put(rs.getLong("id"), new Counts(rs.getInt("done"), rs.getInt("failed"), rs.getInt("live"), rs.getInt("chk"),
+                            rs.getInt("img"), rs.getInt("ocr")));
+                }, ids.toArray());
+        return out;
+    }
+
+    public int pendingOcr(long id) {
+        return db.queryForObject("SELECT count(*) FROM rnw_doc_ocr_job WHERE analysis_id = ? AND status IN ('QUEUED', 'RUNNING')", Integer.class, id);
+    }
+
+    static Long[] longs(Array a) throws SQLException {
+        return a == null ? new Long[0] : (Long[]) a.getArray();
+    }
+}
