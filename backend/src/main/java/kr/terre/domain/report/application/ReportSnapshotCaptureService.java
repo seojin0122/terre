@@ -51,6 +51,7 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
     }
 
     /** Explicit report scope is independent of the optional site used for a map attachment. */
+    @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String,Object> captureScoped(long orgId,String framework,Long siteId,Viewer viewer,Long scopeSiteId) {
         Actor actor = actor(viewer, orgId);

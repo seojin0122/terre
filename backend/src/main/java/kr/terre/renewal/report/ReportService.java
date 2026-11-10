@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Map;
 import kr.terre.domain.disclosure.application.FrameworkService;
 import kr.terre.domain.report.application.ReportItemQueryService;
-import kr.terre.domain.report.application.ReportSnapshotCaptureService;
 import kr.terre.domain.report.model.ReportLeapSummary;
 import kr.terre.domain.report.model.ReportSnapshotSource;
 import kr.terre.domain.site.application.SiteAccess;
@@ -26,11 +25,11 @@ public class ReportService {
     private final FrameworkService frameworks;
     private final SiteAccess sites;
     private final ReportItemQueryService nativeReports;
-    private final ReportSnapshotCaptureService nativeSnapshot;
+    private final ReportSnapshotSource nativeSnapshot;
     private final ObjectMapper json;
 
     public ReportService(CoverageService coverage, FrameworkService frameworks, SiteAccess sites,
-                         ReportItemQueryService nativeReports, ReportSnapshotCaptureService nativeSnapshot, ObjectMapper json) {
+                         ReportItemQueryService nativeReports, ReportSnapshotSource nativeSnapshot, ObjectMapper json) {
         this.coverage = coverage; this.frameworks = frameworks; this.sites = sites;
         this.nativeReports = nativeReports; this.nativeSnapshot = nativeSnapshot; this.json = json;
     }
