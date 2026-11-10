@@ -63,7 +63,7 @@ dependencies {
 // 단위 테스트는 외부 서버 없이 돌아요. 실제 서버가 필요한 통합 테스트(@Tag("integration"))는 따로 실행해요.
 tasks.named('test') {
 	useJUnitPlatform {
-		excludeTags 'integration'
+		excludeTags 'integration', 'company-data'
 	}
 }
 
@@ -74,5 +74,28 @@ tasks.register('integrationTest', Test) {
 	classpath = sourceSets.test.runtimeClasspath
 	useJUnitPlatform {
 		includeTags 'integration'
+	}
+}
+
+// 회사가 제공한 비공개 원본 검사는 명시적인 로컬 요청으로만 실행한다. 필수 CI 검사에 연결하지 않는다.
+tasks.register('companyDataTest', Test) {
+	description = '명시한 비공개 회사 원본을 로컬에서 점검하는 수동 검사'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'company-data'
+	}
+	// 외부 원본 경로는 저장소 입력/공유 빌드 캐시에 등록하지 않고 매번 명시적으로 검사한다.
+	outputs.upToDateWhen { false }
+	outputs.doNotCacheIf('회사 실자료 검사의 결과는 공유 빌드 캐시에 저장하지 않는다') { true }
+	doFirst {
+		def missing = ['MATERIAL_REAL_DIR', 'MATERIAL_REAL_OUT'].findAll {
+			def value = System.getenv(it)
+			value == null || value.isBlank()
+		}
+		if (!missing.isEmpty()) {
+			throw new GradleException('회사 실자료 검사는 환경 경로를 명시해야 합니다: ' + missing.join(', '))
+		}
 	}
 }

@@ -2,7 +2,6 @@ package kr.terre.renewal.material.extract;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Files;
@@ -16,20 +15,27 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 실제 내보내기 파일을 손으로 점검할 때만 켠다(MATERIAL_REAL_DIR). 파일은 저장소에 넣지 않는다.
+ * companyDataTest로 실제 내보내기 파일을 손으로 점검할 때만 실행한다. 파일은 저장소에 넣지 않는다.
  * 화면 · 로그에는 건수만 남기고, 값은 MATERIAL_REAL_OUT 폴더의 파일에만 쓴다. 그 파일도 저장소에 넣지 않는다.
  */
-@Tag("integration")
-@EnabledIfEnvironmentVariable(named = "MATERIAL_REAL_DIR", matches = ".+")
+@Tag("company-data")
 class MaterialRealFileCheckTest {
 
     @Test
     void readsRealExports() throws Exception {
-        Path dir = Paths.get(System.getenv("MATERIAL_REAL_DIR"));
-        Path out = Paths.get(System.getenv("MATERIAL_REAL_OUT"));
+        Path dir = requiredPath("MATERIAL_REAL_DIR");
+        Path out = requiredPath("MATERIAL_REAL_OUT");
+        if(!Files.isDirectory(dir)) throw new IllegalStateException("MATERIAL_REAL_DIR는 실제 자료가 있는 폴더여야 합니다.");
+        if(out.startsWith(dir)) throw new IllegalStateException("MATERIAL_REAL_OUT은 원본 자료 폴더와 분리해 주세요.");
         Files.createDirectories(out);
         check("IBAT", new IbatWorkbookReader().read(dir.resolve("report_data.xlsx")), out);
         check("BRF", new BrfWorkbookReader().read(dir.resolve("rfs_export.xlsx")), out);
+    }
+
+    private static Path requiredPath(String variable) {
+        String value=System.getenv(variable);
+        if(value==null || value.isBlank()) throw new IllegalStateException(variable+" 환경 경로를 명시해야 회사 실자료 검사를 실행할 수 있습니다.");
+        return Paths.get(value).toAbsolutePath().normalize();
     }
 
     private static void check(String name, Extraction e, Path out) throws Exception {
