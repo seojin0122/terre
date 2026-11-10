@@ -168,4 +168,3 @@ class RenewalMaterialIntegrationTest {
         verify(screening,times(1)).unit(anyMap());
     }
 }
-

@@ -19,4 +19,3 @@ class MonitoringCsvTest {
         assertThat(KpiRules.changeRate(new BigDecimal("100"),BigDecimal.ZERO)).isEqualTo(-1);
     }
 }
-
