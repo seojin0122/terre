@@ -54,6 +54,27 @@ docs-check:
         - '**/*.md'
         - .gitlab-ci.yml
 
+# 호스트 앞단과 실제 Web nginx를 격리 실행해 본문·multipart·헤더 경계를 검사한다.
+# 303/935초 실시간 대기 검사는 별도 --slow 실행 결과를 MR에 기록한다.
+nginx-proxy-test:
+  stage: test
+  tags: [docker]
+  image: nginx:1.27-alpine
+  before_script:
+    - apk add --no-cache python3
+  script:
+    - python3 scripts/tests/nginx_proxy_regression.py --junit nginx-proxy-results.xml
+  artifacts:
+    when: always
+    reports:
+      junit: nginx-proxy-results.xml
+  rules:
+    - changes:
+        - docker/nginx/**/*
+        - frontend/nginx.conf
+        - scripts/tests/nginx_proxy_regression.py
+        - .gitlab-ci.yml
+
 # backend `test` 태스크는 integration 태그를 제외하므로 DB·Redis 없이 돈다 (build.gradle).
 # 통합 테스트(integrationTest)를 CI 에 넣을 때 그 job 에 postgis·redis 서비스를 붙인다.
 backend-test:

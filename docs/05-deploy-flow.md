@@ -7,9 +7,37 @@
 develop → main MR 머지
    └→ GitLab CI: test → deploy-prod (수동 ▶)
 서버: 소스를 받아 직접 빌드 → 이미지 태그 = 커밋 해시 → db / redis / backend / screening / web
-바깥에 열리는 건 web(8088) 하나. HTTPS 는 호스트 nginx 를 앞에 둠 (docker/nginx/default.conf 예시, -51 결정 후)
+Docker web은 8088을 유지한다. 포트 없는 HTTP 주소는 EC2 호스트 nginx가 80에서 받고 127.0.0.1:8088로 넘긴다 (`docker/nginx/http-proxy.conf`). HTTPS 전환은 별도 인증서 설정 뒤 `docker/nginx/default.conf`로 처리한다.
 GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤백은 서버에 남은 이전 태그로 (rollback job).
 ```
+
+## 포트 없는 주소와 프록시 이해하기 (S15P31C107-161)
+
+도메인은 건물 주소, 포트는 출입문 번호라고 생각하면 된다. HTTP 주소에 포트를 적지 않으면 브라우저는 기본 출입문인 **80번**으로 요청한다. HTTPS의 기본 포트는 **443번**이다.
+
+현재 요청과 응답은 아래 경로로 오간다.
+
+```text
+사용자 브라우저 ⇄ EC2 호스트 Nginx :80 ⇄ Docker Web :8088
+```
+
+Nginx는 실제 EC2의 80번 포트에서 요청을 받아 기존 Web 서비스의 8088번으로 전달하는 안내원 역할을 한다. 이처럼 앞에서 요청을 받아 뒤의 서비스로 전달하는 구성을 **리버스 프록시**라고 한다. 이름만 80번으로 붙인 것이 아니라 80번과 8088번을 모두 실제로 사용한다. 응답도 Nginx를 거쳐 사용자에게 돌아간다.
+
+따라서 `http://k15c107.p.ssafy.io`로 접속해도 뒤의 Web 서비스는 계속 8088번을 사용한다. 현재 설정은 기존 `http://k15c107.p.ssafy.io:8088` 직접 접속도 유지한다. DNS만 수정해서 8088번을 숨기는 방식은 아니다.
+
+### 80번 하나로 여러 서비스 연결하기
+
+같은 IP의 80번 포트를 여러 독립 프로그램이 각각 차지하는 것은 일반적으로 불가능하다. 대신 Nginx 하나가 80번을 받아 **요청한 도메인이나 경로**에 따라 여러 서비스로 나눠 보낼 수 있다. 안내원 하나가 방문 목적을 보고 서로 다른 방으로 안내하는 것과 같다.
+
+| 요청 주소 예시 | Nginx가 전달할 내부 서비스 예시 |
+|---|---|
+| `http://a.example.com` | Web 서비스 8088번 |
+| `http://b.example.com` | 다른 서비스 9000번 |
+| `http://example.com/api/` | API 서비스 8080번 |
+
+위 표는 구성 방법을 설명하는 예시이며 실제 배포 설정은 아니다. 도메인별 분기는 `server_name`, 경로별 분기는 `location`, 전달 대상은 `proxy_pass`로 설정한다. Backend처럼 Docker 내부에만 있는 서비스는 프록시가 접근할 수 있는 연결 경로가 필요하며, 이 예시 때문에 해당 포트를 인터넷에 공개할 필요는 없다.
+
+실제 HTTP 프록시 설정은 [`docker/nginx/http-proxy.conf`](../docker/nginx/http-proxy.conf)를 참고한다. 현재 호스트 Nginx는 모든 경로를 `127.0.0.1:8088`로 전달하고, Web 컨테이너가 API 요청을 Backend로 전달한다.
 
 ## EC2 디렉토리 구조
 ```
@@ -23,9 +51,9 @@ GitLab Registry(5050)는 접속 불가라 이미지를 올리지 않는다. 롤�
 
 ## 최초 1회 수동 작업
 1. `scripts/setup-server.sh` 실행
-2. `~/app/.env` 작성
-3. 도메인 연결 후 인증서: `sudo certbot certonly --standalone -d <도메인>`
-4. 호스트 nginx 설치 후 `docker/nginx/default.conf` 를 `/etc/nginx/sites-available/terre` 로 복사, `YOUR_DOMAIN` 치환, `.env` 의 `COOKIE_SECURE=true`
+2. `~/app/.env` 작성 (`WEB_PORT=8088` 유지)
+3. 포트 없는 HTTP 주소: 호스트 nginx 설치 후 `docker/nginx/http-proxy.conf`를 `/etc/nginx/sites-available/terre`로 복사하고 기본 사이트를 끈 뒤 활성화한다. `sudo nginx -t` 통과 후 반드시 `sudo systemctl reload nginx`를 실행한다. 설정 파일 복사·검사는 실행 중 worker에 설정을 적용하지 않는다. 이미 실행 중이면 `enable --now`만으로 변경 설정이 반영되지 않는다.
+4. HTTPS 전환: 인증서를 발급한 뒤 `docker/nginx/default.conf`를 `/etc/nginx/sites-available/terre`로 교체하고 도메인을 치환한다. HTTPS에서만 `.env`의 `COOKIE_SECURE=true`를 설정한다.
 5. GitLab Runner 2개 등록 (docs/02)
 6. CI/CD Variables 에 `CI_RUNNER_READY=true`
 7. develop 에 머지 → 파이프라인 test → deploy-dev 확인
@@ -102,7 +130,33 @@ readiness 변경 확인 (S15P31C107-154):
 | 헬스체크 명령 | 8080 응답 있음 → 종료코드 0, 아무도 안 듣는 포트 → 1. 기동 직후 첫 검사는 실패(JVM 기동 전), 5초 뒤 통과 |
 | 외부 응답 | `/` 200, `/api/v1/me` 401(미로그인 정상). 외부 `/api/actuator/health` 는 401(nginx 가 /api/ 를 그대로 backend 에 넘기고 인증이 필요). 컨테이너 내부 `http://backend:8080/actuator/health` 는 200·UP 확인 |
 
-배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io:8088/` 200.
+배포 뒤 확인: 서버에서 `docker ps` 로 backend `(healthy)`, `docker inspect terre-service-backend-1 --format '{{.HostConfig.Memory}} {{json .HostConfig.LogConfig}}'`, 외부 `http://k15c107.p.ssafy.io/`와 `http://k15c107.p.ssafy.io:8088/` 모두 200. 이번 작업에서는 기존 외부 접속 경로를 유지하기로 했으므로 8088 UFW 규칙도 유지한다. 호스트 nginx의 loopback 프록시 자체는 8088 외부 허용 규칙을 필요로 하지 않는다.
+
+### 호스트 프록시 계약과 적용 검증 (S15P31C107-161)
+
+앞단 HTTP·HTTPS 설정은 Web nginx와 동일하게 요청 본문을 `502m`까지, 응답 읽기 대기를 `930s`로 설정한다. PDF 파일별 500MiB·일반 첨부 30MiB 검사는 기존 Backend가 수행한다. 502MiB는 multipart 부가 크기를 포함한 전체 요청 경계이며 모든 유형의 파일을 502MiB까지 허용한다는 뜻이 아니다. 930초는 최대 900초 동기 PDF 분석을 지원하기 위한 값이며, nginx의 읽기 제한은 응답 전체 시간이 아니라 연속된 읽기 사이의 대기 시간이다.
+
+설정 적용 후 외부 80·8088 양쪽을 다음 기준으로 비교한다. `/`의 200만으로는 기본 `Welcome to nginx!` 페이지도 성공으로 오인하므로 적용 완료로 판정하지 않는다.
+
+| 검사 | 양쪽 경로의 기대 결과 |
+|---|---|
+| `/` | HTTP 200, 서비스 HTML의 제목 `Terre`; 기본 Nginx 환영 페이지 아님 |
+| `/api/v1/layers` | HTTP 200, JSON으로 파싱 가능 |
+| `/api/v1/me` (쿠키 없는 익명 요청) | HTTP 401 |
+| Backend·컨테이너 | Backend healthy와 전체 필수 서비스 실행 확인 |
+
+2026-11-09 리뷰 수정 후 호스트 설정 설치 → `nginx -t` 성공 → `systemctl reload nginx` 순서로 적용했다. 외부 80·8088 각각에서 위 HTML·JSON·401을 확인했고, Backend running/healthy 및 컨테이너 6개 실행을 확인했다. 이는 실제 운영 경로 관측이며 합성 회귀 검사나 MR CI 결과와 구분한다. Docker 재배포·실제 PDF 업로드·유료 AI 호출은 이 관측에 포함하지 않았다.
+
+합성 회귀는 Linux의 Python 3·nginx 환경에서 아래처럼 실행한다. 임시 loopback 포트에 호스트 앞단 → 저장소의 Web nginx → 합성 upstream을 구성하며 운영 API를 호출하지 않는다. 파일별 제한은 합성 upstream이 모사하므로 실제 Backend의 multipart·권한·파일 검증을 대신하지 않는다.
+
+```bash
+python3 scripts/tests/nginx_proxy_regression.py
+python3 scripts/tests/nginx_proxy_regression.py --slow
+```
+
+기본 실행은 33/500MiB PDF 전달, PDF 500MiB+1·CSV 30MiB+1 거절, 전체 요청 502MiB·502MiB+1, query·쿠키·Set-Cookie·no-store 보존을 확인한다. `--slow`는 설정 시간을 줄이지 않고 실제 303초 응답의 200과 935초 지연 요청의 약 930초 504를 병렬 검사하므로 약 16분이 걸린다. CI의 `nginx-proxy-test`는 기본 경계 검사이며, 장시간 검사 결과는 별도 기록한다. `docs-check`만 통과한 CI는 프록시 기능 검증 근거가 아니다.
+
+2026-11-09 자체 검사 결과: 기본 경계 검사 7건 통과(JUnit failures=0), 기존 Backend `UploadServiceTest` 7건 통과(failures=0, errors=0). 동일한 호스트·Web 프록시 설정으로 실제 지연을 준 `--slow` 검사에서 303초 요청은 **303.004초에 200**, 935초 무응답 요청은 **930.101초에 504**로 종료됐다. 합성 upstream의 파일별 제한 모사와 기존 Backend 단위 검사를 각각 수행한 결과이며, 실제 Backend까지 연결한 500MiB multipart 통합 검사나 회사 PDF·유료 AI 검증 결과로 확대하지 않는다. HTTP 앞단은 실제 체인을 실행했고 HTTPS 예시는 제한 설정값만 검사했으며 TLS 연결 시험은 포함하지 않았다. 새 MR head의 필수 CI 판정은 이 자체 검사와 별도로 확인해야 한다.
 
 ## DB 백업 (S15P31C107-124)
 `scripts/backup-db.sh` 가 실행 중인 db 컨테이너(`terre-service-db-1`)에서 `pg_dump --no-owner | gzip` 으로 `~/app/backups/<DB>_<날짜>.sql.gz` 를 만들고 7일 지난 파일을 지운다. 쓰는 중에는 실행마다 다른 임시 파일(`.partial.XXXXXX`)에 받았다가 끝나면 이름을 바꾸므로 중간에 끊긴 파일이 백업으로 남지 않고, `flock` 으로 한 번에 하나만 실행되므로 cron 과 수동 실행이 겹쳐도 같은 파일을 두 번 쓰지 않는다(겹치면 두 번째는 "이미 실행 중" 으로 종료 코드 1). 서버의 `~/app/scripts/backup-db.sh` 는 저장소 파일을 복사한 것이라 바꾸면 다시 복사한다.
