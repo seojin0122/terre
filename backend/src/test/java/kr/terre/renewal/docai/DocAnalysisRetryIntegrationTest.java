@@ -1,0 +1,215 @@
+package kr.terre.renewal.docai;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import kr.terre.domain.member.model.TokenStore;
+import kr.terre.renewal.RenewalProperties;
+import kr.terre.renewal.security.Actor;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.ObjectMapper;
+
+/** Real migrations/repository and worker; synthetic metadata and screening replies, no source files/models. */
+@Tag("integration") @SpringBootTest @DirtiesContext @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class DocAnalysisRetryIntegrationTest {
+    static final String SCHEMA = "renewal_retry_" + UUID.randomUUID().toString().replace("-", "");
+    static final Actor CORP = new Actor(1000, "CORP", 100L, "PRO", "retry@example.invalid", "검증 담당", false);
+    @Autowired JdbcTemplate db;
+    @Autowired DocAnalysisRepository repo;
+    @Autowired DocAnalysisService service;
+    @Autowired DocOcrService ocr;
+    @Autowired RenewalProperties properties;
+    @Autowired ObjectMapper json;
+    @MockitoBean TokenStore tokens;
+    @MockitoBean DocScreeningClient screening;
+    @MockitoBean DocAnalysisWorker scheduledWorker;
+
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry p) {
+        String url = System.getenv("RENEWAL_AUX_JDBC_URL");
+        if (url == null) url = System.getenv("SPRING_DATASOURCE_URL");
+        if (url == null || !url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|localhost|postgres):[0-9]+/terre_(?:renewal|tiles)_test(?:\\?.*)?"))
+            throw new IllegalStateException("A dedicated local/CI renewal or tiles test database is required");
+        final String testUrl = url;
+        p.add("spring.datasource.url", () -> testUrl + (testUrl.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA + ",public");
+        p.add("spring.flyway.schemas", () -> SCHEMA); p.add("spring.flyway.default-schema", () -> SCHEMA);
+        p.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        p.add("terre.company-dir", () -> Path.of("build", SCHEMA, "empty-company").toAbsolutePath().toString());
+        p.add("terre.company-mapping-file", () -> ""); p.add("terre.admin-password", () -> "");
+        p.add("terre.upload-dir", () -> Path.of("build", SCHEMA, "uploads").toAbsolutePath().toString());
+        p.add("terre.storage.kind", () -> "local"); p.add("DOC_ANALYSIS_ENABLED", () -> true);
+        p.add("OCR_WORKER_TOKEN", () -> "");
+    }
+
+    @BeforeEach void fixtures() {
+        assertThat(db.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
+        db.execute("TRUNCATE organization,member,industry,indicator CASCADE");
+        db.update("INSERT INTO organization(id,name,contract_status,plan) VALUES(100,'작업 검증 기업','ACTIVE','PRO')");
+        db.update("INSERT INTO member(id,email,password_hash,name,role,status,org_id) VALUES(1000,'retry@example.invalid','unused','검증 담당','CORP','ACTIVE',100)");
+        db.update("INSERT INTO site(id,org_id,name,geom) VALUES(1,100,'검증 사업장',ST_SetSRID(ST_MakePoint(127,35),4326))");
+        db.update("INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped,input_type) VALUES(9101,'TNFD','TEST-RETRY','자료 입력','corp',990,true,true,'text')");
+        db.update("INSERT INTO app_setting(key,value) VALUES('plan.paywall_enabled','false') ON CONFLICT(key) DO UPDATE SET value='false'");
+        reset(screening);
+        when(screening.relative(anyString())).thenAnswer(i -> i.getArgument(0));
+    }
+
+    @AfterAll void cleanup() { db.execute("DROP SCHEMA " + SCHEMA + " CASCADE"); }
+
+    long run(String name) {
+        long material = db.queryForObject("INSERT INTO rnw_material(org_id,site_id,kind,created_by,title) VALUES(100,1,'DOCUMENT',1000,?) RETURNING id", Long.class, name);
+        long revision = db.queryForObject("INSERT INTO rnw_material_revision(material_id,revision_no,status,created_by) VALUES(?,1,'REGISTERED',1000) RETURNING id", Long.class, material);
+        long file = db.queryForObject("INSERT INTO rnw_material_file(revision_id,role,file_name,mime,size_bytes,sha256,storage_path) VALUES(?,'ORIGINAL',?,'application/pdf',1,?,?) RETURNING id", Long.class,
+                revision, name + ".pdf", "a".repeat(64), name + ".pdf");
+        db.update("UPDATE rnw_material SET current_revision_id=? WHERE id=?", revision, material);
+        return repo.insertRun(100, 1, material, file, "a".repeat(64), "TNFD", "[]", "b".repeat(64), "test", 1000);
+    }
+
+    void due(long id) { db.update("UPDATE rnw_doc_analysis SET next_retry_at=now()-interval '1 second' WHERE id=?", id); }
+    int failures(long id) { return db.queryForObject("SELECT automatic_failures FROM rnw_doc_analysis WHERE id=?", Integer.class, id); }
+    DocAnalysisWorker worker() { return new DocAnalysisWorker(repo, screening, ocr, properties, json); }
+    DocAnalysisWorker withoutOcr() { return new DocAnalysisWorker(repo, screening, mock(DocOcrService.class), properties, json); }
+    void inspection(String name) {
+        when(screening.inspect(eq(name + ".pdf"), anyString())).thenReturn(json.readTree("{\"pageCount\":1,\"pages\":[{\"page\":1,\"kind\":\"TEXT\",\"chars\":100,\"images\":0}]}"));
+    }
+    void timeout(String name) {
+        when(screening.inspect(eq(name + ".pdf"), anyString())).thenThrow(new DocScreeningClient.ScreeningFailure(504, "ANALYSIS_TIMEOUT"));
+    }
+
+    @Test void failingOldInspectionYieldsToNewDocumentAndQueuedOcrReconciliation() {
+        long a = run("timeout"), b = run("healthy"), c = run("ocr");
+        db.update("UPDATE rnw_doc_analysis SET created_at=now()-interval '2 minutes' WHERE id=?", a);
+        db.update("UPDATE rnw_doc_analysis SET created_at=now()-interval '1 minute' WHERE id=?", b);
+        db.update("UPDATE rnw_doc_analysis SET status='SUCCEEDED',phase='DONE',page_count=1 WHERE id=?", c);
+        db.update("INSERT INTO rnw_doc_analysis_page(analysis_id,page,kind,images,ai_state) VALUES(?,1,'SCAN',1,'DONE')", c);
+        db.update("INSERT INTO rnw_doc_analysis_unit(analysis_id,seq,first_page,last_page,status) VALUES(?,0,1,1,'DONE')", c);
+        db.update("INSERT INTO rnw_doc_analysis_candidate(analysis_id,ordinal,unit_seq,indicator_id,page,quote,statement_kind,source,check_state) VALUES(?,0,0,9101,1,'synthetic image quote','DOCUMENTED','IMAGE','IMAGE_ONLY')", c);
+        repo.enqueueOcr(c, 1);
+        timeout("timeout"); inspection("healthy");
+        when(screening.unit(anyMap())).thenReturn(json.readTree("{\"status\":\"NO_EVIDENCE\",\"candidates\":[]}"));
+        when(screening.ocr(anyString(), anyString(), eq(1))).thenReturn(json.readTree("{\"blocks\":[]}"));
+        when(screening.ocrCheck(anyMap())).thenReturn(json.readTree("{\"results\":[{\"ordinal\":0,\"checkState\":\"OCR_MATCHED\",\"quote\":\"synthetic image quote\"}]}"));
+        var worker = worker();
+        worker.tick();
+        assertThat(failures(a)).isEqualTo(1);
+        assertThat(repo.run(a).orElseThrow().attempts()).isEqualTo(1);
+        assertThat(repo.candidates(c).get(0).checkState()).isEqualTo("OCR_MATCHED");
+        assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE analysis_id=?", String.class, c)).isEqualTo("DONE");
+        worker.tick(); worker.tick(); worker.tick();
+        assertThat(repo.run(b).orElseThrow().status()).isEqualTo("NO_EVIDENCE");
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("RUNNING");
+        verify(screening, times(1)).inspect("timeout.pdf", "a".repeat(64));
+        verify(screening, times(1)).ocrCheck(anyMap());
+    }
+
+    @Test void automaticFailuresHaveBackoffAndCapWhileExplicitRetryStartsANewBudget() {
+        long a = run("timeout"); timeout("timeout"); var worker = withoutOcr();
+        for (int n = 1; n <= 3; n++) {
+            if (n > 1) due(a);
+            worker.tick();
+            assertThat(failures(a)).isEqualTo(n);
+            assertThat(repo.run(a).orElseThrow().attempts()).isEqualTo(1);
+            if (n < 3) {
+                double delay = db.queryForObject("SELECT extract(epoch FROM(next_retry_at-now())) FROM rnw_doc_analysis WHERE id=?", Double.class, a);
+                assertThat(delay).isBetween(n == 1 ? 27.0 : 57.0, n == 1 ? 31.0 : 61.0);
+                assertThat(repo.claim(UUID.randomUUID(), 900)).isEmpty();
+            }
+        }
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("FAILED");
+        assertThat(repo.run(a).orElseThrow().phase()).isEqualTo("DONE");
+        assertThat(repo.run(a).orElseThrow().errorCode()).isEqualTo("ANALYSIS_TIMEOUT");
+        assertThat(db.queryForObject("SELECT next_retry_at IS NULL AND finished_at IS NOT NULL FROM rnw_doc_analysis WHERE id=?", Boolean.class, a)).isTrue();
+        worker.tick(); verify(screening, times(3)).inspect("timeout.pdf", "a".repeat(64));
+        service.retry(CORP, a);
+        assertThat(repo.run(a).orElseThrow().attempts()).isEqualTo(2);
+        assertThat(failures(a)).isZero();
+        worker.tick(); assertThat(failures(a)).isEqualTo(1);
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("RUNNING");
+    }
+
+    @Test void successfulCheckpointClearsConsecutiveFailureBudget() {
+        long a = run("recovering"); timeout("recovering"); var worker = withoutOcr();
+        worker.tick(); assertThat(failures(a)).isEqualTo(1);
+        due(a); inspection("recovering"); worker.tick();
+        assertThat(failures(a)).isZero();
+        assertThat(repo.run(a).orElseThrow().phase()).isEqualTo("AI");
+        assertThat(repo.run(a).orElseThrow().errorCode()).isNull();
+        assertThat(db.queryForObject("SELECT next_retry_at IS NULL FROM rnw_doc_analysis WHERE id=?", Boolean.class, a)).isTrue();
+        when(screening.unit(anyMap())).thenThrow(new IllegalStateException("synthetic worker error"));
+        worker.tick(); assertThat(failures(a)).isEqualTo(1);
+        assertThat(repo.run(a).orElseThrow().errorCode()).isEqualTo("WORKER_ERROR");
+    }
+
+    @Test void explicitRetryPreservesFinishedUnitsCandidateOrdinalsAndExistingEvidence() {
+        long a = run("preserved"); UUID lease = UUID.randomUUID(); assertThat(repo.claim(lease, 900)).contains(a);
+        assertThat(repo.saveInspection(a, lease, 2, 2, 0,
+                List.of(new DocAnalysisRepository.Page(1,"TEXT",100,0,"WAIT","NONE",null), new DocAnalysisRepository.Page(2,"TEXT",100,0,"WAIT","NONE",null)),
+                List.of(new int[]{0,1,1}, new int[]{1,2,2}))).isTrue();
+        assertThat(repo.saveUnit(a, lease, 0, "DONE", null, "{}", 1,
+                List.of(new DocAnalysisRepository.NewCandidate(9101,1,"preserved quote",null,null,"DOCUMENTED",null,null,"[]","[]","TEXT","TEXT_MATCHED","[]","[]")),
+                2,10,5,"DONE",null)).isTrue();
+        repo.dismiss(a, 0, 1000L);
+        db.update("INSERT INTO evidence(org_id,site_id,indicator_id,value_text,source_kind,verification,class,origin_key) VALUES(100,1,9101,'approved existing evidence','MANUAL','VERIFIED','CORP_INPUT','retry-preservation')");
+        repo.release(a, lease);
+        when(screening.unit(anyMap())).thenThrow(new IllegalStateException("synthetic downstream error"));
+        var worker = withoutOcr();
+        for (int i = 0; i < 3; i++) { if (i > 0) due(a); worker.tick(); }
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("FAILED");
+        service.retry(CORP, a);
+        assertThat(repo.units(a).get(0).status()).isEqualTo("DONE");
+        assertThat(repo.units(a).get(0).attempts()).isEqualTo(1);
+        assertThat(repo.candidates(a)).hasSize(1);
+        assertThat(repo.candidates(a).get(0).ordinal()).isZero();
+        assertThat(repo.candidates(a).get(0).dismissedAt()).isNotNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE origin_key='retry-preservation' AND verification='VERIFIED'", Integer.class)).isEqualTo(1);
+        doReturn(json.readTree("{\"status\":\"NO_EVIDENCE\",\"candidates\":[]}")).when(screening).unit(anyMap());
+        worker.tick(); worker.tick();
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("SUCCEEDED");
+        assertThat(repo.units(a).get(0).attempts()).isEqualTo(1);
+        assertThat(repo.units(a).get(1).attempts()).isEqualTo(1);
+        assertThat(repo.candidates(a)).hasSize(1);
+    }
+
+    @Test void expiredOrReplacedLeaseCannotWriteFailureBackoffOrCompletion() {
+        long a = run("lease"); UUID old = UUID.randomUUID(); assertThat(repo.claim(old, 900)).contains(a);
+        db.update("UPDATE rnw_doc_analysis SET lease_until=now()-interval '1 second' WHERE id=?", a);
+        assertThat(repo.deferFailure(a, old, "ANALYSIS_TIMEOUT")).isZero();
+        assertThat(repo.fail(a, old, "INVALID_FILE", "INVALID_PDF")).isZero();
+        repo.finish(a, old, "FAILED", "late"); repo.release(a, old);
+        assertThat(failures(a)).isZero();
+        UUID current = UUID.randomUUID(); assertThat(repo.claim(current, 900)).contains(a);
+        assertThat(repo.deferFailure(a, old, "ANALYSIS_TIMEOUT")).isZero();
+        assertThat(repo.saveInspection(a, old, 1, 1, 0, List.of(), List.of())).isFalse();
+        assertThat(repo.saveUnit(a, old, 0, "DONE", null, "{}", 1, List.of(), 0,0,0,"DONE",null)).isFalse();
+        repo.finish(a, old, "FAILED", "late"); repo.release(a, old);
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("RUNNING");
+        assertThat(db.queryForObject("SELECT lease_token FROM rnw_doc_analysis WHERE id=?", UUID.class, a)).isEqualTo(current);
+        assertThat(repo.deferFailure(a, current, "ANALYSIS_TIMEOUT")).isEqualTo(1);
+        var scheduled = db.queryForObject("SELECT next_retry_at FROM rnw_doc_analysis WHERE id=?", java.sql.Timestamp.class, a);
+        repo.release(a, old); repo.fail(a, old, "INVALID_FILE", "INVALID_PDF");
+        assertThat(db.queryForObject("SELECT next_retry_at FROM rnw_doc_analysis WHERE id=?", java.sql.Timestamp.class, a)).isEqualTo(scheduled);
+        assertThat(failures(a)).isEqualTo(1);
+    }
+
+    @Test void permanentInspectionErrorEndsImmediatelyAndNextDocumentCanProceed() {
+        long a = run("invalid"), b = run("healthy");
+        db.update("UPDATE rnw_doc_analysis SET created_at=now()-interval '1 minute' WHERE id=?", a);
+        when(screening.inspect(eq("invalid.pdf"), anyString())).thenThrow(new DocScreeningClient.ScreeningFailure(400,"INVALID_PDF"));
+        inspection("healthy"); var worker = withoutOcr(); worker.tick();
+        assertThat(repo.run(a).orElseThrow().status()).isEqualTo("INVALID_FILE");
+        assertThat(failures(a)).isZero();
+        assertThatThrownBy(() -> service.retry(CORP,a)).isInstanceOf(RuntimeException.class);
+        worker.tick(); assertThat(repo.run(b).orElseThrow().phase()).isEqualTo("AI");
+        verify(screening,times(1)).inspect("invalid.pdf","a".repeat(64));
+    }
+}

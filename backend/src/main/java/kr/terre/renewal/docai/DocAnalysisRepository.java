@@ -147,6 +147,7 @@ public class DocAnalysisRepository {
                        started_at = coalesce(started_at, now()), updated_at = now()
                  WHERE id = (SELECT id FROM rnw_doc_analysis
                               WHERE status IN ('QUEUED', 'RUNNING') AND (lease_until IS NULL OR lease_until < now())
+                                AND (next_retry_at IS NULL OR next_retry_at <= now())
                               ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
                 RETURNING id""", (rs, i) -> rs.getLong(1), token, leaseSeconds).stream().findFirst();
     }
@@ -158,14 +159,39 @@ public class DocAnalysisRepository {
     }
 
     public void release(long id, UUID token) {
-        db.update("UPDATE rnw_doc_analysis SET lease_until = now(), updated_at = now() WHERE id = ? AND lease_token = ?", id, token);
+        db.update("UPDATE rnw_doc_analysis SET lease_until = now(), updated_at = now() WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'", id, token);
+    }
+
+    /** 유효한 현재 임대만 실패를 기록한다. 이전 작업자의 늦은 오류는 새 임대/일정을 바꾸지 않는다. */
+    public int deferFailure(long id, UUID token, String code) {
+        return db.update("""
+                WITH retry AS (
+                    SELECT id, automatic_failures + 1 AS failures,
+                           ?::integer AS max_failures, ?::integer AS first_delay, ?::integer AS max_delay
+                      FROM rnw_doc_analysis
+                     WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'
+                     FOR UPDATE
+                )
+                UPDATE rnw_doc_analysis a
+                   SET automatic_failures = retry.failures,
+                       status = CASE WHEN retry.failures >= retry.max_failures THEN 'FAILED' ELSE a.status END,
+                       phase = CASE WHEN retry.failures >= retry.max_failures THEN 'DONE' ELSE a.phase END,
+                       next_retry_at = CASE WHEN retry.failures >= retry.max_failures THEN NULL
+                           ELSE now() + make_interval(secs => least(retry.max_delay,
+                               retry.first_delay * power(2, least(retry.failures - 1, 10)))::integer) END,
+                       error_code = ?,
+                       finished_at = CASE WHEN retry.failures >= retry.max_failures THEN now() ELSE NULL END,
+                       lease_until = now(), updated_at = now(), seen_at = NULL
+                  FROM retry WHERE a.id = retry.id
+                """, DocAnalysisRetryPolicy.MAX_CONSECUTIVE_FAILURES, DocAnalysisRetryPolicy.FIRST_DELAY_SECONDS,
+                DocAnalysisRetryPolicy.MAX_DELAY_SECONDS, id, token, code);
     }
 
     public int fail(long id, UUID token, String status, String code) {
         return db.update("""
                 UPDATE rnw_doc_analysis SET status = ?, phase = 'DONE', error_code = ?, finished_at = now(), lease_until = now(),
-                       updated_at = now(), seen_at = NULL
-                 WHERE id = ? AND lease_token = ?""", status, code, id, token);
+                       updated_at = now(), seen_at = NULL, next_retry_at = NULL
+                 WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'""", status, code, id, token);
     }
 
     /** 파일 검사 결과(쪽 · 단위)를 한 번에 저장한다. 임대를 잃은 작업자면 쓰지 않고 false */
@@ -179,7 +205,8 @@ public class DocAnalysisRepository {
 
     private void writeInspection(long id, int pageCount, int text, int scan, List<Page> pages, List<int[]> units) {
         db.update("""
-                UPDATE rnw_doc_analysis SET page_count = ?, pages_text = ?, pages_scan = ?, phase = 'AI', updated_at = now() WHERE id = ?""",
+                UPDATE rnw_doc_analysis SET page_count = ?, pages_text = ?, pages_scan = ?, phase = 'AI',
+                       automatic_failures = 0, next_retry_at = NULL, error_code = NULL, updated_at = now() WHERE id = ?""",
                 pageCount, text, scan, id);
         db.batchUpdate("INSERT INTO rnw_doc_analysis_page (analysis_id, page, kind, chars, images) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 pages, 200, (ps, p) -> {
@@ -249,13 +276,14 @@ public class DocAnalysisRepository {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)""", rows);
         db.update("""
                 UPDATE rnw_doc_analysis SET calls = calls + ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
-                       updated_at = now() WHERE id = ?""", calls, in, out, id);
+                        automatic_failures = 0, next_retry_at = NULL, error_code = NULL, updated_at = now() WHERE id = ?""", calls, in, out, id);
     }
 
     public void finish(long id, UUID token, String status, String errorCode) {
         db.update("""
                 UPDATE rnw_doc_analysis SET status = ?, phase = 'DONE', error_code = ?, finished_at = now(), lease_until = now(),
-                       updated_at = now(), seen_at = NULL WHERE id = ? AND lease_token = ?""", status, errorCode, id, token);
+                       updated_at = now(), seen_at = NULL, automatic_failures = 0, next_retry_at = NULL
+                 WHERE id = ? AND lease_token = ? AND lease_until > now() AND status = 'RUNNING'""", status, errorCode, id, token);
     }
 
     public int[] unitCounts(long id) {
@@ -275,7 +303,8 @@ public class DocAnalysisRepository {
         db.update("UPDATE rnw_doc_analysis_page SET ai_state = 'WAIT', error_code = NULL WHERE analysis_id = ? AND ai_state = 'FAILED'", id);
         db.update("""
                 UPDATE rnw_doc_analysis SET status = 'QUEUED', phase = CASE WHEN page_count IS NULL THEN 'INSPECT' ELSE 'AI' END,
-                       error_code = NULL, attempts = attempts + 1, finished_at = NULL, lease_until = NULL, seen_at = NULL,
+                       error_code = NULL, attempts = attempts + 1, finished_at = NULL, lease_token = NULL, lease_until = NULL,
+                       automatic_failures = 0, next_retry_at = NULL, seen_at = NULL,
                        updated_at = now() WHERE id = ?""", id);
         return n;
     }

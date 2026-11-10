@@ -57,17 +57,18 @@ public class DocAnalysisWorker {
         if (!props.docAnalysisEnabled()) return;
         UUID token = UUID.randomUUID();
         Long id = repo.claim(token, LEASE_SECONDS).orElse(null);
-        if (id == null) {
-            ocr.runNext();
-            healOcr();
-            return;
+        if (id != null) {
+            try {
+                step(id, token);
+            } catch (RuntimeException e) {
+                log.warn("문서 분석 작업 오류 실행={} 오류={}", id, e.getClass().getSimpleName());
+                repo.deferFailure(id, token, "WORKER_ERROR");
+            }
         }
-        try {
-            step(id, token);
-        } catch (RuntimeException e) {
-            log.warn("문서 분석 작업 오류 실행={} 오류={}", id, e.getClass().getSimpleName());
-            repo.release(id, token);
-        }
+        // 분석이 계속 들어와도 내부 OCR/후검사에 한 차례를 준다. 각 결과는 자기 임대로만 저장한다.
+        try { ocr.runNext(); }
+        catch (RuntimeException e) { log.warn("글자 인식 작업 오류 오류={}", e.getClass().getSimpleName()); }
+        healOcr();
     }
 
     private long lastHeal;
@@ -110,8 +111,10 @@ public class DocAnalysisWorker {
         } catch (DocScreeningClient.ScreeningFailure f) {
             if (FILE_ERRORS.contains(f.code)) {
                 repo.fail(run.id(), token, "INVALID_FILE", f.code);
+            } else if (RUN_ERRORS.contains(f.code)) {
+                repo.fail(run.id(), token, "FAILED", f.code);
             } else {
-                repo.release(run.id(), token);
+                repo.deferFailure(run.id(), token, f.code);
             }
             return;
         }
