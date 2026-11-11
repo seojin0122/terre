@@ -37,6 +37,8 @@ public enum ErrorCode {
 	INDUSTRY_MAPPING_CONFLICT(HttpStatus.CONFLICT, "현재 업종 목록 또는 복원할 연계 근거를 확인해 주세요."),
 	SITE_NOT_FOUND(HttpStatus.NOT_FOUND, "사업장을 찾을 수 없습니다."),
 	FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
+	// 보고서 조회 범위에 이 계정이 볼 수 없는 비공개 원본 근거가 있다(docs/site-material-surveys.md 분석·근거 연결·권한). 권한은 그대로, 이유만 구분한다
+	REPORT_PRIVATE_EVIDENCE(HttpStatus.FORBIDDEN, "이 계정으로 열람할 수 없는 비공개 문서 근거가 포함되어 있어 보고서를 표시하지 않습니다. 고객사 담당자에게 확인을 요청해 주세요."),
 	EMAIL_TAKEN(HttpStatus.CONFLICT, "이미 가입된 이메일입니다."),
 	ALREADY_ONBOARDED(HttpStatus.CONFLICT, "이미 첫 설정을 마쳤습니다."),
 	FRAMEWORK_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 등록된 공시 기준 코드입니다."),

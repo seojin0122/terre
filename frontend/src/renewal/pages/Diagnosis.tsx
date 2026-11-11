@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
-import { api, siteBody, type Assessment, type AssessmentHistoryRow, type Coverage, type GroupCounts, type IndustryHit, type SiteDetail } from '../lib/api';
+import { api, PRIVATE_EVIDENCE, siteBody, type Assessment, type AssessmentHistoryRow, type Coverage, type GroupCounts, type IndustryHit, type SiteDetail } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { coreKm, fwShort, GROUP_NAME, LOC_NAME, Src, tableLabels, Term } from '../lib/format';
 import { infoHint } from '../lib/term';
@@ -132,8 +132,8 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
         <div className="card-h"><h2>공시 준비 · 대응률 <Term k="대응률" /></h2>
           {(!a || canContinue) && <Link className="linkbtn" to={`/report?site=${s.id}&org=${s.orgId}`}>근거 채우기 →</Link>}</div>
         {a && !current ? <p className="note">다시 진단하면 공시 준비 상태가 보입니다.</p> : <div className="grid2 tight">
-          <CoverageBars title={`${s.name} 기준`} rows={siteCov.data} />
-          <CoverageBars title={`${s.orgName} 전체(사업장 모두)`} rows={orgCov.data} />
+          <CoverageBars title={`${s.name} 기준`} rows={siteCov.data} error={siteCov.error} errorCode={siteCov.errorCode} />
+          <CoverageBars title={`${s.orgName} 전체(사업장 모두)`} rows={orgCov.data} error={orgCov.error} errorCode={orgCov.errorCode} />
         </div>}
       </section>}
       {corp && !viewingPast && <SiteMaterialNote siteId={s.id} orgId={s.orgId} />}
@@ -195,11 +195,13 @@ function DiagHero({ counts, when, current, level, r }: { counts: GroupCounts; wh
 }
 
 /** 프레임워크마다 대응률 막대(설명 완료는 따로 적는다) */
-function CoverageBars({ title, rows }: { title: string; rows: Coverage[] | null | undefined }) {
+function CoverageBars({ title, rows, error, errorCode }: { title: string; rows: Coverage[] | null | undefined; error?: string | null; errorCode?: string }) {
   return (
     <div>
       <div className="lbl">{title}</div>
-      {!rows ? <div className="sk" /> : <div className="bars">{rows.map(c => (
+      {/* 실패하면 불러오는 모양으로 남기지 않는다. 비공개 근거로 막힌 것은 실패가 아니라 열람 제한으로 적는다 */}
+      {!rows && error ? <p className="note" role="status">{errorCode === PRIVATE_EVIDENCE ? error : `대응률을 불러오지 못했습니다. ${error}`}</p>
+      : !rows ? <div className="sk" /> : <div className="bars">{rows.map(c => (
         <div key={c.framework} className="pill" {...infoHint(`근거항목 ${c.total}개 중 ${c.fulfilled}개 충족${c.explained ? ` · 설명 완료 ${c.explained}개` : ''}`, c.name ?? c.framework)}>
           <b>{fwShort(c.framework)}</b><span className="tr"><i style={{ width: `${c.pct}%` }} /></span><em>{c.pct}%</em>
           <small className="muted">{c.fulfilled}/{c.total}{c.explained ? ` · 설명 완료 ${c.explained}` : ''}</small>
