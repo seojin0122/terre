@@ -46,7 +46,12 @@ public final class MaterialViews {
                                   ReviewCounts counts, int surveyRows, String createdAt, String title) {
     }
 
-    public record FileRow(long id, String role, String fileName, String mime, long sizeBytes, String sha256) {
+    public record FileRow(long id, String role, String fileName, String mime, long sizeBytes, String sha256, Long uploadId) {
+    }
+
+    /** 지금도 이 문서 파일을 근거로 쓰는 공시항목. 지난 판의 연결도 원래 파일 번호를 유지한다. */
+    public record EvidenceLink(long indicatorId, String code, String name, String framework, Long siteId, String siteName,
+                               long fileId, String pageRef) {
     }
 
     /** state · text · num 은 지금 값(고쳤으면 고친 값), extracted* 는 원본에서 읽은 그대로의 값 */
@@ -67,7 +72,7 @@ public final class MaterialViews {
     public record MaterialDetail(MaterialSummary summary, boolean editable, long revisionId, int revisionNo, Integer reportYear, Integer surveyRound,
                                  String surveyScope, String referenceDate, String status, String extractMessage, String mappingVersion,
                                  List<String> extractNotes, List<FileRow> files, List<ValueRow> values, List<SurveyRow> surveyRows,
-                                 List<RevisionRow> revisions) {
+                                 List<RevisionRow> revisions, List<EvidenceLink> evidenceLinks) {
     }
 
     /** applied 가 false 면 새 파일을 읽지 못해 지금 값을 그대로 두었다는 뜻이다 */

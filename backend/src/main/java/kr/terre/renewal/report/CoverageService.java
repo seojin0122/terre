@@ -20,6 +20,9 @@ import kr.terre.renewal.report.dto.IndicatorRow;
 import kr.terre.renewal.report.dto.ReportScope;
 import kr.terre.renewal.security.Actor;
 import kr.terre.renewal.security.CurrentUser;
+import kr.terre.renewal.material.MaterialEvidenceService;
+import kr.terre.renewal.material.MaterialEvidenceService.Source;
+import kr.terre.renewal.material.MaterialEvidenceService.SourceKey;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,15 +39,18 @@ public class CoverageService {
     private final MaterialAccessService materialAccess;
     private final AssessmentService assessments;
     private final kr.terre.domain.disclosure.application.OrgFrameworkSelectionService selections;
+    private final MaterialEvidenceService materialEvidence;
 
     public CoverageService(CurrentUser current, ReportItemQueryService reports, EvidenceReportQueryService evidence,
                            FrameworkService frameworks, SiteAccess sites, OrganizationService organizations,
                            MaterialAccessService materialAccess, AssessmentService assessments,
-                           kr.terre.domain.disclosure.application.OrgFrameworkSelectionService selections) {
+                           kr.terre.domain.disclosure.application.OrgFrameworkSelectionService selections,
+                           MaterialEvidenceService materialEvidence) {
         this.current = current; this.reports = reports; this.evidence = evidence; this.frameworks = frameworks;
         this.sites = sites; this.organizations = organizations; this.materialAccess = materialAccess;
         this.assessments = assessments;
         this.selections=selections;
+        this.materialEvidence=materialEvidence;
     }
 
     public long targetOrg(Actor actor, Long orgId) {
@@ -70,7 +76,9 @@ public class CoverageService {
                 .filter(e -> e.current() && (siteId == null || e.siteId() == null || siteId.equals(e.siteId())))
                 .filter(e -> e.uploadId() == null || materialAccess.canReadUpload(teamActor, e.uploadId())).toList();
         var names = sites.sitesOf(target).stream().collect(java.util.stream.Collectors.toMap(SiteAccess.SiteRef::id, SiteAccess.SiteRef::name));
-        return items.stream().map(item -> row(item, stored, names)).toList();
+        var sources = materialEvidence.sources(actor, target, framework).stream()
+                .collect(java.util.stream.Collectors.toMap(Source::key, s -> s));
+        return items.stream().map(item -> row(item, stored, names, sources)).toList();
     }
 
     public Coverage coverage(long orgId, String framework) { return coverage(current.actor(), orgId, framework, null); }
@@ -104,6 +112,11 @@ public class CoverageService {
 
     static IndicatorRow row(ReportItemQueryService.Item item, List<EvidenceReportQueryService.EvidenceItem> all,
                             Map<Long, String> siteNames) {
+        return row(item, all, siteNames, Map.of());
+    }
+
+    static IndicatorRow row(ReportItemQueryService.Item item, List<EvidenceReportQueryService.EvidenceItem> all,
+                            Map<Long, String> siteNames, Map<SourceKey, Source> sources) {
         var rows = new ArrayList<EvidenceItem>();
         for (var e : all) {
             if (e.indicatorId() != item.indicatorId()) continue;
@@ -116,9 +129,13 @@ public class CoverageService {
                 valueText=visible.valueText();sourceLabel=visible.sourceLabel();
             }
             long key = Integer.toUnsignedLong(Objects.hash(item.indicatorId(), e.siteId(), e.originKey(), e.uploadId()));
+            Source source = "manual".equals(e.originKey()) && e.uploadId() != null
+                    ? sources.get(new SourceKey(e.indicatorId(), e.siteId(), e.uploadId())) : null;
             rows.add(new EvidenceItem(key, e.siteId(), siteNames.get(e.siteId()), valueText, e.sourceKind(),
                     sourceLabel, null, e.verification(), e.fileName(), e.uploadId(), e.originKey(),
-                    e.updatedAt() == null ? null : e.updatedAt().toString(), e.valueNum(), e.unit()));
+                    e.updatedAt() == null ? null : e.updatedAt().toString(), e.valueNum(), e.unit(),
+                    source == null ? null : source.materialId(), source == null ? null : source.materialFileId(),
+                    source == null ? null : source.materialRevisionNo(), source == null ? null : source.pageRef()));
         }
         return new IndicatorRow(item.indicatorId(), item.code(), item.name(), item.pillar(), item.rule(), item.evidenceClass(),
                 hint(item), item.guide(), List.copyOf(rows), item.disclosureCode(), item.disclosureName(), null,

@@ -229,8 +229,8 @@ public class MaterialRepository {
     }
 
     public List<FileRow> files(long revisionId) {
-        return db.query("SELECT id, role, file_name, mime, size_bytes, sha256 FROM rnw_material_file WHERE revision_id = ? ORDER BY role, file_name, id",
-                (rs, i) -> new FileRow(rs.getLong("id"), rs.getString("role"), rs.getString("file_name"), rs.getString("mime"), rs.getLong("size_bytes"), rs.getString("sha256")), revisionId);
+        return db.query("SELECT id, role, file_name, mime, size_bytes, sha256, upload_id FROM rnw_material_file WHERE revision_id = ? ORDER BY role, file_name, id",
+                (rs, i) -> new FileRow(rs.getLong("id"), rs.getString("role"), rs.getString("file_name"), rs.getString("mime"), rs.getLong("size_bytes"), rs.getString("sha256"), rs.getObject("upload_id", Long.class)), revisionId);
     }
 
     public List<StoredFile> storedFiles(long revisionId) {

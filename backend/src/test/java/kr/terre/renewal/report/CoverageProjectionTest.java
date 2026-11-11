@@ -6,6 +6,7 @@ import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceI
 import kr.terre.domain.report.application.ReportItemQueryService.*;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import org.junit.jupiter.api.Test;
+import kr.terre.renewal.material.MaterialEvidenceService.Source;
 
 class CoverageProjectionTest {
     @Test void coverageDtoAlwaysSerializesZeroForAbsentCategories(){
@@ -28,5 +29,25 @@ class CoverageProjectionTest {
         assertThat(result.evidence().get(0).valueText()).isEqualTo("비공개 이슈 확인");
         assertThat(result.evidence().get(0).sourceLabel()).isEqualTo("비공개 이슈 근거");
         assertThat(result.toString()).doesNotContain("숨겨야할이슈");
+    }
+
+    @Test void manualSourceUsesExactIndicatorScopeAndUploadAndSurvivesTextProjection(){
+        var item=new Item(1,"TEST","항목",null,"CORP_INPUT",null,null,null,null,"text",false,
+                Status.FULFILLED,null,null,List.of(),"corp",null,null);
+        var manual=new EvidenceItem(1,null,"MANUAL","기업 입력","CORP_INPUT","PREDICTED","문서 근거",null,null,7L,"원본.pdf",true,null,"manual");
+        var source=new Source(1,null,7,11,13,2,"12쪽");
+        var result=CoverageService.row(item,List.of(manual),new HashMap<>(),Map.of(source.key(),source)).evidence().get(0);
+        assertThat(result.materialId()).isEqualTo(11);
+        assertThat(result.materialFileId()).isEqualTo(13);
+        assertThat(result.materialRevisionNo()).isEqualTo(2);
+        assertThat(result.pageRef()).isEqualTo("12쪽");
+        assertThat(result.withValueText("편집").materialFileId()).isEqualTo(13);
+        for(var different:List.of(new Source(2,null,7,11,13,2,"12쪽"),new Source(1,10L,7,11,13,2,"12쪽"),new Source(1,null,8,11,13,2,"12쪽"))){
+            var absent=CoverageService.row(item,List.of(manual),new HashMap<>(),Map.of(different.key(),different)).evidence().get(0);
+            assertThat(absent.materialId()).isNull();
+            assertThat(absent.materialFileId()).isNull();
+            assertThat(absent.materialRevisionNo()).isNull();
+            assertThat(absent.pageRef()).isNull();
+        }
     }
 }

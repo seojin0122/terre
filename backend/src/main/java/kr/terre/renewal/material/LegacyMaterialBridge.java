@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /** Additive, idempotent library projection. Native uploads/analyses/approvals are never changed. */
 @Service
@@ -95,6 +96,15 @@ public class LegacyMaterialBridge {
     }
 
     public record LegacyUpload(long id,String fileName,String mime,long sizeBytes,String createdAt,int analyses){}
+    /** 단건 메타 조회. 호출 서비스가 기업 소속과 자료별 읽기 권한을 먼저 확인한다. */
+    public Optional<LegacyUpload> upload(long orgId, long uploadId) {
+        return db.query("""
+            SELECT u.id,u.file_name,u.mime,u.size_bytes,u.uploaded_at::text,
+              (SELECT count(*) FROM pdf_analysis a WHERE a.upload_id=u.id) AS analyses
+            FROM upload u WHERE u.org_id=? AND u.id=?
+            """,(rs,n)->new LegacyUpload(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getString(5),rs.getInt(6)),orgId,uploadId).stream().findFirst();
+    }
+
     public List<LegacyUpload> uploads(Actor actor) {
         MaterialAccess.requireCorp(actor);
         return db.query("""
