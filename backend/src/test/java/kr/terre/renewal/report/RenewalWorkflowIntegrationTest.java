@@ -31,6 +31,7 @@ class RenewalWorkflowIntegrationTest {
     static final Actor CORP=new Actor(1000,"CORP",100L,"PRO","workflow@example.invalid","검증 담당",false);
     @Autowired JdbcTemplate db;
     @Autowired org.springframework.test.web.servlet.MockMvc mvc;
+    @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired EvidenceInputService input;
     @Autowired CoverageService coverage;
     @Autowired ReportService reports;
@@ -58,10 +59,13 @@ class RenewalWorkflowIntegrationTest {
         p.add("renewal.enabled",()->true);
     }
     static void authenticate(Actor actor){
+        SecurityContextHolder.getContext().setAuthentication(authenticationFor(actor));
+    }
+    static ActorAuthenticationToken authenticationFor(Actor actor){
         var nativeActor=actor.toNative();
-        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(
+        return new ActorAuthenticationToken(
                 Jwt.withTokenValue("isolated-synthetic").header("alg","none").subject(Long.toString(actor.userId())).build(),
-                List.of(new SimpleGrantedAuthority("ROLE_"+actor.role())),nativeActor));
+                List.of(new SimpleGrantedAuthority("ROLE_"+actor.role())),nativeActor);
     }
     @BeforeEach void fixtures(){
         assertThat(db.queryForObject("SELECT current_schema()",String.class)).isEqualTo(SCHEMA);
@@ -76,6 +80,78 @@ class RenewalWorkflowIntegrationTest {
     }
     @AfterEach void clear(){SecurityContextHolder.clearContext();}
     @AfterAll void cleanup(){db.execute("DROP SCHEMA "+SCHEMA+" CASCADE");}
+    @Test void noActiveSiteBlocksBothExportApisForBothRolesAndFormatsWithoutRemovingCommonEvidence()throws Exception{
+        input.saveCorpInput(CORP,9102,new CorpInputRequest("사업장 삭제 뒤에도 남는 기업 공통 근거",null,false),100L,null);
+        deleteSite(1);deleteSite(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM site WHERE org_id=100 AND deleted_at IS NOT NULL",Long.class)).isEqualTo(2);
+        Actor consultant=new Actor(1002,"CONSULTANT",null,null,"consultant@example.invalid","검토 담당",false);
+        for(Actor actor:List.of(CORP,consultant))for(boolean renewal:List.of(false,true))for(String format:List.of("PDF","XLSX")){
+            createExport(actor,renewal,format,"")
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("REPORT_EXPORT_NO_SITE"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.message").value("사업장을 먼저 등록해 주세요."));
+        }
+        // 대상 기업에 활성 사업장이 없어도 다른 기업의 선택·범위 사업장은 계속 404다.
+        for(Actor actor:List.of(CORP,consultant)){
+            createExport(actor,false,"PDF",",\"siteId\":3").andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+            createExport(actor,true,"PDF",",\"siteId\":3").andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+            createExport(actor,true,"XLSX",",\"scopeSiteId\":3").andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM report_snapshot WHERE org_id=100",Long.class)).isZero();
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE org_id=100 AND indicator_id=9102",String.class))
+                .isEqualTo("사업장 삭제 뒤에도 남는 기업 공통 근거");
+    }
+    @Test void oneUndiagnosedSiteAllowsExportsAndLastSoftDeletionPreservesBothStoredFiles()throws Exception{
+        input.saveCorpInput(CORP,9102,new CorpInputRequest("내보내기 당시 기업 공통 근거",null,false),100L,null);
+        deleteSite(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM site WHERE org_id=100 AND deleted_at IS NULL",Long.class)).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM assessment",Long.class)).isZero();
+        var paths=new LinkedHashMap<Long,String>();
+        for(boolean renewal:List.of(false,true)){
+            var response=createExport(CORP,renewal,renewal?"PDF":"XLSX","")
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted()).andReturn().getResponse();
+            long id=json.readTree(response.getContentAsString()).path("id").asLong();
+            paths.put(id,(renewal?"/api/v1/renewal/reports/exports/":"/api/v1/report/exports/")+id);
+        }
+        var frozen=new LinkedHashMap<Long,String>();var bytes=new LinkedHashMap<Long,byte[]>();
+        for(var entry:paths.entrySet()){
+            long id=entry.getKey();long deadline=System.nanoTime()+20_000_000_000L;
+            while(System.nanoTime()<deadline && !Set.of("DONE","FAILED").contains(exports.status(CORP,id).status()))Thread.sleep(50);
+            assertThat(exports.status(CORP,id).status()).isEqualTo("DONE");
+            frozen.put(id,db.queryForObject("SELECT data::text FROM report_snapshot WHERE id=?",String.class,id));
+            bytes.put(id,readExportFile(entry.getValue()));
+        }
+        deleteSite(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM site WHERE org_id=100 AND deleted_at IS NULL",Long.class)).isZero();
+        for(boolean renewal:List.of(false,true))createExport(CORP,renewal,"PDF","")
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict());
+        for(var entry:paths.entrySet()){
+            long id=entry.getKey();
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(entry.getValue())
+                    .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authenticationFor(CORP))))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+            assertThat(readExportFile(entry.getValue())).containsExactly(bytes.get(id));
+            assertThat(db.queryForObject("SELECT data::text FROM report_snapshot WHERE id=?",String.class,id)).isEqualTo(frozen.get(id));
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM report_snapshot WHERE org_id=100",Long.class)).isEqualTo(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM site WHERE org_id=100 AND deleted_at IS NOT NULL",Long.class)).isEqualTo(2);
+    }
+    private void deleteSite(long id)throws Exception{
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/renewal/sites/"+id)
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authenticationFor(CORP))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
+    }
+    private org.springframework.test.web.servlet.ResultActions createExport(Actor actor,boolean renewal,String format,String extra)throws Exception{
+        return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(renewal?"/api/v1/renewal/reports/exports":"/api/v1/report/exports")
+                .param(renewal?"orgId":"org","100").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"framework\":\"TNFD\",\"format\":\""+format+"\""+extra+"}")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authenticationFor(actor))));
+    }
+    private byte[] readExportFile(String path)throws Exception{
+        return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path+"/file")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authenticationFor(CORP))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()).andReturn().getResponse().getContentAsByteArray();
+    }
     @Test void summaryHttpIncludesAllThreeClassCountsBeforeAnyEvidenceExists()throws Exception{
         var token=new ActorAuthenticationToken(Jwt.withTokenValue("isolated-http").header("alg","none").subject("1000").build(),
                 List.of(new SimpleGrantedAuthority("ROLE_CORP")),CORP.toNative());

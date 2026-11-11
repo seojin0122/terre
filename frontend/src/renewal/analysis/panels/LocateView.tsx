@@ -104,7 +104,7 @@ function SiteView() {
   const app = useMapView();
   const s = app.site!, d = app.detail, n = app.nearby;
   const corp = app.me?.role === 'CORP';
-  const remove = () => app.ui.openModal(<ConfirmModal title="사업장 삭제" body={`${s.name} 사업장을 삭제할까요? 진단 기록과 이 사업장의 근거도 함께 삭제됩니다.`} ok="삭제"
+  const remove = () => app.ui.openModal(<ConfirmModal title="사업장 삭제" body={`${s.name} 사업장을 삭제할까요? 목록과 새 보고서에서 제외되며, 기존에 내보낸 보고서는 유지됩니다. 등록된 문서가 있으면 삭제할 수 없습니다.`} ok="삭제"
     onOk={async () => { try { await api.del(`/sites/${s.id}`); app.ui.toast('사업장을 삭제했습니다.'); app.chooseSite(null); await app.reloadSites(); } catch (e) { app.ui.fail(e); } }} />);
   const r = app.region && isSingleSiteRegion(app.region.codes, s.regionCode) ? app.region : null;
   return (
@@ -112,6 +112,8 @@ function SiteView() {
       <div className="card-head">
         <button className="back" onClick={() => app.chooseSite(null)}><Icon name="arrowLeft" size={16} />{corp ? '내 사업장' : '사업장'}</button>
         <h1>{s.name}</h1>
+        {corp && d && <div className="row-acts" role="group" aria-label="사업장 관리"><button className="ghost sm" onClick={() => app.ui.openModal(<EditSiteModal s={d} onDone={app.reloadSites} />)}>수정</button>
+          <button className="ghost sm" onClick={remove}>삭제</button></div>}
         <p>{s.regionName ?? '행정동 경계 밖'}{!corp ? ` · ${s.orgName}` : ''} · {s.industryCode ? `${s.industryName ?? ''} (${s.industryCode})` : '업종 입력 전'}</p>
       </div>
       {n ? <Judgement n={n} /> : app.nearbyFailed
@@ -130,8 +132,6 @@ function SiteView() {
             <div className="kv"><span>업종</span><b>{s.industryCode ? `${s.industryCode} ${s.industryName ?? ''}` : '입력 전'}</b></div>
             {s.activityNote && <div className="kv"><span>활동 내용</span><b>{s.activityNote}</b></div>}
           </div>
-          {corp && d && <p className="row-acts"><button className="ghost sm" onClick={() => app.ui.openModal(<EditSiteModal s={d} onDone={app.reloadSites} />)}>수정</button>
-            <button className="ghost sm" onClick={remove}>삭제</button></p>}
         </div></details>
     </>
   );

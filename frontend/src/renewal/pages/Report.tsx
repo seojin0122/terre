@@ -4,7 +4,7 @@
 import { DocPickerModal } from '../components/DocRequest';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, ApiError, type ActionGroup, type Assessment, type CrosswalkRow, type Customer, type EvState, type EvStatus, type ExportRow, type Framework, type IndicatorRow, type ReportSummary, type Site } from '../lib/api';
+import { api, ApiError, type ActionGroup, type Assessment, type CrosswalkRow, type Customer, type EvState, type EvStatus, type ExportRow, type Framework, type IndicatorRow, type ReportScope, type ReportSummary, type Site } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { byFw, DownloadIcon, EV_CSS, EV_NAME, EV_SOURCE, EXPLAIN_NAME, fwShort, LockIcon, Src, STATUS_CSS, STATUS_NAME, Term } from '../lib/format';
 import { infoHint } from '../lib/term';
@@ -239,7 +239,8 @@ function ReportContent() {
             : sites.error || !sites.loading ? <span role="alert">사업장 목록을 확인하지 못했습니다. <button className="linkbtn" onClick={sites.reload}>다시 확인</button></span>
             : <span role="status">사업장 목록을 확인하고 있습니다…</span>}
         </div>
-        <ExportButtons key={`${orgQ}:${fw}:${scopeParam}`} fw={fw} orgQ={orgQ} scopeSiteId={reportScope.siteId} locked={locked} ready={!!r} />
+        <ExportButtons key={`${orgQ}:${fw}:${scopeParam}`} fw={fw} orgQ={orgQ} scopeSiteId={reportScope.siteId} locked={locked} ready={!!r}
+          scope={r?.scope ?? null} onNoSites={() => { rep.reload(); sites.reload(); }} />
       </section>
       {r?.scope.currentAssessment === false && <div className="notebox" role="note"><span>이 사업장은 현재 정보로 진단한 결과가 없어 진단으로 채우는 근거가 비어 있습니다.{' '}
         <Link className="linkbtn" to={journeyUrl('/diagnosis', { siteId: r.scope.siteId!, orgId: orgId! })}>진단으로 이동</Link></span></div>}
@@ -465,12 +466,18 @@ function ExplanationBox({ ex, common }: { ex: NonNullable<IndicatorRow['explanat
   );
 }
 
-function ExportButtons({ fw, orgQ, scopeSiteId, locked, ready }: { fw: string; orgQ: string; scopeSiteId: number | null; locked: boolean; ready: boolean }) {
+function ExportButtons({ fw, orgQ, scopeSiteId, locked, ready, scope, onNoSites }: { fw: string; orgQ: string; scopeSiteId: number | null; locked: boolean; ready: boolean; scope: ReportScope | null; onNoSites: () => void }) {
   const ui = useUI();
+  const { me } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
+  // 서버가 사업장 삭제를 먼저 확인했으면 현재 조회 결과만 막는다. 새 조회나 재진입의 결과로 다시 판단한다.
+  const [rejectedScope, setRejectedScope] = useState<ReportScope | null>(null);
+  const noSites = scope?.siteCount === 0 || (rejectedScope != null && (scope == null || rejectedScope === scope));
+  const noteId = useId();
   const active = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const run = async (fmt: 'PDF' | 'XLSX') => {
+    if (busy || !ready || noSites) return;
     setBusy(fmt);
     try {
       const job = await api.post<ExportJob>(`/reports/exports${orgQ ? '?' + orgQ : ''}`, { framework: fw, format: fmt, ...(scopeSiteId ? { scopeSiteId } : {}) });
@@ -485,14 +492,21 @@ function ExportButtons({ fw, orgQ, scopeSiteId, locked, ready }: { fw: string; o
       if (active.current) ui.toast('파일 생성이 지연되고 있습니다. 끝나면 내보낸 보고서에서 받을 수 있습니다.');
     } catch (e) {
       if (!active.current) return;
+      if (e instanceof ApiError && e.status === 409 && e.code === 'REPORT_EXPORT_NO_SITE') {
+        setRejectedScope(scope); onNoSites(); return;
+      }
       // 화면이 들고 있는 내 정보(/me)가 오래됐어도 서버 판단을 따른다: 402 면 유료 안내
       if (e instanceof ApiError && e.status === 402) ui.openModal(<PlanModal />); else ui.fail(e);
     } finally { if (active.current) setBusy(null); }
   };
   return (
-    <div className="exports inline">
-      <button className="dl" disabled={!!busy || !ready} onClick={() => run('PDF')}>{busy === 'PDF' ? <><Spinner /> 만드는 중…</> : 'PDF 보고서 내려받기'} {locked ? <span className="paid"><LockIcon />유료</span> : <DownloadIcon />}</button>
-      <button className="dl" disabled={!!busy || !ready} onClick={() => run('XLSX')}>{busy === 'XLSX' ? <><Spinner /> 만드는 중…</> : 'Excel 근거표 내려받기'} {locked ? <span className="paid"><LockIcon />유료</span> : <DownloadIcon />}</button>
+    <div className="report-export">
+      <div className="exports inline">
+        <button className="dl" disabled={!!busy || !ready || noSites} aria-describedby={noSites ? noteId : undefined} onClick={() => run('PDF')}>{busy === 'PDF' ? <><Spinner /> 만드는 중…</> : 'PDF 보고서 내려받기'} {locked ? <span className="paid"><LockIcon />유료</span> : <DownloadIcon />}</button>
+        <button className="dl" disabled={!!busy || !ready || noSites} aria-describedby={noSites ? noteId : undefined} onClick={() => run('XLSX')}>{busy === 'XLSX' ? <><Spinner /> 만드는 중…</> : 'Excel 근거표 내려받기'} {locked ? <span className="paid"><LockIcon />유료</span> : <DownloadIcon />}</button>
+      </div>
+      {noSites && <p className="note" id={noteId} role="status">등록된 사업장이 없어 새 보고서를 만들 수 없습니다.{' '}
+        {me?.role === 'CORP' ? <Link className="linkbtn" to="/map">지도에서 사업장 등록</Link> : '해당 기업 담당자에게 사업장 등록을 요청하세요.'}</p>}
     </div>
   );
 }

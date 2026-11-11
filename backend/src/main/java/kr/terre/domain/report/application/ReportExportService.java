@@ -75,6 +75,9 @@ public class ReportExportService {
         if (siteId != null && !sites.belongsToOrg(siteId, orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
         // 공통 판정/대응률 구현이 없을 때 0건짜리 정상 보고서를 만들지 않는다.
         if (sources.size() != 1) throw new CustomException(ErrorCode.REPORT_EXPORT_SOURCE_NOT_READY);
+        // 사업장이 0곳이면(sitesOf 가 빈 목록) 빈 보고서가 만들어지므로 스냅샷을 찍기 전에 막는다.
+        // 서버 구성 검사(수집기 준비) 뒤에 둬서, 수집기가 없을 때는 기존처럼 '준비 중'으로 답한다.
+        if (sites.sitesOf(orgId).isEmpty()) throw new CustomException(ErrorCode.REPORT_EXPORT_NO_SITE);
         var viewer = new ReportSnapshotSource.Viewer(actor.memberId(), actor.role().name(), actor.orgId());
         Map<String, Object> snapshot = detached(sources.get(0).capture(orgId, framework, siteId, viewer));
         requireSnapshot(snapshot);

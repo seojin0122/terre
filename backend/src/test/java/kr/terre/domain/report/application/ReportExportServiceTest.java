@@ -78,6 +78,8 @@ class ReportExportServiceTest {
         when(access.context(any())).thenReturn(new IssueAccessService.Context(false, "FREE", false,
                 "AVAILABLE", List.of("FIRST"), 1));
         when(exporter.supports(ReportFormat.XLSX)).thenReturn(true);
+        // 기업 101 은 기본으로 사업장 1곳을 가진다. 이게 없으면 사업장 0곳 검사(#163)에 걸려 다른 생성 테스트가 막힌다.
+        when(sites.sitesOf(101)).thenReturn(List.of(new SiteAccess.SiteRef(501, "합성 사업장")));
         when(source.capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenReturn(snapshot());
         when(store.create(eq(101L), eq(11L), eq(ReportFormat.XLSX), eq("TNFD"), any(), anyMap()))
                 .thenReturn(queued);
@@ -176,6 +178,22 @@ class ReportExportServiceTest {
     }
 
     @Test
+    void organizationWithoutAnySiteCannotCreateReportBeforeSnapshotCapture() {
+        when(sites.sitesOf(101)).thenReturn(List.of());
+        when(exporter.supports(ReportFormat.PDF)).thenReturn(true);
+        for (Actor actor : List.of(corp, staff)) {
+            for (ReportFormat format : ReportFormat.values()) {
+                expect(ErrorCode.REPORT_EXPORT_NO_SITE,
+                        () -> service.create(actor, 101L, format, "TNFD", null));
+            }
+        }
+        verify(source, never()).capture(anyLong(), any(), any(), any());
+        verify(store, never()).create(anyLong(), anyLong(), any(), any(), any(), anyMap());
+        verifyNoInteractions(executor, worker, files);
+        assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+    }
+
+    @Test
     void queueRejectionRecordsFailureAfterCommit() {
         doThrow(new RejectedExecutionException("합성 대기열 포화")).when(executor).execute(any());
         service.create(corp, null, ReportFormat.XLSX, "TNFD", null);
@@ -206,6 +224,7 @@ class ReportExportServiceTest {
 
     @Test
     void completedReportReturnsStoredBytesAndSafeAttachmentMetadata() throws Exception {
+        when(sites.sitesOf(101)).thenReturn(List.of());
         var done = job(ReportStatus.DONE, "synthetic/path/71.xlsx");
         when(store.find(71)).thenReturn(Optional.of(done));
         byte[] content = {80, 75, 3, 4, 71};
@@ -214,7 +233,7 @@ class ReportExportServiceTest {
         assertThat(result.content()).containsExactly(content);
         assertThat(result.fileName()).isEqualTo("Terre_TNFD_2026-11-03_71.xlsx");
         assertThat(result.contentType()).isEqualTo("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        verifyNoInteractions(source, worker, executor);
+        verifyNoInteractions(source, worker, executor, sites);
     }
 
     @Test
