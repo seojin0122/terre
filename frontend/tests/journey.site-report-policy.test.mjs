@@ -43,7 +43,7 @@ function harness(name, props = {}, { me = corp, params = '', app = {}, get, post
   const context = createContext({
     exports: {}, React: { Fragment: 'fragment', createElement: (type, props, ...children) => jsx(type, { ...props,
       ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) }, props?.key) },
-    ApiError, URLSearchParams, Number, JSON, Promise, setTimeout,
+    ApiError, URLSearchParams, Number, JSON, Promise, setTimeout, PRIVATE_EVIDENCE: 'REPORT_PRIVATE_EVIDENCE',
     useState(initial) { const { index, value } = slot(() => typeof initial === 'function' ? initial() : initial); return [value, update => {
       const next = typeof update === 'function' ? update(h.slots[index]) : update;
       if (!Object.is(next, h.slots[index])) { h.slots[index] = next; h.dirty = true; }
@@ -202,6 +202,21 @@ test('summary 조회 실패는 실제 보고서 화면에서도 0곳 범위를 �
   await h.settle();
   const exports = h.find(node => node.type?.name === 'ExportButtons');
   assert.equal(exports.props.scope, null); assert.equal(exports.props.ready, false); h.unmount();
+});
+
+test('비공개 문서 근거로 막힌 보고서는 실패·다시 불러오기가 아니라 열람 제한 이유로 보인다', async () => {
+  const reason = '이 계정으로 열람할 수 없는 비공개 문서 근거가 포함되어 있어 보고서를 표시하지 않습니다.';
+  const h = harness('ReportContent', {}, { me: consultant, params: 'org=10', get: async path => {
+    if (path === '/frameworks') return [{ code: 'TNFD', indicator_count: 1 }];
+    if (path.startsWith('/projects/customers')) return [{ orgId: 10, name: '합성 기업' }];
+    if (path.startsWith('/reports/summary')) throw new ApiError(403, reason, 'REPORT_PRIVATE_EVIDENCE');
+    return [];
+  } });
+  await h.settle();
+  const empty = h.find(node => node.type === 'Empty' && node.props.desc === reason);
+  assert.equal(empty.props.title, '이 계정으로는 보고서를 볼 수 없습니다');
+  assert.equal(empty.props.action, undefined, '권한 제한은 다시 불러와도 같으므로 다시 불러오기를 두지 않는다');
+  h.unmount();
 });
 
 test('사업장이 없어도 이미 내보낸 보고서의 다운로드는 유지한다', async () => {
