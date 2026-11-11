@@ -234,7 +234,9 @@ export function LocationDetail({ a, compact = false, species }: { a: Assessment;
   const sm = a.summary;
   const ev = speciesEvidence(sm);
   const reasons = (sm.locationReasons ?? []).filter(t => !isSpeciesSentence(t, ev));
-  const near = a.spatial.nearest.filter(n => n.kind !== 'NATIONAL_PARK_3KM')[0];
+  // 목록을 남기지 않은 과거 진단은 '등록 자료 없음'과 다르다. 저장된 값을 바꾸지 않고 미기록으로 보인다
+  const nearRecorded = Array.isArray(a.spatial.nearest);
+  const near = a.spatial.nearest?.filter(n => n.kind !== 'NATIONAL_PARK_3KM')[0];
   const r = coreKm(a);
   // 보호지역 자료가 없던 진단: 서버는 0 · 아니요로 저장하지만, 모르는 것이므로 '데이터 없음'으로 보인다(기능명세 10행)
   const noLayer = sm.protectedLayerAvailable === false;
@@ -244,7 +246,7 @@ export function LocationDetail({ a, compact = false, species }: { a: Assessment;
       {species}
       {reasons.length > 0 && <ul className="reasons">{reasons.map((t, n) => <li key={n}>{t}</li>)}</ul>}
       {!compact && <div className="kvs plain" style={{ marginTop: 8 }}>
-        <div className="kv"><span>가장 가까운 민감지역</span><b>{noLayer ? '데이터 없음' : near ? `${near.name} ${km(near.distanceM)}` : `반경 ${r} km 내 등록 자료 없음`}</b></div>
+        <div className="kv"><span>가장 가까운 민감지역</span><b>{noLayer ? '데이터 없음' : !nearRecorded ? '당시 상세 미기록' : near ? `${near.name} ${km(near.distanceM)}` : `반경 ${r} km 내 등록 자료 없음`}</b></div>
         <div className="kv"><span>민감지역 안</span><b>{noLayer || sm.insideSensitive == null ? '데이터 없음' : sm.insideSensitive ? '예' : '아니요'}</b></div>
         <div className="kv"><span>반경 {r} km 민감지역</span><b>{noLayer ? '데이터 없음' : <>{count(sm.protectedWithinCore, '건')} <small>(지정 기준)</small></>}</b></div>
         <div className="kv"><span>반경 {r} km 보호종 기록</span><b>{ev.state === 'noData' ? '데이터 없음' : ev.state === 'none' && !sm.speciesWithinCore ? '기록 없음'

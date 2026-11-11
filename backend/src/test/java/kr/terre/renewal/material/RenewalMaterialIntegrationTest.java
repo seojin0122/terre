@@ -156,6 +156,30 @@ class RenewalMaterialIntegrationTest {
         assertThat(db.queryForObject("SELECT current_value FROM survey_summary WHERE material_id=88",String.class)).isEqualTo("2.0");
         assertThat(legacy.uploads(CORP).get(0).id()).isEqualTo(77);
     }
+    @Test void legacyRowsAtOldWidthsAndBlankUploadMetaImportWithoutLossOrFailure()throws Exception{
+        byte[] bytes=pdf("legacy wide rows");AttachmentStore.Stored stored=store.save(100,"pdf",new ByteArrayInputStream(bytes));
+        // V8 upload 는 형식 · 크기 · 지문이 비어 있을 수 있다
+        db.update("INSERT INTO upload(id,org_id,file_name,mime,size_bytes,storage_path,uploaded_by,sha256,uploaded_at) VALUES(78,100,'넓은조사.pdf',NULL,NULL,?,1000,NULL,now())",stored.storagePath());
+        String scope="범".repeat(3000);
+        db.update("INSERT INTO site_material(id,org_id,site_id,upload_id,type,report_year,survey_year_label,report_scope,page_count,revision,created_by,updated_by) VALUES(89,100,1,78,'POST_SURVEY',2024,'3차년도',?,1,1,1000,1000)",scope);
+        // V28 survey_summary 각 칸의 최대 폭
+        String item="항".repeat(300),period="기".repeat(300),base="1".repeat(2000),now="2".repeat(2000),unit="u".repeat(100),comp="준".repeat(2000),measures="조".repeat(10000),method="법".repeat(3000);
+        db.update("INSERT INTO survey_summary(material_id,ordinal,item,period,baseline_year,baseline_value,current_value,unit,compliance,measures,method,source_page) VALUES(89,1,?,?,2020,?,?,?,?,?,?,1)",item,period,base,now,unit,comp,measures,method);
+        var list=materials.listSite(CORP,1);assertThat(list).hasSize(1);
+        var imported=materials.detail(CORP,list.get(0).id(),null);
+        var row=imported.surveyRows().get(0);
+        assertThat(row.item()).isEqualTo(item);assertThat(row.period()).isEqualTo(period);
+        assertThat(row.baselineValue()).isEqualTo(base);assertThat(row.currentValue()).isEqualTo(now);
+        assertThat(row.unit()).isEqualTo(unit);assertThat(row.criterion()).isEqualTo(comp);
+        assertThat(row.actionTaken()).isEqualTo(measures);assertThat(row.method()).isEqualTo(method);
+        assertThat(imported.surveyScope()).isEqualTo(scope);
+        var file=imported.files().get(0);
+        assertThat(file.mime()).isEqualTo("application/pdf");assertThat(file.sizeBytes()).isEqualTo(bytes.length);
+        // 원본 upload · 요약 행은 바꾸지 않는다
+        assertThat(db.queryForObject("SELECT mime FROM upload WHERE id=78",String.class)).isNull();
+        assertThat(db.queryForObject("SELECT size_bytes FROM upload WHERE id=78",Long.class)).isNull();
+        assertThat(db.queryForObject("SELECT length(measures) FROM survey_summary WHERE material_id=89",Integer.class)).isEqualTo(10000);
+    }
     @Test void workerPersistsInspectionUnitCandidatesAndCompletionWithoutExternalModel()throws Exception{
         var d=document("분석 작업");long fileId=d.files().get(0).id();var file=materials.file(CORP,fileId);
         when(screening.inspect(file.storagePath(),file.sha256())).thenReturn(json.readTree("{\"pageCount\":1,\"pages\":[{\"page\":1,\"kind\":\"TEXT\",\"chars\":200,\"images\":0}]}"));

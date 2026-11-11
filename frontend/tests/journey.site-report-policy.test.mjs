@@ -19,6 +19,15 @@ function executable(path, names) {
 const siteCode = executable('../src/renewal/analysis/panels/LocateView.tsx', ['SiteView']);
 const reportCode = executable('../src/renewal/pages/Report.tsx', ['STATES', 'STATUSES', 'FLOW_KEYS', 'positiveId', 'reportScopeOf', 'evidenceOwner', 'clearFlow', 'reportUrl', 'byDisclosure', 'ReportContent', 'ExportButtons', 'ExportHistory', 'IndicatorItem']);
 const loadCode = executable('../src/renewal/lib/useLoad.ts', ['useLoad']);
+const coverageCode = executable('../src/renewal/pages/Diagnosis.tsx', ['CoverageBars']);
+// 요청 hook과 실제 대응률 화면을 연결하는 시험 어댑터. 캐시·오류 처리 규칙은 제품 함수를 그대로 실행한다.
+const coverageProbeCode = `function CoverageProbe() {
+  const result = useLoad(() => api.get('/reports/coverage'), []);
+  captureCoverage(result);
+  return React.createElement('section', null,
+    React.createElement('button', { onClick: result.reload }, '다시 확인'),
+    CoverageBars({ title: '합성 기업 대응률', rows: result.data, error: result.error, errorCode: result.errorCode }));
+}`;
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : !tree || typeof tree !== 'object' ? [] : [tree, ...nodes(tree.props?.children)];
 const text = tree => Array.isArray(tree) ? tree.map(text).join(' ') : tree == null || typeof tree === 'boolean' ? '' : typeof tree === 'object' ? text(tree.props?.children) : String(tree);
 const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -43,7 +52,7 @@ function harness(name, props = {}, { me = corp, params = '', app = {}, get, post
   const context = createContext({
     exports: {}, React: { Fragment: 'fragment', createElement: (type, props, ...children) => jsx(type, { ...props,
       ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) }, props?.key) },
-    ApiError, URLSearchParams, Number, JSON, Promise, setTimeout,
+    ApiError, URLSearchParams, Number, JSON, Promise, setTimeout, PRIVATE_EVIDENCE: 'REPORT_PRIVATE_EVIDENCE',
     useState(initial) { const { index, value } = slot(() => typeof initial === 'function' ? initial() : initial); return [value, update => {
       const next = typeof update === 'function' ? update(h.slots[index]) : update;
       if (!Object.is(next, h.slots[index])) { h.slots[index] = next; h.dirty = true; }
@@ -55,6 +64,7 @@ function harness(name, props = {}, { me = corp, params = '', app = {}, get, post
     },
     useCallback(fn, deps) { const { value } = slot(() => ({})); if (!same(value.deps, deps)) { value.deps = deps; value.fn = fn; } return value.fn; },
     useAuth: () => ({ me: h.me, setMe() {} }), useUI: () => h.ui, api: h.api,
+    captureCoverage: value => { h.coverage = value; },
     useMapView: () => ({ ...h.app, me: h.me, ui: h.ui }),
     useSearchParams: () => [h.params, update => { h.params = typeof update === 'function' ? update(h.params) : update; h.dirty = true; }],
     isSingleSiteRegion: () => false, byFw: () => 0, fwShort: value => value, canContinueJourney: () => true,
@@ -65,7 +75,7 @@ function harness(name, props = {}, { me = corp, params = '', app = {}, get, post
       'ConflictNotice', 'CrosswalkView', 'FrameworksModal', 'PlanModal', 'Spinner', 'LockIcon', 'DownloadIcon', 'EvidenceLine',
       'ExplanationBox', 'InputModal', 'DocPickerModal', 'ExplainModal', 'MaterialHint'].map(value => [value, value])),
   });
-  const component = runInContext(`${loadCode}\n${siteCode}\n${reportCode}\n${name};`, context);
+  const component = runInContext(`${loadCode}\n${siteCode}\n${reportCode}\n${coverageCode}\n${coverageProbeCode}\n${name};`, context);
   h.render = () => {
     for (let i = 0; i < 30; i++) {
       h.cursor = 0; h.dirty = false; h.tree = component(props);
@@ -202,6 +212,70 @@ test('summary 조회 실패는 실제 보고서 화면에서도 0곳 범위를 �
   await h.settle();
   const exports = h.find(node => node.type?.name === 'ExportButtons');
   assert.equal(exports.props.scope, null); assert.equal(exports.props.ready, false); h.unmount();
+});
+
+test('비공개 문서 근거로 막힌 보고서는 실패·다시 불러오기가 아니라 열람 제한 이유로 보인다', async () => {
+  const reason = '이 계정으로 열람할 수 없는 비공개 문서 근거가 포함되어 있어 보고서를 표시하지 않습니다.';
+  const h = harness('ReportContent', {}, { me: consultant, params: 'org=10', get: async path => {
+    if (path === '/frameworks') return [{ code: 'TNFD', indicator_count: 1 }];
+    if (path.startsWith('/projects/customers')) return [{ orgId: 10, name: '합성 기업' }];
+    if (path.startsWith('/reports/summary')) throw new ApiError(403, reason, 'REPORT_PRIVATE_EVIDENCE');
+    return [];
+  } });
+  await h.settle();
+  const empty = h.find(node => node.type === 'Empty' && node.props.desc === reason);
+  assert.equal(empty.props.title, '이 계정으로는 보고서를 볼 수 없습니다');
+  assert.equal(empty.props.action, undefined, '권한 제한은 다시 불러와도 같으므로 다시 불러오기를 두지 않는다');
+  h.unmount();
+});
+
+for (const [status, code, message] of [
+  [403, 'REPORT_PRIVATE_EVIDENCE', '이 계정으로 열람할 수 없는 비공개 문서 근거가 포함되어 있습니다.'],
+  [503, 'SERVICE_UNAVAILABLE', '잠시 후 다시 확인해 주세요.'],
+]) {
+  test(`대응률 성공 후 동일 범위 재조회가 ${status}이면 캐시 숫자를 숨기고 재성공 시 새 값으로 돌아온다`, async () => {
+    const previous = [{ framework: 'TNFD', name: 'TNFD', pct: 77, fulfilled: 77, total: 100 }];
+    const next = [{ framework: 'TNFD', name: 'TNFD', pct: 25, fulfilled: 1, total: 4 }];
+    let response = previous;
+    const h = harness('CoverageProbe', {}, { get: async () => {
+      if (response instanceof Error) throw response;
+      return response;
+    } });
+    try {
+      await h.settle();
+      assert.match(text(h.tree), /77\s*%/);
+      assert.match(text(h.tree), /77\s*\/\s*100/);
+      response = new ApiError(status, message, code);
+      h.button('다시 확인').props.onClick(); h.render(); await h.settle();
+      assert.equal(h.coverage.data, previous, '실제 hook이 같은 범위의 이전 data를 보존한 상태여야 한다');
+      assert.equal(h.coverage.errorCode, code);
+      assert.doesNotMatch(text(h.tree), /77\s*%|77\s*\/\s*100/);
+      const notice = h.find(node => node.props.role === 'status');
+      assert.ok(text(notice).includes(message));
+      if (status === 403) assert.doesNotMatch(text(notice), /대응률을 불러오지 못했습니다/);
+      else assert.match(text(notice), /대응률을 불러오지 못했습니다/);
+      response = next;
+      h.button('다시 확인').props.onClick(); h.render(); await h.settle();
+      assert.equal(h.coverage.error, null);
+      assert.match(text(h.tree), /25\s*%/);
+      assert.match(text(h.tree), /1\s*\/\s*4/);
+      assert.ok(!text(h.tree).includes(message));
+    } finally { h.unmount(); }
+  });
+}
+
+test('대응률 재조회가 정상 빈 목록이면 이전 숫자와 오류 안내, 임의의 0%를 표시하지 않는다', async () => {
+  let response = [{ framework: 'TNFD', pct: 77, fulfilled: 77, total: 100 }];
+  const h = harness('CoverageProbe', {}, { get: async () => response });
+  try {
+    await h.settle(); assert.match(text(h.tree), /77\s*%/);
+    response = [];
+    h.button('다시 확인').props.onClick(); h.render(); await h.settle();
+    assert.equal(h.coverage.data, response);
+    assert.equal(h.coverage.error, null);
+    assert.doesNotMatch(text(h.tree), /77\s*%|77\s*\/\s*100|0\s*%|대응률을 불러오지 못했습니다/);
+    assert.ok(!nodes(h.tree).some(node => node.props.role === 'status'));
+  } finally { h.unmount(); }
 });
 
 test('사업장이 없어도 이미 내보낸 보고서의 다운로드는 유지한다', async () => {

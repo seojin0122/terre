@@ -249,8 +249,9 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
         {rest.map((n, i) => <p key={i}>{n}</p>)}
         {c.reason && <p><b>AI 가 고른 이유</b> {c.reason}</p>}
       </details>}
+      {corp && def?.saveBlocked && <p className="note" role="note">{def.saveBlocked}</p>}
       {corp && <div className="btns left">
-        <button className="primary sm" disabled={!draft || opening} onClick={importDraft}>{opening ? <Spinner /> : null}근거 채우기</button>
+        <button className="primary sm" disabled={!draft || opening || !!def?.saveBlocked} onClick={importDraft}>{opening ? <Spinner /> : null}근거 채우기</button>
         <button className="ghost sm" onClick={async () => { await docai.dismiss(d.brief.id, c.ordinal, true).catch(ui.fail); reload(); }}>빼기</button>
       </div>}
     </div>

@@ -365,7 +365,8 @@ public class MaterialService {
             if (surveyRound == null || surveyRound < 1 || surveyRound > 200) throw new ApiException(HttpStatus.BAD_REQUEST, "차년도를 숫자로 입력해 주세요");
             String scope = surveyScope == null ? "" : surveyScope.trim();
             if (scope.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "보고서가 실제로 다루는 조사 범위를 입력해 주세요");
-            if (scope.length() > 1000) throw new ApiException(HttpStatus.BAD_REQUEST, "조사 범위는 1,000자 이내로 적어 주세요");
+            // 기존 자료(site_material.report_scope, 3000자)를 다시 올릴 때 거절하지 않도록 같은 폭을 받는다
+            if (scope.length() > 3000) throw new ApiException(HttpStatus.BAD_REQUEST, "조사 범위는 3,000자 이내로 적어 주세요");
             return new Reference(reportYear, surveyRound, scope, null);
         }
         if (MaterialKinds.DOCUMENT.equals(kind)) {
@@ -433,8 +434,13 @@ public class MaterialService {
         return head;
     }
 
+    /** 요약표 칸 폭. 기존 요약표(survey_summary, V28)에서 옮긴 행을 고칠 때 거절하지 않도록 같은 폭을 쓴다(V34) */
+    static final int ROW_ITEM_MAX = 300, ROW_PERIOD_MAX = 300, ROW_VALUE_MAX = 2000, ROW_UNIT_MAX = 100, ROW_CRITERION_MAX = 2000,
+            ROW_ACTION_MAX = 10000, ROW_METHOD_MAX = 3000;
+
     private SurveyRowRequest cleanRow(SurveyRowRequest r, long revisionId) {
-        String item = text(r.item(), 200), period = text(r.period(), 100), baseline = text(r.baselineValue(), 200), now = text(r.currentValue(), 200);
+        String item = text(r.item(), ROW_ITEM_MAX), period = text(r.period(), ROW_PERIOD_MAX),
+                baseline = text(r.baselineValue(), ROW_VALUE_MAX), now = text(r.currentValue(), ROW_VALUE_MAX);
         if (item == null) throw new ApiException(HttpStatus.BAD_REQUEST, "항목을 입력해 주세요");
         if (period == null) throw new ApiException(HttpStatus.BAD_REQUEST, "시기를 입력해 주세요");
         if (baseline == null && now == null) throw new ApiException(HttpStatus.BAD_REQUEST, "기준연도 값이나 현재 값 중 하나는 입력해 주세요");
@@ -443,8 +449,8 @@ public class MaterialService {
         if (r.sourcePage() == null || r.sourcePage() < 1) throw new ApiException(HttpStatus.BAD_REQUEST, "원본 쪽 번호를 입력해 주세요");
         boolean fileOk = r.sourceFileId() != null && repo.files(revisionId).stream().anyMatch(f -> f.id() == r.sourceFileId());
         if (!fileOk) throw new ApiException(HttpStatus.BAD_REQUEST, "원본 파일을 골라 주세요");
-        return new SurveyRowRequest(item, period, text(r.baselinePeriod(), 100), baseline, now, text(r.unit(), 40), text(r.criterion(), 300), met,
-                text(r.issueCause(), 2000), text(r.actionTaken(), 2000), text(r.method(), 2000), r.sourceFileId(), r.sourcePage());
+        return new SurveyRowRequest(item, period, text(r.baselinePeriod(), 100), baseline, now, text(r.unit(), ROW_UNIT_MAX), text(r.criterion(), ROW_CRITERION_MAX), met,
+                text(r.issueCause(), 2000), text(r.actionTaken(), ROW_ACTION_MAX), text(r.method(), ROW_METHOD_MAX), r.sourceFileId(), r.sourcePage());
     }
 
     private static String text(String value, int max) {

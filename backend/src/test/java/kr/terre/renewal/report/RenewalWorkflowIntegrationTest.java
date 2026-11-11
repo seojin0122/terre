@@ -425,7 +425,7 @@ class RenewalWorkflowIntegrationTest {
         // 현재 범위의 원문이 접근 불가하면 기존 보고서 API도 거절한다. 첨부와 명시 출처는 보존한다.
         assertThatThrownBy(() -> coverage.indicators(CORP,100,"TNFD",null))
                 .isInstanceOfSatisfying(kr.terre.global.exception.CustomException.class,
-                        error -> assertThat(error.getErrorCode()).isEqualTo(kr.terre.global.exception.ErrorCode.FORBIDDEN));
+                        error -> assertThat(error.getErrorCode()).isEqualTo(kr.terre.global.exception.ErrorCode.REPORT_PRIVATE_EVIDENCE));
         assertThat(db.queryForObject("SELECT material_file_id FROM rnw_evidence_source WHERE indicator_id=9102",Long.class)).isEqualTo(9003);
     }
 

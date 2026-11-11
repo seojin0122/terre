@@ -122,9 +122,9 @@ class ReportItemQueryServiceTest {
 		Long selected = wholeOrg ? null : 10L;
 
 		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, selected, null))
-				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.REPORT_PRIVATE_EVIDENCE);
 		assertThatThrownBy(() -> service.summary(consultant, "TNFD", 3L, selected))
-				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.REPORT_PRIVATE_EVIDENCE);
 	}
 
 	@Test
@@ -140,7 +140,7 @@ class ReportItemQueryServiceTest {
 		when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
 
 		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, 20L, null))
-				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.REPORT_PRIVATE_EVIDENCE);
 	}
 
 	@Test

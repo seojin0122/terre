@@ -1,5 +1,6 @@
 package kr.terre.renewal.docai;
 
+import kr.terre.domain.evidence.model.CompanyReviewRules;
 import kr.terre.renewal.RenewalProperties;
 import kr.terre.renewal.common.ApiException;
 import kr.terre.renewal.docai.DocAnalysisRepository.Run;
@@ -100,13 +101,14 @@ public class DocAnalysisService {
         List<IndicatorRow> rows = coverage.indicators(head.orgId(), framework, head.siteId());
         List<IndicatorRow> targets;
         if (req.indicatorIds() == null || req.indicatorIds().isEmpty()) {
-            targets = forKind(unmet(rows), head.kind());
+            targets = forKind(unmet(rows), head.kind(), framework);
         } else {
             Set<Long> want = Set.copyOf(req.indicatorIds());
             targets = rows.stream().filter(r -> want.contains(r.indicatorId()) && "corp".equals(r.rule())).toList();
             if (targets.size() != want.size()) throw new ApiException(HttpStatus.BAD_REQUEST, "고른 항목 중 기업 입력 항목이 아닌 것이 있습니다");
-            if (forKind(targets, head.kind()).size() != targets.size()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "MATERIAL_EVIDENCE_NOT_ALLOWED", "사후환경영향조사는 배출량 항목 근거로 쓰지 않습니다");
+            if (forKind(targets, head.kind(), framework).size() != targets.size()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "MATERIAL_EVIDENCE_NOT_ALLOWED",
+                        "사후환경영향조사는 등록 사업장의 사업장별 항목에만, 배출량이 아닌 항목에만 근거로 저장할 수 있습니다");
             }
         }
         if (targets.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "NO_TARGET", "찾을 미충족 항목이 없습니다");
@@ -121,7 +123,7 @@ public class DocAnalysisService {
             d.put("code", r.code());
             d.put("name", r.name());
             // 팀 엔진과 같이 요구자료 + 요약(수량 차원 · 매체 판정이 이 글을 읽는다)
-            d.put("requirements", (t[1] == null ? "" : t[1]) + '\n' + (t[2] == null ? "" : t[2]));
+            d.put("requirements", requirements(t));
             d.put("disclosure", r.disclosureName());
             d.put("inputType", r.inputType());
             d.put("siteScoped", r.siteScoped());
@@ -139,10 +141,30 @@ public class DocAnalysisService {
         return rows.stream().filter(r -> "corp".equals(r.rule()) && "OPEN".equals(r.status())).toList();
     }
 
-    /** 사후환경영향조사는 주변 농도라 배출량 항목을 찾지 않는다(저장도 막는다: EvidenceInputService) */
-    static List<IndicatorRow> forKind(List<IndicatorRow> rows, String kind) {
+    /**
+     * 사후환경영향조사에서 찾은 후보를 근거로 저장할 수 없는 이유. 없으면 null.
+     * 저장 규칙(MaterialAccessService.checkEvidenceLink, docs/site-material-surveys.md)과 같은 기준이다:
+     * 등록 사업장과 일치하는 사업장별 항목이어야 하고, 주변 환경 조사값을 배출량 항목 근거로 쓰지 않는다.
+     */
+    static String postEiaSaveBlock(String framework, String code, String name, String requirements, boolean siteScoped) {
+        if (!siteScoped) return "사후환경영향조사는 등록한 사업장의 사업장별 항목에만 근거로 저장할 수 있습니다";
+        if (MaterialEvidencePolicy.EMISSION_CODES.contains(code) || CompanyReviewRules.requiresEmissionQuantity(framework, code, name, requirements))
+            return "주변 환경 조사값은 오염물질 배출량 항목의 근거로 저장하지 않습니다";
+        return null;
+    }
+
+    /** 이 자료로 찾을 항목. 사후환경영향조사는 근거로 저장할 수 있는 항목만 남겨, 고를 수 있는데 저장은 막히는 일이 없게 한다 */
+    List<IndicatorRow> forKind(List<IndicatorRow> rows, String kind, String framework) {
         if (!MaterialKinds.POST_EIA.equals(kind)) return rows;
-        return rows.stream().filter(r -> !MaterialEvidencePolicy.EMISSION_CODES.contains(r.code())).toList();
+        Map<Long, String[]> texts = repo.indicatorTexts(rows.stream().map(IndicatorRow::indicatorId).toList());
+        return rows.stream().filter(r -> {
+            String[] t = texts.getOrDefault(r.indicatorId(), new String[]{framework, null, null});
+            return postEiaSaveBlock(t[0] == null ? framework : t[0], r.code(), r.name(), requirements(t), r.siteScoped()) == null;
+        }).toList();
+    }
+
+    private static String requirements(String[] t) {
+        return (t[1] == null ? "" : t[1]) + '\n' + (t[2] == null ? "" : t[2]);
     }
 
     public record Target(long id, String code, String name, String inputType) {
@@ -156,13 +178,32 @@ public class DocAnalysisService {
                 .filter(h -> !h.archived() && MaterialAccess.canRead(actor, h.orgId(), h.kind()))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
         if (framework == null || framework.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "공시 기준을 골라 주세요");
-        return forKind(unmet(coverage.indicators(head.orgId(), framework.trim(), head.siteId())), head.kind()).stream()
+        return forKind(unmet(coverage.indicators(head.orgId(), framework.trim(), head.siteId())), head.kind(), framework.trim()).stream()
                 .map(r -> new Target(r.indicatorId(), r.code(), r.name(), r.inputType())).toList();
     }
 
     public DocAnalysisViews.Detail detail(Actor actor, long id) {
         Run run = readable(actor, id);
-        return DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id), repo.pendingOcr(id), json);
+        DocAnalysisViews.Detail detail = DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id), repo.pendingOcr(id), json);
+        // 예전에 맡긴 사후조사 분석에는 지금 저장할 수 없는 항목(기업 공통 · 배출량)이 남아 있을 수 있다.
+        // 결과는 바꾸지 않고, 화면이 근거 채우기를 막고 이유를 보이도록 항목에 표시만 붙인다
+        if (MaterialKinds.POST_EIA.equals(run.materialKind())) markSaveBlocks(detail.indicators(), run.framework());
+        return detail;
+    }
+
+    static void markSaveBlocks(JsonNode indicators, String framework) {
+        if (indicators == null || !indicators.isArray()) return;
+        for (JsonNode def : indicators) {
+            if (!(def instanceof tools.jackson.databind.node.ObjectNode o)) continue;
+            String fw = o.hasNonNull("framework") ? o.get("framework").asString() : framework;
+            String block = postEiaSaveBlock(fw, str(o, "code"), str(o, "name"), str(o, "requirements"),
+                    o.hasNonNull("siteScoped") && o.get("siteScoped").asBoolean());
+            if (block != null) o.put("saveBlocked", block);
+        }
+    }
+
+    private static String str(JsonNode o, String field) {
+        return o.hasNonNull(field) ? o.get(field).asString() : "";
     }
 
     public List<DocAnalysisViews.Brief> active(Actor actor) {

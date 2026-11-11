@@ -27,7 +27,11 @@ export interface CandidateView {
   statementKind: StatementKind; period: string | null; scope: string | null; measurements: Measurement[]; ranges: RangeView[];
   source: 'TEXT' | 'IMAGE'; checkState: CheckState; regions: Box[]; ocrReading: string | null; reviewNotes: string[]; dismissed: boolean;
 }
-export interface IndicatorDef { id: number; framework: string; code: string; name: string; requirements: string; disclosure: string | null; inputType: string | null; siteScoped: boolean }
+export interface IndicatorDef {
+  id: number; framework: string; code: string; name: string; requirements: string; disclosure: string | null; inputType: string | null; siteScoped: boolean;
+  /** 사후환경영향조사 분석에서 이 항목에는 근거로 저장할 수 없는 이유(기업 공통 · 배출량). 서버 저장 규칙과 같다 */
+  saveBlocked?: string;
+}
 export interface Detail {
   brief: Brief; indicators: IndicatorDef[]; pages: PageView[]; units: UnitView[]; candidates: CandidateView[];
   usage: { calls: number; inputTokens: number; outputTokens: number }; attempts: number; analyzerVersion: string;

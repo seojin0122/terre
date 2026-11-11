@@ -67,7 +67,10 @@ public class LegacyMaterialBridge {
                 }catch(java.io.IOException e){throw new ApiException(HttpStatus.CONFLICT,"기존 원본 지문을 확인하지 못했습니다");}
             }
             String role="POST_EIA".equals(kind)?"ORIGINAL":name.toLowerCase(Locale.ROOT).endsWith(".xlsx")?"SOURCE_XLSX":"VIEW_PDF";
-            long file=materials.insertFile(rev,role,name,(String)row.get("mime"),((Number)row.get("size_bytes")).longValue(),sha,key);
+            // 기존 upload 의 형식 · 크기는 비어 있을 수 있다(V8). 원본 행은 그대로 두고, 새 표에는 이름 · 저장된 파일로 확인한 값을 넣는다
+            String mime=row.get("mime") instanceof String m && !m.isBlank()?m:mimeOf(name);
+            long size=row.get("size_bytes") instanceof Number n?n.longValue():storedSize(key);
+            long file=materials.insertFile(rev,role,name,mime,size,sha,key);
             db.update("UPDATE rnw_material_file SET upload_id=? WHERE id=?",row.get("upload_id"),file);
             if("POST_EIA".equals(kind)) db.update("""
                 INSERT INTO rnw_material_survey_row(revision_id,item,period,baseline_period,baseline_value,current_value,unit,
@@ -78,6 +81,19 @@ public class LegacyMaterialBridge {
             db.update("UPDATE rnw_material SET legacy_material_id=?,legacy_survey_year_label=?,created_at=? WHERE id=?",oldId,label,row.get("created_at"),id);
             materials.setCurrent(id,rev);
         }
+    }
+
+    static String mimeOf(String fileName) {
+        String n=fileName==null?"":fileName.toLowerCase(Locale.ROOT);
+        if(n.endsWith(".pdf")) return "application/pdf";
+        if(n.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        return "application/octet-stream";
+    }
+
+    private long storedSize(String key) {
+        try(var local=store.open(key).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,"기존 원본 파일을 찾을 수 없습니다"))) {
+            return java.nio.file.Files.size(local.path());
+        }catch(java.io.IOException e){throw new ApiException(HttpStatus.CONFLICT,"기존 원본 크기를 확인하지 못했습니다");}
     }
 
     /** Returns a native upload ID without copying bytes or using another company's source. */

@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { api, type ActionGroup, type ActionSort, type Assessment, type Framework, type ReportSummary } from '../lib/api';
+import { api, PRIVATE_EVIDENCE, type ActionGroup, type ActionSort, type Assessment, type Framework, type ReportSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { byFw, fwShort, GROUP_NAME, Src, Term, VERIF } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
@@ -181,6 +181,7 @@ function ActionFor({ siteId, siteName, orgId, picker }: { siteId: number; siteNa
                 <div className="ad-prep-h"><h3>준비 자료</h3>
                   <select id="preparation-fw" className="sel" aria-label="준비할 공시 기준" value={fw ?? ''} onChange={e => setSp(p => { p.set('fw', e.target.value); p.delete('evidence'); return p; })}>{available.map(f => <option key={f} value={f}>{fwShort(f)}</option>)}</select></div>
                 {reportData ? <PreparationGuide key={`${fw}:${siteId}`} report={reportData} siteId={siteId} onOpenEvidence={r => navigate(journeyUrl('/report', { ...context, evidenceId: r.indicatorId }))} />
+                  : report.errorCode === PRIVATE_EVIDENCE ? <Empty icon="file" title="이 계정으로는 공시 준비 항목을 볼 수 없습니다" desc={report.error ?? ''} />
                   : report.error || fws.error ? <Empty title="공시 준비 항목을 불러오지 못했습니다" desc={report.error ?? fws.error ?? ''} action={<button className="mini" onClick={() => { report.reload(); fws.reload(); }}>다시 불러오기</button>} /> : <Loading cards={1} />}
               </div>
             </> : <div className="act-empty"><b>활동을 선택하세요</b><span>설명과 난이도, 공시 준비 자료를 확인할 수 있습니다.</span></div>}

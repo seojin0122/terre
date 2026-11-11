@@ -10,7 +10,7 @@
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "npm run test:scale && npm run test:isic && npm run test:diagnosis && npm run test:map && npm run test:projects && npm run test:hex && npm run test:action && npm run test:isic5 && npm run test:journey && npm run test:frameworks && npm run test:settings && npm run test:report && npm run test:pdf && npm run test:renewal",
-    "test:renewal": "node --experimental-strip-types --test tests/renewalHttpClient.test.mjs tests/authSession.test.mjs tests/renewalDateTime.test.mjs",
+    "test:renewal": "node --experimental-strip-types --test tests/renewalHttpClient.test.mjs tests/authSession.test.mjs tests/renewalDateTime.test.mjs tests/renewalAppVersion.test.mjs tests/renewalDiagnosisNearest.test.mjs tests/renewalDiagnosisRun.test.mjs tests/renewalUploadResume.test.mjs",
     "test:pdf": "node --experimental-strip-types --test tests/pdfAnalysis.test.mjs tests/pdfAnalysis.mock.test.mjs tests/pdfAnalysis.render.test.mjs tests/pdfAnalysis.form.test.mjs tests/pdfAnalysis.review.test.mjs tests/pdfAnalysis.history.test.mjs",
     "test:report": "node --experimental-strip-types --test tests/reportLeap.test.mjs tests/reportDownload.test.mjs tests/reportCrosswalk.render.test.mjs",
     "test:journey": "node --experimental-strip-types --test --test-concurrency=1 tests/journey*.test.mjs",

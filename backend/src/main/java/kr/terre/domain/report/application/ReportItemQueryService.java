@@ -210,7 +210,7 @@ public class ReportItemQueryService {
 		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
 				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
 				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
-		if (privateEvidence) throw new CustomException(ErrorCode.FORBIDDEN);
+		if (privateEvidence) throw new CustomException(ErrorCode.REPORT_PRIVATE_EVIDENCE);
 		return items;
 	}
 

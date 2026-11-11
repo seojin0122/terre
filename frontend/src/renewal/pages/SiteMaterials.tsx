@@ -313,25 +313,25 @@ function SurveyRowModal({ id, files, row, onDone }: { id: number; files: Materia
     <>
       <h3>{row ? '요약표 행 고치기' : '요약표 행 추가'}</h3>
       <p className="s">항목 · 시기마다 한 행입니다.</p>
-      <div className="field"><label htmlFor="srItem">항목</label><input className="inp" id="srItem" list="srItems" maxLength={200} value={f.item} onChange={set('item')} />
+      <div className="field"><label htmlFor="srItem">항목</label><input className="inp" id="srItem" list="srItems" maxLength={300} value={f.item} onChange={set('item')} />
         <datalist id="srItems">{SURVEY_ITEMS.map(x => <option key={x} value={x} />)}</datalist></div>
       <div className="row2">
-        <div className="field"><label htmlFor="srBase">기준연도 값 <small>평가서 · GRI 101-7-a</small></label><input className="inp" id="srBase" maxLength={200} value={f.baselineValue} onChange={set('baselineValue')} /></div>
+        <div className="field"><label htmlFor="srBase">기준연도 값 <small>평가서 · GRI 101-7-a</small></label><input className="inp" id="srBase" maxLength={2000} value={f.baselineValue} onChange={set('baselineValue')} /></div>
         <div className="field"><label htmlFor="srBasePeriod">기준 시기 <small>선택</small></label><input className="inp" id="srBasePeriod" maxLength={100} value={f.baselinePeriod} onChange={set('baselinePeriod')} /></div>
       </div>
       <div className="row2">
-        <div className="field"><label htmlFor="srNow">현재 값 <small>사후조사 결과</small></label><input className="inp" id="srNow" maxLength={200} value={f.currentValue} onChange={set('currentValue')} /></div>
-        <div className="field"><label htmlFor="srPeriod">조사 시기</label><input className="inp" id="srPeriod" maxLength={100} placeholder="예: 운영시 2단계 2025년 상반기" value={f.period} onChange={set('period')} /></div>
+        <div className="field"><label htmlFor="srNow">현재 값 <small>사후조사 결과</small></label><input className="inp" id="srNow" maxLength={2000} value={f.currentValue} onChange={set('currentValue')} /></div>
+        <div className="field"><label htmlFor="srPeriod">조사 시기</label><input className="inp" id="srPeriod" maxLength={300} placeholder="예: 운영시 2단계 2025년 상반기" value={f.period} onChange={set('period')} /></div>
       </div>
       <div className="row2">
-        <div className="field"><label htmlFor="srUnit">단위 <small>선택</small></label><input className="inp" id="srUnit" maxLength={40} value={f.unit} onChange={set('unit')} /></div>
-        <div className="field"><label htmlFor="srCrit">기준 <small>선택</small></label><input className="inp" id="srCrit" maxLength={300} value={f.criterion} onChange={set('criterion')} /></div>
+        <div className="field"><label htmlFor="srUnit">단위 <small>선택</small></label><input className="inp" id="srUnit" maxLength={100} value={f.unit} onChange={set('unit')} /></div>
+        <div className="field"><label htmlFor="srCrit">기준 <small>선택</small></label><input className="inp" id="srCrit" maxLength={2000} value={f.criterion} onChange={set('criterion')} /></div>
       </div>
       <div className="field"><label htmlFor="srMet">기준 만족 여부 <small>GRI 101-7-b</small></label>
         <select className="sel" id="srMet" value={f.criterionMet} onChange={set('criterionMet')}>{(Object.keys(CRITERION_TEXT) as CriterionMet[]).map(k => <option key={k} value={k}>{CRITERION_TEXT[k]}</option>)}</select></div>
       <div className="field"><label htmlFor="srCause">문제점 발생요인 <small>선택</small></label><textarea className="inp" id="srCause" rows={2} maxLength={2000} value={f.issueCause} onChange={set('issueCause')} /></div>
-      <div className="field"><label htmlFor="srAct">조치사항 · 저감대책 <small>선택</small></label><textarea className="inp" id="srAct" rows={2} maxLength={2000} value={f.actionTaken} onChange={set('actionTaken')} /></div>
-      <div className="field"><label htmlFor="srMethod">조사 · 분석 방법 <small>선택</small></label><textarea className="inp" id="srMethod" rows={2} maxLength={2000} value={f.method} onChange={set('method')} /></div>
+      <div className="field"><label htmlFor="srAct">조치사항 · 저감대책 <small>선택</small></label><textarea className="inp" id="srAct" rows={2} maxLength={10000} value={f.actionTaken} onChange={set('actionTaken')} /></div>
+      <div className="field"><label htmlFor="srMethod">조사 · 분석 방법 <small>선택</small></label><textarea className="inp" id="srMethod" rows={2} maxLength={3000} value={f.method} onChange={set('method')} /></div>
       <div className="row2">
         <div className="field"><label htmlFor="srFile">원본 파일</label>
           <select className="sel" id="srFile" value={f.sourceFileId} onChange={set('sourceFileId')}>{files.map(x => <option key={x.id} value={x.id}>{x.fileName}</option>)}</select></div>
@@ -484,7 +484,7 @@ function ReferenceModal({ id, d, onDone }: { id: number; d: MaterialDetail; onDo
         <div className="field"><label htmlFor="mrYear">보고 연도</label><input className="inp" id="mrYear" inputMode="numeric" value={year} onChange={e => setYear(e.target.value)} /></div>
         <div className="field"><label htmlFor="mrRound">차년도</label><input className="inp" id="mrRound" inputMode="numeric" value={round} onChange={e => setRound(e.target.value)} /></div>
       </div>
-      <div className="field"><label htmlFor="mrScope">실제 조사 범위</label><textarea className="inp" id="mrScope" rows={3} maxLength={1000} value={scope} onChange={e => setScope(e.target.value)} /></div>
+      <div className="field"><label htmlFor="mrScope">실제 조사 범위</label><textarea className="inp" id="mrScope" rows={3} maxLength={3000} value={scope} onChange={e => setScope(e.target.value)} /></div>
       <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button><button className="primary" disabled={busy || !/^\d{4}$/.test(year) || !/^\d+$/.test(round) || !scope.trim()} onClick={() => void save()}>저장</button></div>
     </>
   );
@@ -583,7 +583,7 @@ function RegisterModal({ kind, site, material, materialId, onDone }: { kind: Mat
           <div className="field"><label htmlFor="mYear">보고 연도</label><input className="inp" id="mYear" inputMode="numeric" placeholder="예: 2025" value={year} onChange={e => setYear(e.target.value)} /></div>
           <div className="field"><label htmlFor="mRound">차년도</label><input className="inp" id="mRound" inputMode="numeric" placeholder="예: 3" value={round} onChange={e => setRound(e.target.value)} /></div>
         </div>
-        <div className="field"><label htmlFor="mScope">실제 조사 범위 <small>보고서가 다루는 사업지구 등</small></label><textarea className="inp" id="mScope" rows={2} maxLength={1000} value={scope} onChange={e => setScope(e.target.value)} /></div>
+        <div className="field"><label htmlFor="mScope">실제 조사 범위 <small>보고서가 다루는 사업지구 등</small></label><textarea className="inp" id="mScope" rows={2} maxLength={3000} value={scope} onChange={e => setScope(e.target.value)} /></div>
       </> : doc ? <>
         {!material && <div className="field"><label htmlFor="mTitle">제목 <small>비우면 파일 이름으로</small></label>
           <input className="inp" id="mTitle" maxLength={300} placeholder="예: 2025 지속가능경영보고서" value={title} onChange={e => setTitle(e.target.value)} /></div>}

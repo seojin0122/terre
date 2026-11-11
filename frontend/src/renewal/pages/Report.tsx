@@ -4,7 +4,7 @@
 import { DocPickerModal } from '../components/DocRequest';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, ApiError, type ActionGroup, type Assessment, type CrosswalkRow, type Customer, type EvState, type EvStatus, type ExportRow, type Framework, type IndicatorRow, type ReportScope, type ReportSummary, type Site } from '../lib/api';
+import { api, ApiError, PRIVATE_EVIDENCE, type ActionGroup, type Assessment, type CrosswalkRow, type Customer, type EvState, type EvStatus, type ExportRow, type Framework, type IndicatorRow, type ReportScope, type ReportSummary, type Site } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { byFw, DownloadIcon, EV_CSS, EV_NAME, EV_SOURCE, EXPLAIN_NAME, fwShort, LockIcon, Src, STATUS_CSS, STATUS_NAME, Term } from '../lib/format';
 import { infoHint } from '../lib/term';
@@ -256,6 +256,8 @@ function ReportContent() {
         : exportView ? <ExportHistory orgQ={orgQ} />
         : documentView ? <DocumentEntry corp={corp} siteId={reportScope.siteId ?? siteId} siteName={r?.scope.siteName} />
         : !r ? (rep.loading ? <Loading cards={1} />
+        // 비공개 문서 근거가 있어 이 계정에 보이지 않는 보고서: 실패가 아니라 열람 제한이라 다시 불러오기를 두지 않는다
+        : rep.errorCode === PRIVATE_EVIDENCE ? <Empty icon="file" title="이 계정으로는 보고서를 볼 수 없습니다" desc={rep.error ?? ''} />
         : <Empty icon="chat" title="보고서를 불러오지 못했습니다" desc={rep.error ?? ''} action={<button className="mini" onClick={rep.reload}>다시 불러오기</button>} />) : <>
         <section className="report-summary" aria-label="공시 준비 요약">
           {r.total ? <Hero big={r.fulfilled} unit={`/${r.total}개 충족`} tone="good"

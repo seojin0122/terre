@@ -6,6 +6,8 @@ const client = createHttpClient();
 const call = client.request;
 export const setUnauthorizedHandler = client.setUnauthorizedHandler;
 export const setSessionChangeHandler = client.setSessionChangeHandler;
+/** 보고서 조회 범위에 이 계정이 볼 수 없는 비공개 문서 근거가 있을 때 서버가 주는 오류 코드(권한은 그대로, 이유만 구분) */
+export const PRIVATE_EVIDENCE = 'REPORT_PRIVATE_EVIDENCE';
 
 let metaCache: Promise<Meta> | null = null;
 /** 서비스 정보(출처 · 그룹 기준 · 분석 반경 · 첫 설정 선택지). 한 번 받아 두고 같이 쓴다 */
@@ -255,7 +257,8 @@ export interface Assessment {
   legend: Legend;
   settingsId?: string | null;
   spatial: { lat: number; lng: number; region: { code: string; fullName: string } | null; coastDistanceM: number | null;
-    nearest: { kind: string; kindName: string; name: string; distanceM: number }[] };
+    /** null: 이 진단을 저장할 때 가까운 민감지역 목록을 남기지 않았다(2026-11-05 이전 진단). '없음'이 아니다 */
+    nearest: { kind: string; kindName: string; name: string; distanceM: number }[] | null };
   pressures: Pressure[]; issues: Issue[];
   /** 무료 이용에서 내용을 여는 이슈 수 · 그룹(빈 목록이면 그룹을 가리지 않음). 잠금이 없으면 null */
   issueLimit: number | null; issueGroups: GroupCode[] | null;
