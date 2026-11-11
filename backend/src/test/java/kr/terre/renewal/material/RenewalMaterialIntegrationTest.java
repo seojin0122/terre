@@ -102,7 +102,9 @@ class RenewalMaterialIntegrationTest {
     }
     @Test void projectedNativeSourceIsStableAndHistoricalBytesSurviveLibraryDelete()throws Exception{
         var d=document("역사 보존");long fileId=d.files().get(0).id();var original=materials.file(CORP,fileId);
+        assertThat(d.files().get(0).uploadId()).isNull();
         var linked=materials.evidenceFile(CORP,fileId);assertThat(materials.evidenceFile(CORP,fileId).uploadId()).isEqualTo(linked.uploadId());
+        assertThat(materials.detail(CORP,d.summary().id(),null).files().get(0).uploadId()).isEqualTo(linked.uploadId());
         assertThat(db.queryForObject("SELECT storage_path FROM upload WHERE id=?",String.class,linked.uploadId())).isEqualTo(original.storagePath());
         nativePolicy.checkUploadRead(CORP.toNative(),linked.uploadId());
         assertThatThrownBy(()->nativePolicy.checkUploadRead(OTHER.toNative(),linked.uploadId())).isInstanceOf(RuntimeException.class);
@@ -149,6 +151,7 @@ class RenewalMaterialIntegrationTest {
         var imported=materials.detail(CORP,list.get(0).id(),null);
         assertThat(imported.surveyRows()).hasSize(1);assertThat(imported.surveyRows().get(0).currentValue()).isEqualTo("2.0");
         assertThat(imported.files().get(0).fileName()).isEqualTo("기존조사.pdf");
+        assertThat(imported.files().get(0).uploadId()).isEqualTo(77);
         assertThat(db.queryForObject("SELECT survey_year_label FROM site_material WHERE id=88",String.class)).isEqualTo("2차년도");
         assertThat(db.queryForObject("SELECT current_value FROM survey_summary WHERE material_id=88",String.class)).isEqualTo("2.0");
         assertThat(legacy.uploads(CORP).get(0).id()).isEqualTo(77);

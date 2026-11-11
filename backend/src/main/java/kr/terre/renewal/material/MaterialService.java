@@ -65,13 +65,15 @@ public class MaterialService {
     private final MaterialExtractors extractors;
     private final kr.terre.global.storage.AttachmentStore store;
     private final LegacyMaterialBridge legacy;
+    private final MaterialEvidenceService evidence;
 
-    public MaterialService(MaterialRepository repo, RenewalSiteAccess sites, MaterialExtractors extractors, kr.terre.global.storage.AttachmentStore store, LegacyMaterialBridge legacy) {
+    public MaterialService(MaterialRepository repo, RenewalSiteAccess sites, MaterialExtractors extractors, kr.terre.global.storage.AttachmentStore store, LegacyMaterialBridge legacy, MaterialEvidenceService evidence) {
         this.repo = repo;
         this.sites = sites;
         this.extractors = extractors;
         this.store = store;
         this.legacy = legacy;
+        this.evidence = evidence;
     }
 
     public List<MaterialSummary> listSite(Actor actor, long siteId) {
@@ -113,7 +115,7 @@ public class MaterialService {
         boolean editable = actor.isCorp() && !head.archived() && head.currentRevisionId() != null && head.currentRevisionId() == revisionId;
         List<String> notes = r.extractNotes() == null || r.extractNotes().isBlank() ? List.of() : Arrays.asList(r.extractNotes().split("\n"));
         return new MaterialDetail(summary, editable, r.id(), r.revisionNo(), r.reportYear(), r.surveyRound(), r.surveyScope(), r.referenceDate(), r.status(),
-                r.extractMessage(), r.mappingVersion(), notes, repo.files(r.id()), repo.values(r.id()), repo.surveyRows(r.id()), repo.revisions(head.id(), head.currentRevisionId()));
+                r.extractMessage(), r.mappingVersion(), notes, repo.files(r.id()), repo.values(r.id()), repo.surveyRows(r.id()), repo.revisions(head.id(), head.currentRevisionId()), evidence.links(actor, head));
     }
 
     @Transactional

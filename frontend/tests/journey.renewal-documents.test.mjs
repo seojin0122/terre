@@ -1,0 +1,390 @@
+// 실제 리뉴얼 컴포넌트와 useLoad를 실행한다. hooks·라우터·HTTP·지연 분석 패널은 대역이며 DOM/실서버 검사는 아니다.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const key = Symbol.for('terre.test.journey.renewal-documents');
+const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+const CACHE_PREFIX = 'terre-renewal-documents-test-';
+let server, cacheDir, active, current, components, ApiError;
+const harnesses = [];
+const same = (a, b) => a && b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+const slot = initial => {
+  assert.ok(active, 'hook은 컴포넌트 안에서 실행한다');
+  const owner = active, index = owner.cursor++;
+  if (index >= owner.slots.length) owner.slots[index] = initial();
+  return { owner, index, value: owner.slots[index] };
+};
+const bridge = {
+  useState(initial) {
+    const { owner, index, value } = slot(() => typeof initial === 'function' ? initial() : initial);
+    return [value, update => {
+      const next = typeof update === 'function' ? update(owner.slots[index]) : update;
+      if (!Object.is(next, owner.slots[index])) { owner.slots[index] = next; owner.harness.dirty = true; }
+    }];
+  },
+  useRef(initial) { return slot(() => ({ current: initial })).value; },
+  useMemo(fn, deps) {
+    const memo = slot(() => ({ deps: undefined })).value;
+    if (!same(memo.deps, deps)) { memo.deps = deps; memo.value = fn(); }
+    return memo.value;
+  },
+  useCallback(fn, deps) { return bridge.useMemo(() => fn, deps); },
+  useEffect(fn, deps) {
+    const { owner, value } = slot(() => ({ deps: undefined, cleanup: null }));
+    if (same(value.deps, deps)) return;
+    value.deps = deps;
+    owner.harness.effects.push(() => { value.cleanup?.(); value.cleanup = fn(); });
+  },
+  useSearchParams() {
+    const h = current;
+    h.setParams ??= update => {
+      const params = new URLSearchParams(typeof update === 'function' ? update(new URLSearchParams(h.params)) : update);
+      if (params.toString() !== h.params.toString()) { h.params = params; h.dirty = true; }
+    };
+    return [new URLSearchParams(h.params), h.setParams];
+  },
+  get me() { return current.me; },
+  get sites() { return current.sites; },
+  get params() { return current.routeParams; },
+  get ui() { return current.ui; },
+  get api() { return current.api; },
+  navigate(to) { current.navigations.push(to); },
+};
+
+before(async () => {
+  cacheDir = await mkdtemp(join(tmpdir(), CACHE_PREFIX));
+  Object.defineProperty(globalThis, key, { configurable: true, value: bridge });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { title: '' } });
+  const ref = "globalThis[Symbol.for('terre.test.journey.renewal-documents')]";
+  const modules = {
+    react: `const h=${ref}; export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useMemo=(...a)=>h.useMemo(...a),useCallback=(...a)=>h.useCallback(...a),useEffect=(...a)=>h.useEffect(...a),useId=()=>h.useRef('synthetic-id').current; export const lazy=()=>props=>({type:'analysis-panel',props}),Suspense='suspense';`,
+    jsx: `export const Fragment=Symbol.for('react.fragment'); export const jsxDEV=(type,props,key)=>({type,props,key}),jsx=jsxDEV,jsxs=jsxDEV;`,
+    router: `const h=${ref}; export const Link=({to,...props})=>({type:'a',props:{...props,href:to}}),useSearchParams=()=>h.useSearchParams(),useParams=()=>h.params,useNavigate=()=>to=>h.navigate(to),useLocation=()=>({pathname:'/materials'}),matchPath=()=>false,Routes='routes',Route='route',Outlet='outlet',Navigate='navigate';`,
+    api: `const h=${ref}; export class ApiError extends Error { constructor(message,status=403){super(message);this.status=status;} } export const api=Object.fromEntries(['get','post','put','patch','del','download','putBytes','assertCurrent'].map(k=>[k,(...a)=>h.api[k](...a)]));`,
+    auth: `const h=${ref}; export const useAuth=()=>({me:h.me,checked:true}),homeOf=role=>role==='ADMIN'?'/admin/users':'/home';`,
+    ui: `export const useUI=()=>${ref}.ui;`,
+    bound: `export const useBoundApi=()=>${ref}.api;`,
+    shell: `export const Shell='shell',PageHead=({title,desc,crumb,right})=>({type:'header',props:{children:[crumb,title,desc,right]}});`,
+    common: `export const Loading=({error})=>({type:'loading',props:{children:error??'불러오는 중'}}),Empty=({title,desc,action})=>({type:'empty',props:{children:[title,desc,action]}}),Spinner=()=>null,LockNote=()=>null;`,
+    sites: `const h=${ref}; export const useSites=()=>({list:{data:h.sites},sites:h.sites,site:h.sites[0],choose(){}}),SitePicker=()=>null;`,
+    format: `export const byFw=()=>[],fwShort=x=>x,Src=({source})=>({type:'source',props:{children:source}}),DownloadIcon=()=>null,LockIcon=()=>null,Term=()=>null,EV_CSS={},EV_NAME={},EV_SOURCE={},EXPLAIN_NAME={},STATUS_CSS={},STATUS_NAME={};`,
+    misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({}),infoHint=()=>({});`,
+  };
+  const appPages = {
+    './pages/Login': 'Login', './pages/Welcome': 'PendingApproval,Welcome', './pages/Diagnosis': 'Diagnosis',
+    './pages/Action': 'Action', './lib/panel': 'InPanel', './pages/Projects': 'ProjectDetailPage,Projects',
+    './pages/admin/Users': 'AdminUsers', './pages/Monitoring': 'Monitoring,MonitoringReport', './pages/Review': 'Review',
+    './pages/admin/Layers': 'AdminLayers', './pages/admin/Reference': 'AdminReference', './pages/admin/Materials': 'AdminMaterials',
+    './pages/admin/Tables': 'AdminTables', './pages/admin/Uploads': 'AdminUploads', './pages/admin/Settings': 'AdminSettings',
+    './pages/Legal': 'NotFound,Privacy,Terms', './pages/Home': 'Home', './pages/DocAnalysis': 'DocAnalysis',
+  };
+  const moduleId = name => `\0renewal-documents-${name}`;
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)), cacheDir, configFile: false, envDir: false, logLevel: 'silent',
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false }, appType: 'custom',
+    ssr: { noExternal: ['react', 'react-router'] },
+    plugins: [{ name: 'renewal-documents-hook-test', enforce: 'pre',
+      resolveId(id, importer) {
+        if (id === 'react') return moduleId('react');
+        if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') return moduleId('jsx');
+        if (id === 'react-router') return moduleId('router');
+        const from = importer?.replaceAll('\\', '/');
+        if (!from?.includes('/src/renewal/')) return;
+        if (from.endsWith('/renewal/App.tsx') && appPages[id]) return moduleId(`page:${id}`);
+        const target = resolvePath(dirname(from), id).replaceAll('\\', '/');
+        if (target.endsWith('/renewal/lib/api')) return moduleId('api');
+        if (target.endsWith('/renewal/lib/auth')) return moduleId('auth');
+        if (target.endsWith('/renewal/lib/ui')) return moduleId('ui');
+        if (target.endsWith('/renewal/lib/useBoundApi')) return moduleId('bound');
+        if (target.endsWith('/renewal/layout/Shell')) return moduleId('shell');
+        if (target.endsWith('/renewal/components/Common')) return moduleId('common');
+        if (target.endsWith('/renewal/components/SitePicker')) return moduleId('sites');
+        if (target.endsWith('/renewal/lib/format')) return moduleId('format');
+        if (['/components/Modals', '/components/Diagnosis', '/components/DocumentEntry', '/components/Hero', '/components/Icon', '/components/JobsDock', '/lib/term'].some(s => target.endsWith(s))) return moduleId('misc');
+      },
+      load(id) {
+        if (id.startsWith(moduleId('page:'))) return appPages[id.slice(moduleId('page:').length)].split(',').map(name => `export const ${name}=()=>null;`).join('');
+        return Object.entries(modules).find(([name]) => id === moduleId(name))?.[1];
+      },
+    }],
+  });
+  const [materials, evidence, report, connections, urls, app, api, docRequest] = await Promise.all([
+    server.ssrLoadModule('/src/renewal/pages/SiteMaterials.tsx'), server.ssrLoadModule('/src/renewal/pages/EvidenceFile.tsx'),
+    server.ssrLoadModule('/src/renewal/pages/Report.tsx'), server.ssrLoadModule('/src/renewal/components/DocumentConnections.tsx'),
+    server.ssrLoadModule('/src/renewal/lib/evidenceDocuments.ts'), server.ssrLoadModule('/src/renewal/App.tsx'), server.ssrLoadModule(moduleId('api')),
+    server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'),
+  ]);
+  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest };
+  ApiError = api.ApiError;
+});
+
+after(async () => {
+  try {
+    for (const h of harnesses) h.unmount();
+    await server?.close();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key];
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument); else delete globalThis.document;
+    if (cacheDir) {
+      const target = resolvePath(cacheDir);
+      assert.equal(dirname(target), resolvePath(tmpdir()));
+      assert.ok(basename(target).startsWith(CACHE_PREFIX));
+      await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  }
+});
+
+const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : !tree || typeof tree !== 'object' ? [] : [tree, ...nodes(tree.props?.children)];
+const text = tree => Array.isArray(tree) ? tree.map(text).join(' ') : tree == null || typeof tree === 'boolean' ? '' : typeof tree === 'object' ? text(tree.props?.children) : String(tree);
+const corp = { id: 1, role: 'CORP', frameworks: ['TNFD'], org: { id: 10 }, onboarded: true };
+const site = { id: 7, name: '합성 사업장', orgId: 10, areaHa: 1 };
+function harness(Component, props = {}, { params = '', id, me = corp, sites = [site] } = {}) {
+  const h = { params: new URLSearchParams(params), routeParams: { id }, me, sites, owners: new Map(), effects: [], dirty: true,
+    requests: [], navigations: [], modal: null, tree: null };
+  h.api = Object.fromEntries(['get', 'post', 'put', 'patch', 'del', 'download', 'putBytes'].map(method => [method, (path, body) =>
+    new Promise((resolve, reject) => h.requests.push({ method, path, body, resolve, reject, done: false }))]));
+  h.api.assertCurrent = () => {};
+  h.ui = { openModal(value) { h.modal = value; }, closeModal() { h.modal = null; }, toast() {}, fail() {} };
+  const expand = (node, path = 'root') => {
+    if (Array.isArray(node)) return node.map((child, i) => expand(child, `${path}.${child?.key ?? i}`));
+    if (node == null || typeof node !== 'object') return node;
+    if (typeof node.type === 'function') {
+      const ownerKey = `${path}:${node.type.name}:${node.key ?? ''}`;
+      h.seen.add(ownerKey);
+      if (!h.owners.has(ownerKey)) h.owners.set(ownerKey, { harness: h, slots: [], cursor: 0 });
+      const owner = h.owners.get(ownerKey), old = active;
+      owner.cursor = 0; active = owner;
+      let result;
+      try { result = node.type(node.props); } finally { active = old; }
+      return expand(result, `${ownerKey}.result`);
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props?.children, `${path}.children`) } };
+  };
+  h.render = () => {
+    current = h;
+    for (let n = 0; n < 30; n++) {
+      h.dirty = false;
+      h.seen = new Set();
+      h.tree = expand({ type: Component, props });
+      for (const [ownerKey, owner] of h.owners) if (!h.seen.has(ownerKey)) {
+        for (const value of owner.slots) value?.cleanup?.();
+        h.owners.delete(ownerKey);
+      }
+      for (const effect of h.effects.splice(0)) effect();
+      if (!h.dirty) return h.tree;
+    }
+    throw new Error('문서 화면 상태가 안정화되지 않았다');
+  };
+  h.settle = async () => { for (let n = 0; n < 12; n++) { await Promise.resolve(); if (h.dirty) h.render(); } };
+  h.update = value => { Object.assign(props, value); h.render(); };
+  h.reply = (path, value) => {
+    const request = h.requests.find(r => r.path === path && !r.done);
+    assert.ok(request, `${path} 요청이 있어야 한다`); request.done = true; request.resolve(structuredClone(value));
+  };
+  h.fail = (path, message) => {
+    const request = h.requests.find(r => r.path === path && !r.done);
+    assert.ok(request, `${path} 요청이 있어야 한다`); request.done = true; request.reject(new ApiError(message));
+  };
+  h.find = predicate => { const result = nodes(h.tree).find(predicate); assert.ok(result, '해당 화면 요소가 있어야 한다'); return result; };
+  h.button = label => h.find(n => n.type === 'button' && text(n).trim() === label);
+  h.unmount = () => { for (const owner of h.owners.values()) for (const value of owner.slots) value?.cleanup?.(); };
+  harnesses.push(h); h.render();
+  return h;
+}
+const file = (extra = {}) => ({ id: 31, uploadId: 501, fileName: '원본.pdf', role: 'ORIGINAL', mime: 'application/pdf', sizeBytes: 2048, sha256: 'synthetic', ...extra });
+const summary = (extra = {}) => ({ id: 21, siteId: 7, siteName: site.name, orgId: 10, kind: 'DOCUMENT', title: '사업장 원본 보고서',
+  reportYear: 2025, surveyRound: null, referenceDate: null, status: 'REGISTERED', fileCount: 1, sizeBytes: 2048,
+  createdAt: '2026-11-10T00:00:00Z', ...extra });
+const detail = (extra = {}) => ({ summary: summary(), editable: true, revisionId: 102, revisionNo: 2, reportYear: 2025, surveyRound: null,
+  surveyScope: null, referenceDate: null, status: 'REGISTERED', extractNotes: [], files: [file()], values: [], surveyRows: [],
+  revisions: [{ id: 101, revisionNo: 1, current: false, createdAt: '2026-11-09T00:00:00Z', status: 'REGISTERED' },
+    { id: 102, revisionNo: 2, current: true, createdAt: '2026-11-10T00:00:00Z', status: 'REGISTERED' }], evidenceLinks: [], ...extra });
+const evidence = (extra = {}) => ({ id: 1, siteId: null, siteName: null, valueText: '원문 근거', fileName: '공시 근거.pdf', uploadId: 501,
+  sourceLabel: '기업 입력', confidence: 'DECLARED', verification: 'UNVERIFIED', ...extra });
+const run = (extra = {}) => ({ id: 401, fileId: 31, fileName: '과거 판 분석.pdf', framework: 'TNFD', status: 'SUCCEEDED',
+  createdAt: '2026-11-10T00:00:00Z', candidates: 1, pageCount: 2, ...extra });
+const source = (extra = {}) => ({ materialId: 21, fileId: 31, fileName: '원본.pdf', title: '보고서', siteId: 7, kind: 'DOCUMENT', ...extra });
+const openHistory = h => {
+  h.find(n => n.type === 'details' && n.props.className === 'credit file-analysis-history').props.onToggle({ currentTarget: { open: true } });
+  h.render();
+  return h.find(n => n.type === 'analysis-panel').props;
+};
+
+test('사업장 문서는 등록된 자료만 조회하고 기존 공시 첨부의 전체 목록을 만들지 않는다', async () => {
+  const h = harness(components.SiteMaterials);
+  h.reply('/sites/7/materials', [summary()]);
+  h.reply('/doc-sources?siteId=7', []); await h.settle();
+  // 목록 변경으로 다시 읽은 출처 응답까지 반영한다.
+  for (const request of h.requests.filter(r => !r.done)) { request.done = true; request.resolve([]); }
+  await h.settle();
+  assert.ok(text(h.tree).includes('사업장 원본 보고서'));
+  assert.ok(nodes(h.tree).some(n => n.type === 'a' && n.props.href === '/materials/21'));
+  assert.ok(!text(h.tree).includes('기존 근거 파일'));
+  assert.ok(!h.requests.some(r => r.path.startsWith('/legacy/uploads')));
+});
+
+for (const siteId of [null, 7]) test(`공시 첨부 PDF 이력은 파일·항목·${siteId == null ? '기업 공통' : '사업장'} 범위를 유지한다`, () => {
+  const h = harness(components.EvidenceLine, { e: evidence({ siteId, siteName: siteId ? site.name : null }), siteView: true, indicatorId: 81, framework: 'ESRS_E4' }, { params: 'site=999' });
+  assert.equal(h.requests.length, 0, '이력을 펼치기 전에는 분석 요청이 없다');
+  const link = h.find(n => n.type === 'a' && text(n) === '첨부 문서 보기').props.href;
+  const url = new URL(link, 'https://example.test');
+  assert.equal(url.pathname, '/evidence/files/501');
+  assert.equal(url.searchParams.get('fw'), 'ESRS_E4');
+  assert.equal(url.searchParams.get('evidence'), '81');
+  assert.equal(url.searchParams.get('site'), siteId == null ? null : String(siteId));
+  assert.equal(url.searchParams.get('scopeSite'), siteId == null ? null : String(siteId));
+  const panel = openHistory(h);
+  assert.equal(panel.uploadId, 501); assert.deepEqual(panel.defaultIndicatorIds, [81]);
+  assert.equal(panel.siteId, siteId); assert.equal(panel.historyOnly, true);
+});
+
+test('근거 출처의 이전 판·파일·명확한 쪽수를 보존하고 일반 첨부 링크와 구분한다', () => {
+  const h = harness(components.EvidenceLine, { e: evidence({ materialId: 21, materialFileId: 31, materialRevisionNo: 1, pageRef: '12쪽' }), siteView: false, indicatorId: 81, framework: 'TNFD' });
+  assert.equal(h.find(n => n.type === 'a' && text(n).includes('근거 문서 보기')).props.href, '/materials/21?revision=1&file=31&page=12#file-31');
+  assert.ok(!text(h.tree).includes('첨부 문서 보기'));
+  for (const pageRef of [null, '3~5쪽', '본문 3쪽']) {
+    const ambiguous = harness(components.EvidenceLine, { e: evidence({ materialId: 21, materialFileId: 31, materialRevisionNo: 1, pageRef }), siteView: false, indicatorId: 81, framework: 'TNFD' });
+    assert.equal(ambiguous.find(n => n.type === 'a' && text(n).includes('근거 문서 보기')).props.href, '/materials/21?revision=1&file=31#file-31', '불명확한 쪽수로 임의의 PDF 페이지를 고르지 않는다');
+  }
+  const noFile = harness(components.EvidenceLine, { e: evidence({ materialId: 21, materialRevisionNo: 1 }), siteView: false, indicatorId: 81, framework: 'TNFD' });
+  assert.ok(text(noFile.tree).includes('첨부 문서 보기'), '출처 식별자가 불완전하면 존재하지 않는 문서 링크를 만들지 않는다');
+});
+
+test('문서의 실제 연결만 해당 공시 기준·항목·사업장 범위로 돌아간다', () => {
+  const links = [{ framework: 'GRI', indicatorId: 81, siteId: 7, siteName: site.name, code: '101-5', name: '사업장 면적', fileId: 31, pageRef: '12쪽' },
+    { framework: 'ESRS_E4', indicatorId: 82, siteId: null, siteName: null, code: 'E4-1', name: '기업 방침', fileId: 31, pageRef: null }];
+  const h = harness(components.DocumentConnections, { links });
+  assert.deepEqual(nodes(h.tree).filter(n => n.type === 'a').map(n => n.props.href), [
+    '/report?fw=GRI&evidence=81&site=7&scopeSite=7', '/report?fw=ESRS_E4&evidence=82',
+  ]);
+  assert.ok(text(h.tree).includes('기업 공통')); assert.ok(text(h.tree).includes('12쪽'));
+  assert.equal(harness(components.DocumentConnections, { links: [] }).tree, null, '미연결 문서에 가짜 연결을 표시하지 않는다');
+});
+
+test('과거 공시 첨부는 단건 메타를 읽고 저장된 범위로 분석 이력과 복귀 링크를 연다', async () => {
+  const h = harness(components.EvidenceFilePage, {}, { id: '501', params: 'fw=GRI&evidence=81&site=7' });
+  assert.deepEqual(h.requests.map(r => r.path), ['/legacy/uploads/501']);
+  h.reply('/legacy/uploads/501', { id: 501, fileName: '공시 근거.pdf', mime: 'application/pdf', sizeBytes: 2048, createdAt: '2026-11-10T00:00:00Z', analyses: 2 });
+  await h.settle();
+  assert.equal(h.find(n => n.type === 'a' && text(n) === '공시 항목으로').props.href, '/report?fw=GRI&evidence=81&site=7&scopeSite=7');
+  assert.equal(h.find(n => n.type === 'a' && text(n) === '원본 내려받기').props.href, '/api/v1/uploads/501/file');
+  const panel = openHistory(h);
+  assert.equal(panel.uploadId, 501); assert.equal(panel.siteId, 7); assert.deepEqual(panel.defaultIndicatorIds, [81]);
+  assert.ok(!h.requests.some(r => r.path === '/legacy/uploads'));
+});
+
+test('권한 오류는 원인·재시도를 유지하고 다른 첨부의 전체 목록으로 우회하지 않는다', async () => {
+  const h = harness(components.EvidenceFilePage, {}, { id: '501', params: 'fw=TNFD&evidence=81' });
+  h.fail('/legacy/uploads/501', '이 파일을 볼 권한이 없습니다'); await h.settle();
+  assert.ok(text(h.tree).includes('이 파일을 볼 권한이 없습니다'));
+  assert.ok(!nodes(h.tree).some(n => n.type === 'analysis-panel'));
+  h.button('다시 불러오기').props.onClick(); h.render();
+  assert.deepEqual(h.requests.map(r => r.path), ['/legacy/uploads/501', '/legacy/uploads/501']);
+  assert.equal(h.find(n => n.type === 'a' && text(n) === '공시 항목으로').props.href, '/report?fw=TNFD&evidence=81');
+});
+
+test('과거 판 선택은 URL에 반영되고 원본 앵커·쪽수·이력은 남기며 편집·새 분석은 숨긴다', async () => {
+  const h = harness(components.MaterialPage, {}, { id: '21', params: 'revision=1&file=31&page=12' });
+  h.reply('/site-materials/21?revision=1', detail({ editable: false, revisionId: 101, revisionNo: 1 })); await h.settle();
+  assert.ok(h.requests.some(r => r.path === '/site-materials/21?revision=1'));
+  assert.ok(nodes(h.tree).some(n => n.props.id === 'file-31'));
+  assert.ok(nodes(h.tree).some(n => n.type === 'a' && n.props.href === '/api/v1/renewal/site-materials/files/31/content#page=12'));
+  assert.ok(!text(h.tree).includes('파일 다시 올리기')); assert.ok(!text(h.tree).includes('문서 삭제'));
+  assert.ok(!text(h.tree).includes('이 문서에서 근거 찾기'));
+  assert.ok(text(h.tree).includes('문서 분석 이력'));
+  assert.ok(!h.requests.some(r => r.path.startsWith('/doc-sources')), '과거 판을 볼 때 지금 판의 분석 출처를 가져오지 않는다');
+  h.reply('/materials/21/analyses', [run(), run({ id: 402, fileId: 32, fileName: '지금 판 분석.pdf' })]); await h.settle();
+  assert.ok(text(h.tree).includes('과거 판 분석.pdf'));
+  assert.ok(!text(h.tree).includes('지금 판 분석.pdf'), '선택한 판에 없는 파일의 분석은 섞지 않는다');
+  h.button('지금 판으로').props.onClick(); h.render();
+  assert.equal(h.params.get('revision'), null);
+  h.reply('/site-materials/21', detail()); await h.settle();
+  h.button('보기').props.onClick(); h.render();
+  assert.equal(h.params.get('revision'), '1');
+  assert.equal(h.requests.filter(r => r.path === '/site-materials/21?revision=1').length, 2);
+});
+
+test('숫자 쪽수는 선택한 원본 파일에만 적용하고 다른 파일·잘못된 쪽수로 옮기지 않는다', () => {
+  const e = evidence({ materialId: 21, materialFileId: 31, materialRevisionNo: 1, pageRef: '3' });
+  const from = harness(components.EvidenceLine, { e, siteView: false, indicatorId: 81, framework: 'TNFD' });
+  const url = new URL(from.find(n => n.type === 'a' && text(n).includes('근거 문서 보기')).props.href, 'https://example.test');
+  const h = harness(components.FileList, { files: [file(), file({ id: 32, fileName: '다른 원본.pdf' })] }, { params: url.search });
+  const originals = () => nodes(h.tree).filter(n => n.type === 'a').map(n => n.props.href);
+  assert.deepEqual(originals(), ['/api/v1/renewal/site-materials/files/31/content#page=3', '/api/v1/renewal/site-materials/files/32/content']);
+  h.params = new URLSearchParams('file=32&page=0'); h.render();
+  assert.deepEqual(originals(), ['/api/v1/renewal/site-materials/files/31/content', '/api/v1/renewal/site-materials/files/32/content']);
+});
+
+test('문서 파일을 다시 올린 뒤에는 새 판의 출처를 다시 읽어 새 원본으로 분석을 요청한다', async () => {
+  const h = harness(components.MaterialPage, {}, { id: '21' });
+  h.reply('/site-materials/21', detail()); await h.settle();
+  h.reply('/doc-sources?siteId=7', [source()]);
+  h.reply('/materials/21/analyses', [run()]); await h.settle();
+  h.button('파일 다시 올리기').props.onClick();
+  h.modal.props.onDone(); h.render();
+  h.reply('/site-materials/21', detail({ revisionId: 103, revisionNo: 3, files: [file({ id: 32, uploadId: 502, fileName: '새 원본.pdf' })] })); await h.settle();
+  assert.equal(h.requests.filter(r => r.path === '/doc-sources?siteId=7').length, 2);
+  h.reply('/doc-sources?siteId=7', [source({ fileId: 32, fileName: '새 원본.pdf' })]);
+  h.reply('/materials/21/analyses', [run(), run({ id: 402, fileId: 32, fileName: '새 판 분석.pdf' })]); await h.settle();
+  assert.ok(!text(h.tree).includes('과거 판 분석.pdf'));
+  assert.ok(text(h.tree).includes('새 판 분석.pdf'));
+  h.button('이 문서에서 근거 찾기').props.onClick();
+  assert.equal(h.modal.props.source.fileId, 32);
+  assert.equal(h.modal.props.source.fileName, '새 원본.pdf');
+  assert.ok(h.requests.every(r => r.method === 'get'), '맡기기 전에는 분석 POST를 보내지 않는다');
+});
+
+test('문서 분석 이력의 조회 실패는 재시도할 수 있고 늦은 이전 문서 응답은 버린다', async () => {
+  const h = harness(components.MaterialAiPanel, { materialId: 21, siteId: 7, kind: 'DOCUMENT', readOnly: true, fileIds: [31] });
+  h.fail('/materials/21/analyses', '분석 이력 조회 실패'); await h.settle();
+  assert.ok(text(h.tree).includes('분석 이력을 불러오지 못했습니다'));
+  h.button('다시 불러오기').props.onClick(); h.render();
+  h.update({ materialId: 22, fileIds: [32] });
+  h.reply('/materials/22/analyses', [run({ id: 402, fileId: 32, fileName: '선택한 문서.pdf' })]); await h.settle();
+  assert.ok(!text(h.tree).includes('분석 이력을 불러오지 못했습니다'));
+  h.reply('/materials/21/analyses', [run({ fileId: 32, fileName: '늦은 다른 문서.pdf' })]); await h.settle();
+  assert.ok(text(h.tree).includes('선택한 문서.pdf'));
+  assert.ok(!text(h.tree).includes('늦은 다른 문서.pdf'));
+  assert.ok(!h.requests.some(r => r.path.startsWith('/doc-sources')));
+});
+
+test('비PDF·미연결 파일은 원본을 보존하고 PDF 분석 이력을 만들지 않는다', () => {
+  const h = harness(components.FileList, { files: [file({ fileName: '조사표.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), file({ id: 32, uploadId: null })], siteId: 7 });
+  assert.ok(text(h.tree).includes('조사표.xlsx')); assert.ok(text(h.tree).includes('내려받기'));
+  assert.ok(nodes(h.tree).some(n => n.type === 'a' && n.props.href === '/api/v1/renewal/site-materials/files/31/content'));
+  assert.ok(!nodes(h.tree).some(n => n.type === 'details'));
+  assert.equal(h.requests.length, 0);
+});
+
+for (const kind of ['IBAT', 'WWF_BRF']) test(`${kind} 유료 자료는 PDF가 있어도 AI 조회·전송 경로를 노출하지 않는다`, async () => {
+  const h = harness(components.MaterialPage, {}, { id: '21', sites: [] });
+  const d = detail({ summary: summary({ kind }), referenceDate: '2026-11-10' });
+  h.reply('/site-materials/21', d); await h.settle();
+  h.reply('/site-materials/21', d); await h.settle();
+  assert.ok(text(h.tree).includes('열람용 유료 자료라 AI 로 보내지 않습니다'));
+  assert.ok(!nodes(h.tree).some(n => n.props.className === 'credit file-analysis-history'));
+  assert.ok(!h.requests.some(r => r.path.includes('/analyses') || r.path.includes('/doc-sources')));
+  assert.ok(h.requests.every(r => r.method === 'get'));
+});
+
+test('새 첨부 화면은 기업 역할에만 열리고 기존 관리자 첨부 경로는 유지한다', () => {
+  const h = harness(components.App);
+  const direct = h.find(n => n.type === 'route' && n.props.path === '/evidence/files/:id').props.element;
+  const legacy = h.find(n => n.type === 'route' && n.props.path === '/materials/legacy/:id').props.element;
+  current = h;
+  assert.equal(direct.type(direct.props).props.children.type, components.EvidenceFilePage);
+  h.me = { ...corp, role: 'ADMIN' };
+  assert.equal(direct.type(direct.props).type, 'navigate');
+  assert.equal(legacy.type(legacy.props).props.children.type, components.EvidenceFilePage);
+});
+
+test('판 번호는 양의 안전 정수만 허용한다', () => {
+  assert.equal(components.documentRevision('2'), 2);
+  for (const value of [null, '', '0', '-1', '1.5', '01', '2e1', '9007199254740992']) assert.equal(components.documentRevision(value), null);
+});

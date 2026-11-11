@@ -10,7 +10,15 @@ package kr.terre.renewal.report.dto;
  */
 public record EvidenceItem(long id, Long siteId, String siteName, String valueText, String sourceKind, String sourceLabel,
                            String confidence, String verification, String fileName, Long uploadId, String origin, String updatedAt,
-                           java.math.BigDecimal valueNum, String unit) {
+                           java.math.BigDecimal valueNum, String unit, Long materialId, Long materialFileId,
+                           Integer materialRevisionNo, String pageRef) {
+
+    public EvidenceItem(long id, Long siteId, String siteName, String valueText, String sourceKind, String sourceLabel,
+                        String confidence, String verification, String fileName, Long uploadId, String origin, String updatedAt,
+                        java.math.BigDecimal valueNum, String unit) {
+        this(id, siteId, siteName, valueText, sourceKind, sourceLabel, confidence, verification, fileName, uploadId,
+                origin, updatedAt, valueNum, unit, null, null, null, null);
+    }
 
     public EvidenceItem(long id, Long siteId, String siteName, String valueText, String sourceKind, String sourceLabel,
                         String confidence, String verification, String fileName, Long uploadId, String origin, String updatedAt) {
@@ -19,6 +27,6 @@ public record EvidenceItem(long id, Long siteId, String siteName, String valueTe
 
     public EvidenceItem withValueText(String text) {
         return new EvidenceItem(id, siteId, siteName, text, sourceKind, sourceLabel, confidence, verification, fileName, uploadId,
-                origin, updatedAt, valueNum, unit);
+                origin, updatedAt, valueNum, unit, materialId, materialFileId, materialRevisionNo, pageRef);
     }
 }

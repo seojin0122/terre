@@ -19,7 +19,7 @@ export interface MaterialSummary {
   /** 일반 문서 제목(올릴 때 입력, 비우면 파일 이름). 다른 종류는 null */
   title: string | null;
 }
-export interface MaterialFile { id: number; role: FileRole; fileName: string; mime: string; sizeBytes: number; sha256: string }
+export interface MaterialFile { id: number; role: FileRole; fileName: string; mime: string; sizeBytes: number; sha256: string; uploadId?: number | null }
 export interface MaterialValue {
   id: number; section: string; key: string; label: string; unit: string | null; state: ValueState; text: string | null; num: number | null;
   extractedState: ValueState; extractedText: string | null; extractedNum: number | null; reviewState: ReviewState;
@@ -34,6 +34,7 @@ export interface MaterialDetail {
   summary: MaterialSummary | null; editable: boolean; revisionId: number; revisionNo: number; reportYear: number | null; surveyRound: number | null;
   surveyScope: string | null; referenceDate: string | null; status: MaterialStatus; extractMessage: string | null; mappingVersion: string | null;
   extractNotes: string[]; files: MaterialFile[]; values: MaterialValue[]; surveyRows: SurveyRow[]; revisions: MaterialRevision[];
+  evidenceLinks?: { indicatorId: number; code: string; name: string; framework: string; siteId: number | null; siteName: string | null; fileId: number; pageRef: string | null }[];
 }
 export interface RegisterResult { material: MaterialDetail; applied: boolean; message: string | null; warnings: string[] }
 export interface ValueSource { valueId: number; fileName: string; sheet: string; cell: string; storedText: string | null; extractedText: string | null; matches: boolean }

@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router';
 import { api, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useUI } from '../lib/ui';
-import { docai, leadFramework, STATUS_TEXT, type DocSource, type PagesInfo } from '../lib/docai';
+import { docai, leadFramework, STATUS_TEXT, type Brief, type DocSource, type PagesInfo } from '../lib/docai';
 import { fileSize } from '../lib/materials';
 import { fwShort } from '../lib/format';
 import { useJobs } from './JobsDock';
@@ -45,20 +45,29 @@ export function DocPickerModal({ siteId, siteName, framework }: { siteId: number
 }
 
 /** 사업장 문서 화면: 고른 문서의 AI 근거 찾기(지난 분석 · 맡기기). IBAT · WWF BRF 는 이유를 적고 단추를 두지 않는다 */
-export function MaterialAiPanel({ materialId, kind, siteId }: { materialId: number; kind: string; siteId: number }) {
+export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fileIds }: {
+  materialId: number; kind: string; siteId: number; readOnly?: boolean; fileIds?: number[];
+}) {
   const ui = useUI();
   const nav = useNavigate();
   const { me } = useAuth();
   const [files, setFiles] = useState<DocSource[]>([]);
   const [fileId, setFileId] = useState<number | null>(null);
   const source = files.find(s => s.fileId === fileId) ?? files[0] ?? null;
-  const [runs, setRuns] = useState<{ id: number; status: keyof typeof STATUS_TEXT; candidates: number; createdAt: string; framework: string; pageCount: number | null; pagesScan: number | null }[]>([]);
+  const [runs, setRuns] = useState<Brief[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const shownRuns = fileIds == null ? runs : runs.filter(r => fileIds.includes(r.fileId));
   const analyzable = kind === 'DOCUMENT' || kind === 'POST_EIA';
   useEffect(() => {
     if (!analyzable) return;
-    docai.sources(siteId).then(l => setFiles(l.filter(s => s.materialId === materialId))).catch(() => {});
-    api.get<typeof runs>(`/materials/${materialId}/analyses`).then(setRuns).catch(() => setRuns([]));
-  }, [materialId, siteId, analyzable]); // eslint-disable-line react-hooks/exhaustive-deps
+    let live = true;
+    if (!readOnly) docai.sources(siteId).then(l => { if (live) setFiles(l.filter(s => s.materialId === materialId)); }).catch(() => {});
+    api.get<Brief[]>(`/materials/${materialId}/analyses`).then(rows => {
+      if (live) { setRuns(rows); setHistoryError(false); }
+    }).catch(() => { if (live) setHistoryError(true); });
+    return () => { live = false; };
+  }, [materialId, siteId, analyzable, readOnly, historyVersion]);
   if (!analyzable) {
     return <section className="card ai-panel off"><Icon name="alert" size={16} /><span>열람용 유료 자료라 AI 로 보내지 않습니다. 추출값은 아래에서 원본과 대조해 확인하세요.</span></section>;
   }
@@ -66,20 +75,21 @@ export function MaterialAiPanel({ materialId, kind, siteId }: { materialId: numb
   return (
     <section className="card ai-panel">
       <div className="ai-panel-h">
-        <span className="ai-label"><Icon name="sparkle" size={14} />AI 근거 찾기</span>
-        {files.length > 1 && <select className="inp sm" aria-label="분석할 파일" value={source?.fileId ?? ''} onChange={e => setFileId(Number(e.target.value))}>
+        <span className="ai-label"><Icon name="sparkle" size={14} />{readOnly ? '문서 분석 이력' : 'AI 근거 찾기'}</span>
+        {!readOnly && files.length > 1 && <select className="inp sm" aria-label="분석할 파일" value={source?.fileId ?? ''} onChange={e => setFileId(Number(e.target.value))}>
           {files.map(f => <option key={f.fileId} value={f.fileId}>{f.fileName}</option>)}</select>}
-        {source ? <button className={kind === 'POST_EIA' ? 'mini' : 'primary sm ai'} onClick={() => ui.openModal(<RequestModal source={source} framework={lead} />)}>
+        {!readOnly && (source ? <button className={kind === 'POST_EIA' ? 'mini' : 'primary sm ai'} onClick={() => ui.openModal(<RequestModal source={source} framework={lead} />)}>
           {kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
-          : <small className="muted">PDF 원본이 있어야 분석할 수 있습니다</small>}
+          : <small className="muted">PDF 원본이 있어야 분석할 수 있습니다</small>)}
       </div>
       {kind === 'POST_EIA' && <p className="muted small">요약표 직접 입력이 기본입니다. AI 는 고를 때만 쓰고, 결과를 요약표에 자동으로 옮기지 않습니다.</p>}
       {/* 분석 이력: 누르면 그 분석의 진행 화면(끝난 상태)이 열리고, 거기서 후보로 근거를 채운다 */}
-      {runs.length > 0 && <div className="ai-history"><b>분석 이력</b>
-        <ul className="ai-runs">{runs.map(r => (
+      {historyError && <p className="note" role="alert">분석 이력을 불러오지 못했습니다. <button className="linkbtn" onClick={() => setHistoryVersion(v => v + 1)}>다시 불러오기</button></p>}
+      {shownRuns.length > 0 && <div className="ai-history"><b>분석 이력</b>
+        <ul className="ai-runs">{shownRuns.map(r => (
           <li key={r.id}><button className="ai-run" onClick={() => nav(`/analyses/${r.id}`)}>
             <span className="d">{r.createdAt.slice(0, 16)}</span>
-            <span className="t">{fwShort(r.framework)} · {STATUS_TEXT[r.status]}</span>
+            <span className="t">{fwShort(r.framework)} · {STATUS_TEXT[r.status]} · {r.fileName}</span>
             <span className="n">{r.candidates ? `후보 ${r.candidates}개` : ''}{r.pageCount ? `${r.candidates ? ' · ' : ''}${r.pageCount}쪽` : ''}</span>
             <span className="go" aria-hidden="true">›</span></button></li>
         ))}</ul></div>}

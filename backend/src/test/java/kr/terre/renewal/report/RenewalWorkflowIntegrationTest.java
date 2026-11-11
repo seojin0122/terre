@@ -39,6 +39,8 @@ class RenewalWorkflowIntegrationTest {
     @Autowired AssessmentResultService assessments;
     @Autowired MonitoringService monitoring;
     @Autowired kr.terre.renewal.material.MaterialRepository materialRepository;
+    @Autowired kr.terre.renewal.material.MaterialService materials;
+    @Autowired kr.terre.renewal.material.LegacyDocumentService legacyDocuments;
     @Autowired kr.terre.domain.evidence.application.EvidenceInputService nativeInput;
     @Autowired kr.terre.domain.assessment.application.AssessmentActionService nativeActions;
     @MockitoBean TokenStore tokens;
@@ -214,5 +216,158 @@ class RenewalWorkflowIntegrationTest {
         materialRepository.deleteMaterial(9001);
         assertThat(db.queryForObject("SELECT count(*) FROM rnw_evidence_source WHERE material_file_id=9003",Long.class)).isZero();
         assertThat(db.queryForObject("SELECT count(*) FROM upload WHERE id=77",Long.class)).isEqualTo(1);
+    }
+
+    void sourceUpload(long uploadId) {
+        db.update("INSERT INTO upload(id,org_id,file_name,mime,size_bytes,storage_path,uploaded_at) VALUES(?,100,'문서.pdf','application/pdf',4,?,now())",
+                uploadId,"synthetic/source-"+uploadId+".pdf");
+    }
+    void sourceMaterial(long materialId, long siteId) {
+        db.update("INSERT INTO rnw_material(id,org_id,site_id,kind,created_by) VALUES(?,100,?,'DOCUMENT',1000)",materialId,siteId);
+    }
+    void sourceRevision(long materialId, long revisionId, int revisionNo, long fileId, long uploadId) {
+        db.update("INSERT INTO rnw_material_revision(id,material_id,revision_no,status,created_by) VALUES(?,?,?,'REGISTERED',1000)",revisionId,materialId,revisionNo);
+        db.update("INSERT INTO rnw_material_file(id,revision_id,role,file_name,mime,size_bytes,sha256,storage_path,upload_id) VALUES(?,?,'ORIGINAL','문서.pdf','application/pdf',4,?,?,?)",
+                fileId,revisionId,"a".repeat(64),"synthetic/source-"+uploadId+".pdf",uploadId);
+        db.update("UPDATE rnw_material SET current_revision_id=? WHERE id=?",revisionId,materialId);
+    }
+    EvidenceItem commonSource() {
+        return coverage.indicators(CORP,100,"TNFD",null).stream().filter(i->i.indicatorId()==9102).findFirst().orElseThrow().evidence().get(0);
+    }
+
+    @Test void documentAndDisclosureKeepExactPastRevisionAndDiscardStalePageAttribution() throws Exception {
+        sourceUpload(77);sourceUpload(78);sourceMaterial(9001,1);
+        sourceRevision(9001,9002,1,9003,77);sourceRevision(9001,9004,2,9005,78);
+        input.saveCorpInput(CORP,9102,new CorpInputRequest("원문 근거",null,false,null,null,9003L,"12쪽"),100L,null);
+        var evidence=commonSource();
+        assertThat(evidence.materialId()).isEqualTo(9001);
+        assertThat(evidence.materialFileId()).isEqualTo(9003);
+        assertThat(evidence.materialRevisionNo()).isEqualTo(1);
+        assertThat(evidence.pageRef()).isEqualTo("12쪽");
+        var document=materials.detail(CORP,9001,null);
+        assertThat(document.revisionNo()).isEqualTo(2);
+        assertThat(document.files().get(0).uploadId()).isEqualTo(78);
+        assertThat(document.evidenceLinks()).containsExactly(new kr.terre.renewal.material.MaterialViews.EvidenceLink(
+                9102,"TEST-COMMON","기업 공통 글","TNFD",null,null,9003,"12쪽"));
+        assertThat(materials.detail(CORP,9001,1).evidenceLinks()).isEqualTo(document.evidenceLinks());
+        var authentication=SecurityContextHolder.getContext().getAuthentication();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/renewal/site-materials/9001")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authentication)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.files[0].uploadId").value(78))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.evidenceLinks[0].fileId").value(9003))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.evidenceLinks[0].pageRef").value("12쪽"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/renewal/reports/summary")
+                .param("framework","TNFD")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(authentication)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.indicators[?(@.indicatorId == 9102)].evidence[0].materialId").value(9001))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.indicators[?(@.indicatorId == 9102)].evidence[0].materialFileId").value(9003))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.indicators[?(@.indicatorId == 9102)].evidence[0].materialRevisionNo").value(1));
+
+        nativeInput.saveEvidence(CORP.toNative(),9102,new kr.terre.domain.evidence.application.EvidenceInputService.EvidenceCommand("바꾼 첨부",null,null,78L),100L,null);
+        assertThat(db.queryForObject("SELECT upload_id FROM rnw_evidence_source WHERE indicator_id=9102",Long.class)).isEqualTo(77);
+        var changed=commonSource();
+        assertThat(changed.materialFileId()).isEqualTo(9005);
+        assertThat(changed.materialRevisionNo()).isEqualTo(2);
+        assertThat(changed.pageRef()).isNull();
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).extracting(kr.terre.renewal.material.MaterialViews.EvidenceLink::fileId).containsExactly(9005L);
+
+        nativeInput.saveEvidence(CORP.toNative(),9102,new kr.terre.domain.evidence.application.EvidenceInputService.EvidenceCommand("첨부 제거",null,null,null),100L,null);
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).isEmpty();
+        assertThat(commonSource().materialId()).isNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM upload WHERE id IN(77,78)",Integer.class)).isEqualTo(2);
+    }
+
+    @Test void legacyUploadMapsOnlyUnambiguousMaterialAndExplicitSourceWinsAcrossKeptFiles() {
+        sourceUpload(77);sourceMaterial(9001,1);
+        sourceRevision(9001,9002,1,9003,77);sourceRevision(9001,9004,2,9005,77);
+        nativeInput.saveEvidence(CORP.toNative(),9102,new kr.terre.domain.evidence.application.EvidenceInputService.EvidenceCommand("옛 첨부",null,null,77L),100L,null);
+        assertThat(commonSource().materialFileId()).isEqualTo(9003);
+        assertThat(commonSource().materialRevisionNo()).isEqualTo(1);
+
+        sourceMaterial(9011,2);sourceRevision(9011,9012,1,9013,77);
+        assertThat(commonSource().materialId()).isNull();
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).isEmpty();
+        assertThat(materials.detail(CORP,9011,null).evidenceLinks()).isEmpty();
+
+        input.saveCorpInput(CORP,9102,new CorpInputRequest("명시한 파일",null,false,null,null,9005L,"7쪽"),100L,null);
+        assertThat(commonSource().materialFileId()).isEqualTo(9005);
+        assertThat(commonSource().materialRevisionNo()).isEqualTo(2);
+        assertThat(commonSource().pageRef()).isEqualTo("7쪽");
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).hasSize(1);
+        assertThat(materials.detail(CORP,9011,null).evidenceLinks()).isEmpty();
+    }
+
+    @Test void legacyMetadataHttpReadsOneOwnUploadWithoutOpeningMissingSourceOrInferringSite() throws Exception {
+        sourceUpload(77);
+        assertThat(legacyDocuments.upload(CORP,77).fileName()).isEqualTo("문서.pdf");
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_material",Integer.class)).isZero();
+        var token=SecurityContextHolder.getContext().getAuthentication();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/renewal/legacy/uploads/77")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(token)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control","no-store"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.id").value(77));
+        authenticate(new Actor(1001,"CORP",200L,"PRO",null,null,false));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/renewal/legacy/uploads/77")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(SecurityContextHolder.getContext().getAuthentication())))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+        authenticate(new Actor(1002,"CONSULTANT",null,null,null,null,false));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/renewal/legacy/uploads/77")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(SecurityContextHolder.getContext().getAuthentication())))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+    }
+
+    @Test void inactiveAndAutomaticRowsAreNotCurrentManualDocumentLinks() {
+        sourceUpload(77);sourceMaterial(9001,1);sourceRevision(9001,9002,1,9003,77);
+        nativeInput.saveEvidence(CORP.toNative(),9102,new kr.terre.domain.evidence.application.EvidenceInputService.EvidenceCommand("기존 근거",null,null,77L),100L,null);
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).hasSize(1);
+        db.update("UPDATE indicator SET active=false WHERE id=9102");
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).isEmpty();
+        db.update("UPDATE indicator SET active=true WHERE id=9102");
+        db.update("UPDATE evidence SET origin_key='assessment' WHERE indicator_id=9102");
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).isEmpty();
+    }
+
+    @Test void hiddenExplicitDocumentNeverFallsBackToAnotherDocumentSharingTheUpload() {
+        sourceUpload(77);sourceMaterial(9001,1);sourceRevision(9001,9002,1,9003,77);
+        sourceMaterial(9011,2);sourceRevision(9011,9012,1,9013,77);
+        input.saveCorpInput(CORP,9102,new CorpInputRequest("정확한 원문",null,false,null,null,9003L,"12쪽"),100L,null);
+        assertThat(commonSource().materialId()).isEqualTo(9001);
+
+        materials.archive(CORP,9001);
+        assertThat(commonSource().materialId()).isNull();
+        assertThat(commonSource().pageRef()).isNull();
+        assertThat(materials.detail(CORP,9011,null).evidenceLinks()).isEmpty();
+
+        db.update("UPDATE rnw_material SET archived_at=NULL WHERE id=9001");
+        assertThat(commonSource().materialId()).isEqualTo(9001);
+        db.update("UPDATE site SET deleted_at=now() WHERE id=1");
+        assertThat(materialRepository.evidenceUses(9011)).isEqualTo(1);
+        assertThat(materials.detail(CORP,9011,null).evidenceLinks()).isEmpty();
+        // 현재 범위의 원문이 접근 불가하면 기존 보고서 API도 거절한다. 첨부와 명시 출처는 보존한다.
+        assertThatThrownBy(() -> coverage.indicators(CORP,100,"TNFD",null))
+                .isInstanceOfSatisfying(kr.terre.global.exception.CustomException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(kr.terre.global.exception.ErrorCode.FORBIDDEN));
+        assertThat(db.queryForObject("SELECT material_file_id FROM rnw_evidence_source WHERE indicator_id=9102",Long.class)).isEqualTo(9003);
+    }
+
+    @Test void nativeDocumentEvidenceMayReferenceAnotherSiteWithoutGuessingBetweenSharedDocuments() {
+        sourceUpload(77);sourceMaterial(9001,1);sourceRevision(9001,9002,1,9003,77);
+        nativeInput.saveEvidence(CORP.toNative(),9101,new kr.terre.domain.evidence.application.EvidenceInputService.EvidenceCommand(null,java.math.BigDecimal.ONE,"ha",77L),100L,2L);
+        var evidence=coverage.indicators(CORP,100,"TNFD",2L).stream().filter(i->i.indicatorId()==9101).findFirst().orElseThrow().evidence().get(0);
+        assertThat(evidence.siteId()).isEqualTo(2);
+        assertThat(evidence.materialId()).isEqualTo(9001);
+        assertThat(evidence.materialFileId()).isEqualTo(9003);
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).containsExactly(new kr.terre.renewal.material.MaterialViews.EvidenceLink(
+                9101,"TEST-SITE","사업장 숫자","TNFD",2L,"제외 사업장",9003,null));
+
+        sourceMaterial(9011,2);sourceRevision(9011,9012,1,9013,77);
+        var ambiguous=coverage.indicators(CORP,100,"TNFD",2L).stream().filter(i->i.indicatorId()==9101).findFirst().orElseThrow().evidence().get(0);
+        assertThat(ambiguous.materialId()).isNull();
+        assertThat(ambiguous.uploadId()).isEqualTo(77);
+        assertThat(materials.detail(CORP,9001,null).evidenceLinks()).isEmpty();
+        assertThat(materials.detail(CORP,9011,null).evidenceLinks()).isEmpty();
     }
 }
