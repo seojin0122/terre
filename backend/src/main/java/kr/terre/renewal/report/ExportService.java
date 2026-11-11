@@ -51,6 +51,9 @@ public class ExportService {
         try {format=ReportFormat.valueOf(req.format().trim().toUpperCase(java.util.Locale.ROOT));} catch(RuntimeException e){throw new CustomException(ErrorCode.INVALID_REQUEST,"PDF 또는 XLSX를 선택해 주세요.");}
         if(req.framework()==null || req.framework().isBlank()) throw new CustomException(ErrorCode.INVALID_REQUEST,"공시 기준을 선택해 주세요.");
         if(req.siteId()!=null && !sites.belongsToOrg(req.siteId(),org)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+        if(req.scopeSiteId()!=null && !sites.belongsToOrg(req.scopeSiteId(),org)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+        // 기업 공통 근거가 있어도 활성 사업장이 없으면 새 스냅샷과 작업을 만들지 않는다.
+        if(sites.sitesOf(org).isEmpty()) throw new CustomException(ErrorCode.REPORT_EXPORT_NO_SITE);
         Long mapSite=req.scopeSiteId()!=null && !req.scopeSiteId().equals(req.siteId())?null:req.siteId();
         Map<String,Object> snapshot=reports.snapshot(actor,req.framework(),org,req.scopeSiteId(),mapSite);
         snapshot.put("schemaVersion",1);

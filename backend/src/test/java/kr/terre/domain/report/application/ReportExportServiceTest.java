@@ -179,19 +179,18 @@ class ReportExportServiceTest {
 
     @Test
     void organizationWithoutAnySiteCannotCreateReportBeforeSnapshotCapture() {
-        // 준비(Given): 기업 101 의 사업장 목록이 비어 있다(회원가입 직후처럼 사업장 0곳).
         when(sites.sitesOf(101)).thenReturn(List.of());
-
-        // 실행(When) + 검증(Then): CORP 가 기업 단위(siteId=null)로 내보내기를 요청하면
-        // 사업장이 없으므로 REPORT_EXPORT_NO_SITE 로 거절돼야 한다(빈 보고서를 만들지 않기 위해).
-        expect(ErrorCode.REPORT_EXPORT_NO_SITE,
-                () -> service.create(corp, null, ReportFormat.XLSX, "TNFD", null));
-        // 검증(Then): 거절은 스냅샷 캡처 전에 일어나야 하므로 source.capture 는 한 번도 불리지 않아야 한다.
+        when(exporter.supports(ReportFormat.PDF)).thenReturn(true);
+        for (Actor actor : List.of(corp, staff)) {
+            for (ReportFormat format : ReportFormat.values()) {
+                expect(ErrorCode.REPORT_EXPORT_NO_SITE,
+                        () -> service.create(actor, 101L, format, "TNFD", null));
+            }
+        }
         verify(source, never()).capture(anyLong(), any(), any(), any());
-        // 검증(Then): 내보내기 작업이 저장되면 안 되므로 store.create 도 한 번도 불리지 않아야 한다.
         verify(store, never()).create(anyLong(), anyLong(), any(), any(), any(), anyMap());
-        // 검증(Then): 작업이 없으니 비동기 실행기(executor)에도 아무것도 넘어가지 않아야 한다.
-        verifyNoInteractions(executor);
+        verifyNoInteractions(executor, worker, files);
+        assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
     }
 
     @Test
@@ -225,6 +224,7 @@ class ReportExportServiceTest {
 
     @Test
     void completedReportReturnsStoredBytesAndSafeAttachmentMetadata() throws Exception {
+        when(sites.sitesOf(101)).thenReturn(List.of());
         var done = job(ReportStatus.DONE, "synthetic/path/71.xlsx");
         when(store.find(71)).thenReturn(Optional.of(done));
         byte[] content = {80, 75, 3, 4, 71};
@@ -233,7 +233,7 @@ class ReportExportServiceTest {
         assertThat(result.content()).containsExactly(content);
         assertThat(result.fileName()).isEqualTo("Terre_TNFD_2026-11-03_71.xlsx");
         assertThat(result.contentType()).isEqualTo("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        verifyNoInteractions(source, worker, executor);
+        verifyNoInteractions(source, worker, executor, sites);
     }
 
     @Test
