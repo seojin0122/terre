@@ -279,6 +279,7 @@ export interface Evidence {
   id: number; siteId: number | null; siteName: string | null; valueText: string | null; sourceKind: string; sourceLabel: string | null;
   confidence: Confidence; verification: string; fileName: string | null; uploadId: number | null; origin: string; updatedAt: string;
   valueNum: number | null; unit: string | null;
+  materialId?: number | null; materialFileId?: number | null; materialRevisionNo?: number | null; pageRef?: string | null;
 }
 /** 근거항목의 충족 여부: 충족 · 설명 완료(해당 없음 · 측정 불가) · 미충족 */
 export type EvStatus = 'FULFILLED' | 'EXPLAINED' | 'OPEN';

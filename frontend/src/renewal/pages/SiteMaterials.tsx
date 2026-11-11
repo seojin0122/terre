@@ -15,7 +15,9 @@ import { MaterialAiPanel, RequestModal } from '../components/DocRequest';
 import { docai, leadFramework, type RunStatus } from '../lib/docai';
 import { useAuth } from '../lib/auth';
 import { useBoundApi } from '../lib/useBoundApi';
-import { LegacyMaterialsList } from './LegacyMaterials';
+import { FileAnalysisHistory } from '../components/FileAnalysisHistory';
+import { DocumentConnections } from '../components/DocumentConnections';
+import { documentRevision } from '../lib/evidenceDocuments';
 import {
   CRITERION_TEXT, fileSize, fileUrl, ibatSpeciesText, KIND_NAME, KINDS, missingParts, referenceText, REVIEW_TEXT, ROLE_TEXT, STATUS_TEXT, SURVEY_ITEMS, uploadFile, VALUE_STATE_TEXT, valueText,
   type CriterionMet, type FileRole, type MaterialDetail, type MaterialFile, type MaterialKind, type MaterialStatus, type MaterialSummary, type MaterialValue,
@@ -33,14 +35,13 @@ export function SiteMaterials() {
   if (!site) return (
     <div className="page"><PageHead title="사업장 문서" />
       <section className="card"><Empty icon="site" title="등록된 사업장이 없습니다" desc="지도에서 사업장을 등록한 뒤 자료를 연결할 수 있습니다."
-        action={<Link className="primary sm" to="/map">지도 보기</Link>} /></section><LegacyMaterialsList /></div>
+        action={<Link className="primary sm" to="/map">지도 보기</Link>} /></section></div>
   );
   return (
     <div className="page material-page">
       <PageHead title="사업장 문서" desc="사업장에 올린 보고서 · 조사 자료입니다. 문서에서 AI 로 공시 근거 후보를 찾을 수 있고, 올린 자료는 진단 결과와 대응률을 바꾸지 않습니다."
         right={<SitePicker sites={sites} site={site} onChoose={choose} />} />
       <MaterialsFor key={site.id} site={site} />
-      <LegacyMaterialsList />
     </div>
   );
 }
@@ -115,7 +116,9 @@ export function MaterialPage() {
   const ui = useUI();
   const nav = useNavigate();
   const { list } = useSites();
-  const load = useLoad(() => api.get<MaterialDetail>(`/site-materials/${materialId}`), [materialId]);
+  const [sp, setSp] = useSearchParams();
+  const revision = documentRevision(sp.get('revision'));
+  const load = useLoad(() => api.get<MaterialDetail>(`/site-materials/${materialId}${revision ? `?revision=${revision}` : ''}`), [materialId, revision]);
   const d = load.data;
   const summary = d?.summary;
   const site = list.data?.find(s => s.id === summary?.siteId);
@@ -123,21 +126,35 @@ export function MaterialPage() {
   const back = `/materials?site=${summary.siteId}&kind=${summary.kind}`;
   const doc = summary.kind === 'DOCUMENT';
   const original = d.files.find(f => f.role === 'ORIGINAL');
+  const past = d.revisions.some(r => r.id === d.revisionId && !r.current);
+  const chooseRevision = (next: number | null) => setSp(p => {
+    if (next == null) p.delete('revision'); else p.set('revision', String(next));
+    return p;
+  });
   const reupload = () => ui.openModal(<RegisterModal kind={summary.kind} material={d} materialId={materialId} onDone={() => load.reload()} />);
   const remove = () => ui.openModal(<DeleteModal id={materialId} name={materialName(summary)} onDone={() => nav(back)} />);
   return (
     <div className="page material-page">
-      <PageHead crumb={`${summary.siteName} 문서`} title={materialName(summary)}
-        desc={doc ? [summary.reportYear ? `${summary.reportYear}년 발행` : null, original ? `${original.fileName} · ${fileSize(original.sizeBytes)}` : null,
-          `${summary.createdAt.slice(0, 10)} 올림`].filter(Boolean).join(' · ') : `${KIND_NAME[summary.kind]} · ${summary.fileCount}개 파일`}
+      <PageHead crumb={`${summary.siteName} 문서`} title={materialName({ ...summary, reportYear: d.reportYear, surveyRound: d.surveyRound, referenceDate: d.referenceDate })}
+        desc={doc ? [d.reportYear ? `${d.reportYear}년 발행` : null, original ? `${original.fileName} · ${fileSize(original.sizeBytes)}` : null,
+          `${(d.revisions.find(r => r.id === d.revisionId)?.createdAt ?? summary.createdAt).slice(0, 10)} 올림`].filter(Boolean).join(' · ') : `${KIND_NAME[summary.kind]} · ${d.files.length}개 파일`}
         right={<Link className="ghost sm" to={back}>목록으로</Link>} />
       {doc && d.editable && <div className="doc-actions">
-        {original && <a className="mini" href={fileUrl(original.id)} target="_blank" rel="noreferrer">원문 열기</a>}
         <button className="mini" onClick={reupload}>파일 다시 올리기</button>
         <button className="mini danger" onClick={remove}>문서 삭제</button>
       </div>}
-      <MaterialAiPanel materialId={materialId} kind={summary.kind} siteId={summary.siteId} />
-      {!doc && <MaterialDetailLoader id={materialId} site={site} onChanged={() => { load.reload(); }} />}
+      {past && <div className="notebox" role="status"><span><b>{d.revisionNo}번째 판입니다.</b> 근거로 사용한 원본과 이력을 확인할 수 있습니다.</span>
+        <button className="ghost sm" onClick={() => chooseRevision(null)}>지금 판으로</button></div>}
+      <DocumentConnections links={d.evidenceLinks} />
+      {doc && <section className="card"><div className="card-h"><h2>첨부 문서</h2></div>
+        <FileList files={d.files} siteId={summary.siteId} siteName={summary.siteName} />
+        {d.revisions.length > 1 && <details className="credit material-history"><summary>올린 이력 {d.revisions.length}건</summary>
+          <ul className="ev-lines">{d.revisions.map(r => <li key={r.id}>{r.revisionNo}번째{r.current ? ' · 지금 판' : ''}
+            {r.id !== d.revisionId && <> <button className="linkbtn" onClick={() => chooseRevision(r.current ? null : r.revisionNo)}>보기</button></>}</li>)}</ul>
+        </details>}
+      </section>}
+      <MaterialAiPanel key={`${materialId}:${d.revisionId}`} materialId={materialId} kind={summary.kind} siteId={summary.siteId} readOnly={past} fileIds={d.files.map(f => f.id)} />
+      {!doc && <MaterialDetailLoader id={materialId} site={site} selectedRevision={revision} onRevisionChange={chooseRevision} onChanged={() => { load.reload(); }} />}
     </div>
   );
 }
@@ -168,8 +185,12 @@ function DeleteModal({ id, name, onDone }: { id: number; name: string; onDone: (
 }
 
 /** 자료 한 건 보기. revision 을 고르면 그 판을 읽기 전용으로 본다 */
-export function MaterialDetailLoader({ id, site, onChanged }: { id: number; site?: Site; onChanged?: () => void }) {
-  const [revision, setRevision] = useState<number | null>(null);
+export function MaterialDetailLoader({ id, site, onChanged, selectedRevision, onRevisionChange }: {
+  id: number; site?: Site; onChanged?: () => void; selectedRevision?: number | null; onRevisionChange?: (r: number | null) => void;
+}) {
+  const [ownRevision, setOwnRevision] = useState<number | null>(null);
+  const revision = selectedRevision === undefined ? ownRevision : selectedRevision;
+  const setRevision = onRevisionChange ?? setOwnRevision;
   const load = useLoad(async () => ({ key: `${id}:${revision}`, detail: await api.get<MaterialDetail>(`/site-materials/${id}${revision ? `?revision=${revision}` : ''}`) }), [id, revision]);
   const detail = load.data?.key === `${id}:${revision}` ? load.data.detail : null;
   const changed = () => { load.reload(); onChanged?.(); };
@@ -210,7 +231,7 @@ function MaterialDetailView({ id, d, site, onChanged, onSet, revision, onRevisio
       {d.extractNotes.length > 0 && <details className="credit"><summary>정의서로 정할 부분 {d.extractNotes.length}건</summary><ul className="ev-lines">{d.extractNotes.map((n, i) => <li key={i}>{n}</li>)}</ul></details>}
 
       <h3 className="doc-h">파일</h3>
-      <FileList files={d.files} />
+      <FileList files={d.files} siteId={d.summary?.siteId} siteName={d.summary?.siteName} allowHistory={kind === 'POST_EIA'} />
 
       {kind === 'POST_EIA' && <SurveyTable id={id} d={d} onChanged={onChanged} />}
       {kind === 'IBAT' && <IbatPanel d={d} site={site} />}
@@ -226,11 +247,16 @@ function MaterialDetailView({ id, d, site, onChanged, onSet, revision, onRevisio
   );
 }
 
-function FileList({ files }: { files: MaterialFile[] }) {
+export function FileList({ files, siteId, siteName, allowHistory = true }: { files: MaterialFile[]; siteId?: number; siteName?: string; allowHistory?: boolean }) {
+  const [sp] = useSearchParams();
+  const sourceFile = documentRevision(sp.get('file'));
+  const sourcePage = documentRevision(sp.get('page'));
   return (
     <ul className="material-files">{files.map(f => (
-      <li key={f.id}><span><b>{f.fileName}</b><small className="muted">{ROLE_TEXT[f.role]} · {fileSize(f.sizeBytes)}</small></span>
-        <a className="linkbtn" href={fileUrl(f.id)} target="_blank" rel="noreferrer">{f.mime === 'application/pdf' ? '열기' : '내려받기'}</a></li>))}</ul>
+      <li key={f.id} id={`file-${f.id}`}><span><b>{f.fileName}</b><small className="muted">{ROLE_TEXT[f.role]} · {fileSize(f.sizeBytes)}</small></span>
+        <a className="linkbtn" href={fileUrl(f.id, f.id === sourceFile && f.mime === 'application/pdf' ? sourcePage : null)} target="_blank" rel="noreferrer">{f.mime === 'application/pdf' ? '열기' : '내려받기'}</a>
+        {allowHistory && f.uploadId != null && <FileAnalysisHistory uploadId={f.uploadId} fileName={f.fileName} mime={f.mime} siteId={siteId} siteName={siteName} />}
+      </li>))}</ul>
   );
 }
 

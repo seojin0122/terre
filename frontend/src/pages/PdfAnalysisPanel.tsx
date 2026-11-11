@@ -66,6 +66,8 @@ export interface PdfAnalysisPanelProps {
   uploadId: number;
   fileName?: string | null;
   role: Role | undefined;
+  /** 첨부·문서 안에서 기존 이력만 확인한다. 새 분석·범위 등록·근거 입력은 제공하지 않는다 */
+  historyOnly?: boolean;
   /** 고를 수 있는 활성 지표. 비면 이력에 있던 분석 당시 지표만 고른다 */
   indicators?: AnalysisIndicator[];
   /** 처음 골라 둘 지표 */
@@ -81,7 +83,7 @@ export interface PdfAnalysisPanelProps {
 
 /** 파일 하나의 분석 요청 · 이력 · 결과. 파일이 바뀌면 부모가 key 로 새로 그린다 */
 export function PdfAnalysisPanel(props: PdfAnalysisPanelProps) {
-  const { uploadId, fileName, role, indicators = [], defaultIndicatorIds = [], orgName, siteId = null, siteName, useFor, onUse } = props;
+  const { uploadId, fileName, role, historyOnly = false, indicators = [], defaultIndicatorIds = [], orgName, siteId = null, siteName, useFor, onUse } = props;
   const perms = analysisPermissions(role);
   const [gate] = useState(createGate);
   const [history, setHistory] = useState<{ rows?: PdfAnalysis[]; error?: string } | null>(null);
@@ -166,7 +168,7 @@ export function PdfAnalysisPanel(props: PdfAnalysisPanelProps) {
   };
 
   const request = async (retry: boolean) => {
-    if (busyRef.current) return;
+    if (historyOnly || busyRef.current) return;
     const ids = retry && current ? current.indicators.map(d => d.id) : picked;
     const problem = indicatorSelectionProblem(ids);
     if (problem) { setMessage({ tone: 'bad', text: problem }); return; }
@@ -212,7 +214,7 @@ export function PdfAnalysisPanel(props: PdfAnalysisPanelProps) {
         <span>범위: <b>{siteId != null ? siteName ?? `사업장 #${siteId}` : '기업 전체'}</b></span>
       </div>
 
-      {perms.analyze && <section className="pa-request" aria-label="분석 요청">
+      {!historyOnly && perms.analyze && <section className="pa-request" aria-label="분석 요청">
         <h3>분석할 지표 고르기</h3>
         <p className="pa-hint">
           PDF는 500 MiB · {PDF_ANALYSIS_LIMITS.maxPages}쪽까지 분석합니다. 지표는 1~{PDF_ANALYSIS_LIMITS.maxIndicators}개를 고릅니다.
@@ -246,15 +248,15 @@ export function PdfAnalysisPanel(props: PdfAnalysisPanelProps) {
 
       {current && <>
         <AnalysisSummary analysis={current} retrying={requesting === 'retry'} disabled={requesting !== null}
-          onRetry={() => request(true)} onRecheck={recheck} />
+          onRetry={historyOnly ? undefined : () => request(true)} onRecheck={recheck} />
         {mismatch.has(current.id) && <p className="pa-msg bad" role="alert">
           분석 당시 원본이 바뀌었거나 삭제되었습니다. 이 결과로는 새 범위 등록을 진행하지 않습니다. 기존 등록은 볼 수 있습니다.
         </p>}
         <CandidateList analysis={current} active={active} onActivate={setActive}
-          useFor={perms.useForInput ? useFor : undefined} onUse={perms.useForInput ? onUse : undefined}
+          useFor={!historyOnly && perms.useForInput ? useFor : undefined} onUse={!historyOnly && perms.useForInput ? onUse : undefined}
           renderReview={c => (
             <CandidateReview key={`${current.id}:${c.ordinal}:${siteId ?? 'org'}`} analysis={current} candidate={c}
-              canRegister={perms.registerRange} siteId={siteId} mismatch={mismatch.has(current.id)}
+              canRegister={!historyOnly && perms.registerRange} siteId={siteId} mismatch={mismatch.has(current.id)}
               onMismatch={() => setMismatch(set => new Set(set).add(current.id))} />
           )} />
       </>}
@@ -493,7 +495,7 @@ export function CandidateReview({ analysis, candidate: c, canRegister, siteId, m
     : null;
 
   const register = async () => {
-    if (busyRef.current || blocked || !('siteId' in site)) return;
+    if (!canRegister || busyRef.current || blocked || !('siteId' in site)) return;
     const problem = rangeSelectionProblem(c, picked);
     if (problem) { setError(problem); return; }
     busyRef.current = true;

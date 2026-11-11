@@ -16,6 +16,8 @@ import { KIND_NAME, referenceText, relatedMaterials, type MaterialSummary } from
 import { Empty, Loading, LockNote, Spinner } from '../components/Common';
 import { AssessmentFreshnessNote } from '../components/Diagnosis';
 import { DocumentEntry } from '../components/DocumentEntry';
+import { FileAnalysisHistory } from '../components/FileAnalysisHistory';
+import { documentReportUrl, evidenceDocumentUrl } from '../lib/evidenceDocuments';
 import { canContinueJourney, journeyUrl } from '../lib/journey';
 import { displayDateTime } from '../lib/dateTime';
 import { CONFLICT_NOTICE } from '../copy/legal';
@@ -395,7 +397,7 @@ function IndicatorItem({ x, fw, fwCode, scopeSiteId, siteView, canInput, canExpl
           {x.sites.map(st => (
             <div key={st.siteId} className={`site-state ${preparing && preparingSiteId === st.siteId ? 'report-preparing-site' : ''}`}>
               <div className="ss-h"><b>{st.siteName}</b>{preparing && preparingSiteId === st.siteId && <span className="report-preparing-label">검토 중인 사업장</span>}<span className={`st ${STATUS_CSS[st.status]}`}>{STATUS_NAME[st.status]}</span></div>
-              {x.evidence.filter(e => e.siteId === st.siteId).map(e => <EvidenceLine key={e.id} e={e} siteView={siteView} />)}
+              {x.evidence.filter(e => e.siteId === st.siteId).map(e => <EvidenceLine key={e.id} e={e} siteView={siteView} indicatorId={x.indicatorId} framework={fwCode} />)}
               {st.explanation && !st.fulfilled && <ExplanationBox ex={st.explanation} />}
               {(canInput || (canExplain && !st.fulfilled)) && <div className="btns left">
                 {canInput && <button className="mini" onClick={() => ui.openModal(<InputModal row={x} framework={fw} site={st} onSaved={onSaved} />)}>{st.fulfilled ? '근거 수정' : '근거 입력'}</button>}
@@ -407,7 +409,7 @@ function IndicatorItem({ x, fw, fwCode, scopeSiteId, siteView, canInput, canExpl
         </> : <>
           {x.explanation && !x.fulfilled && <ExplanationBox ex={x.explanation} common={siteView} />}
           {x.evidence.length === 0 && !x.explanation && <p className="muted">등록된 근거가 없습니다.</p>}
-          {x.evidence.map(e => <EvidenceLine key={e.id} e={e} siteView={siteView} />)}
+          {x.evidence.map(e => <EvidenceLine key={e.id} e={e} siteView={siteView} indicatorId={x.indicatorId} framework={fwCode} />)}
           {siteView && ((canInput && x.rule === 'corp') || (canExplain && !x.fulfilled)) && <p className="note">여기에 입력한 근거와 사유는 기업 전체에 함께 적용됩니다.</p>}
           {(canInput && x.rule === 'corp') || (canExplain && !x.fulfilled) ? <div className="btns left">
             {canInput && x.rule === 'corp' && <button className="mini" onClick={() => ui.openModal(<InputModal row={x} framework={fw} onSaved={onSaved} />)}>{x.fulfilled ? '근거 수정' : '근거 입력'}</button>}
@@ -433,14 +435,22 @@ function MaterialHint({ code }: { code: string }) {
   );
 }
 
-function EvidenceLine({ e, siteView }: { e: IndicatorRow['evidence'][number]; siteView: boolean }) {
+export function EvidenceLine({ e, siteView, indicatorId, framework }: { e: IndicatorRow['evidence'][number]; siteView: boolean; indicatorId: number; framework: string }) {
   const ui = useUI();
+  const { me } = useAuth();
   const owner = evidenceOwner(e, siteView);
+  const documentUrl = me?.role === 'CORP' ? evidenceDocumentUrl(e) : null;
+  const attachedUrl = me?.role === 'CORP' && e.uploadId != null
+    ? `/evidence/files/${e.uploadId}?${documentReportUrl({ framework, indicatorId, siteId: e.siteId }).split('?')[1]}` : null;
   return (
     <div className="evd">
       <div>{e.valueText ?? (e.fileName ? '(파일만 첨부)' : '')}
         {e.fileName && <> · 파일: {e.uploadId ? <a href={`/api/v1/renewal/uploads/${e.uploadId}/file`} onClick={event => { event.preventDefault(); api.download(`/uploads/${e.uploadId}/file`, e.fileName ?? 'download').catch(ui.fail); }}>{e.fileName}</a> : e.fileName}</>}</div>
       <Src source={`${owner ? owner + ' · ' : ''}${e.sourceLabel ?? ''}`} confidence={e.confidence} verification={e.verification} />
+      {documentUrl && <Link className="linkbtn" to={documentUrl}>근거 문서 보기{e.pageRef ? ` · ${e.pageRef}` : ''}</Link>}
+      {!documentUrl && attachedUrl && <Link className="linkbtn" to={attachedUrl}>첨부 문서 보기</Link>}
+      {e.uploadId != null && e.fileName && <FileAnalysisHistory uploadId={e.uploadId} fileName={e.fileName}
+        indicatorId={indicatorId} siteId={e.siteId} siteName={e.siteName} />}
     </div>
   );
 }
