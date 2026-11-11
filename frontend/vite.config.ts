@@ -19,10 +19,14 @@ function maplibreWorker(): Plugin {
   };
 }
 
+// 화면 아래 '서비스 정보'의 버전. 선언은 src/renewal/env.d.ts 에 있다.
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
 // 개발 중에는 /api 요청을 백엔드(8080)로 넘긴다. 같은 주소로 보이므로 로그인 쿠키가 그대로 오간다.
 // 배포에서는 nginx.conf 가 같은 일을 한다.
 export default defineConfig({
   plugins: [react(), maplibreWorker()],
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: {
     port: 5173,
     strictPort: true,
