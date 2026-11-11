@@ -78,6 +78,8 @@ class ReportExportServiceTest {
         when(access.context(any())).thenReturn(new IssueAccessService.Context(false, "FREE", false,
                 "AVAILABLE", List.of("FIRST"), 1));
         when(exporter.supports(ReportFormat.XLSX)).thenReturn(true);
+        // 기업 101 은 기본으로 사업장 1곳을 가진다. 이게 없으면 사업장 0곳 검사(#163)에 걸려 다른 생성 테스트가 막힌다.
+        when(sites.sitesOf(101)).thenReturn(List.of(new SiteAccess.SiteRef(501, "합성 사업장")));
         when(source.capture(101, "TNFD", null, new ReportSnapshotSource.Viewer(11, "CORP", 101L))).thenReturn(snapshot());
         when(store.create(eq(101L), eq(11L), eq(ReportFormat.XLSX), eq("TNFD"), any(), anyMap()))
                 .thenReturn(queued);
@@ -173,6 +175,23 @@ class ReportExportServiceTest {
         expect(ErrorCode.REPORT_EXPORT_PAYMENT_REQUIRED,
                 () -> service.create(corp, null, ReportFormat.XLSX, "TNFD", null));
         verifyNoInteractions(source, store, files, executor);
+    }
+
+    @Test
+    void organizationWithoutAnySiteCannotCreateReportBeforeSnapshotCapture() {
+        // 준비(Given): 기업 101 의 사업장 목록이 비어 있다(회원가입 직후처럼 사업장 0곳).
+        when(sites.sitesOf(101)).thenReturn(List.of());
+
+        // 실행(When) + 검증(Then): CORP 가 기업 단위(siteId=null)로 내보내기를 요청하면
+        // 사업장이 없으므로 REPORT_EXPORT_NO_SITE 로 거절돼야 한다(빈 보고서를 만들지 않기 위해).
+        expect(ErrorCode.REPORT_EXPORT_NO_SITE,
+                () -> service.create(corp, null, ReportFormat.XLSX, "TNFD", null));
+        // 검증(Then): 거절은 스냅샷 캡처 전에 일어나야 하므로 source.capture 는 한 번도 불리지 않아야 한다.
+        verify(source, never()).capture(anyLong(), any(), any(), any());
+        // 검증(Then): 내보내기 작업이 저장되면 안 되므로 store.create 도 한 번도 불리지 않아야 한다.
+        verify(store, never()).create(anyLong(), anyLong(), any(), any(), any(), anyMap());
+        // 검증(Then): 작업이 없으니 비동기 실행기(executor)에도 아무것도 넘어가지 않아야 한다.
+        verifyNoInteractions(executor);
     }
 
     @Test

@@ -52,6 +52,8 @@ public enum ErrorCode {
 	REPORT_EXPORT_SOURCE_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "보고서 근거와 대응률을 준비하고 있습니다. 잠시 뒤 다시 시도해 주세요."),
 	REPORT_EXPORT_FORMAT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "이 보고서 형식은 준비 중입니다."),
 	REPORT_EXPORT_PAYMENT_REQUIRED(HttpStatus.PAYMENT_REQUIRED, "유료 플랜에서 보고서를 내보낼 수 있습니다."),
+	// 보고서 내보내기(#163): 사업장이 0곳인 기업은 빈 보고서가 만들어지지 않게 막는다
+	REPORT_EXPORT_NO_SITE(HttpStatus.CONFLICT, "사업장을 먼저 등록해 주세요."),
     PDF_ANALYSIS_NOT_FOUND(HttpStatus.NOT_FOUND, "분석 결과를 찾을 수 없습니다."),
     PDF_RANGE_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이 후보에서 이미 다른 범위를 공시 근거로 등록했습니다."),
     PDF_ANALYSIS_DEFINITION_CHANGED(HttpStatus.CONFLICT, "공시 지표 정의가 바뀌었습니다. 현재 정의로 다시 분석한 뒤 등록해 주세요."),
