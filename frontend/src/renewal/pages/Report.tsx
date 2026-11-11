@@ -17,6 +17,7 @@ import { Empty, Loading, LockNote, Spinner } from '../components/Common';
 import { AssessmentFreshnessNote } from '../components/Diagnosis';
 import { DocumentEntry } from '../components/DocumentEntry';
 import { canContinueJourney, journeyUrl } from '../lib/journey';
+import { displayDateTime } from '../lib/dateTime';
 import { CONFLICT_NOTICE } from '../copy/legal';
 import { Hero } from '../components/Hero';
 import { Icon } from '../components/Icon';
@@ -502,7 +503,7 @@ function ExportHistory({ orgQ }: { orgQ: string }) {
       {!data ? <Loading error={error} cards={1} /> : data.length === 0 ? <Empty icon="file" title="내보낸 보고서가 없습니다" desc="보고서 위쪽에서 PDF나 Excel을 만들면 여기에 남습니다." /> :
         <table className="tbl"><thead><tr><th>만든 시각</th><th>공시 기준</th><th>범위</th><th>형식</th><th>상태</th><th /></tr></thead>
           <tbody>{data.map(x => <tr key={x.id}>
-            <td className="num">{x.createdAt.slice(0, 16)}</td><td>{fwShort(x.framework)}</td>
+            <td className="num">{displayDateTime(x.createdAt)}</td><td>{fwShort(x.framework)}</td>
             <td>{x.scopeType === 'SITE' ? x.scopeSiteName ?? '사업장' : x.scopeType === 'ORGANIZATION' ? '기업 전체' : '범위 저장 전 보고서'}</td>
             <td>{x.format === 'XLSX' ? 'Excel' : x.format}</td>
             <td>{statusName(x.status)}{x.status === 'FAILED' && x.message && <small className="muted"><br />{x.message}</small>}</td>

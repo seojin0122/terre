@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import kr.terre.domain.assessment.application.AssessmentService;
 import kr.terre.domain.assessment.application.AssessmentService.AssessmentView;
 import kr.terre.domain.assessment.application.AssessmentSpeciesEvidenceService;
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -195,6 +198,65 @@ class ReportSnapshotCaptureServiceTest {
         verify(reports, never()).summary(CORP, "TNFD", ORG, 200L);
         verify(reports, never()).items(CORP, "TNFD", ORG, 200L, null);
         verifyNoInteractions(species);
+    }
+
+    @ParameterizedTest
+    @MethodSource("savedProtectedCounts")
+    void preservesSavedProtectedCountSeparatelyFromUnrecordedDetails(Map<String, Object> summary,
+            Map<String, Object> savedSpatial, Number count, Boolean layerAvailable) {
+        prepare(CORP, "TNFD", List.of());
+        withSite(CORP, profile(100L, null));
+        var spatial = row("coreRadiusM", 5000);
+        spatial.putAll(savedSpatial);
+        var saved = new AssessmentView(1100L, TIME, false, null, new SiteAccess.SiteHeader(100L, ORG, "사업장 100"),
+                Map.of(), summary, spatial, row("pressures", List.of(), "issues", List.of(), "recommendations", List.of()));
+        when(assessments.latest(CORP, 100L)).thenReturn(Optional.of(saved));
+        when(species.exportView(CORP, 1100L, 5000)).thenReturn(new ExportView("UNRECORDED", null));
+        String before = saved.toString();
+
+        Map<String, Object> site = rows(service.capture(ORG, "TNFD", null, viewer(CORP)).get("sites")).get(0);
+
+        assertThat(site).containsEntry("protectedWithinCore", count).containsEntry("protectedLayer", layerAvailable)
+                .containsEntry("protectedAreas", null);
+        assertThat(saved.toString()).isEqualTo(before);
+    }
+
+    private static Stream<Arguments> savedProtectedCounts() {
+        return Stream.of(
+                Arguments.of(Map.of(), row("protectedWithinCore", 6, "protectedLayerAvailable", true), 6, true),
+                Arguments.of(row("protectedWithinCore", 6, "protectedLayerAvailable", true),
+                        row("protectedWithinCore", 9, "protectedLayerAvailable", false), 6, true),
+                Arguments.of(row("protectedWithinCore", null), row("protectedWithinCore", 0, "protectedLayerAvailable", true), 0, true),
+                Arguments.of(Map.of(), row("protectedLayerAvailable", false), null, false),
+                Arguments.of(Map.of(), row("nearest", List.of(row("name", "목록만 있는 보호지역")), "protectedLayerAvailable", true), null, true),
+                Arguments.of(row("protectedWithinCore", 0), row("protectedWithinCore", 5), 0, null),
+                Arguments.of(Map.of(), Map.of(), null, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("regionNames")
+    void formatsFullShortPartialAndMissingRegionNamesWithoutRepeatingParents(String sido, String sgg, String region, String expected) {
+        prepare(CORP, "TNFD", List.of());
+        withSite(CORP, profile(100L, "441"));
+        when(regions.hierarchies(List.of("441"))).thenReturn(Map.of("441",
+                new RegionReference("441", region, "44", sido, "441", sgg)));
+        when(assessments.latest(CORP, 100L)).thenReturn(Optional.empty());
+
+        Map<String, Object> site = rows(service.capture(ORG, "TNFD", null, viewer(CORP)).get("sites")).get(0);
+
+        assertThat(site).containsEntry("region", expected);
+    }
+
+    private static Stream<Arguments> regionNames() {
+        return Stream.of(
+                Arguments.of("전남광주통합특별시", "북구", "전남광주통합특별시 북구 석곡동", "전남광주통합특별시 북구 석곡동"),
+                Arguments.of("전남광주통합특별시", "북구", "석곡동", "전남광주통합특별시 북구 석곡동"),
+                Arguments.of("전남광주통합특별시", "북구", "북구 석곡동", "전남광주통합특별시 북구 석곡동"),
+                Arguments.of("경기도", "수원시 영통구", "경기도 수원시 영통구 매탄동", "경기도 수원시 영통구 매탄동"),
+                Arguments.of("세종특별자치시", "세종특별자치시", "세종특별자치시 나성동", "세종특별자치시 나성동"),
+                Arguments.of(null, null, "전남광주통합특별시 북구 석곡동", "전남광주통합특별시 북구 석곡동"),
+                Arguments.of(" 전남광주통합특별시 ", " 북구 ", null, "전남광주통합특별시 북구"),
+                Arguments.of(null, " ", null, "441"));
     }
 
     private void prepare(Actor actor, String framework, List<ReportItemQueryService.Item> items) {

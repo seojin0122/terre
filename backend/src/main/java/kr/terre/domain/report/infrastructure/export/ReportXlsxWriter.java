@@ -178,9 +178,9 @@ public class ReportXlsxWriter implements ReportExporter {
                     List<Map<String, Object>> protectedAreas = ReportLabels.maps(site.get("protectedAreas"));
                     List<Map<String, Object>> species = ReportLabels.maps(site.get("species"));
                     k = siteInfo(s3, k, hs, wrap, "기준 반경", coreKm == null ? null : coreKm + " km");
+                    Number protectedCount = ReportLabels.protectedAreaCount(site);
                     k = siteInfo(s3, k, hs, wrap, radiusLabel + " 보호지역",
-                            Boolean.FALSE.equals(site.get("protectedLayer")) || !(site.get("protectedAreas") instanceof List<?>)
-                                    ? ReportLabels.NO_DATA : protectedAreas.size());
+                            protectedCount == null ? ReportLabels.NO_DATA : protectedCount);
                     k = siteInfo(s3, k, hs, wrap, radiusLabel + " 보호종 기록",
                             site.get("species") instanceof List<?> ? species.size() : ReportLabels.NO_DATA);
                     if (site.containsKey("nearestSensitiveAreaM")) {

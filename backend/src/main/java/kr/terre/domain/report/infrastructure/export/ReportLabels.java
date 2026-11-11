@@ -105,4 +105,13 @@ final class ReportLabels {
     }
 
     static List<?> list(Object value) { return value instanceof List<?> list ? list : List.of(); }
+
+    /** 새 저장본은 진단 당시 집계와 상세 목록의 기록 여부를 구분하고, 옛 저장본의 목록 계약은 유지한다. */
+    static Number protectedAreaCount(Map<String, Object> site) {
+        if (Boolean.FALSE.equals(site.get("protectedLayer"))) return null;
+        if (site.containsKey("protectedWithinCore")) {
+            return site.get("protectedWithinCore") instanceof Number count ? count : null;
+        }
+        return site.get("protectedAreas") instanceof List<?> ? maps(site.get("protectedAreas")).size() : null;
+    }
 }

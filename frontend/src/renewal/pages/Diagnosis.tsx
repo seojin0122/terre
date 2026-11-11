@@ -25,6 +25,7 @@ import type { DiagnosisOutlet } from '../analysis/AnalysisPage';
 import { canContinueJourney, isAssessmentCurrent, journeyUrl, pastViewState } from '../lib/journey';
 import { isSpeciesSentence, speciesEvidence } from '../lib/speciesEvidence';
 import { scaleInput, scaleToM2, type ScaleUnit } from '../lib/siteScale';
+import { displayDateTime } from '../lib/dateTime';
 import '../styles/journey.css';
 
 export function Diagnosis() {
@@ -72,7 +73,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
   const needsRefresh = !viewingPast && !!a && !canContinue;
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: 'start' });
   const species = a ? speciesEvidence(a.summary) : null;
-  const speciesPanel = a && species && <SpeciesEvidencePanel key={a.id} ev={species} when={current ? null : a.createdAt.slice(0, 16)} loading={latest.loading} />;
+  const speciesPanel = a && species && <SpeciesEvidencePanel key={a.id} ev={species} when={current ? null : displayDateTime(a.createdAt)} loading={latest.loading} />;
   const onInputSaved = (inputChanged: boolean) => {
     // 저장 이후 진단 요청이 실패해도 이전 결과를 현재 입력의 진단으로 남기지 않는다.
     if (inputChanged) latest.setData(previous => previous ? { ...previous, stale: true, staleReason: '진단한 뒤 사업장 정보가 바뀌었습니다.' } : previous);
@@ -91,7 +92,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
       </nav>}
       {pastState === 'loading' && <section className="card" role="status"><Empty icon="chart" title="이전 진단을 불러오는 중입니다" desc="" action={<><Spinner /><button className="mini ghost" onClick={() => setViewId(null)}>최신 진단으로</button></>} /></section>}
       {pastState === 'failed' && <section className="card" role="alert"><Empty icon="chat" title="이전 진단을 불러오지 못했습니다" desc={past.error ?? ''} action={<><button className="mini" onClick={past.reload}>다시 불러오기</button><button className="mini ghost" onClick={() => setViewId(null)}>최신 진단으로</button></>} /></section>}
-      {viewingPast && a && <div className="notebox" role="status" style={{ marginBottom: 16 }}><span><b>{a.createdAt.slice(0, 16)}에 저장한 이전 진단입니다.</b> 당시 기준 {tableLabels(a.tableVersions)}</span>
+      {viewingPast && a && <div className="notebox" role="status" style={{ marginBottom: 16 }}><span><b>{displayDateTime(a.createdAt)}에 저장한 이전 진단입니다.</b> 당시 기준 {tableLabels(a.tableVersions)}</span>
         <button className="ghost sm" onClick={() => setViewId(null)}>최신 진단으로</button></div>}
       {!viewingPast && a && <AssessmentFreshnessNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>사업 활동 정보 확인</button> : undefined} />}
       {!viewingPast && a && <ReferenceChangeNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>다시 진단하러 가기</button> : undefined} />}
@@ -99,7 +100,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
       {!viewingPast && <ActivityCard key={`${JSON.stringify(s)}:${hasResult || latestFailed}:${needsRefresh}`} s={s} editable={corp} hasResult={hasResult || latestFailed} needsRefresh={needsRefresh} onSaved={onInputSaved} onDone={reloadAll} />}
       {hasResult && a ?
         <section className="card hero-card" id="diagnosis-summary">
-          <DiagHero counts={a.summary.groupCounts!} when={a.createdAt.slice(0, 16)} current={current} level={a.summary.locationLevel} r={coreKm(a)} />
+          <DiagHero counts={a.summary.groupCounts!} when={displayDateTime(a.createdAt)} current={current} level={a.summary.locationLevel} r={coreKm(a)} />
         </section>
         : pastState === 'ready' ? <section className="card"><Empty icon="chart" title="이 진단에는 표시할 결과가 없습니다" desc="" /></section>
         : !viewingPast && !latestFailed && <section className="card"><Empty icon="chart" title="진단 전" desc={corp ? '사업 활동 정보를 확인한 뒤 "저장하고 진단"을 누르세요.' : '고객사가 진단하면 결과를 확인할 수 있습니다.'} /></section>}
@@ -165,7 +166,7 @@ function HistoryTable({ rows, latestId, viewId, onView }: { rows: AssessmentHist
           ? `${GROUP_NAME.FIRST} ${h.groupCounts.FIRST ?? 0} · ${GROUP_NAME.CHECK} ${h.groupCounts.CHECK ?? 0} · ${GROUP_NAME.REFERENCE} ${h.groupCounts.REFERENCE ?? 0}` : '결과 없음';
         return (
           <div key={h.id} className={`hist-row ${h.id === (viewId ?? latestId) ? 'on' : ''}`}>
-            <div><b className="num">{h.createdAt.slice(0, 16)}</b>
+            <div><b className="num">{displayDateTime(h.createdAt)}</b>
               <small>{latest ? '최신' : '이전'}{!h.referenceCurrent && ' · 이전 기준'}{!h.inputCurrent && ' · 이전 입력'}</small></div>
             <div>{counts}<small>위치 민감도 {LOC_NAME[h.locationLevel ?? 'ND'] ?? '-'} · {[...new Set(h.tableLabels)].join(', ') || '기준 자료 정보 없음'}</small></div>
             <button className="linkbtn" onClick={() => onView(h.id)}>{latest ? '최신 보기' : '보기'}</button>

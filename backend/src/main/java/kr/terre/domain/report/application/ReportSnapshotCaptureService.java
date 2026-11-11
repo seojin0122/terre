@@ -16,6 +16,7 @@ import kr.terre.domain.reference.application.CurrentReferenceVersions;
 import kr.terre.domain.reference.application.DataSourceQueryService;
 import kr.terre.domain.reference.application.IndustryClassificationView;
 import kr.terre.domain.reference.application.IndustryQueryService;
+import kr.terre.domain.region.application.RegionReference;
 import kr.terre.domain.region.application.RegionReferenceService;
 import kr.terre.domain.report.model.IndicatorFulfillment.Status;
 import kr.terre.domain.report.model.ReportConflictNotice;
@@ -70,10 +71,7 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
         List<Map<String, Object>> siteRows = new ArrayList<>();
         for (var profile : profiles) {
             var region = profile.regionCode() == null ? null : hierarchy.get(profile.regionCode());
-            String regionName = region == null ? profile.regionCode() : java.util.stream.Stream.of(
-                    region.sidoName(), region.sggName(), region.regionName()).filter(Objects::nonNull).distinct()
-                    .collect(java.util.stream.Collectors.joining(" "));
-            siteRows.add(site(actor, profile, regionName));
+            siteRows.add(site(actor, profile, regionName(region, profile.regionCode())));
         }
         var counts = new LinkedHashMap<String, Object>();
         for (String kind : List.of("SECURED", "OBTAINABLE", "CORP_INPUT")) {
@@ -125,14 +123,16 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
         var a = latest.get();
         var result = map(a.resultSnapshot());
         var spatial = map(a.spatial());
-        var issueSummary = map(map(a.summary()).get("issues"));
-        var mappingAtAssessment = map(map(a.summary()).get("industry")).get("industryMapping");
+        var summary = map(a.summary());
+        var issueSummary = map(summary.get("issues"));
+        var mappingAtAssessment = map(summary.get("industry")).get("industryMapping");
         if (mappingAtAssessment == null) mappingAtAssessment = map(a.input()).get("industryMapping");
         out.putAll(row("assessmentId", a.id(), "assessedAt", a.createdAt().toString(), "assessmentInput", a.input(),
                 "summary", a.summary(), "spatial", a.spatial(), "industryMappingAtAssessment", mappingAtAssessment,
                 "assessmentTableVersions", result.get("tableVersions"), "location_level", spatial.get("locationLevel"),
                 "priority_first", issueSummary.get("first"), "priority_check", issueSummary.get("check"),
-                "protectedLayer", spatial.get("protectedLayerAvailable"),
+                "protectedLayer", firstValue(summary, spatial, "protectedLayerAvailable", Boolean.class),
+                "protectedWithinCore", firstValue(summary, spatial, "protectedWithinCore", Number.class),
                 "nearestSensitiveAreaM", spatial.get("nearestSensitiveAreaM"), "protectedAreas", null));
         // 압력·이슈를 새로 계산하지 않고, 보존되지 않은 당시 결과는 null로 남긴다.
         out.put("pressures", result.get("pressures"));
@@ -205,6 +205,27 @@ public class ReportSnapshotCaptureService implements ReportSnapshotSource {
     }
 
     private static String text(Object value) { return value == null ? null : value.toString(); }
+
+    /** full_name과 짧은 동 이름을 모두 받아, 상위 주소와 겹치는 접두 부분은 한 번만 보존한다. */
+    private static String regionName(RegionReference region, String fallback) {
+        if (region == null) return fallback;
+        List<String> parts = new ArrayList<>();
+        for (String name : new String[]{region.sidoName(), region.sggName(), region.regionName()}) {
+            if (name == null || name.isBlank()) continue;
+            List<String> next = List.of(name.strip().split("\\s+"));
+            int shared = Math.min(parts.size(), next.size());
+            while (shared > 0 && !parts.subList(parts.size() - shared, parts.size()).equals(next.subList(0, shared))) shared--;
+            parts.addAll(next.subList(shared, next.size()));
+        }
+        return parts.isEmpty() ? fallback : String.join(" ", parts);
+    }
+
+    /** 프런트 진단 응답과 같이 요약을 우선하고, 이전 저장 형식의 공간 값도 그대로 읽는다. */
+    private static <T> T firstValue(Map<String, Object> summary, Map<String, Object> spatial, String key, Class<T> type) {
+        Object value = summary.get(key);
+        if (!type.isInstance(value)) value = spatial.get(key);
+        return type.isInstance(value) ? type.cast(value) : null;
+    }
     private static Map<String, Object> row(Object... values) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (int i = 0; i < values.length; i += 2) result.put((String) values[i], values[i + 1]);

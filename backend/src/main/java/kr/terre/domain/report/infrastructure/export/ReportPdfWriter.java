@@ -169,8 +169,8 @@ public class ReportPdfWriter implements ReportExporter {
         if (!tables.isEmpty()) keyValue(diagnosis, f, "진단에 사용한 대조표", tables);
         String radius = site.get("coreKm") == null ? "기준 반경" : "반경 " + site.get("coreKm") + " km";
         keyValue(diagnosis, f, "기준 반경", site.get("coreKm") == null ? null : site.get("coreKm") + " km");
-        keyValue(diagnosis, f, radius + " 보호지역", Boolean.FALSE.equals(site.get("protectedLayer"))
-                || !(site.get("protectedAreas") instanceof List<?>) ? null : ReportLabels.maps(site.get("protectedAreas")).size() + "곳");
+        Number protectedCount = ReportLabels.protectedAreaCount(site);
+        keyValue(diagnosis, f, radius + " 보호지역", protectedCount == null ? null : protectedCount + "곳");
         keyValue(diagnosis, f, radius + " 보호종 기록", site.get("species") instanceof List<?>
                 ? ReportLabels.maps(site.get("species")).size() + "종 (관측 기록)" : null);
         if (site.containsKey("nearestSensitiveAreaM")) keyValue(diagnosis, f, "최근접 민감 지역 거리",

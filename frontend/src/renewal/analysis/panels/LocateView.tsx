@@ -11,6 +11,7 @@ import { AddSiteModal, EditSiteModal } from '../../components/SiteForm';
 import { Hero } from '../../components/Hero';
 import { Icon } from '../../components/Icon';
 import { useMapView } from '../scene';
+import { isSingleSiteRegion } from '../regionSelection';
 import '../styles/species-info.css';
 import { infoHint } from '../../lib/term';
 
@@ -105,7 +106,7 @@ function SiteView() {
   const corp = app.me?.role === 'CORP';
   const remove = () => app.ui.openModal(<ConfirmModal title="사업장 삭제" body={`${s.name} 사업장을 삭제할까요? 진단 기록과 이 사업장의 근거도 함께 삭제됩니다.`} ok="삭제"
     onOk={async () => { try { await api.del(`/sites/${s.id}`); app.ui.toast('사업장을 삭제했습니다.'); app.chooseSite(null); await app.reloadSites(); } catch (e) { app.ui.fail(e); } }} />);
-  const r = app.region && app.region.codes[0] === s.regionCode ? app.region : null;
+  const r = app.region && isSingleSiteRegion(app.region.codes, s.regionCode) ? app.region : null;
   return (
     <>
       <div className="card-head">

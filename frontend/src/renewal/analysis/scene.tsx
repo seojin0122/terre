@@ -10,7 +10,7 @@ import { type Layers, type MapCtl, setRadiiKm } from '../lib/map';
 import { clearJourney } from '../lib/journey';
 import { useLoad } from '../lib/useLoad';
 import { setAllProtectedLayers } from './mapLayerState';
-import { nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
+import { isSingleSiteRegion, nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
 
 let panelWide = false;
 export interface HexLegend { title: string; rows: { label: string; color?: string; dashed?: boolean }[] }
@@ -59,12 +59,15 @@ function useMapState(map: MapCtl | null) {
 
   /** 지역 요약 불러오기: 한 곳은 /regions/{code}, 여러 읍면동은 /regions/summary?codes= */
   const loadRegion = useCallback(async (codes: string[], fit: boolean) => {
+    const changed = selectedCodes.current.length !== codes.length || selectedCodes.current.some((code, i) => code !== codes[i]);
     // 응답 전에 또 눌러도 앞서 고른 곳이 빠지지 않게 선택 목록을 먼저 바꾼다. 조회가 실패해도 그대로 둔다
-    selectedCodes.current = codes;
+    selectedCodes.current = [...codes];
     // 나중에 고른 지역이 먼저 도착해도, 앞선 요청의 늦은 응답이 덮어쓰지 않게 마지막 요청만 받는다
     const n = ++regionSeq.current;
     setRegionFailed(null);
     if (!codes.length) { setRegionBusy(false); setRegion(null); setSpecies([]); setSpeciesFailed(false); map?.showRegion(null); return; }
+    // 다른 범위를 기다리는 동안 이전 합산 요약·종 카드·지도 강조를 새 사업장 정보처럼 보여 주지 않는다.
+    if (changed) { setRegion(null); setSpecies([]); setSpeciesFailed(false); map?.showRegion(null); }
     setRegionBusy(true);
     try {
       const q = codes.join(',');
@@ -142,6 +145,9 @@ function useMapState(map: MapCtl | null) {
   // 다른 사업장의 집계를 새 결과가 올 때까지 남겨 두지 않는다(같은 사업장을 다시 받을 때는 그대로 둔다)
   useEffect(() => {
     if (!map || !site) return;
+    // 사업장 선택은 단독 지역 선택이다. 주변 집계가 느려도 이전 다중 선택 요청부터 무효화한다.
+    if (site.regionCode && !isSingleSiteRegion(selectedCodes.current, site.regionCode)) loadRegion([site.regionCode], false);
+    else if (!site.regionCode && selectedCodes.current.length) loadRegion([], false);
     let cancel = false;
     (async () => {
       const [d, n] = await Promise.all([api.get<SiteDetail>(`/sites/${site.id}`), api.get<SiteNearby>(`/sites/${site.id}/nearby`)]);
@@ -150,24 +156,28 @@ function useMapState(map: MapCtl | null) {
       setNearby(n);
       setNearbyFailedFor(null);
       map.showBoundary(d.boundary ?? null);
-      if (site.regionCode && region?.codes[0] !== site.regionCode) loadRegion([site.regionCode], false);
     })().catch(e => { if (!cancel) { setNearbyFailedFor(site.id); fail(e); } });
     return () => { cancel = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, sites, site?.id, nearbyTry]);
 
-  const chooseSite = useCallback((id: number | null, list: Site[] = sites) => setSp(p => {
-    if (id == null || p.get('site') !== String(id)) clearJourney(p);
-    if (id == null) { p.delete('site'); return p; }
-    p.set('site', String(id));
-    const s = list.find(x => x.id === id);
-    if (s) {
-      // 보고서 범위는 그 기업 안에서만 뜻이 있다
-      if (p.get('org') !== String(s.orgId)) p.delete('scopeSite');
-      p.set('org', String(s.orgId));
-    }
-    return p;
-  }), [setSp, sites]);
+  const chooseSite = useCallback((id: number | null, list: Site[] = sites) => {
+    const selected = list.find(s => s.id === id);
+    // 같은 사업장을 다시 골라도 남아 있는 합산 범위를 단독 지역으로 바꾼다.
+    if (selected && !isSingleSiteRegion(selectedCodes.current, selected.regionCode)) loadRegion(selected.regionCode ? [selected.regionCode] : [], false);
+    setSp(p => {
+      if (id == null || p.get('site') !== String(id)) clearJourney(p);
+      if (id == null) { p.delete('site'); return p; }
+      p.set('site', String(id));
+      const s = list.find(x => x.id === id);
+      if (s) {
+        // 보고서 범위는 그 기업 안에서만 뜻이 있다
+        if (p.get('org') !== String(s.orgId)) p.delete('scopeSite');
+        p.set('org', String(s.orgId));
+      }
+      return p;
+    });
+  }, [setSp, sites, loadRegion]);
 
   useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
 
