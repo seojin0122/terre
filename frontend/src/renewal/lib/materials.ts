@@ -104,12 +104,15 @@ const isRetryable = (e: unknown) => {
   const status = (e as { status?: number })?.status;
   return status === undefined || status === 0 || status >= 500;
 };
+/** 조각 전송 중 로그인이 갱신돼 파일 요청을 자동 재전송하지 않은 경우(authSession.manualReplayRequired) */
+const isAuthRetry = (e: unknown) => (e as { code?: string })?.code === 'AUTH_RETRY_REQUIRED';
 
 /**
  * 파일을 조각으로 나눠 올린다. 통신이 끊기면 같은 조각을 다시 보낸다.
  * 끝내 실패하면 state 에 표를 남겨 다음에 이어 올린다. 파일이 잘못된 경우(4xx)는 받은 조각을 치운다.
+ * 로그인이 갱신되면(AUTH_RETRY_REQUIRED) 같은 계정인지 상태 조회로 확인한 뒤 받은 조각 다음부터 이어 올린다.
  */
-export async function uploadFile(file: File, state: UploadState = {}, onProgress?: (p: UploadProgress) => void, deps: UploadDeps = serverUpload, retries = 3): Promise<string> {
+export async function uploadFile(file: File, state: UploadState = {}, onProgress?: (p: UploadProgress) => void, deps: UploadDeps = serverUpload, retries = 3, resumes = 2): Promise<string> {
   if (state.done && state.token) return state.token;
   let token = state.token, chunkBytes: number, totalChunks: number, first = 0;
   if (token) {
@@ -135,7 +138,18 @@ export async function uploadFile(file: File, state: UploadState = {}, onProgress
     state.done = true;
     return token;
   } catch (e) {
-    if (!isRetryable(e)) {
+    // 상태 조회는 토큰을 만든 계정만 통과하고(서버), 화면의 계정이 바뀌었으면 묶인 API가 먼저 막는다.
+    // 이어 올리기가 거절되면 다른 계정으로 취소를 보내지 않고 이 화면의 표만 버린다.
+    if (isAuthRetry(e) && resumes > 0) {
+      try {
+        return await uploadFile(file, state, onProgress, deps, retries, resumes - 1);
+      } catch (resumeError) {
+        if (!isRetryable(resumeError) && !isAuthRetry(resumeError) && state.token === token && !state.done) state.token = undefined;
+        throw resumeError;
+      }
+    }
+    // 로그인 갱신으로 멈춘 경우는 받은 조각을 치우지 않는다. 표가 남아 다음 시도에서 이어 올린다
+    if (!isRetryable(e) && !isAuthRetry(e)) {
       await deps.cancel(token).catch(() => undefined);
       state.token = undefined;
     }
