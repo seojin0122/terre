@@ -59,6 +59,8 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingPast]);
   const siteCov = useLoad(() => api.get<Coverage[]>(`/reports/coverage?siteId=${siteId}`), [siteId]);
+  // 진단 요청 중 여부. 입력을 저장하면 사업 활동 카드가 새로 그려지므로 카드 밖에 두어 진단이 끝날 때까지 버튼을 잠근다
+  const [diagnosing, setDiagnosing] = useState(false);
   const inPanel = useInPanel();
   // 진단을 받지 못했으면 '진단 전'이나 이전에 받은 값으로 보이지 않게 실패로 따로 보여 준다
   const latestFailed = !latest.loading && !!latest.error;
@@ -97,7 +99,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
       {!viewingPast && a && <AssessmentFreshnessNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>사업 활동 정보 확인</button> : undefined} />}
       {!viewingPast && a && <ReferenceChangeNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>다시 진단하러 가기</button> : undefined} />}
       {!viewingPast && latestFailed && <section className="card" role="alert"><Empty icon="chat" title="진단 결과를 불러오지 못했습니다" desc={latest.error} action={<button className="mini" onClick={latest.reload}>다시 불러오기</button>} /></section>}
-      {!viewingPast && <ActivityCard key={`${JSON.stringify(s)}:${hasResult || latestFailed}:${needsRefresh}`} s={s} editable={corp} hasResult={hasResult || latestFailed} needsRefresh={needsRefresh} onSaved={onInputSaved} onDone={reloadAll} />}
+      {!viewingPast && <ActivityCard key={`${JSON.stringify(s)}:${hasResult || latestFailed}:${needsRefresh}`} s={s} editable={corp} hasResult={hasResult || latestFailed} needsRefresh={needsRefresh} busy={diagnosing} setBusy={setDiagnosing} onSaved={onInputSaved} onDone={reloadAll} />}
       {hasResult && a ?
         <section className="card hero-card" id="diagnosis-summary">
           <DiagHero counts={a.summary.groupCounts!} when={displayDateTime(a.createdAt)} current={current} level={a.summary.locationLevel} r={coreKm(a)} />
@@ -208,16 +210,21 @@ function CoverageBars({ title, rows }: { title: string; rows: Coverage[] | null 
 }
 
 /** 사업 활동 정보: 업종(KSIC 11차, 발전업은 발전원), 주요 공정 · 사업장 규모 · 주요 원료 → 저장하고 진단 */
-function ActivityCard({ s, editable, hasResult, needsRefresh, onSaved, onDone }: { s: SiteDetail; editable: boolean; hasResult: boolean; needsRefresh: boolean; onSaved: (inputChanged: boolean) => void; onDone: () => void }) {
+export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBusy, onSaved, onDone }: {
+  s: SiteDetail; editable: boolean; hasResult: boolean; needsRefresh: boolean;
+  /** 진단 요청 중. 이 카드가 새로 그려져도 유지되도록 부모가 가진다 */
+  busy: boolean; setBusy: (busy: boolean) => void;
+  onSaved: (inputChanged: boolean) => void; onDone: () => void;
+}) {
   const ui = useUI();
   const [ind, setInd] = useState<IndustryHit | null>(industryOf(s));
   const [energy, setEnergy] = useState<string | null>(s.energySource);
   const [f, setF] = useState({ processText: s.processText ?? '', materialText: s.materialText ?? '' });
   const [scale, setScale] = useState(scaleInput(s.scaleM2, 'm2'));
   const [scaleUnit, setScaleUnit] = useState<ScaleUnit>('m2');
-  const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(!hasResult || needsRefresh);
   const run = async () => {
+    if (busy) return;
     if (!ind) return ui.toast('업종을 선택하세요.');
     if (ind.energyMode === 'select' && !energy) return ui.toast('발전원을 선택하세요.');
     setBusy(true);
