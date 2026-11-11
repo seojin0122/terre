@@ -2,7 +2,7 @@
 // TNFD LEAP 요약 표(21행), 이해상충 고지(24행), PDF · Excel 내보내기(25행, 유료).
 
 import { DocPickerModal } from '../components/DocRequest';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, ApiError, PRIVATE_EVIDENCE, type ActionGroup, type Assessment, type CrosswalkRow, type Customer, type EvState, type EvStatus, type ExportRow, type Framework, type IndicatorRow, type ReportScope, type ReportSummary, type Site } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -290,18 +290,17 @@ function ReportContent() {
           </div>
           {groups.length > 0 && <div className="ind-cols" aria-hidden="true"><span>근거항목</span><span>근거 분류</span><span>입력</span><span>상태</span></div>}
           {groups.length === 0 && <Empty icon="file" title="선택한 조건에 맞는 근거항목이 없습니다" desc="필터를 변경하거나 초기화하세요." />}
-          {groups.map(g => (
-            <div key={g.code} className="disc">
-              <div className="disc-h"><b>{g.code}</b><span {...infoHint(g.orig, '공시 항목 원문')}>{g.name}</span>
-                {g.items.length > 1 && <span className="muted num">{g.items.filter(x => x.fulfilled).length}/{g.items.length}</span>}</div>
-              <div className="ind-table">
-                {g.items.map(x => <IndicatorItem key={x.indicatorId} x={x} fw={fwShort(fw)} fwCode={fw} scopeSiteId={reportScope.siteId ?? null} siteView={siteView} canInput={corp} canExplain={corp || !!orgQ} orgQ={orgQ} onSaved={rep.reload}
-                  preparing={selectedEvidence?.indicatorId === x.indicatorId} preparingSiteId={highlightSiteId} focusReady={!flowLoading}
-                  picked={picked?.id === x.indicatorId} pickOpen={picked?.id === x.indicatorId && picked.open} jump={picked?.id === x.indicatorId && picked.jump}
-                  onJumped={() => setPicked(p => p && { ...p, jump: false })} onPickClose={() => setPicked(p => p && { ...p, open: false })} />)}
-              </div>
-            </div>
-          ))}
+          {groups.map(g => {
+            const item = (x: IndicatorRow, kicker?: { code: string; name: string; orig: string | null }) => <IndicatorItem key={x.indicatorId} x={x} kicker={kicker} fw={fwShort(fw)} fwCode={fw} scopeSiteId={reportScope.siteId ?? null} siteView={siteView} canInput={corp} canExplain={corp || !!orgQ} orgQ={orgQ} onSaved={rep.reload}
+              preparing={selectedEvidence?.indicatorId === x.indicatorId} preparingSiteId={highlightSiteId} focusReady={!flowLoading}
+              picked={picked?.id === x.indicatorId} pickOpen={picked?.id === x.indicatorId && picked.open} jump={picked?.id === x.indicatorId && picked.jump}
+              onJumped={() => setPicked(p => p && { ...p, jump: false })} onPickClose={() => setPicked(p => p && { ...p, open: false })} />;
+            // 근거항목이 하나인 공시 항목은 묶음 머리를 따로 두지 않고 그 줄 안에 적는다(한 항목이 두 줄로 보이지 않게)
+            if (g.items.length === 1) return <div key={g.code} className="disc single"><div className="ind-table">{item(g.items[0], g)}</div></div>;
+            // 여러 개인 공시 항목은 펼친 채로 두고 접을 수 있게 한다. 지금 고른 · 준비 중인 근거가 있으면 늘 펼친다
+            const focus = g.items.some(x => x.indicatorId === picked?.id || x.indicatorId === selectedEvidence?.indicatorId);
+            return <DisclosureGroup key={g.code} g={g} focus={focus}>{g.items.map(x => item(x))}</DisclosureGroup>;
+          })}
         </section>
         <details className="report-leap" open>
           <summary>TNFD LEAP 요약</summary>
@@ -329,6 +328,23 @@ function ConflictNotice() {
   return <div className="notebox conflict" role="note" aria-label="이해상충 고지"><span>{CONFLICT_NOTICE}</span></div>;
 }
 
+/** 근거항목이 여러 개인 공시 항목 묶음. 처음에는 펼쳐 두고(모두 채워야 하는 목록이라 숨기지 않는다) 사용자가 접을 수 있다 */
+function DisclosureGroup({ g, focus, children }: { g: { code: string; name: string; orig: string | null; items: IndicatorRow[] }; focus: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  const shown = open || focus;
+  const bodyId = useId();
+  return (
+    <div className={`disc ${shown ? '' : 'folded'}`}>
+      <button className="disc-h" aria-expanded={shown} aria-controls={bodyId} onClick={() => setOpen(!shown)}>
+        <b>{g.code}</b><span {...infoHint(g.orig, '공시 항목 원문')}>{g.name}</span>
+        <span className="muted num">{g.items.filter(x => x.fulfilled).length}/{g.items.length}</span>
+        <Icon name="chevron" size={14} />
+      </button>
+      {shown && <div className="ind-table" id={bodyId}>{children}</div>}
+    </div>
+  );
+}
+
 /** 근거항목을 공시 항목(공시 번호)으로 묶는다. 받은 순서(대조표 순서)를 지킨다 */
 function byDisclosure(items: IndicatorRow[]) {
   const out: { code: string; name: string; orig: string | null; items: IndicatorRow[] }[] = [];
@@ -343,8 +359,8 @@ function byDisclosure(items: IndicatorRow[]) {
 
 const INPUT_NAME: Record<string, string> = { text: '글 입력', number: '숫자 입력', file: '근거 파일' };
 
-function IndicatorItem({ x, fw, fwCode, scopeSiteId, siteView, canInput, canExplain, orgQ, onSaved, preparing, preparingSiteId, focusReady, picked, pickOpen, jump, onJumped, onPickClose }:
-  { x: IndicatorRow; fw: string; fwCode: string; scopeSiteId: number | null; siteView: boolean; canInput: boolean; canExplain: boolean; orgQ: string; onSaved: () => void; preparing: boolean; preparingSiteId?: number; focusReady: boolean; picked: boolean; pickOpen: boolean; jump: boolean; onJumped: () => void; onPickClose: () => void }) {
+function IndicatorItem({ x, kicker, fw, fwCode, scopeSiteId, siteView, canInput, canExplain, orgQ, onSaved, preparing, preparingSiteId, focusReady, picked, pickOpen, jump, onJumped, onPickClose }:
+  { x: IndicatorRow; kicker?: { code: string; name: string; orig: string | null }; fw: string; fwCode: string; scopeSiteId: number | null; siteView: boolean; canInput: boolean; canExplain: boolean; orgQ: string; onSaved: () => void; preparing: boolean; preparingSiteId?: number; focusReady: boolean; picked: boolean; pickOpen: boolean; jump: boolean; onJumped: () => void; onPickClose: () => void }) {
   const ui = useUI();
   const [open, setOpen] = useState(preparing);
   // 칸을 눌러 펼친 줄은 다음 칸으로 넘어가면 접힌다(직접 펼친 줄은 그대로). 같은 순간에 접고 펼쳐야 옮긴 자리가 밀리지 않는다
@@ -376,7 +392,7 @@ function IndicatorItem({ x, fw, fwCode, scopeSiteId, siteView, canInput, canExpl
   return (
     <div ref={cardRef} className={`ind2 ${shown ? 'open' : ''} ${preparing ? 'report-preparing' : ''} ${picked ? 'picked' : ''}`}>
       <button ref={buttonRef} className="ind2-h" aria-expanded={shown} aria-controls={bodyId} onClick={() => { if (pickOpen) onPickClose(); setOpen(!shown); }}>
-        <span className="nm">{x.name}
+        <span className="nm">{kicker && <span className="kicker" {...infoHint(kicker.orig, '공시 항목 원문')}><b>{kicker.code}</b>{kicker.name}</span>}{x.name}
           {x.siteScoped && !siteView && <small>사업장 {x.sites.filter(s => s.fulfilled).length}/{x.sites.length}</small>}
           {siteView && !x.siteScoped && (x.rule === 'corp' || x.rule === 'monitor') && <small>기업 공통</small>}
           {preparing && <small className="report-preparing-label">준비 중인 근거</small>}</span>
