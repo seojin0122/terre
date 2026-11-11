@@ -258,6 +258,45 @@ class ReportSnapshotCaptureIntegrationTest {
         assertThat(download(pdfId)).containsExactly(pdfBefore);
     }
 
+    @Test
+    void savedProtectedCountSurvivesSnapshotAndDelayedPdfExcelExportWithoutDetailedRows() throws Exception {
+        db.update("""
+                update assessment set spatial='{"coreRadiusM":5000,"locationLevel":"MID",
+                 "protectedLayerAvailable":true,"protectedWithinCore":6}'::jsonb
+                where site_id=4101
+                """);
+        long excelId = create(ReportFormat.XLSX, "TNFD", null);
+        long pdfId = create(ReportFormat.PDF, "TNFD", null);
+        JsonNode frozen = snapshot(excelId);
+        JsonNode first = frozen.path("sites").get(0);
+        assertThat(first.path("protectedWithinCore").asInt()).isEqualTo(6);
+        assertThat(first.path("protectedAreas").isNull()).isTrue();
+        assertThat(frozen.path("sites").get(1).has("protectedWithinCore")).isFalse(); // 과거 입력의 진단은 제외
+
+        // 큐 실행 전에 현재 진단이 바뀌어도 요청 시점의 집계6을 파일에 쓴다.
+        db.update("update assessment set spatial=jsonb_set(spatial,'{protectedWithinCore}','99') where site_id=4101");
+        drain();
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(download(excelId)))) {
+            boolean found = false;
+            for (var row : workbook.getSheet("사업장 진단")) {
+                String label = new DataFormatter().formatCellValue(row.getCell(0));
+                if (label.startsWith("반경 ") && label.endsWith(" 보호지역")) {
+                    assertThat(row.getCell(1).getNumericCellValue()).isEqualTo(6);
+                    found = true;
+                }
+            }
+            assertThat(found).isTrue();
+        }
+        try (var pdf = new PdfReader(download(pdfId))) {
+            var text = new StringBuilder();
+            var extractor = new PdfTextExtractor(pdf);
+            for (int page = 1; page <= pdf.getNumberOfPages(); page++) text.append(extractor.getTextFromPage(page));
+            assertThat(text.toString().replaceAll("\\s+", "")).containsPattern("반경[0-9.]+km보호지역6곳")
+                    .contains("진단에보호지역상세목록이저장되지않았습니다.");
+        }
+        assertThat(snapshot(excelId).toString()).isEqualTo(frozen.toString());
+    }
+
     private void indicators(String framework, Map<String, Long> ids, String disclosurePrefix) {
         ids.put("text", indicator(framework, "text", "corp", "text", "CORP_INPUT", "L", disclosurePrefix + "-L", 1));
         ids.put("number", indicator(framework, "number", "corp", "number", "CORP_INPUT", "P", disclosurePrefix + "-P", 2));
