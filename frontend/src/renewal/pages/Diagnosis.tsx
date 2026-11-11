@@ -199,8 +199,8 @@ function CoverageBars({ title, rows, error, errorCode }: { title: string; rows: 
   return (
     <div>
       <div className="lbl">{title}</div>
-      {/* 실패하면 불러오는 모양으로 남기지 않는다. 비공개 근거로 막힌 것은 실패가 아니라 열람 제한으로 적는다 */}
-      {!rows && error ? <p className="note" role="status">{errorCode === PRIVATE_EVIDENCE ? error : `대응률을 불러오지 못했습니다. ${error}`}</p>
+      {/* 재조회 실패는 이전에 받은 숫자보다 먼저 보인다. 비공개 근거는 열람 제한 이유로 안내한다. */}
+      {error ? <p className="note" role="status">{errorCode === PRIVATE_EVIDENCE ? error : `대응률을 불러오지 못했습니다. ${error}`}</p>
       : !rows ? <div className="sk" /> : <div className="bars">{rows.map(c => (
         <div key={c.framework} className="pill" {...infoHint(`근거항목 ${c.total}개 중 ${c.fulfilled}개 충족${c.explained ? ` · 설명 완료 ${c.explained}개` : ''}`, c.name ?? c.framework)}>
           <b>{fwShort(c.framework)}</b><span className="tr"><i style={{ width: `${c.pct}%` }} /></span><em>{c.pct}%</em>
