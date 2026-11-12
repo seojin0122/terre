@@ -17,7 +17,7 @@ function executable(path, names) {
   }).outputText;
 }
 const siteCode = executable('../src/renewal/analysis/panels/LocateView.tsx', ['SiteView']);
-const reportCode = executable('../src/renewal/pages/Report.tsx', ['STATES', 'STATUSES', 'FLOW_KEYS', 'positiveId', 'reportScopeOf', 'evidenceOwner', 'clearFlow', 'reportUrl', 'byDisclosure', 'ReportContent', 'ExportButtons', 'ExportHistory', 'IndicatorItem']);
+const reportCode = executable('../src/renewal/pages/Report.tsx', ['STATES', 'STATUSES', 'FLOW_KEYS', 'positiveId', 'reportScopeOf', 'evidenceOwner', 'clearFlow', 'reportUrl', 'byDisclosure', 'ReportContent', 'ExportButtons', 'ExportHistory', 'IndicatorItem', 'DisclosureGroup']);
 const loadCode = executable('../src/renewal/lib/useLoad.ts', ['useLoad']);
 const coverageCode = executable('../src/renewal/pages/Diagnosis.tsx', ['CoverageBars']);
 // 요청 hook과 실제 대응률 화면을 연결하는 시험 어댑터. 캐시·오류 처리 규칙은 제품 함수를 그대로 실행한다.
@@ -276,6 +276,45 @@ test('대응률 재조회가 정상 빈 목록이면 이전 숫자와 오류 안
     assert.doesNotMatch(text(h.tree), /77\s*%|77\s*\/\s*100|0\s*%|대응률을 불러오지 못했습니다/);
     assert.ok(!nodes(h.tree).some(node => node.props.role === 'status'));
   } finally { h.unmount(); }
+});
+
+test('근거항목이 하나인 공시 항목은 한 줄로 합치고, 여러 개인 항목은 묶음으로 둔다', async () => {
+  const one = { ...row, indicatorId: 91, name: '이사회 감독 체계 설명', disclosureCode: 'Governance A', disclosureName: '이사회 감독', disclosureNameOrig: 'Board oversight' };
+  const a = { ...row, indicatorId: 92, name: '영향 식별 결과', disclosureCode: 'Strategy A', disclosureName: '식별한 의존·영향' };
+  const b = { ...a, indicatorId: 93, name: '의존도 식별 결과' };
+  const h = harness('ReportContent', {}, { get: async path => {
+    if (path === '/frameworks') return [{ code: 'TNFD', indicator_count: 3 }];
+    if (path.startsWith('/reports/summary')) return { ...summary(1), indicators: [one, a, b], total: 3 };
+    return [];
+  } });
+  await h.settle();
+  const items = nodes(h.tree).filter(n => n.type?.name === 'IndicatorItem');
+  const kicker = items.find(n => n.props.x.indicatorId === 91).props.kicker;
+  assert.deepEqual([kicker?.code, kicker?.name, kicker?.orig], ['Governance A', '이사회 감독', 'Board oversight'],
+    '하나뿐인 항목은 묶음 머리 없이 그 줄 안에 공시 번호 · 이름을 적는다');
+  assert.equal(nodes(h.tree).filter(n => n.props?.className === 'disc single').length, 1);
+  const group = h.find(n => n.type?.name === 'DisclosureGroup');
+  assert.equal(group.props.g.code, 'Strategy A');
+  assert.deepEqual(Array.from(group.props.g.items, x => x.indicatorId), [92, 93]);
+  assert.equal(group.props.focus, false);
+  assert.ok(items.filter(n => n.props.x.disclosureCode === 'Strategy A').every(n => !n.props.kicker), '묶음 안의 줄에는 공시 번호를 다시 적지 않는다');
+  h.unmount();
+});
+
+test('여러 항목 묶음은 처음에 펼쳐 있고 접을 수 있으며, 고른 근거가 있으면 접힌 채로 두지 않는다', async () => {
+  const g = { code: 'Strategy A', name: '식별한 의존·영향', orig: null, items: [{ ...row, indicatorId: 92, fulfilled: true }, { ...row, indicatorId: 93 }] };
+  const h = harness('DisclosureGroup', { g, focus: false, children: '줄' });
+  await h.settle();
+  const head = () => h.find(node => node.type === 'button' && node.props.className === 'disc-h');
+  assert.equal(head().props['aria-expanded'], true);
+  assert.match(text(head()), /1\s*\/\s*2/);
+  head().props.onClick(); h.render();
+  assert.equal(head().props['aria-expanded'], false);
+  assert.equal(nodes(h.tree).some(node => node.props?.className === 'ind-table'), false);
+  h.update({ focus: true });
+  assert.equal(head().props['aria-expanded'], true);
+  assert.ok(nodes(h.tree).some(node => node.props?.className === 'ind-table'));
+  h.unmount();
 });
 
 test('사업장이 없어도 이미 내보낸 보고서의 다운로드는 유지한다', async () => {

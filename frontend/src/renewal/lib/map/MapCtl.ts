@@ -6,6 +6,7 @@ import { AttributionControl, Map as MlMap, Marker, Popup, type GeoJSONSource, ty
 import type { MapLayer, MapLayers, RegionDetail, Site } from '../api';
 import { GROUP_COLOR, siteTone, TONE_NAME } from '../format';
 import { circle, off } from './geo';
+import { regionLabelOffset } from './labelPlacement';
 import { addLayers, baseStyle, colorOf, demSource, EMPTY, KOREA_BOUNDS, mapTileUrl, MAX_BOUNDS } from './style';
 
 /** 켜고 끄는 레이어. kinds 는 레이어 설정의 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기' */
@@ -103,6 +104,7 @@ export class MapCtl {
     const el = document.createElement('div');
     el.className = 'rg-mk';
     this.regionMk = new Marker({ element: el });
+    m.on('move', () => this.placeRegionLabel());
     this.ready = true;
     this.applyLayers();
     this.queue.splice(0).forEach(f => f());
@@ -188,6 +190,15 @@ export class MapCtl {
     if (L.relief) this.ensureRelief();
     this.setVis('hill', L.relief);
     if (this.regionMk) { if (L.admin && this.regionMk.getElement().textContent) this.regionMk.addTo(this.map); else this.regionMk.remove(); }
+    this.placeRegionLabel();
+  }
+
+  /** 고른 사업장 점이 지역 이름표를 가리면 이름표를 사업장 오른쪽으로 비켜 둔다(줌 · 이동 때마다 다시 잰다) */
+  private placeRegionLabel() {
+    const mk = this.regionMk;
+    if (!mk) return;
+    const el = mk.getElement(), at = el.isConnected ? mk.getLngLat() : null, s = this.site;
+    mk.setOffset(at ? regionLabelOffset(this.map.project(at), s ? this.map.project([s.lng, s.lat]) : null, el.offsetWidth, el.offsetHeight) : [0, 0]);
   }
 
   /** 고도(음영기복): 우리 서버의 Copernicus DEM 타일로 그림자만 입힌다(3D 지형은 쓰지 않음) */

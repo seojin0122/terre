@@ -465,10 +465,30 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 .report-preparing-label{background:none;padding:0;color:var(--blue)}
 .page.report-page .ind2.report-preparing{box-shadow:none;border-left:2px solid var(--blue)}
 .page.report-page .ind2.picked{border-radius:6px;border-bottom-color:transparent;box-shadow:inset 0 0 0 1.5px var(--blue)}
-.report-page .disc,.report-page .ind2.picked{scroll-margin-top:12px}
+.report-page .disc,.report-page .ind2.picked{scroll-margin-top:44px}
 .disc{gap:0;margin-top:18px}
 .disc-h{padding:0 8px 4px}
 .disc-h b{color:var(--ink-3)}
+/* 표를 내려도 각 칸이 무엇인지 보이게 칸 이름 줄을 위에 붙여 둔다 */
+.page.report-page .ind-cols{position:sticky;top:0;z-index:3;background:#fff;padding-top:8px;margin-top:2px}
+/* 근거항목이 하나인 공시 항목: 묶음 머리 없이 그 줄 안에 공시 번호 · 이름을 작게 적는다 */
+.disc.single{margin-top:0}
+.page.report-page .disc:not(.single){margin-top:6px}
+.page.report-page .ind2-h .nm .kicker{display:block;margin-bottom:2px;font-size:11.5px;font-weight:500;color:var(--ink-3)}
+.page.report-page .ind2-h .nm .kicker b{margin-right:6px;font-weight:600}
+/* 근거항목이 여러 개인 공시 항목: 눌러서 접고 펼친다 */
+.page.report-page button.disc-h{display:flex;align-items:baseline;gap:8px;width:100%;margin-top:10px;padding:6px 8px;border:0;border-radius:6px;background:none;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.page.report-page button.disc-h:hover{background:var(--hover)}
+.page.report-page button.disc-h .num{margin-left:auto}
+.page.report-page button.disc-h svg{align-self:center;color:var(--ink-3);transition:transform .2s}
+.page.report-page .disc.folded button.disc-h svg{transform:rotate(-90deg)}
+.page.report-page .disc.folded{border-bottom:1px solid var(--line)}
+/* 펼친 근거항목은 옅은 바탕 한 겹으로 묶어 다음 항목과 경계를 보이고, 이름과 값을 가까이 둔다 */
+.page.report-page .ind2.open{margin:4px 0;border-radius:8px;border-bottom-color:transparent;background:var(--soft)}
+.page.report-page .ind2.open>.ind2-h:hover{background:none}
+.page.report-page .ind2.open>.ind2-b{padding:2px 14px 16px}
+.page.report-page .ind2-b .kvs.plain .kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:baseline}
+.page.report-page .ind2-b .kvs.plain .kv>b{text-align:left}
 .page.report-page .report-leap{padding:0;border:0;border-radius:0;background:none}
 .page.report-page .report-leap dl>div{border:0;border-top:1px solid var(--line);border-radius:0;padding:12px 0}
 .page.report-page .report-leap dt>b{color:var(--ink)}
