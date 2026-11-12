@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>가상 도형(경도 127.0~127.4, 위도 37.0~37.1 의 직사각형)
  * <pre>
  *   지역 A(읍면동) 127.00~127.10   지역 B(읍면동) 127.10~127.20   지역 S(시군구) = A ∪ B   지역 C(읍면동) 127.30~127.40
+ *   지역 D(읍면동) 126.90~126.95 — p6 의 서쪽 경계에만 닿는다
  *   p0 가상 습지 조각 — 선택 지역 밖. 같은 그룹의 대표 ID(가장 작은 번호)·기준일(가장 늦은 날)을 정한다
  *   p1 가상 공원 조각 — A 안           p2 가상 공원 조각 — B 안 (p1 과 같은 그룹)
  *   p3 가상 습지 조각 — A 안, p1 과 일부 겹침(다른 그룹끼리의 겹침)
@@ -66,11 +67,13 @@ class JdbcRegionRepositoryIntegrationTest {
     private static final String B = "9990102";
     private static final String S = "99901";
     private static final String C = "9990201";
+    private static final String D = "9990202";
 
     private static final String REGION_A = rect(127.00, 37.00, 127.10, 37.10);
     private static final String REGION_B = rect(127.10, 37.00, 127.20, 37.10);
     private static final String REGION_S = rect(127.00, 37.00, 127.20, 37.10);
     private static final String REGION_C = rect(127.30, 37.00, 127.40, 37.10);
+    private static final String REGION_D = rect(126.90, 37.00, 126.95, 37.10);
 
     private static final String P0_FAR_WETLAND = rect(127.50, 37.50, 127.51, 37.51);
     private static final String P1_PARK_IN_A = rect(127.02, 37.02, 127.06, 37.06);
@@ -112,6 +115,7 @@ class JdbcRegionRepositoryIntegrationTest {
         region(B, "가상 B동", "EMD", S, REGION_B);
         region(S, "가상 시군", "SGG", null, REGION_S);
         region(C, "가상 C동", "EMD", S, REGION_C);
+        region(D, "가상 D동", "EMD", S, REGION_D);
 
         kind("TEST_PARK", "가상 공원 종류", true);
         kind("TEST_WETLAND", "가상 습지 종류", true);
@@ -184,6 +188,17 @@ class JdbcRegionRepositoryIntegrationTest {
     }
 
     @Test
+    void 닿는_보호지역이_경계뿐이면_자료는_있고_실제_0건이다() {
+        // 실행(When): 공개 보호지역 p6 의 경계에만 닿는 지역 D 를 읽는다(닿는 원본은 있지만 잘린 면적은 0).
+        ProtectedSummary summary = regions.protectedAreas(List.of(D));
+
+        // 검증(Then): 경계만 닿는 조각은 버려져 목록도 합계도 0 이고, 자료 없음과는 구분된다.
+        assertThat(summary.available()).isTrue();
+        assertThat(summary.areas()).isEmpty();
+        assertTotal(summary.total(), 0, 0, 1);
+    }
+
+    @Test
     @Transactional
     void 공개_본_자료가_없거나_3km_참고_영역만_있으면_자료_없음이다() {
         // 준비(Given): 공원·습지를 비공개로 바꿔 공개 자료가 3km 참고 영역뿐인 상태를 만든다(테스트가 끝나면 되돌린다).
@@ -217,7 +232,39 @@ class JdbcRegionRepositoryIntegrationTest {
         assertThat(count(sent, "protected_display_ids as (")).isEqualTo(1);
     }
 
+    @Test
+    void 실행_계획에서도_보호지역_교차는_한_곳에서만_계산한다() {
+        // 준비(Given): 지역 A 를 한 번 읽어, 공간 교차를 하는 SQL 문장을 잡아 둔다.
+        SENT_SQL.clear();
+        regions.protectedAreas(List.of(A));
+        String clipping = SENT_SQL.stream().filter(sql -> count(sql, "st_intersection(") > 0).findFirst().orElseThrow();
+
+        // 실행(When): 같은 문장에 값 모양의 리터럴(지역 코드 · 원본 번호 배열 · 대표 ID 배열)을 넣고 실행 계획을 자세히 본다.
+        //            계획의 모양(교차를 펼쳐 복사하는지, 한 번 만들어 두는지)은 값과 상관없다.
+        List<String> plan = jdbc.queryForList("EXPLAIN (VERBOSE, COSTS OFF) " + bind(clipping, "'" + A + "'", "'{0}'", "'{0}'"),
+                String.class);
+
+        // 검증(Then): 교차가 한 곳에서만 계산된다. CTE 가 바깥 쿼리로 펼쳐지면 면적 0 거르기와 그룹 합치기에
+        //            ST_Intersection 이 각각 복사돼, 같은 원본을 두 번 자르고 계획에도 여러 곳에 나타난다.
+        assertThat(count(String.join("\n", plan), "st_intersection(")).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ 검증 도우미
+
+    /**
+     * JDBC 자리표시자 ? 를 차례로 리터럴로 바꾼다. EXPLAIN 만 보려는 용도다.
+     * ($1 로 바꿔 GENERIC_PLAN 을 쓰면 PgJDBC 가 확장 프로토콜로 보내 서버가 바인드 값을 기다리며 실패한다)
+     */
+    private static String bind(String sql, String... literals) {
+        StringBuilder out = new StringBuilder();
+        int n = 0;
+        for (char c : sql.toCharArray()) {
+            if (c == '?') out.append(literals[n++]);
+            else out.append(c);
+        }
+        assertThat(n).as("자리표시자 수").isEqualTo(literals.length);
+        return out.toString();
+    }
 
     /** 시군구 S 또는 같은 영역(A ∪ B)을 골랐을 때의 기대 결과 */
     private void assertSameAsWholeDistrict(ProtectedSummary summary, double regionKm2) {
