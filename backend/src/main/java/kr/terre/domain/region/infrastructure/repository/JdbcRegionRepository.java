@@ -4,7 +4,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import kr.terre.domain.region.model.*;
 import kr.terre.global.spatial.ProtectedAreaDisplaySql;
 import lombok.RequiredArgsConstructor;
@@ -22,55 +25,72 @@ public class JdbcRegionRepository implements RegionRepository {
             WITH selected AS (SELECT geom FROM admin_region WHERE code = ANY(string_to_array(?, ','))),
             region AS (SELECT ST_UnaryUnion(ST_Collect(geom)) geom FROM selected)
             """;
+    // 보호지역 요약은 다섯 걸음으로 나눠 따로 조회한다. 앞 단계의 결과(번호 · 도형)를 다음 단계에 넘기고,
+    // 목록 · 개수 · 비율은 Java 에서 만든다. RegionService 가 REPEATABLE_READ 읽기 트랜잭션이라 같은 시점을 본다.
+    //
+    //   1단계 HAS_PUBLIC_AREAS      "공개 자료가 있나"          → 참 · 거짓 (없으면 자료 없음)
+    //   2단계 FIND_OVERLAPPING_IDS  "어느 보호지역이 닿나"      → 원본 번호 목록 (자르지 않음)
+    //   3단계 READ_DISPLAY_GROUPS   "그게 어느 표시 그룹인가"   → 원본 번호 → 대표 ID · 기준일 · 이름 · 종류 · 출처
+    //   4단계 READ_CLIPPED_GROUPS   "그룹별로 얼마나 겹치나"    → 대표 ID → 겹친 면적 · 잘린 도형 (공간 교차는 여기서만)
+    //   5단계 UNION_AREA            "그룹들을 합치면 얼마인가"  → 합계 면적 (4단계 도형만 합침, 원본과 다시 교차하지 않음)
+
     /** 합계에서 빼는 3km 참고 영역 종류 */
     private static final String BUFFER_KIND = "NATIONAL_PARK_3KM";
 
-    /** ① 공개 본 자료(3km 참고 영역 제외)가 하나라도 있는가. 없으면 "자료 없음"으로 답한다. */
+    /** 1단계. 공개 본 자료(3km 참고 영역 제외)가 하나라도 있는가. */
     private static final String HAS_PUBLIC_AREAS = "SELECT EXISTS(SELECT 1 FROM active_protected_area WHERE kind<>?)";
 
-    /** ② 선택 지역과 겹치는 공개 보호지역을 지역 안으로 자른 조각. 무거운 공간 교차는 이 단계에서만 한다. */
-    private static final String CLIPPED_AREAS = """
-            , clipped_areas AS (
-                SELECT d.display_id id,p.id raw_id,p.kind,k.name kind_name,p.name,p.source,d.source_date,
-                       ST_Intersection(p.geom,r.geom) geom
-                FROM region r JOIN active_protected_area p ON p.geom && r.geom AND ST_Intersects(p.geom,r.geom)
-                JOIN protected_display_ids d ON d.raw_id=p.id
-                JOIN protected_kind k ON k.code=p.kind
-            )
-            """;
-
-    /** ② 같은 표시 그룹의 조각을 하나로 합친다. 경계만 닿아 면적이 0 인 조각은 버린다. */
-    private static final String GROUPED_AREAS = """
-            , grouped_areas AS (
-                SELECT id,kind,kind_name,name,source,source_date,
-                       ST_UnaryUnion(ST_Collect(geom ORDER BY raw_id)) geom
-                FROM clipped_areas WHERE ST_Area(geom)>0
-                GROUP BY id,kind,kind_name,name,source,source_date
-            )
+    /** 2단계. 선택 지역과 닿는 공개 보호지역의 <b>원본 번호만</b> 고른다. 공간 인덱스로 후보를 좁히고 실제로 닿는지만 본다. */
+    private static final String FIND_OVERLAPPING_IDS = SELECTED + """
+            SELECT p.id
+            FROM region r
+            JOIN active_protected_area p ON p.geom && r.geom AND ST_Intersects(p.geom, r.geom)
             """;
 
     /**
-     * ② 그룹별 목록 한 줄: 표시 정보 · 겹친 면적 · 선택 지역 면적, 그리고 합계에 다시 쓸 그룹 도형(WKB).
-     * 면적이 큰 순서, 같으면 대표 ID 순서.
+     * 3단계. 2단계 번호가 속한 표시 그룹. 대표 ID(가장 작은 번호)와 기준일(가장 늦은 날)은
+     * 선택 지역 밖 조각까지 포함한 공개 그룹 전체에서 정한다(지도와 같은 공용 정의).
      */
-    private static final String READ_GROUPED_OVERLAPS = SELECTED + ", " + ProtectedAreaDisplaySql.IDENTITIES
-            + CLIPPED_AREAS + GROUPED_AREAS + """
-            SELECT o.id,o.kind,o.kind_name,o.name,o.source,o.source_date,
-                   ST_Area(o.geom::geography)/1000000 area,
-                   ST_Area(r.geom::geography)/1000000 region_area,
-                   ST_AsBinary(o.geom) shape
-            FROM grouped_areas o CROSS JOIN region r
-            ORDER BY area DESC,o.id
+    private static final String READ_DISPLAY_GROUPS = "WITH " + ProtectedAreaDisplaySql.IDENTITIES + """
+            SELECT d.raw_id, d.display_id, d.source_date, p.kind, k.name kind_name, p.name, p.source
+            FROM protected_display_ids d
+            JOIN active_protected_area p ON p.id = d.raw_id
+            JOIN protected_kind k ON k.code = p.kind
+            WHERE d.raw_id = ANY(?::bigint[])
             """;
 
-    /** ③ 이미 자른 그룹 도형들을 합친 면적(km²). 그룹끼리 겹친 곳은 한 번만 센다. 보호지역 원본과 다시 교차하지 않는다. */
+    /**
+     * 4단계. 2단계 번호의 도형을 선택 지역 안으로 잘라, 3단계 대표 ID 끼리 합친다.
+     * 경계만 닿아 면적이 0 인 조각은 버린다. 합계에 다시 쓸 그룹 도형(WKB)과 선택 지역 면적도 함께 돌려준다.
+     */
+    private static final String READ_CLIPPED_GROUPS = SELECTED + """
+            , clipped AS (
+                SELECT m.display_id, p.id raw_id, ST_Intersection(p.geom, r.geom) geom
+                FROM unnest(?::bigint[], ?::bigint[]) m(raw_id, display_id)
+                JOIN active_protected_area p ON p.id = m.raw_id
+                CROSS JOIN region r
+            ), grouped AS (
+                SELECT display_id, ST_UnaryUnion(ST_Collect(geom ORDER BY raw_id)) geom
+                FROM clipped WHERE ST_Area(geom) > 0
+                GROUP BY display_id
+            )
+            SELECT g.display_id, ST_Area(g.geom::geography)/1000000 area, ST_AsBinary(g.geom) shape,
+                   ST_Area(r.geom::geography)/1000000 region_area
+            FROM grouped g CROSS JOIN region r
+            """;
+
+    /** 5단계. 4단계 그룹 도형들을 합친 면적(km²). 그룹끼리 겹친 곳은 한 번만 센다. */
     private static final String UNION_AREA = """
-            SELECT ST_Area(ST_UnaryUnion(ST_Collect(ST_GeomFromWKB(shape,4326)))::geography)/1000000
+            SELECT ST_Area(ST_UnaryUnion(ST_Collect(ST_GeomFromWKB(shape, 4326)))::geography)/1000000
             FROM unnest(?::bytea[]) shape
             """;
 
-    /** ② 의 한 줄. 목록 항목과, 합계 계산에 넘길 도형 · 지역 면적을 함께 든다. */
-    private record GroupedOverlap(ProtectedSummary.Overlap overlap, double regionKm2, byte[] shape) {}
+    /** 3단계 한 줄: 원본 하나가 속한 표시 그룹과 그 그룹의 표시 정보 */
+    private record DisplayGroup(long rawId, long displayId, String sourceDate, String kind, String kindName,
+                                String name, String source) {}
+
+    /** 4단계 한 줄: 표시 그룹 하나가 선택 지역과 겹친 면적과 잘린 도형 */
+    private record ClippedGroup(long displayId, double km2, byte[] shape, double regionKm2) {}
 
     @Override public List<Region> search(List<String> words) {
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM admin_region WHERE level IN ('SGG','EMD')");
@@ -106,25 +126,39 @@ public class JdbcRegionRepository implements RegionRepository {
                 """, (rs,n) -> new RegionGeometry(rs.getDouble("area"), bbox(rs),
                 List.of(rs.getDouble("lng"),rs.getDouble("lat")),rs.getBoolean("overlapping")), String.join(",",codes));
     }
-    /**
-     * 선택 지역의 보호지역 목록과 합계.
-     * 교차는 ② 에서 한 번만 계산하고, 목록 · 지정 개수 · 비율은 그 결과로 Java 에서 만든다.
-     * 합계 면적만 ③ 에서 ② 의 그룹 도형을 합쳐 구한다. 같은 스냅숏은 RegionService 의 읽기 트랜잭션이 보장한다.
-     */
+    /** 선택 지역의 보호지역 목록과 합계. 단계별 쿼리는 위 1~5단계 설명을 따른다. */
     @Override public ProtectedSummary protectedAreas(List<String> codes) {
-        // 1) 공개 본 자료(3km 참고 영역 제외)가 하나도 없으면 교차를 계산하지 않고 "자료 없음"으로 답한다.
+        // 1) 1단계 — 공개 본 자료가 하나도 없으면 교차를 계산하지 않고 "자료 없음"으로 답한다.
         if (!hasPublicAreas()) return new ProtectedSummary(false, List.of(), null);
-        // 2) 선택 지역과 겹치는 보호지역을 표시 그룹별로 잘라 읽는다. 무거운 공간 교차는 이 한 번뿐이다.
-        List<GroupedOverlap> groups = db.query(READ_GROUPED_OVERLAPS, this::groupedOverlap, String.join(",", codes));
-        // 3) 목록은 그룹 행을 그대로 쓴다(3km 참고 영역도 목록에는 보인다).
-        List<ProtectedSummary.Overlap> areas = groups.stream().map(GroupedOverlap::overlap).toList();
-        // 4) 합계에 넣을 그룹 도형만 고른다. 3km 참고 영역은 지정 보호지역이 아니라서 뺀다.
-        List<byte[]> counted = groups.stream()
-                .filter(g -> !BUFFER_KIND.equals(g.overlap().kind()))
-                .map(GroupedOverlap::shape).toList();
-        // 5) 지역 면적은 모든 행에 같은 값으로 실려 오므로 첫 행에서 꺼낸다. 겹친 그룹이 없으면 비율 계산에 쓰이지 않는다.
-        double regionKm2 = groups.isEmpty() ? 0 : groups.get(0).regionKm2();
-        // 6) 고른 그룹 도형으로 개수 · 합친 면적 · 비율을 만들어 함께 돌려준다.
+        String joinedCodes = String.join(",", codes);
+
+        // 2) 2단계 — 선택 지역과 닿는 원본 번호만 고른다. 하나도 없으면 자료는 있지만 실제 0 건이다.
+        List<Long> rawIds = db.queryForList(FIND_OVERLAPPING_IDS, Long.class, joinedCodes);
+        if (rawIds.isEmpty()) return new ProtectedSummary(true, List.of(), new ProtectedSummary.Total(0, 0, 0));
+
+        // 3) 3단계 — 원본마다 표시 그룹을 읽고, 대표 ID 로 그룹의 표시 정보를 찾을 수 있게 모은다.
+        List<DisplayGroup> displayGroups = db.query(READ_DISPLAY_GROUPS, this::displayGroup, toSqlArray(rawIds));
+        Map<Long, DisplayGroup> groupInfo = new HashMap<>();
+        displayGroups.forEach(group -> groupInfo.putIfAbsent(group.displayId(), group));
+
+        // 4) 4단계 — 원본을 선택 지역 안으로 잘라 대표 ID 끼리 합친다. 무거운 공간 교차는 이 한 번뿐이다.
+        //    원본 번호와 대표 ID 를 같은 순서의 두 배열로 넘겨 SQL 에서 짝지어 쓴다.
+        List<ClippedGroup> clipped = db.query(READ_CLIPPED_GROUPS, this::clippedGroup, joinedCodes,
+                toSqlArray(displayGroups.stream().map(DisplayGroup::rawId).toList()),
+                toSqlArray(displayGroups.stream().map(DisplayGroup::displayId).toList()));
+
+        // 5) 목록 — 잘린 면적에 표시 정보를 붙이고, 면적이 큰 순서 · 같으면 대표 ID 순서로 놓는다(3km 참고 영역도 보인다).
+        double regionKm2 = clipped.isEmpty() ? 0 : clipped.get(0).regionKm2();
+        List<ProtectedSummary.Overlap> areas = clipped.stream()
+                .sorted(Comparator.comparingDouble(ClippedGroup::km2).reversed()
+                        .thenComparingLong(ClippedGroup::displayId))
+                .map(group -> overlap(group, groupInfo.get(group.displayId()), regionKm2))
+                .toList();
+
+        // 6) 합계 — 3km 참고 영역은 지정 보호지역이 아니라서 빼고, 남은 그룹 도형으로 개수 · 합친 면적 · 비율을 만든다.
+        List<byte[]> counted = clipped.stream()
+                .filter(group -> !BUFFER_KIND.equals(groupInfo.get(group.displayId()).kind()))
+                .map(ClippedGroup::shape).toList();
         return new ProtectedSummary(true, areas, total(counted, regionKm2));
     }
 
@@ -153,15 +187,25 @@ public class JdbcRegionRepository implements RegionRepository {
         }, (ResultSet rs) -> rs.next() ? rs.getDouble(1) : 0);
     }
 
-    private GroupedOverlap groupedOverlap(ResultSet rs, int n) throws SQLException {
-        // 1) 그룹이 지역과 겹친 면적과 선택 지역 전체 면적을 읽는다.
-        double km2 = rs.getDouble("area");
-        double regionKm2 = rs.getDouble("region_area");
-        // 2) 화면에 보일 목록 항목을 만든다. 비율은 Java 에서 나눈다.
-        var overlap = new ProtectedSummary.Overlap(rs.getLong("id"), rs.getString("kind"), rs.getString("kind_name"),
-                rs.getString("name"), km2, share(km2, regionKm2), rs.getString("source"), rs.getString("source_date"));
-        // 3) 합계 계산에 다시 넘길 그룹 도형과 지역 면적을 목록 항목과 함께 묶는다.
-        return new GroupedOverlap(overlap, regionKm2, rs.getBytes("shape"));
+    private DisplayGroup displayGroup(ResultSet rs, int n) throws SQLException {
+        return new DisplayGroup(rs.getLong("raw_id"), rs.getLong("display_id"), rs.getString("source_date"),
+                rs.getString("kind"), rs.getString("kind_name"), rs.getString("name"), rs.getString("source"));
+    }
+
+    private ClippedGroup clippedGroup(ResultSet rs, int n) throws SQLException {
+        return new ClippedGroup(rs.getLong("display_id"), rs.getDouble("area"), rs.getBytes("shape"),
+                rs.getDouble("region_area"));
+    }
+
+    /** 목록 한 항목: 4단계의 면적에 3단계의 표시 정보를 붙이고, 비율은 Java 에서 나눈다. */
+    private static ProtectedSummary.Overlap overlap(ClippedGroup clipped, DisplayGroup group, double regionKm2) {
+        return new ProtectedSummary.Overlap(clipped.displayId(), group.kind(), group.kindName(), group.name(),
+                clipped.km2(), share(clipped.km2(), regionKm2), group.source(), group.sourceDate());
+    }
+
+    /** 번호 목록을 PostgreSQL 배열 값("{1,2,3}")으로 만든다. SQL 에서는 ?::bigint[] 로 받는다. */
+    private static String toSqlArray(List<Long> values) {
+        return "{" + String.join(",", values.stream().map(String::valueOf).toList()) + "}";
     }
 
     /** 지역 면적이 0 이면 비율도 0 (기존 SQL 의 NULLIF → 0 과 같다) */
