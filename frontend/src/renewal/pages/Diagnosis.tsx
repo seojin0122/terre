@@ -263,7 +263,7 @@ export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBu
   return (
     <details className="card fold-card activity-card" id="diagnosis-input" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
       <summary><strong>사업 활동 정보</strong><span>{hasResult ? '업종 · 공정 · 규모 · 원료' : '진단에 사용할 업종과 활동 정보'}</span></summary>
-      <div className="fold-body">
+      <div className="fold-body form-stack">
       <div className="kvs plain">
         <div className="kv"><span>위치</span><b>{s.regionName ?? '행정동 경계 밖'}</b></div>
         <div className="kv"><span>사업장 면적</span><b>{s.areaHa != null ? `${s.areaHa.toLocaleString()} ha (${(s.areaHa / 100).toLocaleString(undefined, { maximumFractionDigits: 3 })} km²)` : '입력 전'}{s.hasBoundary ? ' · 영역 지정됨' : ''}</b></div>

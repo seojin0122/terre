@@ -140,6 +140,12 @@ body.far .lbl-mk,body.far .ring-mk,body.far .site-mk .tag{display:none}
 .field{display:grid;gap:7px;align-content:start}
 .field > label,.field > .fl{font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .field small{font-size:11.5px;font-weight:500;color:var(--ink-3)}
+/* 입력 칸 쌓기: 칸 사이 간격은 칸이 아니라 담는 상자가 정한다. 창(.mdl)과 같은 14px 를 두어
+   이름표가 위 칸(14px)보다 자기 입력칸(7px)에 가깝게 보이게 한다(근접 원칙) */
+.form-stack{display:grid;gap:14px;align-content:start}
+/* 칸에 딸린 설명(국제 업종 연결 · 발전원 안내 등)은 위 칸에 붙여 둔다(이름표와 입력칸 사이와 같은 7px) */
+.form-stack > .field + .industry-mapping,.form-stack > .field + .note{margin-top:-7px}
+.form-stack > .card-f{margin-top:4px}
 .inp{width:100%;border:1px solid var(--line-2);border-radius:10px;padding:11px 14px;background:#fff;font-weight:500;outline:0}
 .inp:focus,.sel:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
 .inp.ro{background:var(--soft);color:var(--ink-2);border-color:transparent}

@@ -17,7 +17,7 @@ function executable(path, names) {
   }).outputText;
 }
 const siteCode = executable('../src/renewal/analysis/panels/LocateView.tsx', ['SiteView']);
-const reportCode = executable('../src/renewal/pages/Report.tsx', ['STATES', 'STATUSES', 'FLOW_KEYS', 'positiveId', 'reportScopeOf', 'evidenceOwner', 'clearFlow', 'reportUrl', 'byDisclosure', 'ReportContent', 'ExportButtons', 'ExportHistory', 'IndicatorItem', 'DisclosureGroup']);
+const reportCode = executable('../src/renewal/pages/Report.tsx', ['STATES', 'STATUSES', 'FLOW_KEYS', 'positiveId', 'reportScopeOf', 'evidenceOwner', 'clearFlow', 'reportUrl', 'byDisclosure', 'ReportContent', 'ExportButtons', 'ExportHistory', 'IndicatorItem']);
 const loadCode = executable('../src/renewal/lib/useLoad.ts', ['useLoad']);
 const coverageCode = executable('../src/renewal/pages/Diagnosis.tsx', ['CoverageBars']);
 // 요청 hook과 실제 대응률 화면을 연결하는 시험 어댑터. 캐시·오류 처리 규칙은 제품 함수를 그대로 실행한다.
@@ -278,7 +278,7 @@ test('대응률 재조회가 정상 빈 목록이면 이전 숫자와 오류 안
   } finally { h.unmount(); }
 });
 
-test('근거항목이 하나인 공시 항목은 한 줄로 합치고, 여러 개인 항목은 묶음으로 둔다', async () => {
+test('공시 항목마다 근거항목 수와 상관없이 같은 묶음 머리를 두고 그 아래에 근거항목을 둔다', async () => {
   const one = { ...row, indicatorId: 91, name: '이사회 감독 체계 설명', disclosureCode: 'Governance A', disclosureName: '이사회 감독', disclosureNameOrig: 'Board oversight' };
   const a = { ...row, indicatorId: 92, name: '영향 식별 결과', disclosureCode: 'Strategy A', disclosureName: '식별한 의존·영향' };
   const b = { ...a, indicatorId: 93, name: '의존도 식별 결과' };
@@ -288,32 +288,15 @@ test('근거항목이 하나인 공시 항목은 한 줄로 합치고, 여러 �
     return [];
   } });
   await h.settle();
-  const items = nodes(h.tree).filter(n => n.type?.name === 'IndicatorItem');
-  const kicker = items.find(n => n.props.x.indicatorId === 91).props.kicker;
-  assert.deepEqual([kicker?.code, kicker?.name, kicker?.orig], ['Governance A', '이사회 감독', 'Board oversight'],
-    '하나뿐인 항목은 묶음 머리 없이 그 줄 안에 공시 번호 · 이름을 적는다');
-  assert.equal(nodes(h.tree).filter(n => n.props?.className === 'disc single').length, 1);
-  const group = h.find(n => n.type?.name === 'DisclosureGroup');
-  assert.equal(group.props.g.code, 'Strategy A');
-  assert.deepEqual(Array.from(group.props.g.items, x => x.indicatorId), [92, 93]);
-  assert.equal(group.props.focus, false);
-  assert.ok(items.filter(n => n.props.x.disclosureCode === 'Strategy A').every(n => !n.props.kicker), '묶음 안의 줄에는 공시 번호를 다시 적지 않는다');
-  h.unmount();
-});
-
-test('여러 항목 묶음은 처음에 펼쳐 있고 접을 수 있으며, 고른 근거가 있으면 접힌 채로 두지 않는다', async () => {
-  const g = { code: 'Strategy A', name: '식별한 의존·영향', orig: null, items: [{ ...row, indicatorId: 92, fulfilled: true }, { ...row, indicatorId: 93 }] };
-  const h = harness('DisclosureGroup', { g, focus: false, children: '줄' });
-  await h.settle();
-  const head = () => h.find(node => node.type === 'button' && node.props.className === 'disc-h');
-  assert.equal(head().props['aria-expanded'], true);
-  assert.match(text(head()), /1\s*\/\s*2/);
-  head().props.onClick(); h.render();
-  assert.equal(head().props['aria-expanded'], false);
-  assert.equal(nodes(h.tree).some(node => node.props?.className === 'ind-table'), false);
-  h.update({ focus: true });
-  assert.equal(head().props['aria-expanded'], true);
-  assert.ok(nodes(h.tree).some(node => node.props?.className === 'ind-table'));
+  const groups = nodes(h.tree).filter(n => n.props?.className === 'disc');
+  assert.equal(groups.length, 2, '근거항목이 하나든 여럿이든 공시 항목마다 묶음 하나');
+  const head = g => nodes(g).find(n => n.props?.className === 'disc-h');
+  assert.match(text(head(groups[0])), /Governance A.*이사회 감독.*0\s*\/\s*1\s*충족/s);
+  assert.match(text(head(groups[1])), /Strategy A.*식별한 의존·영향.*0\s*\/\s*2\s*충족/s);
+  const itemsOf = g => nodes(g).filter(n => n.type?.name === 'IndicatorItem').map(n => n.props.x.indicatorId);
+  assert.deepEqual(Array.from(itemsOf(groups[0])), [91]);
+  assert.deepEqual(Array.from(itemsOf(groups[1])), [92, 93]);
+  assert.equal(nodes(h.tree).some(n => n.type === 'button' && n.props?.className === 'disc-h'), false, '묶음은 접지 않고 늘 보인다');
   h.unmount();
 });
 

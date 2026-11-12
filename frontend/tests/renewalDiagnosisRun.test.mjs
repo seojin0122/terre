@@ -45,3 +45,11 @@ test('요청이 없으면 다시 진단 버튼을 누를 수 있다', () => {
   assert.doesNotMatch(b, /진단 중…/);
   assert.match(b, /저장하고 다시 진단/);
 });
+
+test('사업 활동 정보의 입력 칸은 칸 사이 간격을 주는 공통 상자 안에 쌓는다', () => {
+  const html = card(false);
+  assert.match(html, /<div class="fold-body form-stack">/, '칸 사이 간격이 없는 상자에 칸을 바로 쌓지 않는다');
+  // 업종 · 주요 공정 · 규모와 원료 줄이 모두 그 상자의 바로 아래 칸이어야 같은 간격을 받는다
+  const body = html.slice(html.indexOf('<div class="fold-body form-stack">'));
+  for (const label of ['업종', '주요 공정', '사업 활동 규모', '주요 원료']) assert.match(body, new RegExp(`<label[^>]*>${label}`));
+});
