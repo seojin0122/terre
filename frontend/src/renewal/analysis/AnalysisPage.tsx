@@ -9,10 +9,12 @@ import { attachMap, detachMap, type MapCtl } from '../lib/map';
 import { siteStatusText } from '../lib/format';
 import { journeySearch } from '../lib/journey';
 import { latestOnly } from '../lib/latestOnly';
-import { MapProvider, pad, setPanelWide, useMapView } from './scene';
+import { MapProvider, NARROW, pad, setPanelWide, useMapView } from './scene';
+import { setPanelFolded } from './panelFold';
 import { LocateView } from './panels/LocateView';
 import { MapChips } from './MapChips';
 import { NO_HIT } from '../components/RegionSearch';
+import { Icon } from '../components/Icon';
 
 const STEPS = ['/map', '/diagnosis', '/action', '/report'];
 
@@ -29,6 +31,9 @@ export function AnalysisPage() {
   const [map, setMap] = useState<MapCtl | null>(null);
   // 진단 이력에서 이전 진단을 여는 동안에는 다음 단계로 넘기지 않는다
   const [pastOpen, setPastOpen] = useState(false);
+  // 지도 · 진단 카드는 지도를 덮으므로 접어 둘 수 있다. 액션 · 보고서는 지도 대신 쓰는 넓은 화면이라 접지 않는다
+  const [folded, setFolded] = useState(false);
+  const foldable = !page;
   useEffect(() => {
     if (!host.current) return;
     setMap(attachMap(host.current));
@@ -39,14 +44,61 @@ export function AnalysisPage() {
       <div ref={host} />
       {map && <MapProvider map={map}>
         {!page && <SubBar pickRegion={step === 0} />}
-        <aside className={`panel ${step > 0 ? 'wide' : ''} ${page ? 'page-panel' : ''}`} id="panel">
+        <aside className={`panel ${step > 0 ? 'wide' : ''} ${page ? 'page-panel' : ''} ${foldable && folded ? 'folded' : ''}`} id="panel"
+          aria-label={step === 0 ? '지역 · 사업장 요약' : '진단 결과'}>
           {step === 0 ? <LocateView /> : <Outlet context={{ setPastOpen } satisfies DiagnosisOutlet} />}
           {step === 1 && !pastOpen && <NextStep />}
         </aside>
+        {foldable && <PanelFold folded={folded} onToggle={() => setFolded(f => !f)} />}
+        <FoldSync folded={foldable && folded} step={step} unfold={() => setFolded(false)} />
         {!page && <Legend />}<StepSync step={step} />
       </MapProvider>}
     </div>
   );
+}
+
+/**
+ * 오른쪽 카드 접기 단추. 카드 왼쪽 가장자리에 붙어 있고, 접으면 화면 오른쪽 끝에 '패널 열기'로 남는다.
+ * 좁은 화면(아래쪽 카드)에서는 CSS 가 숨긴다
+ */
+export function PanelFold({ folded, onToggle }: { folded: boolean; onToggle: () => void }) {
+  const name = folded ? '패널 열기' : '패널 접기';
+  return (
+    <button type="button" className={`panel-fold ${folded ? 'folded' : ''}`} aria-controls="panel" aria-expanded={!folded}
+      aria-label={name} data-hint={folded ? undefined : name} onClick={onToggle}>
+      <Icon name="chevron" size={16} />{folded && <span>{name}</span>}
+    </button>
+  );
+}
+
+/**
+ * 카드를 접고 펴면 보던 곳이 화면 가운데에 남도록 지도를 카드 폭의 절반만큼 민다.
+ * 접어 둔 채 다른 사업장 · 지역을 고르거나 단계를 옮기면 그 결과가 카드에 나오므로 카드를 다시 편다.
+ * 이때는 지도가 고른 곳으로 따로 움직이므로 밀지 않는다.
+ * StepSync · 지도 상태보다 먼저 실행되어야 같은 차례의 지도 맞춤(pad)이 편 카드 기준으로 계산된다
+ */
+function FoldSync({ folded, step, unfold }: { folded: boolean; step: number; unfold: () => void }) {
+  const { map, site, region } = useMapView();
+  const picked = `${step}:${site?.id ?? ''}:${region?.codes.join(',') ?? ''}`;
+  const previous = useRef({ folded, picked });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { folded, picked };
+    if (before.picked !== picked) {
+      setPanelFolded(false);
+      previous.current = { folded: false, picked };
+      unfold();
+      return;
+    }
+    // 처음 들어올 때나 StrictMode 재실행은 건너뛰고, 실제로 접고 펼 때만 위치를 맞춘다
+    if (before.folded === folded) return;
+    setPanelFolded(folded);
+    const w = document.getElementById('panel')?.offsetWidth ?? 0;
+    if (innerWidth > NARROW && w) map?.panX(folded ? -w / 2 : w / 2);
+  }, [folded, picked, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 접은 채 다른 메뉴로 나가도, 돌아왔을 때의 지도 맞춤이 접힌 카드 기준으로 남지 않게 지운다
+  useEffect(() => () => setPanelFolded(false), []);
+  return null;
 }
 
 function NextStep() {

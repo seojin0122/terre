@@ -11,9 +11,12 @@ import { clearJourney } from '../lib/journey';
 import { useLoad } from '../lib/useLoad';
 import { setAllProtectedLayers } from './mapLayerState';
 import { isSingleSiteRegion, nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
+import { isPanelFolded } from './panelFold';
 
 let panelWide = false;
 export interface HexLegend { title: string; rows: { label: string; color?: string; dashed?: boolean }[] }
+/** 좁은 화면 기준(아래쪽 카드로 바뀌고 접기가 없다) */
+export const NARROW = 980;
 /** 진단 · 액션 · 보고서 단계는 패널이 넓다(지도 맞춤에 쓴다) */
 export const setPanelWide = (wide: boolean) => { panelWide = wide; };
 
@@ -21,10 +24,10 @@ export const setPanelWide = (wide: boolean) => { panelWide = wide; };
 export const pad = () => {
   const el = document.getElementById('panel');
   // 접힌 패널은 지도를 가리지 않는다. 좁은 화면에서는 접기가 없어 패널이 그대로 보인다
-  const folded = innerWidth > 980 && !!el?.classList.contains('folded');
+  const folded = innerWidth > NARROW && isPanelFolded();
   const panel = el && !folded ? el.getBoundingClientRect() : undefined;
   const map = document.getElementById('map')?.getBoundingClientRect();
-  return innerWidth <= 980
+  return innerWidth <= NARROW
     ? { top: 30, bottom: Math.min((panel?.height ?? 0) + 20, Math.max(20, (map?.height ?? innerHeight) - 160)), left: 24, right: 24 }
     : { top: 40, bottom: 40, left: 40, right: folded ? 40 : panel ? panel.width + 40 : panelWide ? 610 : 450 };
 };

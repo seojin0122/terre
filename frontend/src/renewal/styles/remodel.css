@@ -81,6 +81,15 @@ button.primary:not(.sm){display:flex}
   /* 오른쪽 요약 카드(기능명세 8행) */
   .scene.embedded .panel{top:12px;right:12px;bottom:12px;width:420px;border-radius:var(--r);box-shadow:var(--shadow)}
   .scene.embedded .panel.wide{width:560px}
+  /* 카드 접기: 카드 왼쪽 가장자리 가운데의 손잡이. 접으면 화면 오른쪽 끝에 '패널 열기'로 남고,
+     검색 줄 · 지도 출처 줄이 카드 자리까지 넓어진다(--side-w 0) */
+  .scene.embedded:has(.panel.folded){--side-w:0px}
+  .scene.embedded .panel-fold{position:absolute;z-index:6;top:50%;right:var(--side-w);transform:translateY(-50%);display:grid;place-items:center;width:22px;height:56px;padding:0;border:0;border-radius:8px 0 0 8px;background:#fff;box-shadow:-4px 0 10px rgba(31,35,41,.08),0 0 0 1px rgba(31,35,41,.06);color:var(--ink-2);cursor:pointer;transition:right .25s ease,background .15s}
+  .scene.embedded .panel-fold svg{transform:rotate(-90deg)}
+  .scene.embedded .panel-fold:hover{background:var(--soft);color:var(--ink)}
+  .scene.embedded .panel-fold:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .scene.embedded .panel-fold.folded{right:12px;width:auto;height:44px;display:flex;align-items:center;gap:4px;padding:0 14px 0 10px;border-radius:var(--r);box-shadow:var(--shadow);font-size:var(--fs-sm);font-weight:600;color:var(--ink)}
+  .scene.embedded .panel-fold.folded svg{transform:rotate(90deg)}
   /* 액션 · 보고서: 지도 위를 덮는 넓은 화면 */
   .scene.embedded .panel.page-panel{top:0;right:0;bottom:0;left:0;width:auto;border-radius:0;box-shadow:none;background:var(--bg)}
   .page-panel .panel-b.in-panel{padding:0}
