@@ -213,7 +213,8 @@ class JdbcRegionRepositoryIntegrationTest {
         // 검증(Then): 요청 하나에서 보낸 SQL 전체를 통틀어, 무거운 공간 교차와 전체 보호지역 대상 표시 그룹 계산이 한 번씩만 나온다.
         //            (합계는 이미 자른 그룹 도형을 다시 합치기만 하고, 보호지역 원본과 교차하지 않는다)
         assertThat(count(sent, "st_intersection(")).isEqualTo(1);
-        assertThat(count(sent, "over display_group")).isEqualTo(1);
+        // 표시 그룹 CTE 는 안에서 OVER display_group 을 두 번 쓰므로, CTE 정의 자체가 몇 번 나오는지 센다
+        assertThat(count(sent, "protected_display_ids as (")).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ 검증 도우미
