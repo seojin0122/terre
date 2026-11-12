@@ -239,10 +239,9 @@ class JdbcRegionRepositoryIntegrationTest {
         regions.protectedAreas(List.of(A));
         String clipping = SENT_SQL.stream().filter(sql -> count(sql, "st_intersection(") > 0).findFirst().orElseThrow();
 
-        // 실행(When): 같은 문장에 값 모양의 리터럴(지역 코드 · 원본 번호 배열 · 대표 ID 배열)을 넣고 실행 계획을 자세히 본다.
+        // 실행(When): 같은 문장의 자리표시자에 값 모양의 리터럴을 넣고 실행 계획을 자세히 본다.
         //            계획의 모양(교차를 펼쳐 복사하는지, 한 번 만들어 두는지)은 값과 상관없다.
-        List<String> plan = jdbc.queryForList("EXPLAIN (VERBOSE, COSTS OFF) " + bind(clipping, "'" + A + "'", "'{0}'", "'{0}'"),
-                String.class);
+        List<String> plan = jdbc.queryForList("EXPLAIN (VERBOSE, COSTS OFF) " + withLiterals(clipping), String.class);
 
         // 검증(Then): 교차가 한 곳에서만 계산된다. CTE 가 바깥 쿼리로 펼쳐지면 면적 0 거르기와 그룹 합치기에
         //            ST_Intersection 이 각각 복사돼, 같은 원본을 두 번 자르고 계획에도 여러 곳에 나타난다.
@@ -252,18 +251,12 @@ class JdbcRegionRepositoryIntegrationTest {
     // ------------------------------------------------------------------ 검증 도우미
 
     /**
-     * JDBC 자리표시자 ? 를 차례로 리터럴로 바꾼다. EXPLAIN 만 보려는 용도다.
+     * JDBC 자리표시자 ? 를 값 모양의 리터럴로 바꾼다. EXPLAIN 만 보려는 용도다.
+     * 번호 배열 자리(?::bigint[])는 '{0}', 나머지 글자 자리는 지역 코드 문자열.
      * ($1 로 바꿔 GENERIC_PLAN 을 쓰면 PgJDBC 가 확장 프로토콜로 보내 서버가 바인드 값을 기다리며 실패한다)
      */
-    private static String bind(String sql, String... literals) {
-        StringBuilder out = new StringBuilder();
-        int n = 0;
-        for (char c : sql.toCharArray()) {
-            if (c == '?') out.append(literals[n++]);
-            else out.append(c);
-        }
-        assertThat(n).as("자리표시자 수").isEqualTo(literals.length);
-        return out.toString();
+    private static String withLiterals(String sql) {
+        return sql.replace("?::bigint[]", "'{0}'::bigint[]").replace("?", "'" + A + "'");
     }
 
     /** 시군구 S 또는 같은 영역(A ∪ B)을 골랐을 때의 기대 결과 */
