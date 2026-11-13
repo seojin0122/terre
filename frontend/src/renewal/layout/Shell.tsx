@@ -10,7 +10,7 @@ import { ROLE_NAME } from '../lib/format';
 import { AppFooter } from '../components/Common';
 import { Icon } from '../components/Icon';
 import { nextWorkContext, readWorkContext, saveWorkContext, workContextParams } from '../lib/viewState';
-import { discardUnsavedChanges } from '../lib/unsaved';
+import { logoutAndLeave } from '../lib/unsaved';
 import { useLeaveGuard } from '../components/LeaveGuard';
 import { journeySearch } from '../lib/journey';
 import { useUI } from '../lib/ui';
@@ -109,7 +109,7 @@ export function Shell() {
             <span>{me.org.name ?? 'Terre 운영'}{me.role === 'CORP' && me.paywall && <small>{me.org.plan === 'PRO' ? '유료 이용' : '무료 이용'}</small>}</span>
             <OpenProject consultant={me.role !== 'CORP'} />
           </div>}
-          <button className="side-logout" onClick={() => leaveGuard(async () => { try { discardUnsavedChanges(); await logout(); nav('/login', { replace: true }); } catch (e) { ui.fail(e); } })}>
+          <button className="side-logout" onClick={() => leaveGuard(async () => { try { await logoutAndLeave(logout, () => nav('/login', { replace: true })); } catch (e) { ui.fail(e); } })}>
             <Icon name="logout" size={20} /><span>로그아웃</span>
           </button>
         </div>

@@ -44,6 +44,8 @@ export class MapCtl {
   private intent = 0;
   /** 지도가 준비되기 전에 받은 카메라 명령은 마지막 하나만 남긴다(늦게 실행된 옛 명령이 새 위치를 덮지 않게) */
   private pendingCam: (() => void) | null = null;
+  /** 그 명령 뒤에 받은 패널 접기 · 펼치기 이동의 합(준비되면 맞춤이 끝난 뒤에 더한다) */
+  private pendingPan = 0;
   private layers: Layers = { admin: true, relief: true, rings: true, kinds: {} };
   /** 반경 원을 퍼뜨린 사업장(같은 사업장을 다시 그릴 때는 퍼뜨리지 않는다) · 퍼지는 중인 애니메이션 */
   private ringFor: number | null = null;
@@ -71,6 +73,8 @@ export class MapCtl {
     // 출처 줄은 화면 폭에 따라 1~6줄이 된다. 높이를 CSS 변수로 알려 왼쪽 아래 범례가 그 위에 놓이게 한다
     const attrib = container.querySelector('.maplibregl-ctrl-attrib');
     if (attrib) this.attribObs.observe(attrib);
+    // 사용자가 끌거나 확대하면(지도 준비 전이라도) 그 전에 보낸 화면 맞춤은 쓰지 않는다
+    this.map.on('movestart', e => this.onMoveStart(e));
     this.map.on('load', () => {
       // 처음 화면: 아직 사업장 · 지역으로 옮기지 않았으면 한국 전체를 패널에 가리지 않게 맞춘다(크기가 정해진 뒤에)
       this.map.resize();
@@ -111,19 +115,31 @@ export class MapCtl {
     el.className = 'rg-mk';
     this.regionMk = new Marker({ element: el });
     m.on('move', () => this.placeRegionLabel());
-    // 사용자가 끌거나 확대하면 그 전에 보낸 화면 맞춤(늦은 지역 응답 등)은 쓰지 않는다
-    m.on('movestart', e => { if ((e as { originalEvent?: unknown }).originalEvent) this.intent++; });
     this.applyLayersWhenReady();
   }
 
-  /** 준비 완료: 레이어를 적용하고 기다리던 명령을 실행한다. 카메라는 마지막으로 받은 명령 하나만 실행한다 */
+  /** 사용자가 직접 움직임: 늦은 응답의 맞춤을 막고, 준비 전이면 기다리던 맞춤과 첫 한국 전체 맞춤도 취소한다 */
+  private onMoveStart(e: { originalEvent?: unknown }) {
+    if (!e.originalEvent) return;
+    this.intent++;
+    if (!this.ready) { this.cameraSet = true; this.pendingCam = null; this.pendingPan = 0; }
+  }
+
+  /** 준비 완료: 레이어를 적용하고 기다리던 명령을 실행한다. 카메라는 마지막으로 받은 명령 하나와 그 뒤의 패널 이동만 순서대로 */
   private applyLayersWhenReady() {
     this.ready = true;
     this.applyLayers();
     this.queue.splice(0).forEach(f => f());
-    const cam = this.pendingCam;
-    this.pendingCam = null;
+    const cam = this.pendingCam, dx = this.pendingPan;
+    this.pendingCam = null; this.pendingPan = 0;
+    const pan = () => this.map.panBy([dx, 0], { duration: 450 });
+    if (cam && dx) {
+      // 맞춤이 끝난 뒤에 더한다(움직이는 중에 옮기면 맞춤이 중간에 멈춘다). 그사이 다른 이동이 있었으면 더하지 않는다
+      const intent = this.intent;
+      this.map.once('moveend', () => { if (this.intent === intent) pan(); });
+    }
     cam?.();
+    if (!cam && dx) pan();
   }
 
   /** 지역을 고를 수 있는 화면인지 정한다. 끄면 이름 말풍선과 강조선도 함께 지운다 */
@@ -370,7 +386,7 @@ export class MapCtl {
   /** 지도를 가로로만 옮긴다(기울기 · 방향 · 확대는 그대로). 패널을 접고 펼 때 쓴다 */
   panX(dx: number) {
     this.intent++;
-    this.whenReady(() => this.map.panBy([dx, 0], { duration: 450 }));
+    if (this.ready) this.map.panBy([dx, 0], { duration: 450 }); else this.pendingPan += dx;
   }
 
   flyToSite(site: Site, padding: { top: number; bottom: number; left: number; right: number }) {
@@ -393,7 +409,7 @@ export class MapCtl {
   private cam(fn: () => void) {
     this.cameraSet = true;
     this.intent++;
-    if (this.ready) { this.pendingCam = null; fn(); } else this.pendingCam = fn;
+    if (this.ready) fn(); else { this.pendingCam = fn; this.pendingPan = 0; }
   }
 
   /** 늦게 도착한 응답이 카메라를 옮겨도 되는지 볼 때 쓴다(요청할 때 값과 같으면 그사이 다른 이동이 없었다) */

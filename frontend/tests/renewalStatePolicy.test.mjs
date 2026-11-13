@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import {
   cameraKey, clearViewState, loadCamera, nextWorkContext, readWorkContext, rememberWorkContext, saveCamera, workContextParams,
 } from '../src/renewal/lib/viewState.ts';
-import { discardUnsavedChanges, hasUnsavedChanges, markUnsaved, runConfirmed, shouldBlockNavigation } from '../src/renewal/lib/unsaved.ts';
+import { discardUnsavedChanges, hasUnsavedChanges, logoutAndLeave, markUnsaved, runConfirmed, shouldBlockNavigation } from '../src/renewal/lib/unsaved.ts';
 import { settingsSaveState } from '../src/renewal/lib/settingsState.ts';
 
 const cam = (zoom, siteId) => ({ center: [127.5, 36.2], zoom, pitch: 0, bearing: 0, siteId });
@@ -66,6 +66,17 @@ test('전체 고객사를 고르면 그 렌더부터 메뉴에 이전 고객사�
   assert.equal(menu(8, 'CONSULTANT', '/projects', '').get('site'), '9');
 });
 
+test('목록 주소에 사업장까지 있으면(고객사 조회 링크 · 뒤로 가기) 기억한 다른 사업장 대신 그 사업장을 잇는다(재검토2 2)', () => {
+  clearViewState();
+  menu(7, 'ADMIN', '/map', 'org=42&site=53');                       // 다른 사업장으로 작업 중
+  const back = menu(7, 'ADMIN', '/admin/customers', 'org=42&site=52');   // 뒤로 가기로 고객사 조회(사업장 52) 화면
+  assert.equal(back.get('site'), '52');
+  const ops = menu(7, 'ADMIN', '/admin/users', '');                 // 운영 관리 왕복
+  assert.equal(ops.get('site'), '52', '화면에 보인 사업장과 기억이 같다');
+  // 고객사만 있는 목록 주소는 지금처럼 같은 고객사의 기억을 잇는다
+  assert.equal(menu(7, 'ADMIN', '/projects', 'org=42').get('site'), '52');
+});
+
 test('사업장 화면에서 사업장 선택을 해제하면 그 사업장을 다시 잇지 않고, 주소 없이 들어오면 기억을 쓴다', () => {
   clearViewState();
   menu(7, 'CORP', '/map', 'org=10&site=4');
@@ -113,6 +124,25 @@ test('확인한 동작 안의 이동만 다시 묻지 않고, 그 뒤 이동은 
   assert.equal(shouldBlockNavigation({ pathname: '/diagnosis', search: '' }, { pathname: '/map', search: '' }), true);
   markUnsaved('form', false);   // 입력 화면이 사라짐(언마운트) 또는 저장 · 되돌림
   assert.equal(hasUnsavedChanges(), false);
+});
+
+test('로그아웃이 실패하면 입력 보호를 지우지 않고 다음 이동도 다시 묻는다 · 성공하면 정리하고 이동한다(재검토2 1)', async () => {
+  discardUnsavedChanges();
+  markUnsaved('form', true);
+  const at = (pathname) => ({ pathname, search: '' });
+  let left = 0;
+  await assert.rejects(logoutAndLeave(async () => { throw new TypeError('Failed to fetch'); }, () => { left++; }));
+  assert.equal(left, 0, '실패하면 로그인 화면으로 가지 않는다');
+  assert.equal(hasUnsavedChanges(), true, '실패하면 보호가 남는다');
+  assert.equal(shouldBlockNavigation(at('/diagnosis'), at('/map')), true, '실패 뒤 메뉴 · 뒤로 이동은 다시 묻는다');
+
+  let blockedAtLeave = null;
+  await logoutAndLeave(async () => {}, () => { left++; blockedAtLeave = shouldBlockNavigation(at('/diagnosis'), at('/login')); });
+  assert.equal(left, 1);
+  assert.equal(blockedAtLeave, false, '성공하면 로그인 화면 이동을 막지 않는다');
+  assert.equal(hasUnsavedChanges(), false);
+  const shell = readFileSync(new URL('../src/renewal/layout/Shell.tsx', import.meta.url), 'utf8');
+  assert.ok(shell.includes('await logoutAndLeave(logout,'), '로그아웃 단추가 이 순서를 쓴다');
 });
 
 test('진단 입력 보호는 저장 응답 전까지 유지된다(재검토 2-C) · 이력 보기는 확인을 거친다 · 모든 이동은 공통 차단을 거친다', () => {

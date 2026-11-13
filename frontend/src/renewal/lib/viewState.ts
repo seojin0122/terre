@@ -65,7 +65,8 @@ export interface WorkContext { org?: string; site?: string }
 /**
  * 지금 주소에서 작업 대상(고객사 · 사업장)을 정한다. 렌더할 때 바로 계산해 메뉴 링크에 쓰고, 그 값을 저장한다.
  * - 사업장 화면: 주소의 고객사 · 사업장이 그대로 작업 대상(주소에 둘 다 없으면 기억한 값)
- * - 목록 화면: 같은 고객사면 기억한 사업장을 잇고, 다른 고객사면 사업장 없이. 관리자가 고객사를 비우면(전체 고객사) 비운다
+ * - 목록 화면: 주소에 사업장까지 있으면(고객사 조회 링크 · 뒤로 가기) 그 사업장. 고객사만 있으면 같은 고객사일 때 기억한 사업장을 잇고,
+ *   다른 고객사면 사업장 없이. 관리자가 고객사를 비우면(전체 고객사) 비운다
  * - 그 밖의 화면(홈 · 운영 관리 · 프로젝트 상세): 기억한 값 그대로
  */
 export function nextWorkContext(saved: WorkContext | null, role: string | undefined, pathname: string, params: URLSearchParams): WorkContext | null {
@@ -73,8 +74,9 @@ export function nextWorkContext(saved: WorkContext | null, role: string | undefi
   const site = params.get('site') || undefined;
   if (SITE_PATHS.includes(pathname)) return org || site ? { org, site } : saved;
   if (LIST_PATHS.includes(pathname)) {
-    if (org) return saved?.org === org ? { org, site: saved.site } : { org };
-    return role === 'ADMIN' ? null : saved;
+    if (!org) return role === 'ADMIN' ? null : site ? { ...saved, site } : saved;
+    if (site) return { org, site };
+    return saved?.org === org ? { org, site: saved.site } : { org };
   }
   return saved;
 }

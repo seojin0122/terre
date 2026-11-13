@@ -40,6 +40,16 @@ export function useUnsavedChanges(changed: boolean) {
   }, [id, changed]);
 }
 
+/**
+ * 로그아웃: 성공한 뒤에만 입력 보호를 정리하고 이동한다(라우터 차단은 이동을 부르는 순간 동기적으로 검사한다).
+ * 실패하면 화면 · 입력 · 보호를 그대로 두고 오류를 돌려준다
+ */
+export async function logoutAndLeave(logout: () => Promise<void>, leave: () => void) {
+  await logout();
+  discardUnsavedChanges();
+  leave();
+}
+
 /** 검색어 순서만 다른 주소(?site=1&org=3 과 ?org=3&site=1)는 같은 화면이다 */
 const sameQuery = (a: string, b: string) => {
   const norm = (q: string) => [...new URLSearchParams(q)].map(([k, v]) => `${k}=${v}`).sort().join('&');
