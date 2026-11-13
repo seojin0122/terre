@@ -1,8 +1,8 @@
 /* base.css 에 없는 화면 조각: 출처 표시, 사업장 여러 곳, 관리 화면 등 */
 
 /* 출처·신뢰도 작은 표시 */
-.src{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;font-size:11px;color:var(--ink-3);line-height:1.4}
-.src em{font-style:normal;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--soft);color:var(--ink-2)}
+.src{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;font-size:var(--fs-xs);color:var(--ink-3);line-height:1.4}
+.src em{font-style:normal;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--soft);color:var(--ink-2);white-space:nowrap}
 .src em.p{background:var(--warn-soft);color:#b86a00}
 .src em.v{background:var(--nature-soft);color:var(--nature)}
 .src em.c-high{background:var(--nature-soft);color:var(--nature)}
@@ -10,7 +10,7 @@
 .src em.c-low{background:var(--soft-2);color:var(--ink-2)}
 .src .s{flex-basis:100%}
 .note{margin:8px 0 0;font-size:12px;color:var(--ink-3);line-height:1.5}
-.hint{display:block;margin-top:4px;font-size:11.5px;color:var(--ink-3)}
+.hint{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
 
 /* 보호지역 목록 */
 .plist{display:grid;gap:6px}
@@ -28,7 +28,7 @@
 .site + .site{margin-top:6px}
 .site-dot{width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid var(--blue);box-shadow:0 1px 6px rgba(30,128,253,.4);cursor:pointer}
 .kvs{background:var(--soft);border-radius:12px;padding:10px 14px}
-.kvs .kv small{font-weight:500;color:var(--ink-3);font-size:11px}
+.kvs .kv small{font-weight:500;color:var(--ink-3);font-size:var(--fs-xs)}
 
 /* 근거 펼치기 */
 .ind .evd{display:block;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--soft);font-size:12px;color:var(--ink-2);line-height:1.5;white-space:normal}
@@ -38,7 +38,7 @@
 .places{display:grid;gap:4px;margin-top:6px;max-height:180px;overflow:auto}
 .places button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px}
 .places button.on{border-color:var(--blue);background:var(--blue-soft)}
-.places small{color:var(--ink-3);font-size:11.5px}
+.places small{color:var(--ink-3);font-size:var(--fs-xs)}
 .pickbar{position:absolute;top:132px;left:50%;transform:translateX(-50%);z-index:9;background:#111;color:#fff;border-radius:999px;padding:10px 12px 10px 18px;display:flex;gap:10px;align-items:center;font-size:13px;box-shadow:var(--shadow)}
 .onb-card .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
 .onb-card .btns .primary{flex:1}
@@ -48,11 +48,16 @@
 .admin-h{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 auto 16px;max-width:1200px}
 .admin-h h1{margin:0;font-size:22px}
 .admin-b{max-width:1200px;margin:0 auto;background:#fff;border-radius:var(--r);box-shadow:var(--shadow);padding:16px;overflow:auto}
-.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
 .tbl th{text-align:left;font-size:12px;color:var(--ink-3);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
 .tbl td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
 .tbl td small{color:var(--ink-3)}
 .tbl td.wrap{max-width:420px;line-height:1.5}
 .tbl td.empty{text-align:center;color:var(--ink-3);padding:30px}
+/* 표 안 낱말은 중간에서 쪼개지 않는다(가람소/재 · 사업/장). 메일 · 파일 이름 · 지문처럼 아주 긴 글자는 칸 안에서 끊어 표를 뚫고 나가지 않게 한다 */
+.tbl th,.tbl td{word-break:keep-all;overflow-wrap:break-word}
+.tbl td.wrap,.tbl td.any,.tbl .any{overflow-wrap:anywhere}
+.tbl td.num,.tbl th.num,.tbl .nowrap{white-space:nowrap}
+.tbl th{color:var(--ink-2)}
 .tbl .sel{min-width:120px}
 @media (max-width:760px){.admin{padding:12px}.tbl{font-size:12px}}

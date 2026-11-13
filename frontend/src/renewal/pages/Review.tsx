@@ -11,10 +11,15 @@ import { useUI } from '../lib/ui';
 import { PageHead } from '../layout/Shell';
 import { Empty, Loading, Spinner } from '../components/Common';
 
-const STATUS_NAME: Record<CandidateStatus, string> = { UNREVIEWED: '미검토', KEEP: '후보유지(승인)', NEED_MORE: '추가근거필요', EXCLUDED: '제외' };
+const STATUS_NAME: Record<CandidateStatus, string> = { UNREVIEWED: '미검토', KEEP: '후보 유지(승인)', NEED_MORE: '추가 근거 필요', EXCLUDED: '제외' };
 const STATUS_CSS: Record<CandidateStatus, string> = { UNREVIEWED: 'open', KEEP: 'done', NEED_MORE: 'ex', EXCLUDED: 'corp' };
 const SOURCE_NAME: Record<string, string> = { DOCUMENT: '문서', PUBLIC_RECORD: '공개 관측 자료', MANUAL: '직접 입력' };
 const TABS: (CandidateStatus | 'ALL')[] = ['UNREVIEWED', 'NEED_MORE', 'KEEP', 'EXCLUDED', 'ALL'];
+/** 같은 고객사 · 대상지 프로젝트가 여럿일 수 있어 프로젝트 번호로 구분한다 */
+const projectName = (p: Project) => `${p.orgName} · ${p.regionName} · #${p.id}`;
+/** 검색 방법: 개발용 값 대신 읽을 수 있는 이름 */
+const extractorName = (v: string | null | undefined) => !v ? '-' : v === 'rules:species-name-match/1' ? '종명 일치 검색'
+  : v.startsWith('public-record:gbif') ? '공개 관측 자료(GBIF) 가져오기' : v;
 
 /** 일괄 변경 대상: 지금 목록에 보이는 후보만 친다. 화면에 없는 후보의 상태가 바뀌면 안 된다 */
 export const selectedInList = (rows: { id: number }[], checked: ReadonlySet<number>) => rows.filter(c => checked.has(c.id)).map(c => c.id);
@@ -43,7 +48,7 @@ export function Review() {
   const bulk = (to: CandidateStatus) => ui.openModal(<ReviewModal ids={picked} to={to} onDone={() => { setChecked(new Set()); reload(); }} />);
   return (
     <div className="page">
-      <PageHead title="근거 검토" desc="종과 지역 후보의 근거를 검토합니다. 승인한 종이 같은 읍면동 사업장의 다음 진단에서 관측 종과 일치하면 해당 종 근거를 Verified로 표시합니다. 위치 민감도와 확인 우선 그룹은 바뀌지 않습니다." />
+      <PageHead title="종 후보 근거 검토" desc="공개 관측 자료와 고객 문서에서 찾은 종 후보를 검토합니다. 승인한 종은 같은 읍면동 사업장의 다음 진단에서 관측 종과 일치하면 Verified로 표시되며, 위치 민감도와 확인 우선 그룹은 바뀌지 않습니다." />
       <ExtractCard projects={projects.data ?? []} onDone={reload} />
       <section className="card">
         <div className="card-h">
@@ -52,7 +57,7 @@ export function Review() {
               {t === 'ALL' ? '전체' : STATUS_NAME[t]}{t !== 'ALL' && counts.data ? ` ${counts.data[t] ?? 0}` : ''}</button>))}</div>
           <label className="site-pick"><span>프로젝트</span>
             <select className="sel" value={project} onChange={e => set('project', e.target.value)}>
-              <option value="">전체</option>{(projects.data ?? []).map(p => <option key={p.id} value={p.id}>{p.orgName} · {p.regionName}</option>)}</select></label>
+              <option value="">전체 프로젝트</option>{(projects.data ?? []).map(p => <option key={p.id} value={p.id}>{projectName(p)}</option>)}</select></label>
         </div>
         {picked.length > 0 && <div className="rv-bulk"><b>{picked.length}건 선택</b>
           <button className="mini" onClick={() => bulk('KEEP')}>후보유지(승인)</button><button className="mini" onClick={() => bulk('NEED_MORE')}>추가근거필요</button>
@@ -87,7 +92,7 @@ function Detail({ c, onChange }: { c: SpeciesCandidate; onChange: () => void }) 
         <div className="kv"><span>출처</span><b>{SOURCE_NAME[c.sourceKind]} · {c.sourceLabel}{c.sourceRef ? ` · ${c.sourceRef}` : ''}{c.mentionCount ? ` · ${c.mentionCount}번 나옴` : ''}</b></div>
         {c.observedYear && <div className="kv"><span>관측 연도</span><b>{c.observedYear}</b></div>}
         {c.license && <div className="kv"><span>라이선스</span><b>{c.license}</b></div>}
-        <div className="kv"><span>검색 방법</span><b>{c.extractor === 'rules:species-name-match/1' ? '종명 일치 검색' : c.extractor ?? '-'}</b></div>
+        <div className="kv"><span>찾은 방법</span><b title={c.extractor ?? undefined}>{extractorName(c.extractor)}</b></div>
         <div className="kv"><span>상태</span><b>{STATUS_NAME[c.status]}{c.statusComment ? ` · ${c.statusComment}` : ''}</b></div>
       </div>
       {c.quote && <blockquote className="rv-quote">{c.quote}</blockquote>}
@@ -100,7 +105,7 @@ function Detail({ c, onChange }: { c: SpeciesCandidate; onChange: () => void }) 
       </div>
       <div className="lbl">이력</div>
       {(log.data ?? []).length === 0 ? <p className="muted">상태 변경 이력이 없습니다.</p>
-        : <ul className="ev-lines">{log.data!.map((l, i) => <li key={i}>{l.reviewedAt.slice(0, 16)} · {l.reviewedBy ?? '-'} · {STATUS_NAME[l.fromStatus]} → {STATUS_NAME[l.toStatus]}{l.comment ? ` · ${l.comment}` : ''}</li>)}</ul>}
+        : <ul className="ev-lines">{log.data!.map((l, i) => <li key={i}>{l.reviewedAt.slice(0, 16).replace('T', ' ')} · {l.reviewedBy ?? '-'} · {STATUS_NAME[l.fromStatus]} → {STATUS_NAME[l.toStatus]}{l.comment ? ` · ${l.comment}` : ''}</li>)}</ul>}
     </div>
   );
 }
@@ -121,7 +126,7 @@ function ReviewModal({ ids, to, onDone }: { ids: number[]; to: CandidateStatus; 
       <h3>{STATUS_NAME[to]}{ids.length > 1 ? ` · ${ids.length}건` : ''}</h3>
       <p className="s">{to === 'KEEP' ? '이 지역의 종 후보 근거를 승인합니다. 같은 읍면동 사업장의 다음 진단에서 관측 종과 일치하면 해당 종 근거를 Verified로 표시합니다. 위치 민감도와 확인 우선 그룹은 바뀌지 않습니다.'
         : to === 'NEED_MORE' ? '추가로 필요한 근거를 입력하세요.' : to === 'EXCLUDED' ? '제외 사유를 입력하세요.' : '검토 상태를 미검토로 되돌립니다.'}</p>
-      <textarea className="inp" rows={3} maxLength={500} value={comment} placeholder={need ? '이유(필수)' : '메모(선택)'} onChange={e => setComment(e.target.value)} />
+      <textarea className="inp" rows={3} maxLength={500} value={comment} aria-label={need ? '이유' : '메모'} placeholder={need ? '이유(필수)' : '메모(선택)'} onChange={e => setComment(e.target.value)} />
       <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
         <button className="primary" disabled={need && !comment.trim()} onClick={save}>저장</button></div>
     </>
@@ -148,7 +153,7 @@ function ExtractCard({ projects, onDone }: { projects: Project[]; onDone: () => 
       <p className="note" style={{ marginTop: 0 }}>문서에서 멸종위기종 목록과 일치하는 종명이 나온 위치와 문장을 찾아, 프로젝트 대상지(읍면동)의 미검토 후보로 등록합니다. 원문을 확인해 해당 지역의 종 근거인지 검토하세요. 스캔 이미지의 글자는 읽지 못합니다.</p>
       <div className="tbl-up">
         <select className="sel" value={project} aria-label="프로젝트" onChange={e => setPid(e.target.value)}>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.orgName} · {p.regionName}</option>)}</select>
+          {projects.map(p => <option key={p.id} value={p.id}>{projectName(p)}</option>)}</select>
         <label className="ghost file-pick"><input type="file" hidden accept=".pdf,.docx" onChange={e => { const f = e.target.files?.[0]; if (f) send(f); e.target.value = ''; }} />문서 등록</label>
         {busy && <span className="muted"><Spinner />문서를 읽고 있습니다…</span>}
       </div>

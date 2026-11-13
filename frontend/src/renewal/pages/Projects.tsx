@@ -2,7 +2,7 @@
 // CSV 형식: 종명, 위도, 경도, 관측일. 한 행이라도 틀리면 어느 행이 왜 틀렸는지 보여 주고 아무것도 저장하지 않는다.
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, ApiError, type Customer, type InquiryRow, type ObservationPoints, type ObservationUpload, type Project, type ProjectDetail, type RegionHit } from '../lib/api';
 import { gradeLabel } from '../lib/format';
 import { attachObsMap, detachObsMap, type ObsMapCtl } from '../lib/map';
@@ -11,60 +11,90 @@ import { useUI } from '../lib/ui';
 import { PageHead } from '../layout/Shell';
 import { Empty, Loading, Spinner } from '../components/Common';
 import { RegionSearch } from '../components/RegionSearch';
+import { Icon } from '../components/Icon';
+import { AdminCustomerBar } from '../components/AdminCustomerPicker';
+import { useAuth } from '../lib/auth';
+import { customerId } from '../lib/customerContext';
 
 export function Projects() {
   const ui = useUI();
+  const { me } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const admin = me?.role === 'ADMIN';
+  const org = admin ? customerId(sp.get('org')) : null;
+  const tab = sp.get('tab') === 'inquiries' ? 'inquiries' : 'projects';
   const list = useLoad(() => api.get<Project[]>('/projects'));
   const inquiries = useLoad(() => api.get<InquiryRow[]>('/inquiries'));
   if (!list.data) return <Loading cards={1} error={list.error} />;
-  return (
-    <div className="page">
-      <PageHead title="고객 프로젝트" desc="실행 계약 중인 고객사의 프로젝트와 대상지별 종 관측 기록을 관리합니다."
-        right={<button className="primary sm" onClick={() => ui.openModal(<NewProjectModal onDone={list.reload} />)}>+ 프로젝트 등록</button>} />
-      <section className="card">
-        {list.data.length === 0 ? <Empty icon="file" title="등록된 프로젝트가 없습니다" desc="고객사와 대상지(읍면동)를 선택해 프로젝트를 등록하세요."
-          action={<button className="primary sm" onClick={() => ui.openModal(<NewProjectModal onDone={list.reload} />)}>프로젝트 등록</button>} /> :
-          <table className="tbl">
-            <thead><tr><th>고객사</th><th>대상지</th><th>시작월</th><th>마지막 기록월</th><th className="r">종 관측 기록</th><th /></tr></thead>
-            <tbody>{list.data.map(p => (
-              <tr key={p.id}>
-                <td><b>{p.orgName}</b></td>
-                <td>{p.regionName}</td>
-                <td className="num">{p.startMonth}</td>
-                <td className="num">{p.lastRecordMonth ?? <span className="muted">기록 없음</span>}</td>
-                <td className="num r">{p.records.toLocaleString()}행</td>
-                <td className="r"><Link className="linkbtn" to={`/projects/${p.id}`}>열기</Link></td>
-              </tr>
-            ))}</tbody>
-          </table>}
-      </section>
-      <Inquiries load={inquiries} />
+  // 관리자가 고객사를 골랐으면 그 기업의 프로젝트만 보인다(전체 고객사를 고르면 모두)
+  const projects = org ? list.data.filter(p => p.orgId === org) : list.data;
+  const setTab = (t: 'projects' | 'inquiries') => setSp(p => { if (t === 'inquiries') p.set('tab', t); else p.delete('tab'); return p; }, { replace: true });
+  const add = () => ui.openModal(<NewProjectModal orgId={org} onDone={list.reload} />);
+  return (<>
+    {admin && <AdminCustomerBar all page />}
+    <div className="page projects-page">
+      <PageHead title="고객 프로젝트" desc="실행 계약 중인 고객사의 대상지별 종 관측 기록과, 기업 담당자가 보낸 문의를 봅니다."
+        right={tab === 'projects' && <button className="primary sm" onClick={add}>+ 프로젝트 등록</button>} />
+      <div className="tabs admin-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'projects'} className={tab === 'projects' ? 'on' : ''} onClick={() => setTab('projects')}>프로젝트 <span className="num">{projects.length}</span></button>
+        <button role="tab" aria-selected={tab === 'inquiries'} className={tab === 'inquiries' ? 'on' : ''} onClick={() => setTab('inquiries')}>받은 문의 <span className="num">{inquiries.data?.length ?? ''}</span></button>
+      </div>
+      {tab === 'projects' ? <ProjectList projects={projects} filtered={!!org} onAdd={add} />
+        : <Inquiries load={inquiries} scoped={!!org} />}
     </div>
+  </>);
+}
+
+/** 프로젝트 목록. 같은 고객사 · 대상지 프로젝트가 여럿일 수 있어 프로젝트 번호를 함께 보인다. 줄 어디를 눌러도 연다 */
+function ProjectList({ projects, filtered, onAdd }: { projects: Project[]; filtered: boolean; onAdd: () => void }) {
+  const nav = useNavigate();
+  const [sp] = useSearchParams();
+  const orgQ = sp.get('org') ? `?org=${sp.get('org')}` : '';
+  if (!projects.length) return <section className="card"><Empty icon="file" title={filtered ? '이 고객사의 프로젝트가 없습니다' : '등록된 프로젝트가 없습니다'}
+    desc="고객사와 대상지(읍면동)를 고르고 시작월을 정해 프로젝트를 등록하세요." action={<button className="primary sm" onClick={onAdd}>프로젝트 등록</button>} /></section>;
+  return (
+    <section className="card">
+      <table className="tbl admin-table project-table">
+        <thead><tr><th>고객사</th><th>대상지</th><th>시작월</th><th>가장 최근 관측</th><th className="r">관측 기록</th><th><span className="sr-only">열기</span></th></tr></thead>
+        <tbody>{projects.map(p => (
+          <tr key={p.id} onClick={() => nav(`/projects/${p.id}${orgQ}`)}>
+            <td><b>{p.orgName}</b></td>
+            <td>{p.regionName}<br /><small>프로젝트 #{p.id}</small></td>
+            <td className="num">{p.startMonth}</td>
+            <td className="num">{p.lastRecordMonth ?? <span className="muted">관측 기록 없음</span>}</td>
+            <td className="num r">{p.records ? `${p.records.toLocaleString()}건` : <span className="muted">없음</span>}</td>
+            <td className="r"><Link className="row-open" to={`/projects/${p.id}${orgQ}`} onClick={e => e.stopPropagation()} aria-label={`프로젝트 #${p.id} 열기`}>열기<Icon name="chevron" size={14} /></Link></td>
+          </tr>
+        ))}</tbody>
+      </table>
+      <p className="admin-note admin-note-after">'가장 최근 관측'은 올린 관측 기록에 적힌 관측일 가운데 가장 최근 달입니다. 기록을 올린 날과 다를 수 있습니다.</p>
+    </section>
   );
 }
 
 const INQUIRY_TYPE: Record<string, string> = { PROJECT: '보전 · 복원 프로젝트', PLAN: '유료 이용', CONSULTING: '공시 컨설팅' };
 
-/** 기업 담당자가 활동 화면에서 보낸 문의. 답변은 이메일로 하고 이 화면은 접수 내용만 보여 준다 */
-function Inquiries({ load }: { load: { data: InquiryRow[] | null; error: string | null; reload: () => void } }) {
+/**
+ * 기업 담당자가 액션 화면에서 보낸 문의. 답변은 이메일로 하고 이 화면은 접수 내용만 보여 준다.
+ * 칸을 다섯 개로 묶어(접수 · 고객사와 사업장 · 문의 · 담당자 · 희망 시기) 좁은 칸에서 낱말이 쪼개지지 않게 한다
+ */
+function Inquiries({ load, scoped }: { load: { data: InquiryRow[] | null; error: string | null; reload: () => void }; scoped: boolean }) {
   return (
     <section className="card">
-      <div className="card-h"><h2>받은 문의 {load.data && <small>· {load.data.length}건</small>}</h2></div>
+      <p className="admin-note">{scoped ? '받은 문의는 고객사를 골라도 모든 고객사의 문의를 함께 보여 줍니다. ' : ''}답변은 담당자 이메일로 보내며, 이 화면에서는 처리 여부를 기록하지 않습니다.</p>
       {load.error ? <p role="alert">문의를 불러오지 못했습니다. <button className="linkbtn" onClick={load.reload}>다시 불러오기</button></p>
         : !load.data ? <Loading cards={1} />
-        : load.data.length === 0 ? <Empty icon="chat" title="받은 문의가 없습니다" desc="기업 담당자가 활동 화면에서 문의를 보내면 여기에 표시됩니다." />
-        : <table className="tbl">
-          <thead><tr><th>접수번호</th><th>고객사</th><th>사업장</th><th>문의 유형</th><th>관심 활동</th><th>담당자</th><th>희망 시기</th><th>접수일</th></tr></thead>
+        : load.data.length === 0 ? <Empty icon="chat" title="받은 문의가 없습니다" desc="기업 담당자가 액션 화면에서 문의를 보내면 여기에 표시됩니다." />
+        : <table className="tbl admin-table inquiry-table">
+          <thead><tr><th>접수</th><th>고객사 · 사업장</th><th>문의</th><th>담당자</th><th>희망 시기</th></tr></thead>
           <tbody>{load.data.map(q => (
             <tr key={q.id}>
-              <td className="num">{q.ticketNo}</td>
-              <td><b>{q.orgName}</b></td>
-              <td>{q.siteName ?? <span className="muted">지정 안 함</span>}</td>
-              <td>{INQUIRY_TYPE[q.type] ?? q.type}</td>
-              <td>{q.activityGroup ?? <span className="muted">미정</span>}{q.message && <><br /><small className="muted">{q.message}</small></>}</td>
-              <td>{q.contactName}{q.email && <><br /><small className="muted">{q.email}</small></>}</td>
-              <td>{q.wishPeriod ?? '-'}</td>
-              <td className="num">{q.createdAt.slice(0, 16)}</td>
+              <td className="nowrap"><b className="num">{q.ticketNo}</b><br /><small className="num">{q.createdAt.slice(0, 16).replace('T', ' ')}</small></td>
+              <td><b>{q.orgName}</b><br /><small>{q.siteName ?? '사업장 지정 안 함'}</small></td>
+              <td className="inq-body"><b>{INQUIRY_TYPE[q.type] ?? q.type}</b>{q.activityGroup && <> · {q.activityGroup}</>}
+                {q.message && <p>{q.message}</p>}</td>
+              <td className="any">{q.contactName ?? <span className="muted">이름 없음</span>}{q.email && <><br /><small>{q.email}</small></>}</td>
+              <td className="nowrap">{q.wishPeriod ?? <span className="muted">미정</span>}</td>
             </tr>
           ))}</tbody>
         </table>}
@@ -72,11 +102,11 @@ function Inquiries({ load }: { load: { data: InquiryRow[] | null; error: string 
   );
 }
 
-function NewProjectModal({ onDone }: { onDone: () => void }) {
+function NewProjectModal({ onDone, orgId: preset = null }: { onDone: () => void; orgId?: number | null }) {
   const ui = useUI();
   const nav = useNavigate();
   const customers = useLoad(() => api.get<Customer[]>('/projects/customers'));
-  const [orgId, setOrgId] = useState('');
+  const [orgId, setOrgId] = useState(preset ? String(preset) : '');
   const [region, setRegion] = useState<RegionHit | null>(null);
   const now = new Date();
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
@@ -113,6 +143,9 @@ function NewProjectModal({ onDone }: { onDone: () => void }) {
 export function ProjectDetailPage() {
   const { id } = useParams();
   const ui = useUI();
+  const [sp] = useSearchParams();
+  // 관리자가 보던 고객사를 목록 · 모니터링으로 돌아갈 때도 그대로 넘긴다
+  const orgQ = sp.get('org') ? `org=${sp.get('org')}` : '';
   const d = useLoad(() => api.get<ProjectDetail>(`/projects/${id}`), [id]);
   const [file, setFile] = useState<File | null>(null);
   const [over, setOver] = useState(false);
@@ -132,7 +165,7 @@ export function ProjectDetailPage() {
       const r = await api.upload<ObservationUpload>(`/projects/${p.id}/observations`, form);
       setResult(r);
       setFile(null);
-      ui.toast(`${r.rows.toLocaleString()}행을 저장했습니다`);
+      ui.toast(`관측 기록 ${r.rows.toLocaleString()}건을 저장했습니다`);
       d.reload();
     } catch (e) {
       const data = (e as { data?: ObservationUpload }).data;
@@ -142,15 +175,13 @@ export function ProjectDetailPage() {
   };
   return (
     <div className="page">
-      <PageHead title={`${p.orgName} · ${p.regionName}`} desc={`시작월 ${p.startMonth} · 마지막 기록월 ${p.lastRecordMonth ?? '기록 없음'}`}
-        right={<><Link className="ghost" to={`/monitoring?project=${p.id}`}>모니터링</Link><Link className="ghost" to="/projects">목록으로</Link></>} />
-      <div className="grid3">
-        <section className="card center"><div className="kpi-h">종 관측 기록</div><b className="kpi num">{d.data.records.toLocaleString()}<small>행</small></b></section>
-        <section className="card center"><div className="kpi-h">좌표 있는 기록</div><b className="kpi num">{d.data.withCoordinates.toLocaleString()}<small>행</small></b>
-          <p className="note">좌표가 없는 기록은 지도에 표시하지 않습니다.</p></section>
-        <section className="card center"><div className="kpi-h">보호등급이 붙은 기록</div><b className="kpi num">{d.data.graded.toLocaleString()}<small>행</small></b>
-          <p className="note">종명이 멸종위기종 목록의 국명과 정확히 같을 때</p></section>
-      </div>
+      <PageHead title={`${p.orgName} · ${p.regionName}`} desc={`프로젝트 #${p.id} · 시작월 ${p.startMonth} · 가장 최근 관측 ${p.lastRecordMonth ?? '기록 없음'}`}
+        right={<><Link className="ghost" to={`/monitoring?project=${p.id}${orgQ ? `&${orgQ}` : ''}`}>모니터링</Link><Link className="ghost" to={`/projects${orgQ ? `?${orgQ}` : ''}`}>목록으로</Link></>} />
+      <section className="card project-stats" aria-label="관측 기록 요약">
+        <div><span>종 관측 기록</span><b className="num">{d.data.records.toLocaleString()}<small>건</small></b></div>
+        <div><span>좌표 있는 기록</span><b className="num">{d.data.withCoordinates.toLocaleString()}<small>건</small></b><p>좌표가 없는 기록은 지도에 표시하지 않습니다.</p></div>
+        <div><span>보호등급이 붙은 기록</span><b className="num">{d.data.graded.toLocaleString()}<small>건</small></b><p>종명이 멸종위기종 목록의 국명과 정확히 같은 기록입니다.</p></div>
+      </section>
       <section className="card">
         <div className="card-h"><h2>종 관측 기록 등록</h2></div>
         <p className="note">CSV 첫 줄은 <b>종명, 위도, 경도, 관측일</b>로 작성하세요. 관측일은 2024-05-17, 2024-05 또는 2024 형식으로 입력합니다. 한 파일에 5만 행까지 등록할 수 있습니다.
@@ -164,8 +195,8 @@ export function ProjectDetailPage() {
         <div className="btns left"><button className="primary" disabled={!file || busy} onClick={upload}>{busy ? <><Spinner />등록 중…</> : '관측 기록 등록'}</button></div>
         {failMsg && <div className="notebox warn"><span>{failMsg}</span></div>}
         {result && (result.saved
-          ? <div className="notebox"><span><b>{result.rows.toLocaleString()}행을 저장했습니다.</b> 등록 차수: {result.uploadNo}차<br />좌표 있음: {result.withCoordinates.toLocaleString()}행, 좌표 없음: {result.withoutCoordinates.toLocaleString()}행<br />
-            보호등급 있음: {result.graded.toLocaleString()}행, 목록에 없는 종명: {result.unmatched.toLocaleString()}행</span></div>
+          ? <div className="notebox"><span><b>관측 기록 {result.rows.toLocaleString()}건을 저장했습니다.</b> 등록 차수: {result.uploadNo}차<br />좌표 있음: {result.withCoordinates.toLocaleString()}건, 좌표 없음: {result.withoutCoordinates.toLocaleString()}건<br />
+            보호등급 있음: {result.graded.toLocaleString()}건, 목록에 없는 종명: {result.unmatched.toLocaleString()}건</span></div>
           : <div className="notebox warn"><span><b>오류가 있는 행이 {result.errorCount.toLocaleString()}개 있어 저장하지 않았습니다.</b> 해당 행을 수정한 뒤 다시 등록하세요.
             {result.errorCount > result.errors.length && ` (처음 ${result.errors.length}개 오류 표시)`}</span></div>)}
         {result && !result.saved && result.errors.length > 0 && <table className="tbl compact">
@@ -178,7 +209,7 @@ export function ProjectDetailPage() {
         <div className="card-h"><h2>최근 기록 <small>최근 등록순</small></h2></div>
         {d.data.recent.length === 0 ? <Empty icon="file" title="등록된 관측 기록이 없습니다" /> :
           <table className="tbl compact">
-            <thead><tr><th>종명</th><th>보호등급</th><th>관측일</th><th>좌표</th><th className="r">등록 차수 / 행</th></tr></thead>
+            <thead><tr><th>종명</th><th>보호등급</th><th>관측일</th><th>좌표</th><th className="r">등록 차수 / 파일의 행</th></tr></thead>
             <tbody>{d.data.recent.map(r => (
               <tr key={`${r.uploadNo}-${r.rowNo}`}>
                 <td>{r.speciesName}{!r.matched && <small className="muted"> · 목록에 없는 종명</small>}</td>

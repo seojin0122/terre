@@ -1,4 +1,4 @@
 .species-info { margin: 8px 0 0; display: grid; gap: 6px; }
 .species-info > div { min-width: 0; }
-.species-info dt { color: var(--ink-3); font-size: 10.5px; line-height: 1.4; }
-.species-info dd { margin: 1px 0 0; color: var(--ink); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.species-info dt { color: var(--ink-2); font-size: var(--fs-xs); line-height: 1.4; }
+.species-info dd { margin: 1px 0 0; color: var(--ink); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }

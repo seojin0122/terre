@@ -28,17 +28,17 @@ export function AdminUploads() {
       <section className="card">
         <div className="card-h"><h2>등록 기록 <small>총 {data.length}건{failed ? `, 미저장 ${failed}건` : ''}</small></h2></div>
         {data.length === 0 ? <Empty icon="file" title="파일 등록 기록이 없습니다" desc="종 관측 기록, 대조표 또는 지도 레이어를 등록하면 이력을 확인할 수 있습니다." />
-          : <table className="tbl"><thead><tr><th>파일</th><th>종류</th><th className="r">용량</th><th>등록자</th><th>프로젝트</th><th>저장 상태</th><th>등록 일시</th></tr></thead><tbody>
+          : <table className="tbl admin-table"><thead><tr><th>파일</th><th>종류</th><th className="r">용량</th><th>등록자</th><th>프로젝트</th><th>저장 상태</th><th>등록 일시</th></tr></thead><tbody>
             {data.map(u => (
               <tr key={u.id}>
-                <td><b>{u.fileName}</b>{u.message && <><br /><small>{u.message}</small></>}</td>
+                <td className="any"><b>{u.fileName}</b>{u.message && <><br /><small>{u.message}</small></>}</td>
                 <td><small>{KIND_NAME[u.kind] ?? u.kind}</small></td>
                 <td className="num r">{size(u.sizeBytes)}</td>
-                <td>{u.uploadedBy ?? '-'}{u.uploaderRole && <><br /><small>{ROLE_NAME[u.uploaderRole] ?? u.uploaderRole}</small></>}</td>
+                <td>{u.uploadedBy ?? '-'}{u.uploaderRole && (ROLE_NAME[u.uploaderRole] ?? u.uploaderRole) !== u.uploadedBy && <><br /><small>{ROLE_NAME[u.uploaderRole] ?? u.uploaderRole}</small></>}</td>
                 <td><small>{u.project ?? '-'}</small></td>
                 <td>{u.saved ? <span className="st done">저장 완료{u.rowsSaved != null ? ` / ${u.rowsSaved.toLocaleString()}건` : ''}</span>
-                  : <span className="st ex">저장되지 않음</span>}</td>
-                <td><small>{u.createdAt.slice(0, 16)}</small></td>
+                  : <span className="st fail">저장되지 않음</span>}</td>
+                <td className="num"><small>{u.createdAt.slice(0, 16).replace('T', ' ')}</small></td>
               </tr>))}
           </tbody></table>}
       </section>

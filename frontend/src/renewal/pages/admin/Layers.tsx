@@ -20,16 +20,20 @@ type Edit = Partial<Omit<LayerRow, 'code' | 'features' | 'fileName' | 'registere
 const TYPE_HINT = 'GRI 101 Table 1 유형(예: 보호지역)';
 
 export function AdminLayers() {
+  const ui = useUI();
   const { data, error, reload } = useLoad(() => api.get<LayerRow[]>('/admin/layers'));
   if (!data) return <Loading error={error} />;
+  // 자주 하는 일(공개 · 처음부터 켜기 · 출처 고치기)을 먼저 보이고, 드문 새 레이어 등록은 단추로 연다
+  const add = () => ui.openModal(<NewLayer onDone={reload} nextSort={Math.max(0, ...data.map(l => l.sort)) + 10} />);
+  const sorted = [...data].sort((a, b) => a.sort - b.sort);
   return (
-    <div className="page">
-      <PageHead title="레이어 설정" desc="보호지역 레이어의 공개 여부와 표시 방식을 설정합니다. 공개한 레이어만 지도, 지역 요약, 사업장 반경 집계와 민감지역 판정에 사용합니다. 행정경계와 고도는 별도의 기본 레이어입니다." />
-      <NewLayer onDone={reload} nextSort={Math.max(0, ...data.map(l => l.sort)) + 10} />
+    <div className="page layers-page">
+      <PageHead title="레이어 설정" desc="보호지역 레이어의 공개 여부와 표시 방식을 정합니다. 공개한 레이어만 지도, 지역 요약, 사업장 반경 집계와 민감지역 판정에 쓰입니다. 행정경계와 고도는 따로 있는 기본 레이어입니다."
+        right={<button className="primary sm" onClick={add}>+ 레이어 등록</button>} />
       <section className="card">
-        <div className="card-h"><h2>레이어 <small>표시 순서가 작을수록 지도 목록의 위에 표시됩니다</small></h2></div>
-        <div className="layer-rows">{data.map(l => <LayerItem key={l.code} l={l} onChange={reload} />)}</div>
-        <p className="note">민감지역 유형은 GRI 101 Table 1 기준으로 적습니다.</p>
+        <div className="card-h"><h2>레이어 <small>· {data.length}개 · 공개 {data.filter(l => l.isPublic).length}개</small></h2></div>
+        <p className="admin-note">순서가 작을수록 지도의 레이어 목록 위쪽에 보입니다. 민감지역 유형은 GRI 101 Table 1 기준으로 적습니다.</p>
+        <div className="layer-rows">{sorted.map(l => <LayerItem key={l.code} l={l} onChange={reload} />)}</div>
       </section>
     </div>
   );
@@ -60,19 +64,21 @@ function LayerItem({ l, onChange }: { l: LayerRow; onChange: () => void }) {
       <div className="layer-main">
         <input type="color" value={v.color} aria-label="표시 색" onChange={x => setE({ ...e, color: x.target.value })} />
         <input className="inp" value={v.name} aria-label="레이어 이름" onChange={x => setE({ ...e, name: x.target.value })} />
-        <input className="inp num" type="number" value={v.sort} aria-label="순서" data-hint="순서(작을수록 위)" onChange={x => setE({ ...e, sort: Number(x.target.value) })} />
+        <label className="layer-sort"><span>순서</span><input className="inp num" type="number" value={v.sort} aria-label="순서(작을수록 위)" onChange={x => setE({ ...e, sort: Number(x.target.value) })} /></label>
         <span className="muted nowrap">도형 {l.features.toLocaleString()}개</span>
       </div>
-      <div className="layer-props">
+      <div className="layer-checks">
         <label className="chk"><input type="checkbox" checked={v.isPublic} onChange={x => setE({ ...e, isPublic: x.target.checked })} />공개</label>
-        <label className="chk"><input type="checkbox" checked={v.defaultOn} onChange={x => setE({ ...e, defaultOn: x.target.checked })} />기본 표시</label>
+        <label className="chk"><input type="checkbox" checked={v.defaultOn} onChange={x => setE({ ...e, defaultOn: x.target.checked })} />지도에 처음부터 켜기</label>
         <label className="chk"><input type="checkbox" checked={v.sensitiveArea} onChange={x => setE({ ...e, sensitiveArea: x.target.checked })} />민감지역 판정에 사용</label>
-        <input className="inp" value={v.sensitiveType ?? ''} placeholder={TYPE_HINT} aria-label="민감지역 유형" onChange={x => setE({ ...e, sensitiveType: x.target.value })} />
-        <input className="inp" value={v.source ?? ''} placeholder="출처" aria-label="출처" onChange={x => setE({ ...e, source: x.target.value })} />
-        <input className="inp" type="date" value={v.refDate ?? ''} aria-label="기준일" onChange={x => setE({ ...e, refDate: x.target.value })} />
+      </div>
+      <div className="layer-fields">
+        <label><span>민감지역 유형</span><input className="inp" value={v.sensitiveType ?? ''} placeholder="예: 보호지역" onChange={x => setE({ ...e, sensitiveType: x.target.value })} /></label>
+        <label><span>출처</span><input className="inp" value={v.source ?? ''} placeholder="기관명, 자료명" onChange={x => setE({ ...e, source: x.target.value })} /></label>
+        <label><span>기준일</span><input className="inp" type="date" value={v.refDate ?? ''} onChange={x => setE({ ...e, refDate: x.target.value })} /></label>
       </div>
       <div className="layer-foot">
-        <small className="muted">{l.uploaded ? `${l.fileName} · ${l.registeredBy ?? '-'} · ${l.registeredAt?.slice(0, 16) ?? ''}` : '기본 레이어'}</small>
+        <small className="muted">{l.uploaded ? `${l.fileName} · ${l.registeredBy ?? '-'} · ${l.registeredAt?.slice(0, 16).replace('T', ' ') ?? ''}` : '기본 레이어'}</small>
         <span className="btns">
           {busy && <Spinner />}
           <label className="mini file-pick"><input type="file" hidden accept=".geojson,.json" onChange={x => { const f = x.target.files?.[0]; if (f) replace(f); x.target.value = ''; }} />도형 파일 교체</label>
@@ -97,26 +103,33 @@ function NewLayer({ onDone, nextSort }: { onDone: () => void; nextSort: number }
     setBusy(true);
     try {
       const r = await api.upload<LayerRow>('/admin/layers', form);
-      ui.toast(`${r.name} 레이어를 등록했습니다(도형 ${r.features.toLocaleString()}개, 비공개). 내용을 확인한 뒤 공개로 변경하세요`);
-      setFile(null); setF({ ...f, name: '', sensitiveType: '', source: '', refDate: '', nameField: '' }); onDone();
+      ui.closeModal();
+      ui.toast(`${r.name} 레이어를 등록했습니다(도형 ${r.features.toLocaleString()}개, 비공개). 내용을 확인한 뒤 공개로 바꾸세요`);
+      onDone();
     } catch (e) { ui.fail(e); } finally { setBusy(false); }
   };
   return (
-    <section className="card">
-      <div className="card-h"><h2>레이어 등록 <small>GeoJSON 20MB 이하, 경위도(WGS84)</small></h2></div>
-      <p className="note" style={{ marginTop: 0 }}>면(Polygon 또는 MultiPolygon) 도형만 등록할 수 있습니다. SHP 파일은 GeoJSON으로 변환하세요. 새 레이어는 비공개로 등록되며, 표시 순서는 맨 뒤({nextSort})입니다.</p>
-      <div className="layer-new">
-        <label className="ghost file-pick"><input type="file" hidden accept=".geojson,.json" onChange={e => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
-          {file ? file.name : 'GeoJSON 파일 선택'}</label>
-        <input className="inp" value={f.name} placeholder="레이어 이름(필수)" onChange={e => setF({ ...f, name: e.target.value })} />
-        <input type="color" value={f.color} aria-label="표시 색" onChange={e => setF({ ...f, color: e.target.value })} />
-        <input className="inp" value={f.nameField} placeholder="도형 이름 필드(비우면 name, 이름, 명칭)" onChange={e => setF({ ...f, nameField: e.target.value })} />
+    <>
+      <h3>레이어 등록</h3>
+      <p className="s">GeoJSON(20MB 이하, 경위도 WGS84)의 면(Polygon · MultiPolygon) 도형만 등록할 수 있습니다. SHP 파일은 GeoJSON으로 바꿔 올리세요. 새 레이어는 비공개로 등록되고 순서는 맨 뒤({nextSort})입니다.</p>
+      <div className="form-stack">
+        <div className="field"><span className="field-l">도형 파일</span>
+          <label className="ghost file-pick"><input type="file" hidden accept=".geojson,.json" onChange={e => { setFile(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+            {file ? file.name : 'GeoJSON 파일 선택'}</label></div>
+        <div className="row2">
+          <div className="field"><label htmlFor="lyName">레이어 이름</label><input className="inp" id="lyName" value={f.name} placeholder="예: 국립공원" onChange={e => setF({ ...f, name: e.target.value })} /></div>
+          <div className="field"><label htmlFor="lyColor">표시 색</label><input id="lyColor" type="color" className="layer-color" value={f.color} onChange={e => setF({ ...f, color: e.target.value })} /></div>
+        </div>
+        <div className="field"><label htmlFor="lyField">도형 이름 필드 <small>선택 · 비우면 name, 이름, 명칭 순으로 찾음</small></label><input className="inp" id="lyField" value={f.nameField} onChange={e => setF({ ...f, nameField: e.target.value })} /></div>
         <label className="chk"><input type="checkbox" checked={f.sensitiveArea} onChange={e => setF({ ...f, sensitiveArea: e.target.checked })} />민감지역 판정에 사용</label>
-        <input className="inp" value={f.sensitiveType} placeholder={TYPE_HINT} onChange={e => setF({ ...f, sensitiveType: e.target.value })} />
-        <input className="inp" value={f.source} placeholder="출처(기관명, 자료명)" onChange={e => setF({ ...f, source: e.target.value })} />
-        <input className="inp" type="date" value={f.refDate} aria-label="기준일" onChange={e => setF({ ...f, refDate: e.target.value })} />
-        <button className="primary" disabled={busy || !file || !f.name.trim()} onClick={send}>{busy ? <Spinner /> : null}레이어 등록</button>
+        <div className="field"><label htmlFor="lyType">민감지역 유형 <small>{TYPE_HINT}</small></label><input className="inp" id="lyType" value={f.sensitiveType} placeholder="예: 보호지역" onChange={e => setF({ ...f, sensitiveType: e.target.value })} /></div>
+        <div className="row2">
+          <div className="field"><label htmlFor="lySrc">출처</label><input className="inp" id="lySrc" value={f.source} placeholder="기관명, 자료명" onChange={e => setF({ ...f, source: e.target.value })} /></div>
+          <div className="field"><label htmlFor="lyDate">기준일</label><input className="inp" id="lyDate" type="date" value={f.refDate} onChange={e => setF({ ...f, refDate: e.target.value })} /></div>
+        </div>
       </div>
-    </section>
+      <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
+        <button className="primary" disabled={busy || !file || !f.name.trim()} onClick={send}>{busy ? <Spinner /> : null}레이어 등록</button></div>
+    </>
   );
 }
