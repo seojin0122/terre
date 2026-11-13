@@ -46,6 +46,7 @@ public class AdminAccountService {
         if (!"ADMIN".equals(admin.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "관리자만 계정을 변경할 수 있습니다");
         }
+        repo.lockAccountChanges();
         UserState u = repo.user(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "계정이 없습니다"));
         if (req.role() != null && !ROLES.contains(req.role()) || req.status() != null && !STATUS.contains(req.status())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "역할 · 상태 값을 확인해 주세요");
@@ -63,6 +64,9 @@ public class AdminAccountService {
         }
         if (losesAdmin && repo.activeAdmins() <= 1) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "사용 중인 관리자가 한 명은 있어야 합니다");
+        }
+        if ("CORP".equals(req.role()) && repo.userRow(id).orElseThrow().orgId()==null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,"소속 기업이 없는 계정은 기업 담당자로 변경할 수 없습니다");
         }
         if (req.role() != null) {
             repo.updateRole(id, req.role());

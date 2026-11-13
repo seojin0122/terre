@@ -9,6 +9,7 @@ import { api, ApiError, type KpiBody, type MonitoringCsvResult, type MonitoringK
 import { fwShort } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
 import { useUI } from '../lib/ui';
+import { useAuth } from '../lib/auth';
 import { PageHead } from '../layout/Shell';
 import { ConfirmModal } from '../components/Modals';
 import { Empty, Loading, Spinner } from '../components/Common';
@@ -43,12 +44,13 @@ export function Monitoring() {
 
 function Dashboard({ projectId, from, to, setPeriod }: { projectId: number; from: string; to: string; setPeriod: (f: string, t: string) => void }) {
   const ui = useUI();
+  const { me } = useAuth();
   const q = [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join('&');
   const { data, error, reload } = useLoad(() => api.get<MonitoringView>(`/projects/${projectId}/monitoring${q ? `?${q}` : ''}`), [projectId, q]);
   const [f, setF] = useState(from);
   const [t, setT] = useState(to);
   if (!data) return <Loading error={error} />;
-  const editable = data.contractStatus === 'ACTIVE';
+  const editable = data.contractStatus === 'ACTIVE' && me?.role !== 'ADMIN';
   const openForm = (k?: MonitoringKpi) => ui.openModal(<KpiForm view={data} kpi={k} onDone={reload} />);
   return (
     <>
@@ -57,7 +59,7 @@ function Dashboard({ projectId, from, to, setPeriod }: { projectId: number; from
           <span className="btns" style={{ margin: 0 }}>
             <Link className="ghost" to={`/monitoring/report?project=${projectId}${q ? `&${q}` : ''}`} target="_blank">중간 보고서 보기</Link>
             {editable && <button className="primary sm" onClick={() => openForm()}>+ KPI 등록</button>}</span></div>
-        {!editable && <p className="warn-text">실행 계약 중인 고객사만 값을 등록하거나 수정할 수 있습니다. 현재는 조회만 가능합니다. 계약 상태는 관리자가 계정 관리에서 변경할 수 있습니다.</p>}
+        {!editable && <p className="warn-text">{me?.role === 'ADMIN' ? '관리자 화면에서는 등록된 KPI와 측정값을 조회합니다.' : '실행 계약 중인 고객사만 값을 등록하거나 수정할 수 있습니다. 현재는 조회만 가능합니다. 계약 상태는 관리자가 계정 관리에서 변경할 수 있습니다.'}</p>}
         <div className="mon-period">
           <span>기간</span>
           <input className="inp" type="month" value={f} aria-label="시작 연월" onChange={e => setF(e.target.value)} />

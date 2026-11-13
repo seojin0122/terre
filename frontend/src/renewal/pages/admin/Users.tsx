@@ -2,6 +2,7 @@
 // 기업의 실행 계약 상태(모니터링 · 고객 프로젝트 접근용)와 플랜(열람 제한을 켰을 때 적용)
 
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ROLE_NAME } from '../../lib/format';
@@ -63,7 +64,7 @@ export function AdminUsers() {
       <section className="card">
         <div className="card-h"><h2>기업별 계약 및 플랜</h2></div>
         <p className="note" style={{ marginTop: 0 }}>실행 계약 중인 기업만 컨설턴트가 고객 프로젝트를 만들고 모니터링할 수 있습니다. 기본은 전체 무료이며, 서비스 설정에서 열람 제한을 켠 경우에만 기업 플랜에 따라 이용 범위가 달라집니다.</p>
-        <table className="tbl"><thead><tr><th>기업</th><th className="r">계정</th><th className="r">사업장</th><th className="r">고객 프로젝트</th><th>실행 계약</th><th>플랜</th></tr></thead><tbody>
+        <table className="tbl"><thead><tr><th>기업</th><th className="r">계정</th><th className="r">사업장</th><th className="r">고객 프로젝트</th><th>실행 계약</th><th>플랜</th><th>기업 업무</th></tr></thead><tbody>
           {(orgs.data ?? []).map(o => (
             <tr key={o.id}>
               <td><b>{o.name}</b></td>
@@ -74,6 +75,7 @@ export function AdminUsers() {
               <td><select className="sel" value={o.plan} aria-label={`${o.name} 플랜`}
                 onChange={e => putOrg(o, { plan: e.target.value }, `${o.name}의 플랜을 ${e.target.value === 'PRO' ? '유료' : '무료'}로 변경했습니다`)}>
                 <option value="FREE">무료</option><option value="PRO">유료</option></select></td>
+              <td><Link className="mini" to={`/map?org=${o.id}`}>기업 화면 보기</Link></td>
             </tr>))}
         </tbody></table>
       </section>

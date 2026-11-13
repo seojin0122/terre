@@ -12,6 +12,7 @@ import { useLoad } from '../lib/useLoad';
 import { setAllProtectedLayers } from './mapLayerState';
 import { isSingleSiteRegion, nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
 import { isPanelFolded } from './panelFold';
+import { customerSites } from '../lib/customerContext';
 
 let panelWide = false;
 export interface HexLegend { title: string; rows: { label: string; color?: string; dashed?: boolean }[] }
@@ -34,6 +35,7 @@ export const pad = () => {
 
 function useMapState(map: MapCtl | null) {
   const { me } = useAuth();
+  const role = me?.role;
   const ui = useUI();
   const mounted = useRef(true);
   useEffect(() => {
@@ -45,7 +47,9 @@ function useMapState(map: MapCtl | null) {
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
   const registryLoad = useLoad(() => api.get<MapLayers>('/layers'));
   const registry = registryLoad.error ? null : registryLoad.data;
-  const [sites, setSites] = useState<Site[]>([]);
+  const [allSites, setSites] = useState<Site[]>([]);
+  const org = sp.get('org');
+  const sites = useMemo(() => customerSites(allSites, role, org), [allSites, role, org]);
   const [sitesLoad, setSitesLoad] = useState<'loading' | 'ok' | 'failed'>('loading');
   const sitesLoaded = useRef(false);
   const [region, setRegion] = useState<RegionDetail | null>(null);
@@ -120,13 +124,24 @@ function useMapState(map: MapCtl | null) {
       sitesLoaded.current = true;
       setSites(list);
       setSitesLoad('ok');
-      return list;
+      return customerSites(list, role, org);
     } catch (e) {
       // 못 받은 것을 '사업장 없음'으로 보이지 않는다. 받아 둔 목록이 있으면 그대로 둔다
       if (sitesLoaded.current) fail(e); else setSitesLoad('failed');
       return undefined;
     }
-  }, [fail]);
+  }, [fail, role, org]);
+
+  // 주소를 직접 바꿔도 다른 기업의 사업장·진단을 선택한 기업의 화면에 가져오지 않는다.
+  useEffect(() => {
+    if (me?.role !== 'ADMIN' || sitesLoad !== 'ok' || !siteId || site) return;
+    setSp(params => {
+      if (params.get('site') !== String(siteId)) return params;
+      const next = new URLSearchParams(params);
+      clearJourney(next); next.delete('site'); next.delete('scopeSite');
+      return next;
+    }, { replace: true });
+  }, [me?.role, sitesLoad, siteId, site, setSp]);
 
   // 처음 들어올 때: 분석 반경 · 사업장 목록. 고른 사업장이 없으면 전국 보기
   useEffect(() => {

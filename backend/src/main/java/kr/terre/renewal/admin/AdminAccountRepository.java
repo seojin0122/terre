@@ -51,6 +51,11 @@ public class AdminAccountRepository {
                 (rs, i) -> new UserState(rs.getLong("id"), rs.getString("role"), rs.getString("status")), id).stream().findFirst();
     }
 
+    /** 관리자 수 검사와 역할·정지 변경을 한 순서로 처리해 동시 회수로 관리자가 사라지지 않게 한다. */
+    public void lockAccountChanges() {
+        db.query("SELECT pg_advisory_xact_lock(hashtext('rnw_admin_account_state'))",rs->null);
+    }
+
     /** 사용 중인 관리자 수(마지막 관리자를 잃지 않게) */
     public int activeAdmins() {
         Integer n = db.queryForObject("SELECT count(*) FROM member WHERE role = 'ADMIN' AND status = 'ACTIVE'", Integer.class);

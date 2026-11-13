@@ -12,6 +12,7 @@ import { Report } from './pages/Report';
 import { InPanel } from './lib/panel';
 import { ProjectDetailPage, Projects } from './pages/Projects';
 import { AdminUsers } from './pages/admin/Users';
+import { AdminCustomers } from './pages/admin/Customers';
 import { Monitoring, MonitoringReport } from './pages/Monitoring';
 import { Review } from './pages/Review';
 import { AdminLayers } from './pages/admin/Layers';
@@ -48,7 +49,7 @@ export function App() {
           <Route index element={<Home />} />
           <Route path="/home" element={<Staff allow={['CORP']}><HomePage /></Staff>} />
           {/* 지도 위 단계 화면: 지도는 그대로 두고 패널만 바뀐다(01 지도 · 02 진단 · 03 액션 · 04 보고서) */}
-          <Route element={<Staff allow={['CORP', 'CONSULTANT']}><MapPage /></Staff>}>
+          <Route element={<Staff allow={['CORP', 'CONSULTANT', 'ADMIN']}><MapPage /></Staff>}>
             <Route path="/map" element={null} />
             <Route path="/diagnosis" element={<InPanel><Diagnosis /></InPanel>} />
             <Route path="/action" element={<InPanel><Action /></InPanel>} />
@@ -61,9 +62,10 @@ export function App() {
           <Route path="/analyses/:id" element={<Staff allow={['CORP', 'ADMIN']}><DocAnalysis /></Staff>} />
           <Route path="/projects" element={<Staff allow={['CONSULTANT', 'ADMIN']}><Projects /></Staff>} />
           <Route path="/projects/:id" element={<Staff allow={['CONSULTANT', 'ADMIN']}><ProjectDetailPage /></Staff>} />
-          <Route path="/monitoring" element={<Staff allow={['CONSULTANT']}><Monitoring /></Staff>} />
-          <Route path="/monitoring/report" element={<Staff allow={['CONSULTANT']}><MonitoringReport /></Staff>} />
-          <Route path="/review" element={<Staff allow={['CONSULTANT']}><Review /></Staff>} />
+          <Route path="/monitoring" element={<Staff allow={['CONSULTANT', 'ADMIN']}><Monitoring /></Staff>} />
+          <Route path="/monitoring/report" element={<Staff allow={['CONSULTANT', 'ADMIN']}><MonitoringReport /></Staff>} />
+          <Route path="/review" element={<Staff allow={['CONSULTANT', 'ADMIN']}><Review /></Staff>} />
+          <Route path="/admin/customers" element={<Staff allow={['ADMIN']}><AdminCustomers /></Staff>} />
           <Route path="/admin/users" element={<Staff allow={['ADMIN']}><AdminUsers /></Staff>} />
           <Route path="/admin/layers" element={<Staff allow={['ADMIN']}><AdminLayers /></Staff>} />
           <Route path="/admin/reference" element={<Staff allow={['ADMIN']}><AdminReference /></Staff>} />
@@ -90,7 +92,7 @@ const TITLES: [string, string][] = [
   ['/pending', '가입 승인 대기'], ['/home', '홈'],
   ['/map', '지도(현황)'], ['/diagnosis', '진단'], ['/action', '액션'], ['/report', '보고서'], ['/materials', '사업장 문서'], ['/materials/:id', '사업장 문서'], ['/evidence/files/:id', '근거 첨부 문서'], ['/materials/legacy/:id', '근거 첨부 문서'], ['/analyses/:id', 'AI 근거 찾기'], ['/admin/materials', '고객사 사후환경영향조사'],
   ['/projects', '고객 프로젝트'], ['/projects/:id', '고객 프로젝트'], ['/monitoring', '모니터링'], ['/monitoring/report', '모니터링 중간 보고서'], ['/review', '근거 검토'],
-  ['/admin/users', '계정 관리'], ['/admin/layers', '레이어 설정'], ['/admin/tables', '활동유형 · 대조표 관리'], ['/admin/uploads', '업로드 현황'],
+  ['/admin/users', '계정 관리'], ['/admin/customers', '고객사 조회'], ['/admin/layers', '레이어 설정'], ['/admin/tables', '활동유형 · 대조표 관리'], ['/admin/uploads', '업로드 현황'],
   ['/admin/settings', '서비스 설정'], ['/admin/preferences', '가입 · 서비스 설정'], ['/admin/isic5', 'ISIC5 연계'], ['/admin/frameworks', '공시 기준'],
 ];
 

@@ -15,6 +15,8 @@ import { LocateView } from './panels/LocateView';
 import { MapChips } from './MapChips';
 import { NO_HIT } from '../components/RegionSearch';
 import { Icon } from '../components/Icon';
+import { useAuth } from '../lib/auth';
+import { AdminCustomerPicker } from '../components/AdminCustomerPicker';
 
 const STEPS = ['/map', '/diagnosis', '/action', '/report'];
 
@@ -22,6 +24,7 @@ const STEPS = ['/map', '/diagnosis', '/action', '/report'];
 export interface DiagnosisOutlet { setPastOpen: (open: boolean) => void }
 
 export function AnalysisPage() {
+  const { me } = useAuth();
   const loc = useLocation();
   const step = Math.max(0, STEPS.indexOf(loc.pathname));
   // 진단은 넓은 카드, 액션 · 보고서는 넓은 화면. 지도 맞춤(pad)이 같은 렌더에서 쓰도록 바로 알린다
@@ -42,10 +45,11 @@ export function AnalysisPage() {
   return (
     <div className={`scene embedded ${page ? 'page-mode' : ''}`}>
       <div ref={host} />
-      {map && <MapProvider map={map}>
+      {map && <MapProvider key={`${me?.id}:${me?.role}`} map={map}>
         {!page && <SubBar pickRegion={step === 0} />}
         <aside className={`panel ${step > 0 ? 'wide' : ''} ${page ? 'page-panel' : ''} ${foldable && folded ? 'folded' : ''}`} id="panel"
           aria-label={step === 0 ? '지역 · 사업장 요약' : '진단 결과'}>
+          {me?.role === 'ADMIN' && <div className="admin-customer-empty">관리자 권한으로 고객사의 정보를 조회합니다. <Link to="/admin/customers">다른 고객사 선택</Link></div>}
           {step === 0 ? <LocateView /> : <Outlet context={{ setPastOpen } satisfies DiagnosisOutlet} />}
           {step === 1 && !pastOpen && <NextStep />}
         </aside>
@@ -119,12 +123,19 @@ function NextStep() {
 function StepSync({ step }: { step: number }) {
   const s = useMapView();
   const [sp, setSp] = useSearchParams();
+  const initialCustomer = useRef<string | null>(null);
   // 고른 고객사가 있으면 그 기업의 첫 사업장만 띄운다. 다른 기업의 사업장으로 고객사를 바꾸지 않는다
   const org = sp.get('org');
   const first = org ? s.sites.find(x => String(x.orgId) === org) : s.sites[0];
   useEffect(() => {
     if (step > 0 && !sp.get('site') && first) setSp(p => { p.set('site', String(first.id)); p.set('org', String(first.orgId)); return p; }, { replace: true });
   }, [step, sp, first, setSp]);
+  useEffect(() => {
+    if (s.me?.role !== 'ADMIN' || !org || s.sitesLoad !== 'ok' || initialCustomer.current === org) return;
+    initialCustomer.current = org;
+    // 고객사를 처음 열 때만 첫 사업장으로 이동한다. 그 뒤 지도로 다른 지역을 살피는 선택은 유지한다.
+    if (!sp.get('site') && first) setSp(p => { p.set('site', String(first.id)); return p; }, { replace: true });
+  }, [s.me?.role, s.sitesLoad, org, sp, first, setSp]);
   useEffect(() => { s.map?.setRegionPick(step === 0); }, [s.map, step]);
   const wide = step === 1;
   useEffect(() => { if (s.site && step < 2) s.map?.flyToSite(s.site, pad()); }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -171,6 +182,7 @@ function SubBar({ pickRegion }: { pickRegion: boolean }) {
   const parts = r && r.codes.length === 1 ? r.fullName.split(' ') : [];
   return (
     <div className={`subbar ${pickRegion ? '' : 'site-only'}`}>
+      {s.me?.role === 'ADMIN' && <AdminCustomerPicker />}
       {pickRegion && <div className="sb-wrap">
         <label className="sb-search">
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M12 12l4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
