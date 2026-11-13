@@ -19,7 +19,7 @@ const GROUPS: { key: ReferenceItem['group']; title: string }[] = [
   { key: 'REFERENCE', title: '내부 기준표' }, { key: 'SPATIAL', title: '공간 · 생물 자료' }, { key: 'EXTERNAL', title: '외부 서비스' },
 ];
 const STATE_NAME: Record<ReferenceItem['state'], string> = { ACTIVE: '사용 중', EMPTY: '자료 없음', NOT_CONNECTED: '연결 안 됨' };
-const CHANGE_NAME: Record<ReferenceItem['change'], string> = { FILE: '화면에서 파일 교체', SETTING: '화면에서 설정 변경', CODE: '개발팀이 반영' };
+const CHANGE_NAME: Record<ReferenceItem['change'], string> = { FILE: '화면에서 파일 교체', SETTING: '서버 설정 변경', CODE: '개발팀이 반영' };
 const SCREEN: Record<string, string> = { INDUSTRY_PRESSURE: '/admin/tables', ISSUE_ACTIVITY: '/admin/tables', FRAMEWORK_INDICATOR: '/admin/frameworks', ISIC5_MAPPING: '/admin/tables#isic5', PROTECTED_AREA: '/admin/layers' };
 
 export function AdminReference() {

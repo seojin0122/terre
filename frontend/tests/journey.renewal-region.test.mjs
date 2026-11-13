@@ -330,3 +330,29 @@ test('사업장 카드도 이전 합산 지역·종을 표시하지 않고 유�
     assert.ok(single.includes(`단독 ${A}`));
   } finally { bridge.viewState = null; }
 });
+
+test('사업장을 고른 채 다른 지역을 누르면 지역 정보만 바뀌고 작업 중인 사업장은 그대로이며, 선택한 사업장 보기로 돌아온다', async () => {
+  const h = await harness('site=1&org=10'); await resolve(h, [A]);
+  const params = h.params();
+  h.pick(B, false); await resolve(h, [B]);
+  assert.equal(h.params(), params, '지역 클릭으로 주소의 사업장 · 고객사가 바뀌지 않는다');
+  assert.equal(h.state().site.id, 1);
+  assert.deepEqual(h.state().region.codes, [B]);
+  assert.equal(h.state().regionFocus, true, '패널은 다른 지역 요약 + 작업 중인 사업장 표시');
+  // 사업장 목록을 다시 받아도 사용자가 고른 지역을 사업장 지역으로 되돌리지 않는다
+  const reloading = h.state().reloadSites(); h.reply('/sites', sites); await reloading; await h.settle();
+  assert.deepEqual(h.state().region.codes, [B]);
+  const flights = h.calls.filter(c => c.name === 'flyToSite').length;
+  h.state().focusSite(); h.render(); await resolve(h, [A]);
+  assert.deepEqual(h.state().region.codes, [A]);
+  assert.equal(h.state().regionFocus, false);
+  assert.equal(h.calls.filter(c => c.name === 'flyToSite').length, flights + 1, '선택한 사업장 보기는 그 사업장으로 옮긴다');
+});
+
+test('사업장이 바뀌어도 지도 상태는 위치를 직접 옮기지 않는다(지도 메뉴 · 진단의 위치는 화면별 기억이 정한다)', async () => {
+  const h = await harness('site=1&org=10'); await resolve(h, [A]);
+  h.choose(2); await resolve(h, [B]);
+  assert.equal(h.calls.some(c => c.name === 'flyToSite' || c.name === 'overview'), false);
+  assert.equal(h.state().takeExplicitPick(2), true, '직접 고른 사업장은 지도 메뉴가 그리로 옮길 수 있게 남긴다');
+  assert.equal(h.state().takeExplicitPick(2), false, '한 번만 쓴다');
+});

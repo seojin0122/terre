@@ -10,6 +10,8 @@ export interface ServiceSettingsUpdate {
 }
 export interface ServiceSettingsView extends ServiceSettingsUpdate {
   availableSpeciesFields: SpeciesFieldOption[];
+  /** INVALID: 저장된 값 일부가 잘못되어 서버가 안전한 대체값을 보냈다(DB 값은 그대로) */
+  status?: 'AVAILABLE' | 'INVALID';
 }
 
 export const serviceSettingsApi = {

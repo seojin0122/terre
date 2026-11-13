@@ -2,6 +2,7 @@
 // → 공시 프레임워크별 대응률(16행, 사업장 기준 · 기업 단위). 서로 다른 압력 · 이슈에는 순위 숫자를 붙이지 않는다.
 
 import { useEffect, useState } from 'react';
+import { useUnsavedChanges } from '../lib/unsaved';
 import { Link, useOutletContext } from 'react-router';
 import { api, PRIVATE_EVIDENCE, siteBody, type Assessment, type AssessmentHistoryRow, type Coverage, type GroupCounts, type IndustryHit, type SiteDetail } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -260,6 +261,12 @@ export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBu
   };
   let scalePreview: number | null = null;
   try { scalePreview = scaleToM2(scale, scaleUnit); } catch { /* 입력 중인 값은 저장할 때 검증한다. */ }
+  // 저장하지 않은 입력: 메뉴 이동 · 사업장 바꾸기 전에 묻는다(단위만 바꾼 것은 같은 값이라 변경으로 보지 않는다)
+  const unsaved = editable && ((ind?.code ?? null) !== (s.industryCode ?? null)
+    || (ind?.energyMode === 'select' && energy !== s.energySource)
+    || f.processText.trim() !== (s.processText ?? '') || f.materialText.trim() !== (s.materialText ?? '')
+    || (scalePreview === null ? scale.trim() !== '' || s.scaleM2 != null : scalePreview !== s.scaleM2));
+  useUnsavedChanges(unsaved && !busy);
   return (
     <details className="card fold-card activity-card" id="diagnosis-input" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
       <summary><strong>사업 활동 정보</strong><span>{hasResult ? '업종 · 공정 · 규모 · 원료' : '진단에 사용할 업종과 활동 정보'}</span></summary>

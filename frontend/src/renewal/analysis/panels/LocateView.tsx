@@ -33,9 +33,9 @@ export function LocateView() {
   const addSite = () => app.ui.openModal(<AddSiteModal onDone={app.selectRegisteredSite} />);
   return (
     <>
-      <div className={`panel-b enter ${app.regionBusy ? 'is-busy' : ''}`} aria-busy={app.regionBusy} key={app.site ? `s${app.site.id}` : app.region ? `r${app.region.codes.join()}` : 'all'}>
+      <div className={`panel-b enter ${app.regionBusy ? 'is-busy' : ''}`} aria-busy={app.regionBusy} key={app.site && !app.regionFocus ? `s${app.site.id}` : app.region ? `r${app.region.codes.join()}` : 'all'}>
         {app.regionFailed && <div className="notebox warn" role="alert"><span>지역 정보를 불러오지 못했습니다.</span><button className="mini" onClick={app.retryRegion}>다시 불러오기</button></div>}
-        {app.site ? <SiteView /> : app.region ? <RegionView r={app.region} /> : <Overview />}
+        {app.site && !app.regionFocus ? <SiteView /> : app.region ? <RegionView r={app.region} /> : <Overview />}
         {!app.site && <SiteList />}
       </div>
       <div className="panel-f">{app.site
@@ -202,6 +202,9 @@ function RegionView({ r }: { r: RegionDetail }) {
   const n = total?.designations ?? prot.length;
   return (
     <>
+      {/* 사업장을 고른 채 다른 지역을 보는 중: 작업 대상은 그대로라는 것을 보이고, 바로 돌아갈 수 있게 한다 */}
+      {app.site && <div className="work-site" role="status"><span>작업 중인 사업장</span><b>{app.site.name}</b>
+        <button type="button" className="mini" onClick={app.focusSite}>사업장으로 돌아가기</button></div>}
       <div className="card-head">
         <span className="crumb">{r.codes.length > 1 ? `읍면동 ${r.codes.length}곳` : r.fullName.split(' ').join(' › ')}</span>
         <h1>{r.name} 자연 현황</h1>

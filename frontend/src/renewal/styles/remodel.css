@@ -119,6 +119,11 @@ a.ghost,a.mini,a.primary,a.ghost:hover,a.mini:hover,a.primary:hover{text-decorat
 /* 진단: 지역 고르기 칸이 없으니 레이어 칩과 사업장 고르기를 한 줄에 둔다 */
 .subbar.site-only{flex-wrap:nowrap;justify-content:space-between;align-items:flex-start}
 .subbar.site-only .map-chips{flex-basis:auto;flex:1 1 auto;order:-1;min-width:0}
+/* 지도 위치 단추(전체 지도 보기 · 선택한 사업장 보기)와 작업 중인 사업장 표시 */
+.cam-btns{display:flex;gap:6px;flex:none}
+.pill-out .pill-label{font-size:var(--fs-xs);font-weight:600;color:var(--ink-3)}
+.work-site{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--soft);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:var(--fs-sm);line-height:1.4}
+.work-site span{color:var(--ink-2)} .work-site b{color:var(--ink)} .work-site .mini{margin-left:auto}
 .chip-tg,.map-chips .tg-all{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-radius:8px;background:#fff;box-shadow:var(--shadow);font-size:12.5px;font-weight:600;color:var(--ink-2);white-space:nowrap}
 .chip-tg i{width:10px;height:10px;border-radius:3px;flex:none}
 .chip-tg.off{color:var(--ink-3)}

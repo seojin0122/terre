@@ -4,12 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { MemoryRouter } from 'react-router';
 
-let server, Menu, Router, h, render;
+let server, Menu, Router, h, render, view;
 before(async () => {
   server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false,
     logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true, include: [] }, esbuild: { jsx: 'automatic' } });
   ({ WorkspaceMenu: Menu } = await server.ssrLoadModule('/src/renewal/layout/Shell.tsx'));
+  view = await server.ssrLoadModule('/src/renewal/lib/viewState.ts');
   Router = MemoryRouter;
   ({ createElement: h } = await import('react'));
   ({ renderToStaticMarkup: render } = await import('react-dom/server'));
@@ -35,6 +36,21 @@ test('운영 관리 화면에서는 운영 메뉴만 보이고, 고객 업무 �
   assert.ok(!html.includes('지도(현황)'));
   assert.match(html, /<a[^>]*class="on"[^>]*aria-current="true"[^>]*>운영 관리<\/a>/);
   assert.ok(html.includes('href="/admin/customers?site=21&amp;org=2"'));
+});
+
+test('실제 왕복 순서: 고객 업무(고객사 · 사업장) → 운영 관리 → 고객 업무 단추가 보던 고객사 · 사업장을 이어서 연다', () => {
+  view.clearViewState();
+  // 1) 고객 업무 지도: 주소의 고객사 · 사업장을 작업 대상으로 기억한다(Shell 이 주소가 바뀔 때마다 부른다)
+  view.rememberWorkContext(1, 'ADMIN', '/map', new URLSearchParams('org=2&site=21'));
+  // 2) 운영 관리 단추는 운영 화면으로 가고, 운영 화면 주소에는 문맥이 없다
+  const atMap = render(h(Router, { initialEntries: ['/map?org=2&site=21'] }, h(Menu, { role: 'ADMIN', params: view.workContextParams(1, new URLSearchParams('org=2&site=21')) })));
+  assert.ok(atMap.includes('href="/admin/users"'));
+  view.rememberWorkContext(1, 'ADMIN', '/admin/users', new URLSearchParams(''));
+  // 3) 운영 관리 화면의 메뉴: 고객 업무 단추가 기억한 고객사 · 사업장으로 돌아간다(운영 메뉴 링크에는 붙이지 않는다)
+  const atOps = render(h(Router, { initialEntries: ['/admin/users'] }, h(Menu, { role: 'ADMIN', params: view.workContextParams(1, new URLSearchParams('')) })));
+  assert.ok(atOps.includes('href="/admin/customers?site=21&amp;org=2"'), '고객 업무 단추가 고객사 · 사업장을 이어야 한다');
+  assert.ok(atOps.includes('href="/admin/settings"'), '운영 메뉴 링크에는 고객 문맥을 붙이지 않는다');
+  view.clearViewState();
 });
 
 test('같은 설정을 두 메뉴에 두지 않는다: 가입 · 서비스 설정과 ISIC5 연계 메뉴가 없고 서비스 설정 · 대조표 관리 한 곳씩이다', () => {

@@ -1,6 +1,7 @@
 // 로그인 상태: 내 정보(me)와 로그인·로그아웃. 모든 화면이 useAuth() 로 꺼내 쓴다.
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { clearViewState } from './viewState';
 import { api, ApiError, setUnauthorizedHandler, setSessionChangeHandler, type Me } from './api';
 
 /** 로그인한 뒤 첫 화면: 기업 담당자는 홈(내 정보 · 진행 단계), 컨설턴트는 지도(현황), 시스템 관리자는 첫 관리 메뉴 */
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
   const logout = async () => {
     await api.post('/auth/logout');
+    clearViewState();
     setMe(null);
     setConnectionError(null);
   };

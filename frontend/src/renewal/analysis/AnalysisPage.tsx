@@ -17,6 +17,7 @@ import { NO_HIT } from '../components/RegionSearch';
 import { Icon } from '../components/Icon';
 import { useAuth } from '../lib/auth';
 import { AdminCustomerBar } from '../components/AdminCustomerPicker';
+import { loadCamera, saveCamera, type CameraScreen } from '../lib/viewState';
 
 const STEPS = ['/map', '/diagnosis', '/action', '/report'];
 
@@ -55,7 +56,7 @@ export function AnalysisPage() {
         </aside>
         {foldable && <PanelFold folded={folded} onToggle={() => setFolded(f => !f)} />}
         <FoldSync folded={foldable && folded} step={step} unfold={() => setFolded(false)} />
-        {!page && <Legend />}<StepSync step={step} />
+        {!page && <Legend />}<StepSync step={step} /><CameraSync step={step} />
       </MapProvider>}
     </div>
   );
@@ -137,8 +138,58 @@ function StepSync({ step }: { step: number }) {
     if (!sp.get('site') && first) setSp(p => { p.set('site', String(first.id)); return p; }, { replace: true });
   }, [s.me?.role, s.sitesLoad, org, sp, first, setSp]);
   useEffect(() => { s.map?.setRegionPick(step === 0); }, [s.map, step]);
-  const wide = step === 1;
-  useEffect(() => { if (s.site && step < 2) s.map?.flyToSite(s.site, pad()); }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+/**
+ * 지도 위치는 화면마다 따로 기억한다(지도 메뉴 · 진단은 같은 지도를 쓰지만 서로 덮어쓰지 않는다).
+ * - 지도 메뉴에 들어오면: 지도 메뉴에서 마지막으로 보던 위치, 없으면 전체 지도. 고른 사업장이 있다고 그리로 옮기지 않는다
+ * - 진단에 들어오면: 진단에서 그 사업장을 보던 위치, 없으면 그 사업장이 잘 보이게
+ * - 들어올 때 한 번만 정한다(다시 그리기 · 자료 다시 받기 · 카드 접기에는 되돌리지 않는다)
+ * - 진단 중 사업장이 바뀌면 새 사업장으로, 지도 메뉴에서는 사용자가 직접 고른 사업장일 때만 그리로 옮긴다
+ * 기억은 계정(관리자는 조회 고객사)마다 따로 둔다
+ */
+function CameraSync({ step }: { step: number }) {
+  const s = useMapView();
+  const [sp] = useSearchParams();
+  const screen: CameraScreen | null = step === 0 ? 'map' : step === 1 ? 'diagnosis' : null;
+  const userId = s.me?.id;
+  const scope = s.me?.role === 'ADMIN' ? sp.get('org') : null;
+  const entry = screen && userId != null ? `${screen}|${userId}|${scope ?? ''}` : null;
+  const applied = useRef<string | null>(null);
+  const shownSite = useRef<number | null>(null);
+  const siteId = s.site?.id ?? null;
+  useEffect(() => {
+    if (!entry) { applied.current = null; return; }
+    if (!s.map || !screen || userId == null || applied.current === entry) return;
+    // 진단은 사업장을 보는 화면이라 사업장이 정해진 뒤에 맞춘다
+    if (screen === 'diagnosis' && !s.site) return;
+    applied.current = entry;
+    const saved = loadCamera(userId, scope, screen);
+    if (screen === 'map') {
+      if (saved) s.map.restoreCamera(saved); else s.map.overview(pad());
+    } else if (s.site) {
+      if (saved && saved.siteId === s.site.id) s.map.restoreCamera(saved); else s.map.flyToSite(s.site, pad());
+    }
+    shownSite.current = siteId;
+  }, [entry, s.map, siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 들어온 뒤 사업장이 바뀌면
+  useEffect(() => {
+    if (!s.map || !s.site || !entry || applied.current !== entry || shownSite.current === s.site.id) return;
+    shownSite.current = s.site.id;
+    if (screen === 'diagnosis' || s.takeExplicitPick(s.site.id)) s.map.flyToSite(s.site, pad());
+  }, [siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 멈출 때마다 지금 화면의 위치로 기억한다(진단은 보던 사업장과 함께)
+  const latestSite = useRef(siteId);
+  useEffect(() => { latestSite.current = siteId; }, [siteId]);
+  useEffect(() => {
+    if (!s.map || !screen || userId == null) return;
+    const map = s.map;
+    return map.onMoveEnd(() => {
+      if (applied.current !== entry) return;
+      saveCamera(userId, scope, screen, { ...map.camera(), siteId: screen === 'diagnosis' ? latestSite.current : null });
+    });
+  }, [s.map, screen, userId, scope, entry]);
   return null;
 }
 
@@ -210,9 +261,14 @@ function SubBar({ pickRegion }: { pickRegion: boolean }) {
       {pickRegion && r && r.codes.length > 1 && <span className="pill-blue">{r.name}</span>}
       {pickRegion && <label className="sb-multi" data-hint="지도에서 읍면동을 선택하거나 해제합니다. Shift를 누른 채 선택해도 됩니다.">
         <input type="checkbox" aria-label="읍면동 여러 곳 선택" checked={s.multi} onChange={e => s.setMulti(e.target.checked)} /> 읍면동 여러 곳 선택</label>}
+      <div className="cam-btns" role="group" aria-label="지도 위치">
+        <button type="button" className="pill-out" onClick={() => s.map?.overview(pad(), true)}>전체 지도 보기</button>
+        {s.site && <button type="button" className="pill-out" onClick={s.focusSite}>선택한 사업장 보기</button>}
+      </div>
       <div className="sb-wrap sb-site">
         {report && <span className="site-context">지도에 표시할 사업장</span>}
-        <button className="pill-out caret" data-hint={s.site?.name} data-hint-clip="" onClick={() => setOpen(open === 'sites' ? null : 'sites')}><span>{s.site ? s.site.name : '사업장 선택'}</span></button>
+        <button className="pill-out caret" data-hint={s.site?.name} data-hint-clip="" aria-label={s.site ? `작업 중인 사업장 ${s.site.name} · 바꾸기` : '사업장 선택'}
+          onClick={() => setOpen(open === 'sites' ? null : 'sites')}>{s.site && <small className="pill-label">작업 사업장</small>}<span>{s.site ? s.site.name : '사업장 선택'}</span></button>
         <div className={`drop-list right ${open === 'sites' ? 'on' : ''}`}>
           <div className="hd">사업장 {s.sites.length}곳</div>
           {s.sitesLoad === 'failed' ? <div className="empty">사업장 목록을 불러오지 못했습니다</div>

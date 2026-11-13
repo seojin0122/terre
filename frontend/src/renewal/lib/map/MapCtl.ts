@@ -38,6 +38,8 @@ export class MapCtl {
   private tipTimer = 0;
   private tipCode = '';
   private site: Site | null = null;
+  /** 화면이 위치를 정했는지(기억한 위치 · 전체 지도 · 사업장). 정했으면 첫 로드의 한국 전체 맞춤이 덮어쓰지 않는다 */
+  private cameraSet = false;
   private layers: Layers = { admin: true, relief: true, rings: true, kinds: {} };
   /** 반경 원을 퍼뜨린 사업장(같은 사업장을 다시 그릴 때는 퍼뜨리지 않는다) · 퍼지는 중인 애니메이션 */
   private ringFor: number | null = null;
@@ -68,7 +70,7 @@ export class MapCtl {
     this.map.on('load', () => {
       // 처음 화면: 아직 사업장 · 지역으로 옮기지 않았으면 한국 전체를 패널에 가리지 않게 맞춘다(크기가 정해진 뒤에)
       this.map.resize();
-      if (!this.site && this.map.getZoom() <= 6) {
+      if (!this.cameraSet && !this.site && this.map.getZoom() <= 6) {
         const narrow = innerWidth <= 980;
         this.map.fitBounds(KOREA_BOUNDS, { duration: 0,
           padding: narrow ? { top: 30, bottom: innerHeight * 0.5, left: 20, right: 20 } : { top: 90, bottom: 40, left: 40, right: 460 } });
@@ -357,6 +359,7 @@ export class MapCtl {
   }
 
   flyToSite(site: Site, padding: { top: number; bottom: number; left: number; right: number }) {
+    this.cameraSet = true;
     this.whenReady(() => {
       const r = Math.max(...RADII_KM) + 0.6;
       const c: [number, number] = [site.lng, site.lat];
@@ -367,7 +370,28 @@ export class MapCtl {
     });
   }
 
-  overview() { this.map.jumpTo({ center: [127.9, 36.1], zoom: 5.4, pitch: 0, bearing: 0 }); }
+  /** 서비스의 전체 지도(한국 전체). 고른 고객사 · 사업장 · 진단은 그대로 두고 위치만 바꾼다 */
+  overview(padding?: { top: number; bottom: number; left: number; right: number }, animate = false) {
+    this.cameraSet = true;
+    this.map.fitBounds(KOREA_BOUNDS, { padding: padding ?? 40, pitch: 0, bearing: 0, duration: animate ? 700 : 0 });
+  }
+
+  /** 지금 위치 · 확대 · 기울기(화면별로 기억해 두었다가 돌아오면 되돌린다) */
+  camera() {
+    const c = this.map.getCenter();
+    return { center: [c.lng, c.lat] as [number, number], zoom: this.map.getZoom(), pitch: this.map.getPitch(), bearing: this.map.getBearing() };
+  }
+
+  restoreCamera(c: { center: [number, number]; zoom: number; pitch: number; bearing: number }) {
+    this.cameraSet = true;
+    this.map.jumpTo({ center: c.center, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing });
+  }
+
+  /** 지도가 멈출 때마다(사용자 이동 · 화면 맞춤 모두) 부른다. 돌려준 함수로 해제한다 */
+  onMoveEnd(fn: () => void) {
+    this.map.on('moveend', fn);
+    return () => { this.map.off('moveend', fn); };
+  }
 }
 
 /** 멈춘 뒤 말풍선을 띄우기까지(지나가는 동안 깜빡이지 않게) */

@@ -4,7 +4,9 @@ import { PageHead } from '../../layout/Shell';
 import { useAuth } from '../../lib/auth';
 import { useLoad } from '../../lib/useLoad';
 import { useUI } from '../../lib/ui';
+import { useUnsavedChanges } from '../../lib/unsaved';
 import { serviceSettingsApi, type ServiceSettingsUpdate, type ServiceSettingsView, type SpeciesRole } from '../../lib/serviceSettings';
+import { settingsSaveState } from '../../lib/settingsState';
 import '../../styles/service-settings.css';
 
 const ROLES: { key: SpeciesRole; label: string }[] = [
@@ -39,6 +41,7 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
   const [limit, setLimit] = useState(String(saved.freeIssueLimit));
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify(form) !== JSON.stringify(editable(saved)) || limit !== String(saved.freeIssueLimit);
+  useUnsavedChanges(dirty);
   const allGroups = form.freeIssueGroups.includes('ALL');
   const changeGroup = (key: string, checked: boolean) => setForm(prev => ({ ...prev,
     freeIssueGroups: checked ? [...prev.freeIssueGroups.filter(g => g !== 'ALL'), key] : prev.freeIssueGroups.filter(g => g !== key),
@@ -51,19 +54,25 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
   // 기본 표시 항목(종 번호 · 국명 · 학명 · 분류군). 원본(source.) 항목은 필요할 때만 더한다. '초기화'는 그 역할을 이 항목으로 되돌린다(이미 같으면 막는다)
   const baseFields = saved.availableSpeciesFields.filter(f => !f.key.startsWith('source.')).map(f => f.key);
   const isBase = (keys: string[]) => keys.length === baseFields.length && baseFields.every(k => keys.includes(k));
+  // 저장값이 잘못된 상태(INVALID)면 화면 값은 서버의 대체값이다. 고치지 않아도 지금 값으로 다시 저장할 수 있어야 한다
+  const invalid = saved.status === 'INVALID';
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const state = settingsSaveState({ dirty, invalid, saveError });
   const save = async () => {
-    if (!/^\d+$/.test(limit) || Number(limit) > 1000) return ui.toast('무료 이슈 수를 0부터 1,000까지의 정수로 입력하세요');
-    if (!form.freeIssueGroups.length) return ui.toast('무료 열람 그룹을 하나 이상 선택하세요');
-    setBusy(true);
+    if (!/^\d+$/.test(limit) || Number(limit) > 1000) return setSaveError('무료 열람 이슈 수를 0부터 1,000까지의 정수로 입력하세요.');
+    if (!form.freeIssueGroups.length) return setSaveError('무료 열람 그룹을 하나 이상 선택하세요.');
+    setBusy(true); setSaveError(null);
     try {
       const value = await serviceSettingsApi.save({ ...form, freeIssueLimit: Number(limit) });
       onSaved(value); setForm(editable(value)); setLimit(String(value.freeIssueLimit));
       await auth.refresh();
       ui.toast('서비스 설정을 저장했습니다');
-    } catch (e) { ui.fail(e); } finally { setBusy(false); }
+    } catch (e) { setSaveError(`저장하지 못했습니다. ${(e as { message?: string }).message ?? ''} 값은 그대로 두었으니 다시 저장하세요.`.replace(/\s+/g, ' ').trim()); }
+    finally { setBusy(false); }
   };
   return <div className="page service-settings">
     <PageHead title="서비스 설정" />
+    {invalid && <div className="notebox warn" role="alert"><span><b>저장된 설정 일부가 올바르지 않습니다.</b> 지금은 아래의 안전한 값으로 동작합니다. 값을 확인하고 설정 저장을 누르면 저장값이 바로잡힙니다.</span></div>}
     <section className="card">
       <div className="card-h"><h2>무료 열람 범위</h2><strong className={form.paywallEnabled ? 'settings-limited' : 'settings-open'}>
         {form.paywallEnabled ? '열람 제한 사용' : '전체 무료'}</strong></div>
@@ -114,8 +123,9 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
         </tbody>
       </table>
     </section>
-    <div className="settings-save"><span className="muted" role="status">{dirty ? '저장하지 않은 변경사항이 있습니다.' : '저장된 설정입니다.'}</span>
-      <div className="btns"><button className="ghost" disabled={busy || !dirty} onClick={reset}>변경 취소</button>
-        <button className="primary" disabled={busy || !dirty} onClick={save}>{busy && <Spinner />}설정 저장</button></div></div>
+    <div className="settings-save">
+      {state.alert ? <span className="settings-error" role="alert">{state.text}</span> : <span className="muted" role="status">{state.text}</span>}
+      <div className="btns"><button className="ghost" disabled={busy || !dirty} onClick={() => { reset(); setSaveError(null); }}>변경 취소</button>
+        <button className="primary" disabled={busy || (!dirty && !invalid)} onClick={save}>{busy && <Spinner />}설정 저장</button></div></div>
   </div>;
 }
