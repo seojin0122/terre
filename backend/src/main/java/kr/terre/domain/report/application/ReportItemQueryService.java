@@ -196,11 +196,17 @@ public class ReportItemQueryService {
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
 		List<Item> items = composeItems(actor, orgId, frameworkCode, siteId);
 		// 실제 조회 범위에 포함된 비공개 근거는 거절하되 다른 사업장·과거 근거로 정상 조회를 막지 않는다.
-		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
-				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
-				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
+		boolean privateEvidence = items.stream().anyMatch(item -> item.sites().isEmpty()
+				? !canReadEvidence(actor, orgId, null, item.indicatorId(), item.evidence())
+				: item.sites().stream().anyMatch(site ->
+						!canReadEvidence(actor, orgId, site.siteId(), item.indicatorId(), site.evidence())));
 		if (privateEvidence) throw new CustomException(ErrorCode.REPORT_PRIVATE_EVIDENCE);
 		return items;
+	}
+
+	private boolean canReadEvidence(Actor actor, long orgId, Long siteId, long indicatorId, EvidenceView evidence) {
+		return evidence == null || evidence.uploadId() == null
+				|| materialAccess.canReadReportEvidence(actor, orgId, siteId, indicatorId, evidence.uploadId(), evidence.updatedAt());
 	}
 
 	public record AnalysisTarget(long id, String code, String name, String disclosureName, String inputType, boolean siteScoped) {}

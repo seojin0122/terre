@@ -1,6 +1,9 @@
 package kr.terre.domain.report.application;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,21 +141,32 @@ public class ReportExportService {
         if(actor.role()!=MemberRole.CONSULTANT) return true;
         var snapshot=store.snapshot(job.id());
         // 저장된 보고서를 다시 만들지 않고 당시 첨부 참조의 현재 열람 권한만 확인한다.
-        return snapshot!=null && readableUploads(actor,snapshot);
+        return snapshot!=null && readableUploads(actor, job.orgId(), null, snapshot);
     }
 
-    private boolean readableUploads(Actor actor,Object value) {
-        if(value instanceof Map<?,?> map) {
-            Object uploadId=map.get("uploadId");
-            if(uploadId!=null) {
-                try {
-                    long id=new java.math.BigDecimal(uploadId.toString()).longValueExact();
-                    if(id<=0 || !materialAccess.canReadUpload(actor,id)) return false;
-                } catch(NumberFormatException | ArithmeticException invalid) { return false; }
+    private boolean readableUploads(Actor actor, long orgId, Long indicatorId, Object value) {
+        if (value instanceof Map<?, ?> map) {
+            try {
+                Long rowIndicator = map.get("indicatorId") instanceof Number n
+                        ? Long.valueOf(new BigDecimal(n.toString()).longValueExact()) : indicatorId;
+                if (map.get("uploadId") != null) {
+                    long id = new BigDecimal(map.get("uploadId").toString()).longValueExact();
+                    if (id <= 0 || !readableUpload(actor, orgId, rowIndicator, id, map)) return false;
+                }
+                return map.values().stream().allMatch(item -> readableUploads(actor, orgId, rowIndicator, item));
+            } catch (NumberFormatException | ArithmeticException | DateTimeParseException invalid) {
+                return false;
             }
-            return map.values().stream().allMatch(item -> readableUploads(actor,item));
         }
-        return !(value instanceof List<?> list) || list.stream().allMatch(item -> readableUploads(actor,item));
+        return !(value instanceof List<?> list) || list.stream().allMatch(item -> readableUploads(actor, orgId, indicatorId, item));
+    }
+
+    private boolean readableUpload(Actor actor, long orgId, Long indicatorId, long uploadId, Map<?, ?> row) {
+        if (indicatorId == null || !(row.get("siteId") instanceof Number site) || !(row.get("updatedAt") instanceof String updatedAt)) {
+            return materialAccess.canReadUpload(actor, uploadId);
+        }
+        return materialAccess.canReadReportEvidence(actor, orgId, new BigDecimal(site.toString()).longValueExact(),
+                indicatorId, uploadId, OffsetDateTime.parse(updatedAt));
     }
 
     private long targetOrg(Actor actor, Long org) {

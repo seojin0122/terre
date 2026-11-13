@@ -18,19 +18,19 @@ class MaterialEvidenceServiceTest {
 
     @Test void reportSourceKeepsExactFileRevisionAndPage() {
         when(repository.sources(3, "TNFD", null)).thenReturn(List.of(source("DOCUMENT")));
-        assertThat(service.sources(corp, 3, "TNFD")).containsExactly(
+        assertThat(service.sources(corp, 3, "TNFD", List.of())).containsExactly(
                 new MaterialEvidenceService.Source(1, null, 7, 11, 13, 2, "12쪽"));
     }
 
     @Test void otherCompanyDoesNotReadSourceRows() {
-        assertThat(service.sources(corp, 4, "TNFD")).isEmpty();
+        assertThat(service.sources(corp, 4, "TNFD", List.of())).isEmpty();
         verifyNoInteractions(repository);
     }
 
     @Test void consultantAndAdminKeepMaterialKindRestrictions() {
         when(repository.sources(3, "TNFD", null)).thenReturn(List.of(source("DOCUMENT"), source("IBAT")));
-        assertThat(service.sources(actor("CONSULTANT", null), 3, "TNFD")).isEmpty();
-        assertThat(service.sources(actor("ADMIN", null), 3, "TNFD")).hasSize(1);
+        assertThat(service.sources(actor("CONSULTANT", null), 3, "TNFD", List.of())).isEmpty();
+        assertThat(service.sources(actor("ADMIN", null), 3, "TNFD", List.of())).hasSize(1);
     }
 
     @Test void materialLinksIncludeOriginalFileAndCommonScope() {

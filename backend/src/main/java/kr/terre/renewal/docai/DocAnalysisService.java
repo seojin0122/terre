@@ -318,7 +318,7 @@ public class DocAnalysisService {
         if (!Set.of("SUCCEEDED", "PARTIAL").contains(run.status()) || candidate.dismissedAt() != null
                 || candidate.page() < 1 || run.pageCount() == null || candidate.page() > run.pageCount()
                 || repo.pages(id).stream().noneMatch(p -> p.page() == candidate.page() && "DONE".equals(p.aiState()))
-                || !Set.of("TEXT_MATCHED", "OCR_MATCHED", "OCR_NUMBERS").contains(candidate.checkState())
+                || !Set.of("TEXT_MATCHED", "OCR_MATCHED").contains(candidate.checkState())
                 || !"DOCUMENTED".equals(candidate.statementKind()) || candidate.quote().isBlank()
                 || candidate.quote().length() > 5000) {
             throw approvalBlocked("원문 대조가 끝난 실적 후보만 승인할 수 있습니다");
@@ -330,9 +330,6 @@ public class DocAnalysisService {
                 d.path("id").asLong() == definition.id() && Objects.equals(text(d.get("inputType")), definition.inputType()));
         if (!matchesRun || selections.frameworks(actor.toNative(), file.orgId()).stream().noneMatch(f -> f.code().equals(run.framework()))) {
             throw approvalBlocked("현재 기업 공시 기준이나 항목과 일치하지 않습니다");
-        }
-        if ("OCR_NUMBERS".equals(candidate.checkState()) && !"number".equals(definition.inputType())) {
-            throw approvalBlocked("글이나 파일 항목은 원문 문장까지 대조된 후보만 승인할 수 있습니다");
         }
         CorpEvidence evidence = approvalEvidence(candidate, definition.inputType(), file.uploadId());
         evidenceInput.insertApprovedCandidate(actor, definition.id(), evidence, file, candidate.page());

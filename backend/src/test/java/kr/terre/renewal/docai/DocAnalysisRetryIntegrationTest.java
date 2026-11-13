@@ -402,6 +402,10 @@ class DocAnalysisRetryIntegrationTest {
                 {"indicatorId":9101,"page":1,"quote":"문서에서 확인한 실제 복원 조치","statementKind":"DOCUMENTED"}
                 """);
         String endpoint = API + "/analyses/" + id + "/candidates/0/approve";
+        String reports = API + "/reports/summary";
+        var consultantReport = get(reports).param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                .with(user(1001, "CONSULTANT"));
+        mvc.perform(consultantReport).andExpect(status().isOk());
         mvc.perform(post(endpoint).with(user(1002, "CONSULTANT"))).andExpect(status().isNotFound());
         mvc.perform(post(endpoint).with(user(1000, "CORP"))).andExpect(status().isForbidden());
         mvc.perform(put(API + "/evidence/indicators/9101").param("orgId", "100").param("siteId", "1")
@@ -428,10 +432,93 @@ class DocAnalysisRetryIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.indicators[?(@.indicatorId == 9101)].status").value(org.hamcrest.Matchers.hasItem("FULFILLED")))
                 .andExpect(jsonPath("$.indicators[?(@.indicatorId == 9101)].evidence[*].valueText")
                         .value(org.hamcrest.Matchers.hasItem("문서에서 확인한 실제 복원 조치")));
+        mvc.perform(consultantReport).andExpect(status().isOk())
+                .andExpect(jsonPath("$.indicators[?(@.indicatorId == 9101)].evidence[*].valueText")
+                        .value(org.hamcrest.Matchers.hasItem("문서에서 확인한 실제 복원 조치")))
+                .andExpect(jsonPath("$.indicators[?(@.indicatorId == 9101)].evidence[*].pageRef")
+                        .value(org.hamcrest.Matchers.hasItem("1쪽")));
+        mvc.perform(get(reports).param("framework", "TNFD").param("orgId", "100").with(user(1001, "CONSULTANT")))
+                .andExpect(status().isOk());
+        mvc.perform(get(reports).param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                        .with(user(1002, "CONSULTANT")))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("REPORT_PRIVATE_EVIDENCE"));
+        Long uploadId = db.queryForObject("SELECT upload_id FROM rnw_evidence_source WHERE indicator_id=9101", Long.class);
+        var principal = new kr.terre.global.security.actor.Actor(1001,
+                kr.terre.global.security.actor.MemberRole.CONSULTANT, null);
+        var token = new kr.terre.global.security.actor.ActorAuthenticationToken(
+                org.springframework.security.oauth2.jwt.Jwt.withTokenValue("isolated-http").header("alg", "none").subject("1001").build(),
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CONSULTANT")), principal);
+        mvc.perform(get(API + "/uploads/" + uploadId + "/file")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(token)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("UPLOAD_NOT_FOUND"));
+
+        db.update("UPDATE customer_project SET created_by=1002 WHERE id=10");
+        mvc.perform(consultantReport).andExpect(status().isForbidden());
+        mvc.perform(get(reports).param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                        .with(user(1002, "CONSULTANT")))
+                .andExpect(status().isOk());
+        db.update("UPDATE customer_project SET created_by=1001 WHERE id=10");
+        share(d, 31L).andExpect(status().isOk());
+        mvc.perform(consultantReport).andExpect(status().isForbidden());
+        share(d, 10L).andExpect(status().isOk());
+
         share(d, null).andExpect(status().isOk());
+        mvc.perform(consultantReport).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("REPORT_PRIVATE_EVIDENCE"));
         mvc.perform(post(endpoint).with(user(1001, "CONSULTANT"))).andExpect(status().isNotFound());
+        share(d, 10L).andExpect(status().isOk());
+
+        long newRevision = db.queryForObject("""
+                INSERT INTO rnw_material_revision(material_id,revision_no,status,created_by,consultant_project_id)
+                VALUES(?,2,'REGISTERED',1000,10) RETURNING id
+                """, Long.class, d.material());
+        db.update("UPDATE rnw_material SET current_revision_id=? WHERE id=?", newRevision, d.material());
+        mvc.perform(consultantReport).andExpect(status().isForbidden());
         mvc.perform(get(API + "/reports/summary").param("framework", "TNFD").param("scopeSiteId", "1").with(user(1000, "CORP")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.indicators[?(@.indicatorId == 9101)].status").value(org.hamcrest.Matchers.hasItem("FULFILLED")));
+    }
+
+    @Test void consultantExportKeepsApprovalAccessUntilTheEvidenceChangesOrTheShareIsRevoked() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "approved-export");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"원문에서 확인한 복원 조치","statementKind":"DOCUMENTED"}
+                """);
+        var consultant = user(1001, "CONSULTANT");
+        mvc.perform(post(API + "/analyses/" + id + "/candidates/0/approve").with(consultant))
+                .andExpect(status().isNoContent());
+        String exports = API + "/reports/exports";
+        var response = mvc.perform(post(exports).param("orgId", "100").with(consultant)
+                        .contentType("application/json").content("""
+                                {"framework":"TNFD","format":"XLSX","scopeSiteId":1}
+                                """))
+                .andExpect(status().isAccepted()).andReturn().getResponse();
+        String job = exports + "/" + json.readTree(response.getContentAsString()).path("id").asLong();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        String exportStatus;
+        do {
+            var statusResponse = mvc.perform(get(job).with(consultant)).andExpect(status().isOk()).andReturn().getResponse();
+            exportStatus = json.readTree(statusResponse.getContentAsString()).path("status").asString();
+            if (!List.of("DONE", "FAILED").contains(exportStatus)) Thread.sleep(50);
+        } while (!List.of("DONE", "FAILED").contains(exportStatus) && System.nanoTime() < deadline);
+        assertThat(exportStatus).isEqualTo("DONE");
+        assertThat(mvc.perform(get(job + "/file").with(consultant)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray()).isNotEmpty();
+
+        share(d, null).andExpect(status().isOk());
+        mvc.perform(get(job + "/file").with(consultant)).andExpect(status().isNotFound());
+        share(d, 10L).andExpect(status().isOk());
+        mvc.perform(get(job).with(consultant)).andExpect(status().isOk());
+
+        mvc.perform(put(API + "/evidence/indicators/9101").param("siteId", "1").with(user(1000, "CORP"))
+                        .contentType("application/json").content("""
+                                {"valueText":"기업 담당자가 나중에 직접 입력한 내용"}
+                                """))
+                .andExpect(status().isOk());
+        mvc.perform(get(job + "/file").with(consultant)).andExpect(status().isNotFound());
+        mvc.perform(get(job + "/file").with(user(1000, "CORP"))).andExpect(status().isOk());
+        mvc.perform(get(API + "/reports/summary").param("orgId", "100").param("framework", "TNFD").param("scopeSiteId", "1")
+                        .with(consultant))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("REPORT_PRIVATE_EVIDENCE"));
     }
 
     @Test void consultantCannotApproveUnconfirmedOrOutOfScopeCandidatesOrOverwriteCompanyInput() throws Exception {
@@ -495,6 +582,40 @@ class DocAnalysisRetryIntegrationTest {
                 java.math.BigDecimal.class)).isEqualByComparingTo("1234.5678");
         assertThat(db.queryForObject("SELECT unit FROM evidence WHERE org_id=100 AND site_id=1 AND indicator_id=9101",
                 String.class)).isEqualTo("ha");
+    }
+
+    @Test void numericApprovalRequiresTheOcrUnitToMatchBeforeWritingEvidence() throws Exception {
+        assignments();
+        db.update("UPDATE indicator SET input_type='number' WHERE id=9101");
+        var d = document(100, 1, "DOCUMENT", "approval-ocr-unit");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"2025년 복원 면적 실측값 12 ha","statementKind":"DOCUMENTED",
+                 "source":"IMAGE","checkState":"IMAGE_ONLY","measurements":[{"kind":"ACTUAL","value":"12","unit":"ha"}]},
+                {"indicatorId":9101,"page":1,"quote":"2025년 복원 면적 실측값 12 m²","statementKind":"DOCUMENTED",
+                 "source":"IMAGE","checkState":"IMAGE_ONLY","measurements":[{"kind":"ACTUAL","value":"12","unit":"m²"}]}
+                """);
+        repo.enqueueOcr(id, 1);
+        var job = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        when(screening.ocrCheck(anyMap())).thenReturn(json.readTree("""
+                {"results":[{"ordinal":0,"checkState":"OCR_NUMBERS","regions":[[0.1,0.1,0.9,0.2]]},
+                  {"ordinal":1,"checkState":"OCR_MATCHED","quote":"2025년 복원 면적 실측값 12 m²",
+                    "measurements":[{"kind":"ACTUAL","value":"12","unit":"m²"}],"ranges":[],"statementKind":"DOCUMENTED"}]}
+                """));
+        ocr.complete(job.id(), new DocOcrService.Result(job.lease().toString(), true,
+                json.readTree("""
+                        [{"text":"2025년 복원 면적 실측값 12 m²","region":[0.1,0.1,0.9,0.2]}]
+                        """), null, 2));
+        String endpoint = API + "/analyses/" + id + "/candidates/";
+        var consultant = user(1001, "CONSULTANT");
+        mvc.perform(post(endpoint + "0/approve").with(consultant)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CANDIDATE_APPROVAL_BLOCKED"));
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=100 AND indicator_id=9101", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_evidence_source", Integer.class)).isZero();
+        assertThat(repo.candidates(id).get(0).approvedAt()).isNull();
+
+        mvc.perform(post(endpoint + "1/approve").with(consultant)).andExpect(status().isNoContent());
+        assertThat(db.queryForMap("SELECT value_num, unit FROM evidence WHERE org_id=100 AND site_id=1 AND indicator_id=9101"))
+                .containsEntry("value_num", new java.math.BigDecimal("12.0000")).containsEntry("unit", "m²");
     }
 
     private long approvalRun(Document d, String candidates) throws Exception {

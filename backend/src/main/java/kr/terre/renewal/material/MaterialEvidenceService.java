@@ -1,6 +1,9 @@
 package kr.terre.renewal.material;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import kr.terre.domain.evidence.application.EvidenceReportQueryService.EvidenceItem;
 import kr.terre.renewal.material.MaterialViews.EvidenceLink;
 import kr.terre.renewal.security.Actor;
 import org.springframework.stereotype.Service;
@@ -18,10 +21,16 @@ public class MaterialEvidenceService {
         public SourceKey key() { return new SourceKey(indicatorId, siteId, uploadId); }
     }
 
-    public List<Source> sources(Actor actor, long orgId, String framework) {
+    public List<Source> sources(Actor actor, long orgId, String framework, List<EvidenceItem> readableEvidence) {
         if (!actor.isStaff() && (!actor.isCorp() || actor.orgId() == null || actor.orgId() != orgId)) return List.of();
+        Set<SourceKey> shared = actor.isConsultant() ? readableEvidence.stream()
+                .filter(e -> "manual".equals(e.originKey()) && e.siteId() != null && e.uploadId() != null)
+                .map(e -> new SourceKey(e.indicatorId(), e.siteId(), e.uploadId()))
+                .collect(Collectors.toSet()) : Set.of();
         return repository.sources(orgId, framework, null).stream()
-                .filter(s -> MaterialAccess.canRead(actor, orgId, s.kind()))
+                .filter(s -> actor.isConsultant() ? "DOCUMENT".equals(s.kind())
+                        && shared.contains(new SourceKey(s.indicatorId(), s.siteId(), s.uploadId()))
+                        : MaterialAccess.canRead(actor, orgId, s.kind()))
                 .map(s -> new Source(s.indicatorId(), s.siteId(), s.uploadId(), s.materialId(), s.fileId(), s.revisionNo(), s.pageRef()))
                 .toList();
     }

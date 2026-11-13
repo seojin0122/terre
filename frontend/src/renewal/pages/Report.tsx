@@ -445,17 +445,19 @@ export function EvidenceLine({ e, siteView, indicatorId, framework }: { e: Indic
   const ui = useUI();
   const { me } = useAuth();
   const owner = evidenceOwner(e, siteView);
-  const documentUrl = me?.role === 'CORP' ? evidenceDocumentUrl(e) : null;
+  const documentUrl = me?.role === 'CORP' || me?.role === 'CONSULTANT' ? evidenceDocumentUrl(e) : null;
+  const useSharedDocument = me?.role === 'CONSULTANT' && documentUrl != null;
+  const value = e.valueText ?? (e.valueNum != null ? [e.valueNum, e.unit].filter(v => v != null && v !== '').join(' ') : null);
   const attachedUrl = me?.role === 'CORP' && e.uploadId != null
     ? `/evidence/files/${e.uploadId}?${documentReportUrl({ framework, indicatorId, siteId: e.siteId }).split('?')[1]}` : null;
   return (
     <div className="evd">
-      <div>{e.valueText ?? (e.fileName ? '(파일만 첨부)' : '')}
-        {e.fileName && <> · 파일: {e.uploadId ? <a href={`/api/v1/renewal/uploads/${e.uploadId}/file`} onClick={event => { event.preventDefault(); api.download(`/uploads/${e.uploadId}/file`, e.fileName ?? 'download').catch(ui.fail); }}>{e.fileName}</a> : e.fileName}</>}</div>
+      <div>{value ?? (e.fileName ? '(파일만 첨부)' : '')}
+        {e.fileName && <> · 파일: {e.uploadId && !useSharedDocument ? <a href={`/api/v1/renewal/uploads/${e.uploadId}/file`} onClick={event => { event.preventDefault(); api.download(`/uploads/${e.uploadId}/file`, e.fileName ?? 'download').catch(ui.fail); }}>{e.fileName}</a> : e.fileName}</>}</div>
       <Src source={`${owner ? owner + ' · ' : ''}${e.sourceLabel ?? ''}`} confidence={e.confidence} verification={e.verification} />
       {documentUrl && <Link className="linkbtn" to={documentUrl}>근거 문서 보기{e.pageRef ? ` · ${e.pageRef}` : ''}</Link>}
       {!documentUrl && attachedUrl && <Link className="linkbtn" to={attachedUrl}>첨부 문서 보기</Link>}
-      {e.uploadId != null && e.fileName && <FileAnalysisHistory uploadId={e.uploadId} fileName={e.fileName}
+      {!useSharedDocument && e.uploadId != null && e.fileName && <FileAnalysisHistory uploadId={e.uploadId} fileName={e.fileName}
         indicatorId={indicatorId} siteId={e.siteId} siteName={e.siteName} />}
     </div>
   );

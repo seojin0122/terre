@@ -17,6 +17,7 @@ import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +102,31 @@ public class MaterialRepository {
                 """ + CONSULTANT_DOCUMENT + " AND m.id = ? AND (?::bigint IS NULL OR p.id = ?)"
                 + (lock ? " FOR SHARE OF m, r, s, p, o, c" : ""),
                 MaterialRepository::head, userId, id, projectId, projectId).stream().findFirst();
+    }
+
+    public boolean canReadApprovedEvidence(long userId, long orgId, long siteId, long indicatorId, long uploadId,
+                                           OffsetDateTime evidenceUpdatedAt) {
+        // 승인과 근거를 같은 트랜잭션에서 기록한다. 이후 직접 수정한 값과 과거 내보내기는 승인 권한을 승계하지 않는다.
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1
+                """ + CONSULTANT_DOCUMENT + """
+                AND m.org_id = ? AND m.site_id = ?
+                AND EXISTS (
+                    SELECT 1 FROM rnw_material_file f
+                    JOIN upload u ON u.id = f.upload_id AND u.org_id = m.org_id
+                    JOIN rnw_evidence_source src ON src.material_file_id = f.id AND src.upload_id = u.id
+                    JOIN evidence e ON e.org_id = src.org_id AND e.site_id = src.site_key
+                        AND e.indicator_id = src.indicator_id AND e.upload_id = src.upload_id AND e.origin_key = 'manual'
+                    JOIN rnw_doc_analysis a ON a.file_id = f.id AND a.material_id = m.id
+                        AND a.org_id = e.org_id AND a.site_id = e.site_id AND a.consultant_project_id = p.id
+                    JOIN rnw_doc_analysis_candidate approved ON approved.analysis_id = a.id
+                        AND approved.indicator_id = e.indicator_id AND approved.approved_by = a.requested_by
+                        AND approved.approved_at = e.updated_at
+                    WHERE f.revision_id = r.id AND f.role = 'ORIGINAL' AND f.mime = 'application/pdf'
+                        AND src.org_id = m.org_id AND src.site_key = m.site_id AND src.indicator_id = ?
+                        AND src.upload_id = ? AND e.updated_at = ?
+                ))
+                """, Boolean.class, userId, orgId, siteId, indicatorId, uploadId, evidenceUpdatedAt));
     }
 
     public List<MaterialHead> consultantDocumentsAtSite(long userId, long siteId) {

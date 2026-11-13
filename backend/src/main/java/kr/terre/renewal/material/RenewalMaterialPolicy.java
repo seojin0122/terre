@@ -4,13 +4,24 @@ import kr.terre.global.security.actor.Actor;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview.Source;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /** Native upload/AI entry points consult the same private-material policy as the renewal library. */
 @Component
 public class RenewalMaterialPolicy {
     private final JdbcTemplate db;
-    public RenewalMaterialPolicy(JdbcTemplate db){this.db=db;}
+    private final MaterialRepository documents;
+
+    public RenewalMaterialPolicy(JdbcTemplate db, MaterialRepository documents) {
+        this.db = db;
+        this.documents = documents;
+    }
+
+    public boolean canReadApprovedEvidence(Actor actor, long orgId, long siteId, long indicatorId, long uploadId,
+                                           OffsetDateTime evidenceUpdatedAt) {
+        return documents.canReadApprovedEvidence(actor.memberId(), orgId, siteId, indicatorId, uploadId, evidenceUpdatedAt);
+    }
     public record Info(long orgId,long siteId,String kind,boolean archived,boolean deletedSite){}
     public List<Info> of(long uploadId){
         return db.query("""

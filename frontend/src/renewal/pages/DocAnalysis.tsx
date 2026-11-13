@@ -239,7 +239,7 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
   const heading = quote.replace(/^[\s○●□■▣◦·\-–]+/, '').startsWith(label.slice(0, 24)) ? `${c.page}쪽 인용` : label;
   const canApprove = ['SUCCEEDED', 'PARTIAL'].includes(d.brief.status) && c.statementKind === 'DOCUMENTED' && !!quote && c.quote.length <= 5000
     && d.pages.some(p => p.page === c.page && p.ai === 'DONE') && !!def?.siteScoped
-    && (['TEXT_MATCHED', 'OCR_MATCHED'].includes(c.checkState) || (c.checkState === 'OCR_NUMBERS' && def.inputType === 'number'))
+    && ['TEXT_MATCHED', 'OCR_MATCHED'].includes(c.checkState)
     && (def.inputType !== 'number' || (validEvidenceNumber(draft?.number ?? '') && c.measurements.length === 1
       && c.measurements[0].kind === 'ACTUAL' && (c.measurements[0].unit?.length ?? 0) <= 30));
   const importDraft = async () => {

@@ -479,6 +479,33 @@ test('컨설턴트는 문서 기업의 공시 기준으로 기존 분석을 요�
   assert.deepEqual(h.navigations, ['/analyses/401']);
 });
 
+test('컨설턴트는 보고서의 승인 출처를 공유 문서에서 열고 일반 첨부 경로는 사용하지 않는다', () => {
+  const e = evidence({ materialId: 21, materialFileId: 31, materialRevisionNo: 1, pageRef: '12쪽',
+    valueText: null, valueNum: 12, unit: 'm²' });
+  const h = harness(components.EvidenceLine, { e, siteView: true, indicatorId: 81, framework: 'TNFD' }, { me: consultant });
+  assert.match(text(h.tree), /12 m²/);
+  const links = nodes(h.tree).map(n => n.props?.to ?? n.props?.href).filter(Boolean);
+  assert.ok(links.includes('/materials/21?revision=1&file=31&page=12#file-31'));
+  assert.ok(!links.some(link => link.includes('/uploads/')));
+  assert.ok(!text(h.tree).includes('분석 이력'));
+});
+
+test('숫자만 OCR과 일치한 후보는 컨설턴트가 승인할 수 없다', async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+  h.reply('/analyses/401', {
+    brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 2, pagesFailed: 0 }),
+    candidates: [{ ordinal: 0, indicatorId: 10, page: 1, quote: '복원 면적 12 ha', statementKind: 'DOCUMENTED',
+      source: 'IMAGE', checkState: 'OCR_NUMBERS', reviewNotes: [], ranges: [], regions: [], dismissed: false,
+      measurements: [{ kind: 'ACTUAL', metric: '복원 면적', value: '12', unit: 'ha' }] }],
+    indicators: [{ id: 10, name: '복원 면적', inputType: 'number', siteScoped: true }],
+    pages: [{ page: 1, kind: 'SCAN', ai: 'DONE', ocr: 'DONE' }], units: [],
+  });
+  await h.settle();
+  assert.match(text(h.tree), /숫자는 글자 인식과 대조됨/);
+  assert.ok(!nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'));
+  assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+});
+
 test('컨설턴트는 원문 후보를 확인한 뒤 승인하고 서버의 승인 상태를 다시 읽는다', async () => {
   const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
   const c = { ordinal: 0, indicatorId: 10, page: 1, quote: '복원 조치를 실시했다', statementKind: 'DOCUMENTED',
