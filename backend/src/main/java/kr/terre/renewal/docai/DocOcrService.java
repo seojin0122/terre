@@ -123,7 +123,7 @@ public class DocOcrService {
                 .filter(c -> c.page() == page && "IMAGE".equals(c.source())).toList();
         if (cands.isEmpty()) return;
         if (run.consultantRequested() && !repo.stillAuthorized(run)) {
-            cands.forEach(c -> repo.updateCheck(analysisId, c.ordinal(), "OCR_FAILED", null, null, null));
+            repo.failPendingOcrChecks(analysisId, page);
             return;
         }
         Optional<String> blocks = repo.ocrBlocks(analysisId, page);
@@ -149,20 +149,22 @@ public class DocOcrService {
         try {
             JsonNode r = screening.ocrCheck(Map.of("page", page, "candidates", items, "blocks", json.readTree(blocks.get()),
                     "indicators", json.readTree(run.indicatorDefs()), "framework", run.framework()));
-            for (JsonNode x : r.path("results")) {
-                int ordinal = x.path("ordinal").asInt();
-                repo.updateCheck(analysisId, ordinal, x.path("checkState").asString(),
-                        x.path("regions").isArray() ? json.writeValueAsString(x.path("regions")) : null,
-                        DocAnalysisService.text(x.get("ocrReading")),
-                        x.path("reviewNotes").isArray() ? json.writeValueAsString(x.path("reviewNotes")) : null);
-                if ("OCR_MATCHED".equals(x.path("checkState").asString()) && x.has("quote")) {
-                    repo.updateVerified(analysisId, ordinal, DocAnalysisService.text(x.get("quote")),
-                            x.path("measurements").isArray() ? json.writeValueAsString(x.path("measurements")) : null,
-                            x.path("ranges").isArray() ? json.writeValueAsString(x.path("ranges")) : null,
-                            DocAnalysisService.text(x.get("period")), DocAnalysisService.text(x.get("scope")),
-                            DocAnalysisService.text(x.get("statementKind")));
+            repo.saveOcrChecks(run, page, () -> {
+                for (JsonNode x : r.path("results")) {
+                    int ordinal = x.path("ordinal").asInt();
+                    repo.updateCheck(analysisId, ordinal, x.path("checkState").asString(),
+                            x.path("regions").isArray() ? json.writeValueAsString(x.path("regions")) : null,
+                            DocAnalysisService.text(x.get("ocrReading")),
+                            x.path("reviewNotes").isArray() ? json.writeValueAsString(x.path("reviewNotes")) : null);
+                    if ("OCR_MATCHED".equals(x.path("checkState").asString()) && x.has("quote")) {
+                        repo.updateVerified(analysisId, ordinal, DocAnalysisService.text(x.get("quote")),
+                                x.path("measurements").isArray() ? json.writeValueAsString(x.path("measurements")) : null,
+                                x.path("ranges").isArray() ? json.writeValueAsString(x.path("ranges")) : null,
+                                DocAnalysisService.text(x.get("period")), DocAnalysisService.text(x.get("scope")),
+                                DocAnalysisService.text(x.get("statementKind")));
+                    }
                 }
-            }
+            });
         } catch (DocScreeningClient.ScreeningFailure f) {
             log.warn("글자 대조 실패 실행={} 쪽={} 코드={}", analysisId, page, f.code);
         }

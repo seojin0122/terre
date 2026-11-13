@@ -90,9 +90,9 @@ public class MaterialRepository {
         return consultantDocument(userId, id, projectId, false);
     }
 
-    /** 요청 저장까지 공유 해제·새 판 전환·담당 변경과 순서를 맞춘다. */
-    public Optional<MaterialHead> consultantDocumentForRequest(long userId, long id) {
-        return consultantDocument(userId, id, null, true);
+    /** 요청·결과 저장까지 공유 해제·새 판 전환·담당 변경과 순서를 맞춘다. */
+    public Optional<MaterialHead> lockConsultantDocument(long userId, long id, Long projectId) {
+        return consultantDocument(userId, id, projectId, true);
     }
 
     private Optional<MaterialHead> consultantDocument(long userId, long id, Long projectId, boolean lock) {

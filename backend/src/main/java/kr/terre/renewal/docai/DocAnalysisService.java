@@ -89,7 +89,7 @@ public class DocAnalysisService {
     @Transactional
     public DocAnalysisViews.Detail request(Actor actor, long materialId, RequestBody req) {
         var head = actor.isConsultant()
-                ? materials.consultantDocumentForRequest(actor.userId(), materialId).orElseThrow(DocAnalysisService::missingDocument)
+                ? materials.lockConsultantDocument(actor.userId(), materialId, null).orElseThrow(DocAnalysisService::missingDocument)
                 : requestable(actor, materialId);
         Long projectId = actor.isConsultant() ? materials.consultantProject(head.currentRevisionId()) : null;
         if (actor.isConsultant() && projectId == null) throw missingDocument();
@@ -363,7 +363,9 @@ public class DocAnalysisService {
         Run run = readable(actor, id);
         if (run.pageCount() != null && (page < 1 || page > run.pageCount())) throw new ApiException(HttpStatus.NOT_FOUND, "없는 쪽입니다");
         try {
-            return screening.render(screening.relative(run.storagePath()), run.fileSha256(), page, 1600);
+            byte[] image = screening.render(screening.relative(run.storagePath()), run.fileSha256(), page, 1600);
+            if (actor.isConsultant() && !repo.stillAuthorized(run)) throw missingDocument();
+            return image;
         } catch (DocScreeningClient.ScreeningFailure f) {
             if ("SOURCE_CHANGED".equals(f.code)) throw new ApiException(HttpStatus.NOT_FOUND, "SOURCE_CHANGED", "분석한 뒤 원본이 바뀌었거나 없어졌습니다");
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "쪽 그림을 만들지 못했습니다");

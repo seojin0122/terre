@@ -39,6 +39,7 @@ class DocAnalysisRetryIntegrationTest {
     @Autowired RenewalProperties properties;
     @Autowired ObjectMapper json;
     @Autowired MockMvc mvc;
+    @Autowired kr.terre.renewal.material.MaterialController materialController;
     @Autowired kr.terre.global.storage.AttachmentStore files;
     @MockitoBean TokenStore tokens;
     @MockitoBean DocScreeningClient screening;
@@ -293,9 +294,94 @@ class DocAnalysisRetryIntegrationTest {
         repo.enqueueOcr(id, 2);
         share(document, null).andExpect(status().isOk());
         assertThat(repo.ocrSource(leased.id(), leased.lease())).isEmpty();
+        assertThatThrownBy(() -> ocr.complete(leased.id(), new DocOcrService.Result(
+                leased.lease().toString(), true, json.readTree("[{\"text\":\"late OCR\"}]"), null, 2)))
+                .isInstanceOfSatisfying(kr.terre.renewal.common.ApiException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+        assertThat(repo.ocrBlocks(id, 1)).isEmpty();
+        assertThat(db.queryForObject("SELECT error_code FROM rnw_doc_ocr_job WHERE id=?", String.class, leased.id()))
+                .isEqualTo("DOCUMENT_ACCESS_REVOKED");
         assertThat(repo.claimOcr(UUID.randomUUID(), 600)).isEmpty();
         assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE analysis_id=? AND page=2", String.class, id))
                 .isEqualTo("FAILED");
+    }
+
+    @Test void revokingAssignmentWhileTheModelRunsDiscardsLateCandidatesAndFacts() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "late-model");
+        share(d, 10L).andExpect(status().isOk());
+        request(d, d.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, d.material());
+        inspection("late-model");
+        when(screening.unit(anyMap())).thenAnswer(call -> {
+            db.update("UPDATE customer_project SET created_by=1002 WHERE id=10");
+            return json.readTree("""
+                    {"status":"DONE","facts":{"text":"late facts"},"candidates":[{"indicatorId":9101,"page":1,"quote":"late candidate"}]}
+                    """);
+        });
+        var worker = worker();
+        worker.tick();
+        worker.tick();
+        assertThat(repo.run(id).orElseThrow().errorCode()).isEqualTo("DOCUMENT_ACCESS_REVOKED");
+        assertThat(repo.candidates(id)).isEmpty();
+        assertThat(repo.nextUnit(id)).get().extracting(DocAnalysisRepository.Unit::facts).isNull();
+        mvc.perform(get(API + "/analyses/" + id).with(user(1001, "CONSULTANT"))).andExpect(status().isNotFound());
+    }
+
+    @Test void rawPdfStreamRechecksBeforeSendingBytes() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "late-stream");
+        share(d, 10L).andExpect(status().isOk());
+        var stored = files.save(100, "pdf", new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}));
+        db.update("UPDATE rnw_material_file SET storage_path=? WHERE id=?", stored.storagePath(), d.file());
+        var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("synthetic")
+                .header("alg", "none").subject("1001").build();
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        var previous = security.getAuthentication();
+        try {
+            security.setAuthentication(new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt));
+            var stream = materialController.content(d.file(), false).getBody();
+            share(d, null).andExpect(status().isOk());
+            var bytes = new java.io.ByteArrayOutputStream();
+            assertThatThrownBy(() -> stream.writeTo(bytes)).isInstanceOfSatisfying(kr.terre.renewal.common.ApiException.class,
+                    e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.NOT_FOUND));
+            assertThat(bytes.toByteArray()).isEmpty();
+        } finally {
+            security.setAuthentication(previous);
+        }
+    }
+
+    @Test void revokingWhileRenderingOrCheckingOcrDoesNotExposeThePageOrReplaceExistingEvidence() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "late-review");
+        share(d, 10L).andExpect(status().isOk());
+        request(d, d.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, d.material());
+        inspection("late-review");
+        when(screening.unit(anyMap())).thenReturn(json.readTree("""
+                {"status":"DONE","candidates":[{"indicatorId":9101,"page":1,"source":"IMAGE","quote":"previous evidence"}]}
+                """));
+        var worker = withoutOcr();
+        worker.tick(); worker.tick(); worker.tick();
+        repo.enqueueOcr(id, 1);
+        var job = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        when(screening.ocrCheck(anyMap())).thenAnswer(call -> {
+            share(d, null).andExpect(status().isOk());
+            return json.readTree("""
+                    {"results":[{"ordinal":0,"checkState":"OCR_MATCHED","quote":"late replacement"}]}
+                    """);
+        });
+        ocr.complete(job.id(), new DocOcrService.Result(job.lease().toString(), true, json.createArrayNode(), null, 2));
+        var candidate = repo.candidates(id).get(0);
+        assertThat(candidate.quote()).isEqualTo("previous evidence");
+        assertThat(candidate.checkState()).isEqualTo("OCR_FAILED");
+        share(d, 10L).andExpect(status().isOk());
+        when(screening.render(eq("late-review.pdf"), anyString(), eq(1), eq(1600))).thenAnswer(call -> {
+            share(d, null).andExpect(status().isOk());
+            return new byte[]{1, 2, 3};
+        });
+        mvc.perform(get(API + "/analyses/" + id + "/pages/1").with(user(1001, "CONSULTANT")))
+                .andExpect(status().isNotFound());
     }
 
     @Test void failingOldInspectionYieldsToNewDocumentAndQueuedOcrReconciliation() {

@@ -31,6 +31,12 @@ public class DocAnalysisRepository {
 
     /** 이 작업자가 아직 실행을 맡고 있으면 실행 행을 잠근다(같은 트랜잭션 안에서만 쓴다) */
     private boolean lockHeld(long id, UUID token) {
+        var run = run(id).orElse(null);
+        if (run == null) return false;
+        if (!authorized(run, true)) {
+            fail(id, token, "FAILED", "DOCUMENT_ACCESS_REVOKED");
+            return false;
+        }
         return !db.query("SELECT id FROM rnw_doc_analysis WHERE id = ? AND lease_token = ? AND lease_until > now() FOR UPDATE",
                 (rs, i) -> rs.getLong(1), id, token).isEmpty();
     }
@@ -97,10 +103,16 @@ public class DocAnalysisRepository {
     }
 
     boolean stillAuthorized(Run run) {
+        return authorized(run, false);
+    }
+
+    private boolean authorized(Run run, boolean lock) {
         if (!run.consultantRequested()) return true;
         if (run.requestedBy() == null || run.consultantProjectId() == null) return false;
-        return materials.consultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId())
-                .filter(m -> m.currentRevisionId() == run.revisionId()).isPresent();
+        var document = lock
+                ? materials.lockConsultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId())
+                : materials.consultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId());
+        return document.filter(m -> m.currentRevisionId() == run.revisionId()).isPresent();
     }
 
     public Optional<Long> sameRun(long fileId, String defsHash, String version) {
@@ -453,12 +465,37 @@ public class DocAnalysisRepository {
 
     /** OCR 결과 저장. 임대가 맞을 때만(늦게 온 결과는 버린다). @return 저장한 작업의 실행 번호 · 쪽 */
     public Optional<long[]> completeOcr(long jobId, UUID lease, boolean ok, String blocksJson, String errorCode, Integer ms) {
-        List<long[]> r = db.query("""
-                UPDATE rnw_doc_ocr_job SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?, finished_at = now(), lease_until = now()
-                 WHERE id = ? AND lease_token = ? AND status = 'RUNNING' RETURNING analysis_id, page""",
-                (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, ok ? "DONE" : "FAILED", ok ? blocksJson : null, errorCode, ms, jobId, lease);
-        r.forEach(x -> db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", ok ? "DONE" : "FAILED", x[0], (int) x[1]));
-        return r.stream().findFirst();
+        return tx.execute(st -> {
+            var run = db.query("SELECT analysis_id FROM rnw_doc_ocr_job WHERE id = ? AND lease_token = ? AND status = 'RUNNING'",
+                    (rs, i) -> rs.getLong(1), jobId, lease).stream().findFirst().flatMap(this::run);
+            if (run.isEmpty()) return Optional.empty();
+            boolean allowed = authorized(run.get(), true);
+            boolean accepted = ok && allowed;
+            String state = accepted ? "DONE" : "FAILED";
+            var saved = db.query("""
+                    UPDATE rnw_doc_ocr_job SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?, finished_at = now(), lease_until = now()
+                     WHERE id = ? AND lease_token = ? AND status = 'RUNNING' RETURNING analysis_id, page""",
+                    (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, state, accepted ? blocksJson : null,
+                    allowed ? errorCode : "DOCUMENT_ACCESS_REVOKED", ms, jobId, lease).stream().findFirst();
+            saved.ifPresent(x -> {
+                db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", state, x[0], (int) x[1]);
+                if (!allowed) failPendingOcrChecks(x[0], (int) x[1]);
+            });
+            return allowed ? saved : Optional.empty();
+        });
+    }
+
+    void saveOcrChecks(Run run, int page, Runnable save) {
+        tx.executeWithoutResult(st -> {
+            if (authorized(run, true)) save.run();
+            else failPendingOcrChecks(run.id(), page);
+        });
+    }
+
+    void failPendingOcrChecks(long id, int page) {
+        db.update("""
+                UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                 WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'""", id, page);
     }
 
     /** 글자 인식은 끝났는데 그 쪽 그림 후보가 아직 '대조 전'인 쪽(대조할 때 분석 서비스가 잠시 꺼져 있었던 경우) */
