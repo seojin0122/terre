@@ -48,8 +48,9 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
       ? [...prev.speciesFieldsByRole[role], key] : prev.speciesFieldsByRole[role].filter(v => v !== key) },
   }));
   const reset = () => { setForm(editable(saved)); setLimit(String(saved.freeIssueLimit)); };
-  // 기본 표시 항목(종 번호 · 국명 · 학명 · 분류군). 원본(source.) 항목은 필요할 때만 더한다
+  // 기본 표시 항목(종 번호 · 국명 · 학명 · 분류군). 원본(source.) 항목은 필요할 때만 더한다. '초기화'는 그 역할을 이 항목으로 되돌린다(이미 같으면 막는다)
   const baseFields = saved.availableSpeciesFields.filter(f => !f.key.startsWith('source.')).map(f => f.key);
+  const isBase = (keys: string[]) => keys.length === baseFields.length && baseFields.every(k => keys.includes(k));
   const save = async () => {
     if (!/^\d+$/.test(limit) || Number(limit) > 1000) return ui.toast('무료 이슈 수를 0부터 1,000까지의 정수로 입력하세요');
     if (!form.freeIssueGroups.length) return ui.toast('무료 열람 그룹을 하나 이상 선택하세요');
@@ -95,7 +96,8 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
       <table className="tbl admin-table settings-matrix">
         <thead><tr><th>표시 항목</th>{ROLES.map(role => <th key={role.key} className="c">
           <span>{role.label}</span><small>{form.speciesFieldsByRole[role.key].length}개 선택</small>
-          <button type="button" className="linkbtn" disabled={busy} onClick={() => setForm(prev => ({ ...prev, speciesFieldsByRole: { ...prev.speciesFieldsByRole, [role.key]: [...baseFields] } }))}>기본 {baseFields.length}개로</button>
+          <button type="button" className="mini" disabled={busy || isBase(form.speciesFieldsByRole[role.key])}
+            onClick={() => setForm(prev => ({ ...prev, speciesFieldsByRole: { ...prev.speciesFieldsByRole, [role.key]: [...baseFields] } }))}>초기화</button>
         </th>)}</tr></thead>
         <tbody>
           {[{ title: '기본 항목', fields: saved.availableSpeciesFields.filter(f => !f.key.startsWith('source.')) },
