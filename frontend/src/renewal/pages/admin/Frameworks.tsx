@@ -20,7 +20,7 @@ export function AdminFrameworks() {
     nextSort={rows.reduce((n, f) => Math.max(n, f.sort), 0) + 1} onDone={frameworks.reload} />);
   return (
     <div className="page admin-frameworks">
-      <PageHead title="공시 기준" desc="보고서와 첫 설정에서 고를 수 있는 공시 기준입니다. 근거항목은 컨설팅팀 대조표로 들어옵니다."
+      <PageHead title="공시 기준"
         right={<button className="primary sm" onClick={() => edit()}>+ 공시 기준 등록</button>} />
       <section className="card">
         {rows.length === 0 ? <Empty icon="file" title="등록된 공시 기준이 없습니다" action={<button className="primary sm" onClick={() => edit()}>공시 기준 등록</button>} /> : <>
@@ -36,7 +36,7 @@ export function AdminFrameworks() {
                 <td className="r"><button className="row-open" onClick={() => edit(f)} aria-label={`${f.code} 수정`}>수정</button></td>
               </tr>))}</tbody>
           </table>
-          <p className="admin-note admin-note-after">근거항목이 없는 공시 기준은 기업 담당자의 선택 목록에 보이지 않습니다. 근거항목은 <Link className="linkbtn" to="/admin/tables">활동유형 · 대조표 관리</Link>에서 컨설팅팀 대조표로 넣습니다.</p>
+          <p className="admin-note admin-note-after">근거항목이 없는 공시 기준은 기업 담당자에게 보이지 않습니다. 근거항목은 <Link className="linkbtn" to="/admin/tables">활동유형 · 대조표 관리</Link>에서 넣습니다.</p>
         </>}
       </section>
     </div>
@@ -63,7 +63,7 @@ function FrameworkModal({ row, nextSort, onDone }: { row?: FrameworkRow; nextSor
   return (
     <>
       <h3>{row ? '공시 기준 수정' : '공시 기준 등록'}</h3>
-      {!row && <p className="s">코드는 등록한 뒤 바꿀 수 없습니다. 새 기준의 근거항목을 읽어 들이는 규칙은 개발팀이 추가해야 합니다.</p>}
+      {!row && <p className="s">코드는 등록한 뒤 바꿀 수 없습니다.</p>}
       <div className="form-stack">
         <div className="field"><label htmlFor="fwCode">코드</label><input className="inp" id="fwCode" maxLength={20} disabled={!!row} placeholder="예: ISSB_S2" value={code} onChange={e => setCode(e.target.value)} /></div>
         <div className="field"><label htmlFor="fwName">이름</label><input className="inp" id="fwName" maxLength={100} placeholder="예: ISSB S2 기후 관련 공시" value={name} onChange={e => setName(e.target.value)} /></div>

@@ -24,7 +24,7 @@ export function AdminUploads() {
   const failed = data.filter(u => !u.saved).length;
   return (
     <div className="page">
-      <PageHead title="업로드 현황" desc="컨설턴트와 관리자의 최근 파일 등록 기록을 최대 500건 표시합니다. 파일별 저장 여부와 처리 결과를 확인할 수 있습니다." />
+      <PageHead title="업로드 현황" desc="최근 500건까지 보입니다." />
       <section className="card">
         <div className="card-h"><h2>등록 기록 <small>총 {data.length}건{failed ? `, 미저장 ${failed}건` : ''}</small></h2></div>
         {data.length === 0 ? <Empty icon="file" title="파일 등록 기록이 없습니다" desc="종 관측 기록, 대조표 또는 지도 레이어를 등록하면 이력을 확인할 수 있습니다." />

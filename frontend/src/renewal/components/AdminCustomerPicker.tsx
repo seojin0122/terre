@@ -34,7 +34,7 @@ export function AdminCustomerBar({ all = false, page = false }: { all?: boolean;
           {!known && <option value={selected ?? ''}>찾을 수 없는 고객사</option>}
           {customers.data?.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
         </select>
-        {prompt && <p>고른 기업의 지도 · 진단 · 액션 · 보고서를 기업 담당자가 보는 모습 그대로 보여 줍니다. 입력과 진단 실행은 기업 담당자만 할 수 있습니다.</p>}
+        {prompt && <p>고른 기업의 화면을 보기 전용으로 엽니다.</p>}
         {customers.error && <p role="alert">고객사 목록을 불러오지 못했습니다. <button className="linkbtn" type="button" onClick={customers.reload}>다시 시도</button></p>}
       </div>
     </div>

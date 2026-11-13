@@ -17,7 +17,7 @@ export function AdminMaterials() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="page material-page">
-      <PageHead title="고객사 사후환경영향조사" desc="고객사가 사업장 문서로 등록한 사후환경영향조사의 원본과 요약표를 읽기 전용으로 봅니다." />
+      <PageHead title="고객사 사후환경영향조사" />
       <section className="card">
         <div className="card-h"><h2>등록 자료 <small>· {data.length}건</small></h2></div>
         {data.length === 0 ? <Empty icon="file" title="등록된 자료가 없습니다" desc="" /> : (

@@ -72,7 +72,7 @@ function Overview() {
   );
   if (noCustomer) return (
     <div className="card-head"><h1>사업장</h1>
-      <p>고객사를 고르면 그 기업의 사업장이 여기에 나옵니다. 고르기 전에도 지도에서 시군구나 읍면동을 선택해 지역 자연 현황을 볼 수 있습니다.</p></div>
+      <p>고객사를 고르면 그 기업의 사업장이 나옵니다.</p></div>
   );
   return (
     <>

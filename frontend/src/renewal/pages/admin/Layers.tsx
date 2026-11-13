@@ -28,7 +28,7 @@ export function AdminLayers() {
   const sorted = [...data].sort((a, b) => a.sort - b.sort);
   return (
     <div className="page layers-page">
-      <PageHead title="레이어 설정" desc="보호지역 레이어의 공개 여부와 표시 방식을 정합니다. 공개한 레이어만 지도, 지역 요약, 사업장 반경 집계와 민감지역 판정에 쓰입니다. 행정경계와 고도는 따로 있는 기본 레이어입니다."
+      <PageHead title="레이어 설정" desc="공개한 레이어만 지도, 지역 요약, 반경 집계와 민감지역 판정에 쓰입니다."
         right={<button className="primary sm" onClick={add}>+ 레이어 등록</button>} />
       <section className="card">
         <div className="card-h"><h2>레이어 <small>· {data.length}개 · 공개 {data.filter(l => l.isPublic).length}개</small></h2></div>
@@ -104,7 +104,7 @@ function NewLayer({ onDone, nextSort }: { onDone: () => void; nextSort: number }
     try {
       const r = await api.upload<LayerRow>('/admin/layers', form);
       ui.closeModal();
-      ui.toast(`${r.name} 레이어를 등록했습니다(도형 ${r.features.toLocaleString()}개, 비공개). 내용을 확인한 뒤 공개로 바꾸세요`);
+      ui.toast(`${r.name} 레이어를 비공개로 등록했습니다`);
       onDone();
     } catch (e) { ui.fail(e); } finally { setBusy(false); }
   };

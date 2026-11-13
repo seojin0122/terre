@@ -33,7 +33,7 @@ export function Projects() {
   return (<>
     {admin && <AdminCustomerBar all page />}
     <div className="page projects-page">
-      <PageHead title="고객 프로젝트" desc="실행 계약 중인 고객사의 대상지별 종 관측 기록과, 기업 담당자가 보낸 문의를 봅니다."
+      <PageHead title="고객 프로젝트"
         right={tab === 'projects' && <button className="primary sm" onClick={add}>+ 프로젝트 등록</button>} />
       <div className="tabs admin-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'projects'} className={tab === 'projects' ? 'on' : ''} onClick={() => setTab('projects')}>프로젝트 <span className="num">{projects.length}</span></button>
@@ -51,7 +51,7 @@ function ProjectList({ projects, filtered, onAdd }: { projects: Project[]; filte
   const [sp] = useSearchParams();
   const orgQ = sp.get('org') ? `?org=${sp.get('org')}` : '';
   if (!projects.length) return <section className="card"><Empty icon="file" title={filtered ? '이 고객사의 프로젝트가 없습니다' : '등록된 프로젝트가 없습니다'}
-    desc="고객사와 대상지(읍면동)를 고르고 시작월을 정해 프로젝트를 등록하세요." action={<button className="primary sm" onClick={onAdd}>프로젝트 등록</button>} /></section>;
+    action={<button className="primary sm" onClick={onAdd}>프로젝트 등록</button>} /></section>;
   return (
     <section className="card">
       <table className="tbl admin-table project-table">
@@ -67,7 +67,6 @@ function ProjectList({ projects, filtered, onAdd }: { projects: Project[]; filte
           </tr>
         ))}</tbody>
       </table>
-      <p className="admin-note admin-note-after">'가장 최근 관측'은 올린 관측 기록에 적힌 관측일 가운데 가장 최근 달입니다. 기록을 올린 날과 다를 수 있습니다.</p>
     </section>
   );
 }

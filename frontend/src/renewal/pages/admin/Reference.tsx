@@ -27,7 +27,7 @@ export function AdminReference() {
   if (!status.data) return <Loading error={status.error} />;
   return (
     <div className="page reference-page">
-      <PageHead title="기준 자료" desc="서비스가 쓰는 기준 자료의 출처 · 버전 · 적용 시점입니다. 새 자료를 적용해도 이미 한 진단과 내보낸 보고서는 그대로 남습니다." />
+      <PageHead title="기준 자료" desc="새 자료를 적용해도 이미 한 진단과 내보낸 보고서는 그대로 남습니다." />
       {GROUPS.map(g => (
         <section key={g.key} className="card">
           <div className="card-h"><h2>{g.title}</h2></div>

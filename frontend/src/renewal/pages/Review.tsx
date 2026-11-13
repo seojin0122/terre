@@ -48,7 +48,7 @@ export function Review() {
   const bulk = (to: CandidateStatus) => ui.openModal(<ReviewModal ids={picked} to={to} onDone={() => { setChecked(new Set()); reload(); }} />);
   return (
     <div className="page">
-      <PageHead title="종 후보 근거 검토" desc="공개 관측 자료와 고객 문서에서 찾은 종 후보를 검토합니다. 승인한 종은 같은 읍면동 사업장의 다음 진단에서 관측 종과 일치하면 Verified로 표시되며, 위치 민감도와 확인 우선 그룹은 바뀌지 않습니다." />
+      <PageHead title="종 후보 근거 검토" desc="승인한 종은 같은 읍면동 사업장의 다음 진단에서 Verified로 표시됩니다. 위치 민감도와 확인 우선 그룹은 바뀌지 않습니다." />
       <ExtractCard projects={projects.data ?? []} onDone={reload} />
       <section className="card">
         <div className="card-h">

@@ -20,6 +20,12 @@ interface AdminOrg { id: number; name: string; plan: string; contractStatus: str
 const STATUS_NAME: Record<string, string> = { PENDING: '승인 대기', ACTIVE: '사용 중', DISABLED: '정지' };
 const STATUS_DOT: Record<string, string> = { PENDING: 'can', ACTIVE: 'done', DISABLED: 'open' };
 const CONTRACT_NAME: Record<string, string> = { NONE: '계약 없음', ACTIVE: '실행 계약 중', ENDED: '계약 종료' };
+/** '(으)로' 대신 앞말 받침에 맞는 조사를 붙인다(받침이 없거나 ㄹ이면 '로') */
+const withRo = (word: string) => {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  const final = code >= 0 && code <= 11171 ? code % 28 : 0;
+  return `${word}${final === 0 || final === 8 ? '로' : '으로'}`;
+};
 const ROLES: [string, string][] = [['', '전체'], ['CORP', ROLE_NAME.CORP], ['CONSULTANT', ROLE_NAME.CONSULTANT], ['ADMIN', ROLE_NAME.ADMIN]];
 const has = (q: string, ...values: (string | null)[]) => !q || values.some(v => v?.toLocaleLowerCase().includes(q));
 
@@ -32,7 +38,7 @@ export function AdminUsers() {
   const setTab = (t: 'users' | 'orgs') => setSp(p => { if (t === 'orgs') p.set('tab', 'orgs'); else p.delete('tab'); return p; }, { replace: true });
   return (
     <div className="page admin-users">
-      <PageHead title="계정 관리" desc="가입 승인, 역할(기업 담당자 · 컨설턴트 · 시스템 관리자), 계정 정지와 기업별 실행 계약 · 플랜을 관리합니다. 바꾼 내용은 그 계정의 다음 요청부터 적용됩니다." />
+      <PageHead title="계정 관리" />
       <div className="tabs admin-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'users'} className={tab === 'users' ? 'on' : ''} onClick={() => setTab('users')}>계정 <span className="num">{users.data?.length ?? ''}</span></button>
         <button role="tab" aria-selected={tab === 'orgs'} className={tab === 'orgs' ? 'on' : ''} onClick={() => setTab('orgs')}>기업 계약 · 플랜 <span className="num">{orgs.data?.length ?? ''}</span></button>
@@ -58,7 +64,7 @@ function Accounts({ list, error, reload }: { list: AdminUser[] | null; error: st
   const changeRole = (u: AdminUser, next: string) => ask(
     `${u.name}의 역할을 바꿀까요?`,
     `${ROLE_NAME[u.role]} → ${ROLE_NAME[next]}. 메뉴와 볼 수 있는 자료가 바뀌며, 그 계정의 다음 요청부터 적용됩니다.`,
-    '역할 바꾸기', () => put(u, { role: next }, `${u.name}의 역할을 ${ROLE_NAME[next]}(으)로 바꿨습니다`));
+    '역할 바꾸기', () => put(u, { role: next }, `${u.name}의 역할을 ${withRo(ROLE_NAME[next])} 바꿨습니다`));
   const pending = list.filter(u => u.status === 'PENDING').length;
   const q = query.trim().toLocaleLowerCase();
   const rows = list.filter(u => (!role || u.role === role) && (!pendingOnly || u.status === 'PENDING') && has(q, u.name, u.email, u.org));
@@ -117,7 +123,7 @@ function Contracts({ list, error, reload }: { list: AdminOrg[] | null; error: st
   const rows = list.filter(o => has(q, o.name));
   return (
     <section className="card">
-      <p className="admin-note">실행 계약 중인 기업만 컨설턴트가 고객 프로젝트를 만들고 모니터링할 수 있습니다. 플랜은 서비스 설정에서 열람 제한을 켠 경우에만 이용 범위에 영향을 줍니다(기본은 모두 무료).</p>
+      <p className="admin-note">실행 계약 중인 기업만 고객 프로젝트와 모니터링을 쓸 수 있습니다. 플랜은 서비스 설정에서 열람 제한을 켰을 때만 적용됩니다.</p>
       <div className="admin-list-h">
         <span className="admin-count">기업 <b className="num">{rows.length}</b>곳</span>
         <input className="inp" type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label="기업 이름으로 찾기" placeholder="기업 이름으로 찾기" />
@@ -129,7 +135,7 @@ function Contracts({ list, error, reload }: { list: AdminOrg[] | null; error: st
             <td><b>{o.name}</b></td>
             <td className="num r">{o.users}명</td><td className="num r">{o.sites}곳</td><td className="num r">{o.projects}건</td>
             <td><select className="sel" value={o.contractStatus} aria-label={`${o.name} 실행 계약`}
-              onChange={e => put(o, { contractStatus: e.target.value }, `${o.name}의 실행 계약 상태를 ${CONTRACT_NAME[e.target.value]}(으)로 바꿨습니다`)}>
+              onChange={e => put(o, { contractStatus: e.target.value }, `${o.name}의 실행 계약 상태를 ${withRo(CONTRACT_NAME[e.target.value])} 바꿨습니다`)}>
               {Object.entries(CONTRACT_NAME).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></td>
             <td><select className="sel" value={o.plan} aria-label={`${o.name} 플랜`}
               onChange={e => put(o, { plan: e.target.value }, `${o.name}의 플랜을 ${e.target.value === 'PRO' ? '유료' : '무료'}로 바꿨습니다`)}>

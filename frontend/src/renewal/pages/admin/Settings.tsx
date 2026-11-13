@@ -63,7 +63,7 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
     } catch (e) { ui.fail(e); } finally { setBusy(false); }
   };
   return <div className="page service-settings">
-    <PageHead title="서비스 설정" desc="무료로 이용하는 기업이 볼 수 있는 범위와, 역할마다 지도의 종 카드에 보일 항목을 정합니다. 저장하면 다음 조회부터 적용됩니다." />
+    <PageHead title="서비스 설정" />
     <section className="card">
       <div className="card-h"><h2>무료 열람 범위</h2><strong className={form.paywallEnabled ? 'settings-limited' : 'settings-open'}>
         {form.paywallEnabled ? '열람 제한 사용' : '전체 무료'}</strong></div>
@@ -92,7 +92,7 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
     </section>
     <section className="card">
       <div className="card-h"><h2>지도 종 정보 표시 항목</h2></div>
-      <p className="note">역할마다 지도의 종 카드에 보일 항목을 고릅니다. 원본 데이터는 그대로 보관하고, 고르지 않은 항목은 그 역할의 지도에서만 숨깁니다. 진단 근거의 종 목록은 따로 보이며, 기업 화면에는 정확한 관측 위치를 공개하지 않습니다.</p>
+      <p className="note">고르지 않은 항목은 그 역할의 종 카드에서만 숨기고, 원본 자료는 그대로 둡니다.</p>
       <table className="tbl admin-table settings-matrix">
         <thead><tr><th>표시 항목</th>{ROLES.map(role => <th key={role.key} className="c">
           <span>{role.label}</span><small>{form.speciesFieldsByRole[role.key].length}개 선택</small>

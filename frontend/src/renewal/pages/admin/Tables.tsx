@@ -40,7 +40,7 @@ export function AdminTables() {
   if (!data) return <Loading error={error} />;
   return (
     <div className="page">
-      <PageHead title="활동유형 · 대조표 관리" desc="진단, 액션과 보고서의 기준 자료를 관리합니다. 새 파일을 적용하면 이후 진단에 반영되며, 이전 진단의 결과와 당시 기준은 유지됩니다." />
+      <PageHead title="활동유형 · 대조표 관리" desc="새 파일을 적용하면 이후 진단부터 반영되고, 이전 진단 결과는 그대로 남습니다." />
       <CompanyCard onChange={reload} />
       <Isic5Mappings />
       {data.map(t => <TableCard key={t.kind} t={t} onChange={reload} />)}

@@ -35,7 +35,7 @@ export function AdminCustomers() {
   const count = (k: Contract) => (k ? all.filter(customer => customer.contractStatus === k).length : all.length);
   return (
     <div className="page admin-customers">
-      <PageHead title="고객사 조회" desc="고객사를 고르면 그 기업 담당자가 보는 지도 · 진단 · 액션 · 보고서를 보기 전용으로 엽니다." />
+      <PageHead title="고객사 조회" />
       {recent && <div className="admin-recent">
         <span>최근에 보던 고객사</span><b>{recent.name}</b>
         <Link className="primary sm" to={`/map${journeySearch(params, '/map')}`}>이어서 보기</Link>
