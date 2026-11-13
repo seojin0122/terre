@@ -8,6 +8,9 @@ public interface IndicatorRepository {
 
     java.util.List<ScreeningIndicator> findActiveScreening(java.util.List<Long> ids);
 
+    /** 승인할 현재 항목의 의미 정의. 같은 트랜잭션의 저장이 끝날 때까지 갱신·삭제를 막는다. */
+    Optional<IndicatorApprovalDefinition> lockActiveApprovalDefinition(long indicatorId);
+
 	/** 지금 쓰는(active) 지표의 입력 정의. 없는 번호이거나 쓰지 않는 지표면 빈 Optional 이다. */
 	Optional<IndicatorInput> findActiveInput(long indicatorId);
 

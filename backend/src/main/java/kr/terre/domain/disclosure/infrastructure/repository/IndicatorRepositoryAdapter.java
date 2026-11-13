@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import kr.terre.domain.disclosure.infrastructure.entity.IndicatorEntity;
 import kr.terre.domain.disclosure.model.IndicatorInput;
+import kr.terre.domain.disclosure.model.IndicatorApprovalDefinition;
 import kr.terre.domain.disclosure.model.IndicatorRepository;
 import kr.terre.domain.disclosure.model.IndicatorRuleRow;
 import kr.terre.domain.disclosure.model.IndicatorSummary;
@@ -16,6 +17,13 @@ import org.springframework.stereotype.Repository;
 class IndicatorRepositoryAdapter implements IndicatorRepository {
 
 	private final IndicatorJpaRepository indicatorJpaRepository;
+
+    @Override
+    public Optional<IndicatorApprovalDefinition> lockActiveApprovalDefinition(long indicatorId) {
+        return indicatorJpaRepository.lockActiveApprovalDefinition(indicatorId).map(d ->
+                new IndicatorApprovalDefinition(d.getId(), d.getFrameworkCode(), d.getCode(), d.getName(),
+                        d.getRequirements(), d.getDisclosureName(), d.getEvidenceRule(), d.getInputType(), d.getSiteScoped()));
+    }
 
     @Override
     public java.util.List<kr.terre.domain.disclosure.model.ScreeningIndicator> findActiveScreening(java.util.List<Long> ids) {

@@ -120,15 +120,16 @@ public class DocOcrService {
         var run = repo.run(analysisId).orElse(null);
         if (run == null) return;
         List<DocAnalysisRepository.Candidate> cands = repo.candidates(analysisId).stream()
-                .filter(c -> c.page() == page && "IMAGE".equals(c.source())).toList();
+                .filter(c -> c.page() == page && "IMAGE".equals(c.source()) && "IMAGE_ONLY".equals(c.checkState())
+                        && c.approvedAt() == null && c.dismissedAt() == null).toList();
         if (cands.isEmpty()) return;
         if (run.consultantRequested() && !repo.stillAuthorized(run)) {
             repo.failPendingOcrChecks(analysisId, page);
             return;
         }
-        Optional<String> blocks = repo.ocrBlocks(analysisId, page);
-        if (blocks.isEmpty()) {
-            cands.forEach(c -> repo.updateCheck(analysisId, c.ordinal(), "OCR_FAILED", null, null, null));
+        var result = repo.ocrResult(analysisId, page);
+        if (result.isEmpty()) {
+            repo.failTerminalOcrChecks(analysisId, page);
             return;
         }
         List<Map<String, Object>> items = new ArrayList<>();
@@ -147,16 +148,17 @@ public class DocOcrService {
             items.add(m);
         }
         try {
-            JsonNode r = screening.ocrCheck(Map.of("page", page, "candidates", items, "blocks", json.readTree(blocks.get()),
+            JsonNode r = screening.ocrCheck(Map.of("page", page, "candidates", items, "blocks", json.readTree(result.get().blocks()),
                     "indicators", json.readTree(run.indicatorDefs()), "framework", run.framework()));
-            repo.saveOcrChecks(run, page, () -> {
+            repo.saveOcrChecks(run, page, result.get(), () -> {
                 for (JsonNode x : r.path("results")) {
                     int ordinal = x.path("ordinal").asInt();
-                    repo.updateCheck(analysisId, ordinal, x.path("checkState").asString(),
+                    if (cands.stream().noneMatch(c -> c.ordinal() == ordinal)) continue;
+                    int saved = repo.updateCheck(analysisId, ordinal, x.path("checkState").asString(),
                             x.path("regions").isArray() ? json.writeValueAsString(x.path("regions")) : null,
                             DocAnalysisService.text(x.get("ocrReading")),
                             x.path("reviewNotes").isArray() ? json.writeValueAsString(x.path("reviewNotes")) : null);
-                    if ("OCR_MATCHED".equals(x.path("checkState").asString()) && x.has("quote")) {
+                    if (saved > 0 && "OCR_MATCHED".equals(x.path("checkState").asString()) && x.has("quote")) {
                         repo.updateVerified(analysisId, ordinal, DocAnalysisService.text(x.get("quote")),
                                 x.path("measurements").isArray() ? json.writeValueAsString(x.path("measurements")) : null,
                                 x.path("ranges").isArray() ? json.writeValueAsString(x.path("ranges")) : null,

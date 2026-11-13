@@ -72,6 +72,9 @@ public class DocAnalysisRepository {
     public record OcrJob(long id, long analysisId, int page, UUID lease, String storagePath, String sha256) {
     }
 
+    public record OcrResult(UUID lease, String blocks) {
+    }
+
     private static final String RUN_SELECT = """
             SELECT a.id, a.org_id, a.site_id, a.material_id, a.file_id, a.file_sha256, a.framework, a.indicator_defs::text AS defs,
                    a.analyzer_version, a.status, a.phase, a.page_count, a.pages_text, a.pages_scan, a.error_code, a.attempts,
@@ -426,6 +429,34 @@ public class DocAnalysisRepository {
         if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED' WHERE analysis_id = ? AND page = ?", id, page);
     }
 
+    /** 재공유 뒤 같은 분석을 명시적으로 요청했을 때만, 권한 회수로 끝난 OCR의 미승인 후보를 다시 대조한다. */
+    public void resumeAccessRevokedOcr(long id) {
+        tx.executeWithoutResult(st -> {
+            var run = run(id).orElse(null);
+            // 공유 해제·판 교체·담당 변경과 같은 잠금 순서로 현재 권한을 확인한다.
+            if (run == null || !run.consultantRequested() || !authorized(run, true)) return;
+            List<Integer> pages = db.query("""
+                    UPDATE rnw_doc_ocr_job j
+                       SET status = 'QUEUED', attempts = 0, lease_token = NULL, lease_until = NULL,
+                           blocks = NULL, error_code = NULL, ms = NULL, finished_at = NULL
+                     WHERE j.analysis_id = ? AND j.status = 'FAILED' AND j.error_code = 'DOCUMENT_ACCESS_REVOKED'
+                       AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
+                                    WHERE c.analysis_id = j.analysis_id AND c.page = j.page
+                                      AND c.source = 'IMAGE' AND c.check_state = 'OCR_FAILED'
+                                      AND c.approved_at IS NULL AND c.dismissed_at IS NULL)
+                    RETURNING j.page""", (rs, i) -> rs.getInt(1), id);
+            for (int page : pages) {
+                db.update("""
+                        UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED'
+                         WHERE analysis_id = ? AND page = ? AND ocr_state = 'FAILED'""", id, page);
+                db.update("""
+                        UPDATE rnw_doc_analysis_candidate SET check_state = 'IMAGE_ONLY'
+                         WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'OCR_FAILED'
+                           AND approved_at IS NULL AND dismissed_at IS NULL""", id, page);
+            }
+        });
+    }
+
     /** 마지막 임대까지 응답이 없으면 대기를 끝낸다. 작업 행 잠금을 쪽·후보 정리까지 유지해 늦은 완료와 엇갈리지 않게 한다. */
     public int expireOcrLeases() {
         return tx.execute(st -> {
@@ -499,23 +530,66 @@ public class DocAnalysisRepository {
                     allowed ? errorCode : "DOCUMENT_ACCESS_REVOKED", ms, jobId, lease).stream().findFirst();
             saved.ifPresent(x -> {
                 db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", state, x[0], (int) x[1]);
-                if (!allowed) failPendingOcrChecks(x[0], (int) x[1]);
+                if (!allowed) failPendingOcrChecksInTransaction(x[0], (int) x[1]);
             });
             return allowed ? saved : Optional.empty();
         });
     }
 
-    void saveOcrChecks(Run run, int page, Runnable save) {
+    void saveOcrChecks(Run run, int page, OcrResult expected, Runnable save) {
         tx.executeWithoutResult(st -> {
-            if (authorized(run, true)) save.run();
-            else failPendingOcrChecks(run.id(), page);
+            boolean allowed = authorized(run, true);
+            // 재큐잉·새 임대의 결과로 바뀌었으면 이전 원문으로 대조한 콜백은 저장하지 않는다.
+            var done = db.queryForList("""
+                    SELECT id FROM rnw_doc_ocr_job
+                     WHERE analysis_id = ? AND page = ? AND status = 'DONE'
+                       AND lease_token IS NOT DISTINCT FROM ? AND blocks = ?::jsonb FOR UPDATE
+                    """, Long.class, run.id(), page, expected.lease(), expected.blocks());
+            if (done.isEmpty()) return;
+            if (allowed) save.run();
+            else failPendingOcrChecksInTransaction(run.id(), page);
+        });
+    }
+
+    /** 실패한 OCR의 대기 후보만 실패로 바꾼다. 옛 콜백이 재큐잉·실행 중인 새 작업을 덮지 않게 작업 행을 잠근다. */
+    void failTerminalOcrChecks(long id, int page) {
+        tx.executeWithoutResult(st -> {
+            var failed = db.queryForList("SELECT id FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'FAILED' FOR UPDATE",
+                    Long.class, id, page);
+            if (failed.isEmpty()) return;
+            db.update("""
+                    UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                     WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'
+                       AND approved_at IS NULL AND dismissed_at IS NULL""", id, page);
         });
     }
 
     void failPendingOcrChecks(long id, int page) {
+        tx.executeWithoutResult(st -> failPendingOcrChecksInTransaction(id, page));
+    }
+
+    /** completeOcr/saveOcrChecks가 이미 잠근 행은 같은 트랜잭션에서 정리한다. */
+    private void failPendingOcrChecksInTransaction(long id, int page) {
+        // 글자 인식 저장 뒤 원문 대조 전에 권한을 잃어도, 명시 재요청이 같은 OCR을 복구할 수 있게 남긴다.
+        int revoked = db.update("""
+                UPDATE rnw_doc_ocr_job j
+                   SET status = 'FAILED', error_code = 'DOCUMENT_ACCESS_REVOKED', blocks = NULL,
+                       lease_token = NULL, lease_until = NULL, finished_at = now()
+                 WHERE j.analysis_id = ? AND j.page = ? AND j.status = 'DONE'
+                   AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
+                                WHERE c.analysis_id = j.analysis_id AND c.page = j.page
+                                  AND c.source = 'IMAGE' AND c.check_state = 'IMAGE_ONLY'
+                                  AND c.approved_at IS NULL AND c.dismissed_at IS NULL)
+                """, id, page);
+        if (revoked > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'FAILED' WHERE analysis_id = ? AND page = ?", id, page);
         db.update("""
                 UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
-                 WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'""", id, page);
+                 WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'
+                   AND approved_at IS NULL AND dismissed_at IS NULL
+                   AND EXISTS (SELECT 1 FROM rnw_doc_ocr_job j
+                                WHERE j.analysis_id = rnw_doc_analysis_candidate.analysis_id
+                                  AND j.page = rnw_doc_analysis_candidate.page
+                                  AND j.status = 'FAILED' AND j.error_code = 'DOCUMENT_ACCESS_REVOKED')""", id, page);
     }
 
     /** 글자 인식은 끝났는데 그 쪽 그림 후보가 아직 '대조 전'인 쪽(대조할 때 분석 서비스가 잠시 꺼져 있었던 경우) */
@@ -531,14 +605,19 @@ public class DocAnalysisRepository {
     }
 
     public Optional<String> ocrBlocks(long id, int page) {
-        return db.query("SELECT blocks::text FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'DONE'",
-                (rs, i) -> rs.getString(1), id, page).stream().findFirst();
+        return ocrResult(id, page).map(OcrResult::blocks);
     }
 
-    public void updateCheck(long id, int ordinal, String checkState, String regions, String ocrReading, String reviewNotes) {
-        db.update("""
+    public Optional<OcrResult> ocrResult(long id, int page) {
+        return db.query("SELECT lease_token, blocks::text FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'DONE' AND blocks IS NOT NULL",
+                (rs, i) -> new OcrResult(rs.getObject(1, UUID.class), rs.getString(2)), id, page).stream().findFirst();
+    }
+
+    public int updateCheck(long id, int ordinal, String checkState, String regions, String ocrReading, String reviewNotes) {
+        return db.update("""
                 UPDATE rnw_doc_analysis_candidate SET check_state = ?, regions = coalesce(?::jsonb, regions), ocr_reading = ?,
-                       review_notes = coalesce(?::jsonb, review_notes) WHERE analysis_id = ? AND ordinal = ?""",
+                       review_notes = coalesce(?::jsonb, review_notes) WHERE analysis_id = ? AND ordinal = ?
+                       AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY' AND approved_at IS NULL AND dismissed_at IS NULL""",
                 checkState, regions, ocrReading, reviewNotes, id, ordinal);
     }
 
@@ -548,7 +627,8 @@ public class DocAnalysisRepository {
         db.update("""
                 UPDATE rnw_doc_analysis_candidate SET quote = coalesce(?, quote), measurements = coalesce(?::jsonb, measurements),
                        ranges = coalesce(?::jsonb, ranges), period = ?, scope = ?, statement_kind = coalesce(?, statement_kind)
-                 WHERE analysis_id = ? AND ordinal = ?""", quote, measurements, ranges, period, scope, statementKind, id, ordinal);
+                 WHERE analysis_id = ? AND ordinal = ? AND check_state = 'OCR_MATCHED'
+                   AND approved_at IS NULL AND dismissed_at IS NULL""", quote, measurements, ranges, period, scope, statementKind, id, ordinal);
     }
 
     /** 항목 정의 원문(팀과 같이 요구자료 + 요약을 묶는다) */

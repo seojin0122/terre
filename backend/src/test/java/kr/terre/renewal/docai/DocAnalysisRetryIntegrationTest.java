@@ -11,6 +11,12 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import jakarta.persistence.EntityManager;
+import kr.terre.domain.disclosure.application.IndicatorInputService;
 import kr.terre.domain.member.model.TokenStore;
 import kr.terre.renewal.RenewalProperties;
 import kr.terre.renewal.security.Actor;
@@ -22,6 +28,10 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -39,6 +49,9 @@ class DocAnalysisRetryIntegrationTest {
     @Autowired RenewalProperties properties;
     @Autowired ObjectMapper json;
     @Autowired MockMvc mvc;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired EntityManager entityManager;
+    @MockitoSpyBean IndicatorInputService approvalDefinitions;
     @Autowired kr.terre.renewal.material.MaterialController materialController;
     @Autowired kr.terre.global.storage.AttachmentStore files;
     @MockitoBean TokenStore tokens;
@@ -70,6 +83,7 @@ class DocAnalysisRetryIntegrationTest {
         db.update("INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped,input_type) VALUES(9101,'TNFD','TEST-RETRY','자료 입력','corp',990,true,true,'text')");
         db.update("INSERT INTO app_setting(key,value) VALUES('plan.paywall_enabled','false') ON CONFLICT(key) DO UPDATE SET value='false'");
         reset(screening);
+        reset(approvalDefinitionSpy());
         when(screening.relative(anyString())).thenAnswer(i -> i.getArgument(0));
     }
 
@@ -627,6 +641,161 @@ class DocAnalysisRetryIntegrationTest {
         var worker = withoutOcr();
         worker.tick(); worker.tick(); worker.tick();
         return db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, d.material());
+    }
+
+    @Test void meaningChangesRejectOldCandidatesWithoutWritingEvidenceOrApprovalHistory() throws Exception {
+        assignments();
+        db.update("""
+                UPDATE indicator SET name='사업장 취수량',required_data='보고연도 취수량(m³)',
+                  summary='사업장에서 취수한 물의 양',disclosure_name='취수량 공시',input_type='number' WHERE id=9101
+                """);
+        var d = document(100, 1, "DOCUMENT", "approval-definition-drift");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"2025년 사업장 취수량은 12 m³입니다.","statementKind":"DOCUMENTED",
+                  "measurements":[{"kind":"ACTUAL","value":"12","unit":"m³"}]}
+                """);
+        for (String field : List.of("name", "required_data", "summary", "disclosure_name")) {
+            db.update("""
+                    UPDATE indicator SET name='사업장 취수량',required_data='보고연도 취수량(m³)',
+                      summary='사업장에서 취수한 물의 양',disclosure_name='취수량 공시' WHERE id=9101
+                    """);
+            db.update("UPDATE indicator SET " + field + "=? WHERE id=9101", "폐수 배출량으로 바뀐 정의");
+            mvc.perform(post(API + "/analyses/" + id + "/candidates/0/approve").with(user(1001, "CONSULTANT")))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CANDIDATE_APPROVAL_BLOCKED"));
+            assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=100 AND indicator_id=9101", Integer.class))
+                    .as(field + " 변경은 이전 후보를 저장하지 않는다").isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM rnw_evidence_source", Integer.class)).isZero();
+            assertThat(repo.candidates(id).get(0).approvedAt()).isNull();
+        }
+    }
+
+    @Test void definitionChangesDoNotRewriteAnAlreadyApprovedCandidateOrItsEvidence() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "approval-history-definition-drift");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"원문 대조를 마친 과거 근거","statementKind":"DOCUMENTED"}
+                """);
+        String endpoint = API + "/analyses/" + id + "/candidates/0/approve";
+        mvc.perform(post(endpoint).with(user(1001, "CONSULTANT"))).andExpect(status().isNoContent());
+        var evidence = db.queryForMap("SELECT * FROM evidence WHERE org_id=100 AND site_id=1 AND indicator_id=9101");
+        var source = db.queryForMap("SELECT * FROM rnw_evidence_source WHERE org_id=100 AND indicator_id=9101");
+        var approved = repo.candidates(id).get(0);
+        db.update("UPDATE indicator SET name='변경된 항목',required_data='새 요구자료',summary='새 요약' WHERE id=9101");
+        mvc.perform(post(endpoint).with(user(1001, "CONSULTANT"))).andExpect(status().isNoContent());
+        assertThat(db.queryForMap("SELECT * FROM evidence WHERE org_id=100 AND site_id=1 AND indicator_id=9101")).isEqualTo(evidence);
+        assertThat(db.queryForMap("SELECT * FROM rnw_evidence_source WHERE org_id=100 AND indicator_id=9101")).isEqualTo(source);
+        assertThat(repo.candidates(id).get(0)).isEqualTo(approved);
+    }
+
+    @Test void definitionUpdateThatWinsTheLockMakesTheWaitingApprovalConflict() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "definition-update-first");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"예전 정의로 대조한 근거","statementKind":"DOCUMENTED"}
+                """);
+        var updated = new CountDownLatch(1);
+        var commitUpdate = new CountDownLatch(1);
+        var approvalStarted = new CountDownLatch(1);
+        var approvalPid = new AtomicInteger();
+        doAnswer(call -> {
+            approvalPid.set(db.queryForObject("SELECT pg_backend_pid()", Integer.class));
+            approvalStarted.countDown();
+            return call.callRealMethod();
+        }).when(approvalDefinitionSpy()).lockActiveApprovalDefinition(9101);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var update = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                db.update("UPDATE indicator SET required_data='변경된 의미' WHERE id=9101");
+                updated.countDown();
+                await(commitUpdate);
+                return 1;
+            }));
+            assertThat(updated.await(10, TimeUnit.SECONDS)).isTrue();
+            var approval = pool.submit(() -> mvc.perform(post(API + "/analyses/" + id + "/candidates/0/approve")
+                    .with(user(1001, "CONSULTANT"))).andReturn().getResponse().getStatus());
+            assertThat(approvalStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            awaitDatabaseLock(approvalPid.get());
+            commitUpdate.countDown();
+            assertThat(update.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(approval.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+            assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=100 AND indicator_id=9101", Integer.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM rnw_evidence_source", Integer.class)).isZero();
+            assertThat(repo.candidates(id).get(0).approvedAt()).isNull();
+        } finally {
+            commitUpdate.countDown();
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test void approvalKeepsTheDefinitionLockUntilItsEvidenceAndHistoryCommit() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "definition-approval-first");
+        long id = approvalRun(d, """
+                {"indicatorId":9101,"page":1,"quote":"정의 변경 전에 승인한 근거","statementKind":"DOCUMENTED"}
+                """);
+        var definitionLocked = new CountDownLatch(1);
+        var finishApproval = new CountDownLatch(1);
+        var updateStarted = new CountDownLatch(1);
+        var updatePid = new AtomicInteger();
+        doAnswer(call -> {
+            Object definition = call.callRealMethod();
+            // 정의를 읽은 JPA와 근거를 쓰는 JDBC가 같은 트랜잭션 연결을 사용해야 잠금이 저장까지 유효하다.
+            assertThat(((Number) entityManager.createNativeQuery("SELECT pg_backend_pid()").getSingleResult()).intValue())
+                    .isEqualTo(db.queryForObject("SELECT pg_backend_pid()", Integer.class));
+            definitionLocked.countDown();
+            await(finishApproval);
+            return definition;
+        }).when(approvalDefinitionSpy()).lockActiveApprovalDefinition(9101);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var approval = pool.submit(() -> mvc.perform(post(API + "/analyses/" + id + "/candidates/0/approve")
+                    .with(user(1001, "CONSULTANT"))).andReturn().getResponse().getStatus());
+            assertThat(definitionLocked.await(10, TimeUnit.SECONDS)).isTrue();
+            var update = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                updatePid.set(db.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                updateStarted.countDown();
+                return db.update("UPDATE indicator SET required_data='승인 뒤 적용할 새 정의' WHERE id=9101");
+            }));
+            assertThat(updateStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            awaitDatabaseLock(updatePid.get());
+            assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=100 AND indicator_id=9101", Integer.class)).isZero();
+            finishApproval.countDown();
+            assertThat(approval.get(10, TimeUnit.SECONDS)).isEqualTo(204);
+            assertThat(update.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE org_id=100 AND indicator_id=9101", String.class))
+                    .isEqualTo("정의 변경 전에 승인한 근거");
+            assertThat(repo.candidates(id).get(0).approvedAt()).isNotNull();
+            assertThat(db.queryForObject("SELECT required_data FROM indicator WHERE id=9101", String.class)).isEqualTo("승인 뒤 적용할 새 정의");
+        } finally {
+            finishApproval.countDown();
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    /** 준비 중에는 트랜잭션 프록시를 호출하지 않고, 실제 승인 트랜잭션 안에서 실행될 spy만 설정한다. */
+    private IndicatorInputService approvalDefinitionSpy() {
+        return AopTestUtils.getUltimateTargetObject(approvalDefinitions);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("검증 동작을 기다리다 시간이 지났습니다");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    /** 대기 시간을 추측하지 않고 실제 다른 DB 연결의 행 잠금 대기를 확인한다. */
+    private void awaitDatabaseLock(int pid) {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < until) {
+            if (Boolean.TRUE.equals(db.queryForObject("SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=?", Boolean.class, pid))) return;
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+        }
+        fail("DB 연결 %s가 정의 행 잠금을 기다리지 않았습니다", pid);
     }
 
     @Test void revokingWhileRenderingOrCheckingOcrDoesNotExposeThePageOrReplaceExistingEvidence() throws Exception {

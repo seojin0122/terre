@@ -144,7 +144,10 @@ public class DocAnalysisService {
                 + (projectId == null ? "" : "\nconsultant:" + actor.userId() + ":" + projectId));
         long id = repo.sameRun(file.id(), hash, version()).orElseGet(() -> repo.insertRun(head.orgId(), head.siteId(), head.id(),
                 file.id(), file.sha256(), framework, defsJson, hash, version(), actor.userId(), projectId));
-        if (actor.isConsultant()) repo.resumeRevoked(id);
+        if (actor.isConsultant()) {
+            repo.resumeRevoked(id);
+            repo.resumeAccessRevokedOcr(id);
+        }
         return detail(actor, id);
     }
 
@@ -323,17 +326,29 @@ public class DocAnalysisService {
                 || candidate.quote().length() > 5000) {
             throw approvalBlocked("원문 대조가 끝난 실적 후보만 승인할 수 있습니다");
         }
-        var definition = indicators.activeDefinition(candidate.indicatorId())
+        // 현재 의미를 잠근 뒤 대조한다. 정의 갱신이 먼저 끝났으면 거절하고, 승인이 먼저면 저장이 끝난 뒤 갱신된다.
+        var definition = indicators.lockActiveApprovalDefinition(candidate.indicatorId())
                 .filter(d -> d.siteScoped() && "corp".equals(d.evidenceRule()) && run.framework().equals(d.frameworkCode()))
                 .orElseThrow(() -> approvalBlocked("이 후보의 공시 항목은 승인할 수 없습니다"));
-        boolean matchesRun = json.readTree(run.indicatorDefs()).valueStream().anyMatch(d ->
-                d.path("id").asLong() == definition.id() && Objects.equals(text(d.get("inputType")), definition.inputType()));
-        if (!matchesRun || selections.frameworks(actor.toNative(), file.orgId()).stream().noneMatch(f -> f.code().equals(run.framework()))) {
+        boolean matchesRun = json.readTree(run.indicatorDefs()).valueStream().anyMatch(d -> matchesDefinition(d, definition));
+        if (!matchesRun) throw approvalBlocked("분석한 뒤 공시 항목의 정의가 바뀌었습니다. 문서를 다시 분석해 주세요");
+        if (selections.frameworks(actor.toNative(), file.orgId()).stream().noneMatch(f -> f.code().equals(run.framework()))) {
             throw approvalBlocked("현재 기업 공시 기준이나 항목과 일치하지 않습니다");
         }
         CorpEvidence evidence = approvalEvidence(candidate, definition.inputType(), file.uploadId());
         evidenceInput.insertApprovedCandidate(actor, definition.id(), evidence, file, candidate.page());
         repo.markApproved(id, ordinal, actor.userId());
+    }
+
+    private static boolean matchesDefinition(JsonNode frozen, IndicatorInputService.ApprovalDefinition current) {
+        return frozen.path("id").asLong() == current.id()
+                && Objects.equals(text(frozen.get("framework")), current.frameworkCode())
+                && Objects.equals(text(frozen.get("code")), current.code())
+                && Objects.equals(text(frozen.get("name")), current.name())
+                && Objects.equals(text(frozen.get("requirements")), current.requirements())
+                && Objects.equals(text(frozen.get("disclosure")), current.disclosureName())
+                && Objects.equals(text(frozen.get("inputType")), current.inputType())
+                && frozen.hasNonNull("siteScoped") && frozen.get("siteScoped").asBoolean() == current.siteScoped();
     }
 
     private CorpEvidence approvalEvidence(DocAnalysisRepository.Candidate candidate, String type, long uploadId) {

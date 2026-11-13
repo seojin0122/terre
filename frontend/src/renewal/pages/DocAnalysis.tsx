@@ -79,6 +79,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
   const ui = useUI();
   const { me } = useAuth();
   const corp = me?.role === 'CORP';
+  const consultant = me?.role === 'CONSULTANT';
   const b = d.brief;
   const run = working(b.status);
   const [now, setNow] = useState(() => Date.now());
@@ -142,7 +143,10 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
           <span><i className="done" />끝남</span><span><i className="hit" />후보 있음</span><span><i className="fail" />읽지 못함</span>
           {d.pages.some(p => p.ai === 'FAILED' && hits.has(p.page)) && <span><i className="fail hit" />읽지 못했지만 후보 있음</span>}
         </div>
-        {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. 왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</span>
+        {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. {corp
+          ? <>왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</>
+          : consultant ? <>문서 상세의 <b>분석 이력</b>에서 다시 볼 수 있어요.</>
+            : <>이 분석 화면에서 진행 상황을 확인할 수 있어요.</>}</span>
           <button className="mini" onClick={onLeave}>다른 일 하기</button></div>}
         {current && <PageView key={`${b.id}:${current.page}`} runId={b.id} c={current} />}
       </section>

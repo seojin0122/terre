@@ -6,6 +6,8 @@ import kr.terre.domain.disclosure.model.IndicatorRepository;
 import kr.terre.domain.disclosure.model.EvidenceClassDefault;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 다른 도메인(근거 입력 등)이 지표의 입력 정의를 읽는 공개 서비스. 지표 내부 모델 대신 이 서비스의 값만 쓴다. */
 @Service
@@ -14,6 +16,17 @@ public class IndicatorInputService {
 
 	// 공시 지표 읽기 포트
 	private final IndicatorRepository indicatorRepository;
+
+    /** 분석 당시와 현재 의미가 같은지 확인하는 승인 전용 값. 조회 후 근거 저장까지 한 트랜잭션을 유지한다. */
+    public record ApprovalDefinition(long id, String frameworkCode, String code, String name, String requirements,
+            String disclosureName, String evidenceRule, String inputType, boolean siteScoped) {}
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ApprovalDefinition> lockActiveApprovalDefinition(long indicatorId) {
+        return indicatorRepository.lockActiveApprovalDefinition(indicatorId).map(d ->
+                new ApprovalDefinition(d.id(), d.frameworkCode(), d.code(), d.name(), d.requirements(),
+                        d.disclosureName(), d.evidenceRule(), d.inputType(), d.siteScoped()));
+    }
 
     public record ScreeningDefinition(long id, String framework, String code, String name, String requirements,
             String inputType, boolean siteScoped) {}
