@@ -927,6 +927,8 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 .da-m th,.da-m td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--line)} .da-m th{color:var(--ink-3);font-weight:600}
 .da-m th,.da-m td:nth-child(2),.da-m td:nth-child(3){white-space:nowrap}   /* 머리글 · 값 · 성격은 한 줄로(좁은 칸에서 '실/측'처럼 갈라지지 않게) */
 .da-ranges{font-size:13px;display:grid;gap:3px;margin:8px 0} .da-ranges small{color:var(--ink-3)}
+/* 지도 카드의 '문서'(단추 모양 링크: 밑줄 없이, 아이콘과 글자를 한 줄 가운데로) */
+.cta-row a.ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;font-size:var(--fs-md)}
 .da-detail .chk{display:flex;gap:8px;align-items:flex-start;background:#fff6e5;color:#7a5200;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;margin:10px 0}
 .da-detail .chk svg{flex:none;margin-top:2px} .da-detail .chk ul{margin:4px 0 0;padding-left:18px}
 .da-reason{font-size:13px;color:var(--ink-2);margin:8px 0} .da-reason small{display:block;color:var(--ink-3)}
