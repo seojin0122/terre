@@ -173,6 +173,8 @@ async function harness(params = '') {
   const choose = id => { state.chooseSite(id); render(); };
   const pick = (code, add) => { state.selectRegion(code, add); render(); };
   return { render, settle, reply, fail, pending, requests, calls, choose, pick, state: () => state,
+    params: () => owner.params.toString(),
+    unmount() { for (const value of owner.slots) value?.cleanup?.(); },
     mode(on) { state.setMulti(on); render(); } };
 }
 
@@ -193,6 +195,41 @@ test('사업장 지역은 코드 하나가 정확히 일치할 때만 재사용�
   assert.equal(isSingleSiteRegion([A], A), true);
   for (const value of [[A, B], [B, A], [], [B], null]) assert.equal(isSingleSiteRegion(value, A), false);
   assert.equal(isSingleSiteRegion([A], null), false);
+});
+
+test('등록 응답으로 신규 사업장을 목록에 추가하고 바로 선택한다', async () => {
+  const h = await harness();
+  const saved = { ...h.state().sites[0], id: 4, name: '신규 사업장' };
+  h.state().selectRegisteredSite(saved); h.render();
+  assert.equal(h.state().site?.id, saved.id);
+  assert.deepEqual(h.state().sites.map(s => s.id), [1, 2, 3, 4]);
+  assert.equal(h.requests.filter(r => r.path === '/sites').length, 1);
+});
+
+test('등록 창을 닫은 뒤 성공한 사업장은 목록만 갱신하고 현재 선택·주소를 유지한다', async () => {
+  const h = await harness('site=2&org=10');
+  const saved = { ...sites[0], id: 4, name: '응답 전 창을 닫은 사업장' };
+  const params = h.params();
+  h.state().selectRegisteredSite(saved, false); h.render();
+  assert.equal(h.state().site?.id, 2);
+  assert.equal(h.params(), params);
+  assert.deepEqual(h.state().sites.map(s => s.id), [1, 2, 3, 4]);
+  assert.equal(h.requests.filter(r => r.path === '/sites').length, 1);
+  h.state().selectRegisteredSite({ ...saved, name: '동일 사업장 최신 응답' }, false); h.render();
+  assert.equal(h.state().sites.length, 4);
+  assert.equal(h.state().sites.find(s => s.id === 4).name, '동일 사업장 최신 응답');
+});
+
+test('지도 화면을 떠난 뒤의 등록 콜백은 목록·현재 주소·지역 조회를 건드리지 않는다', async () => {
+  const h = await harness('site=2&org=10');
+  const callback = h.state().selectRegisteredSite;
+  const saved = { ...sites[0], id: 4, name: '지도 이탈 후 응답' };
+  const params = h.params(), requests = h.requests.length;
+  h.unmount();
+  callback(saved); h.render();
+  assert.deepEqual(h.state().sites.map(s => s.id), [1, 2, 3]);
+  assert.equal(h.params(), params);
+  assert.equal(h.requests.length, requests);
 });
 
 for (const codes of [[A, B], [B, A]]) test(`다중 선택 ${codes.join(',')} 뒤 사업장을 고르면 단독 범위를 즉시 요청한다`, async () => {

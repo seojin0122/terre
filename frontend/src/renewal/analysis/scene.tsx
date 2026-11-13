@@ -35,6 +35,11 @@ export const pad = () => {
 function useMapState(map: MapCtl | null) {
   const { me } = useAuth();
   const ui = useUI();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [sp, setSp] = useSearchParams();
   const [layers, setLayersState] = useState<Layers>({ admin: true, relief: true, rings: true, kinds: {} });
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
@@ -182,6 +187,14 @@ function useMapState(map: MapCtl | null) {
     });
   }, [setSp, sites, loadRegion]);
 
+  const selectRegisteredSite = (saved: Site, select = true) => {
+    if (!mounted.current) return;
+    setSites(current => current.some(s => s.id === saved.id)
+      ? current.map(s => s.id === saved.id ? saved : s)
+      : [...current, saved]);
+    if (select) chooseSite(saved.id, [saved]);
+  };
+
   useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
 
   useEffect(() => {
@@ -204,7 +217,7 @@ function useMapState(map: MapCtl | null) {
   return { me, ui, map, layers, setLayer, mapLayers: registry?.layers ?? [], kindOn, setKind, setAllKinds,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers: registryLoad.reload,
     sites, sitesLoad, site, detail: detail?.id === site?.id ? detail : null, nearby: nearby?.siteId === site?.id ? nearby : null,
-    nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, reloadSites, region, species, speciesFailed, regionBusy,
+    nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, selectRegisteredSite, reloadSites, region, species, speciesFailed, regionBusy,
     regionFailed: !!regionFailed, retryRegion: () => { const t = regionFailed ?? (region ? { codes: region.codes, fit: false } : null); if (t) loadRegion(t.codes, t.fit); }, selectRegion, multi, setMulti, hexLegend, setHexLegend };
 }
 

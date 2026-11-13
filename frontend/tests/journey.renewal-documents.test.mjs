@@ -72,8 +72,7 @@ before(async () => {
     bound: `export const useBoundApi=()=>${ref}.api;`,
     shell: `export const Shell='shell',PageHead=({title,desc,crumb,right})=>({type:'header',props:{children:[crumb,title,desc,right]}});`,
     common: `export const Loading=({error})=>({type:'loading',props:{children:error??'불러오는 중'}}),Empty=({title,desc,action})=>({type:'empty',props:{children:[title,desc,action]}}),Spinner=()=>null,LockNote=()=>null;`,
-    sites: `const h=${ref}; export const useSites=()=>({list:{data:h.sites},sites:h.sites,site:h.sites[0],choose(){}}),SitePicker=()=>null;`,
-    format: `export const byFw=()=>[],fwShort=x=>x,Src=({source})=>({type:'source',props:{children:source}}),DownloadIcon=()=>null,LockIcon=()=>null,Term=()=>null,EV_CSS={},EV_NAME={},EV_SOURCE={},EXPLAIN_NAME={},STATUS_CSS={},STATUS_NAME={};`,
+    format: `export const byFw=()=>[],fwShort=x=>x,siteStatusText=()=>'',Src=({source})=>({type:'source',props:{children:source}}),DownloadIcon=()=>null,LockIcon=()=>null,Term=()=>null,EV_CSS={},EV_NAME={},EV_SOURCE={},EXPLAIN_NAME={},STATUS_CSS={},STATUS_NAME={};`,
     misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({}),infoHint=()=>({});`,
   };
   const appPages = {
@@ -104,7 +103,6 @@ before(async () => {
         if (target.endsWith('/renewal/lib/useBoundApi')) return moduleId('bound');
         if (target.endsWith('/renewal/layout/Shell')) return moduleId('shell');
         if (target.endsWith('/renewal/components/Common')) return moduleId('common');
-        if (target.endsWith('/renewal/components/SitePicker')) return moduleId('sites');
         if (target.endsWith('/renewal/lib/format')) return moduleId('format');
         if (['/components/Modals', '/components/Diagnosis', '/components/DocumentEntry', '/components/Hero', '/components/Icon', '/components/JobsDock', '/lib/term'].some(s => target.endsWith(s))) return moduleId('misc');
       },
@@ -144,11 +142,13 @@ const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : !tree || typeo
 const text = tree => Array.isArray(tree) ? tree.map(text).join(' ') : tree == null || typeof tree === 'boolean' ? '' : typeof tree === 'object' ? text(tree.props?.children) : String(tree);
 const corp = { id: 1, role: 'CORP', frameworks: ['TNFD'], org: { id: 10 }, onboarded: true };
 const site = { id: 7, name: '합성 사업장', orgId: 10, areaHa: 1 };
-function harness(Component, props = {}, { params = '', id, me = corp, sites = [site] } = {}) {
-  const h = { params: new URLSearchParams(params), routeParams: { id }, me, sites, owners: new Map(), effects: [], dirty: true,
+function harness(Component, props = {}, { params = '', id, me = corp, sites = [site], deferSites = false } = {}) {
+  const h = { params: new URLSearchParams(params), routeParams: { id }, me, owners: new Map(), effects: [], dirty: true,
     requests: [], navigations: [], modal: null, tree: null };
-  h.api = Object.fromEntries(['get', 'post', 'put', 'patch', 'del', 'download', 'putBytes'].map(method => [method, (path, body) =>
-    new Promise((resolve, reject) => h.requests.push({ method, path, body, resolve, reject, done: false }))]));
+  h.api = Object.fromEntries(['get', 'post', 'put', 'patch', 'del', 'download', 'putBytes'].map(method => [method, (path, body) => {
+    if (!deferSites && method === 'get' && path === '/sites') return Promise.resolve(structuredClone(sites));
+    return new Promise((resolve, reject) => h.requests.push({ method, path, body, resolve, reject, done: false }));
+  }]));
   h.api.assertCurrent = () => {};
   h.ui = { openModal(value) { h.modal = value; }, closeModal() { h.modal = null; }, toast() {}, fail() {} };
   const expand = (node, path = 'root') => {
@@ -218,6 +218,7 @@ const openHistory = h => {
 
 test('사업장 문서는 등록된 자료만 조회하고 기존 공시 첨부의 전체 목록을 만들지 않는다', async () => {
   const h = harness(components.SiteMaterials);
+  await h.settle();
   h.reply('/sites/7/materials', [summary()]);
   h.reply('/doc-sources?siteId=7', []); await h.settle();
   // 목록 변경으로 다시 읽은 출처 응답까지 반영한다.
@@ -227,6 +228,52 @@ test('사업장 문서는 등록된 자료만 조회하고 기존 공시 첨부�
   assert.ok(nodes(h.tree).some(n => n.type === 'a' && n.props.href === '/materials/21'));
   assert.ok(!text(h.tree).includes('기존 근거 파일'));
   assert.ok(!h.requests.some(r => r.path.startsWith('/legacy/uploads')));
+});
+
+for (const otherSites of [[], [site]]) test(`등록 직후 첨부는 ${otherSites.length ? '다른 사업장이 있어도' : '첫 사업장에서도'} 신규 사업장으로 한 번만 연다`, async () => {
+  const created = { ...site, id: 8, name: '새 사업장' };
+  const h = harness(components.SiteMaterials, {}, { params: 'site=8&org=10&add=DOCUMENT', deferSites: true });
+  assert.equal(h.modal, null);
+  h.reply('/sites', [...otherSites, created]); await h.settle();
+  assert.equal(h.modal.props.site.id, created.id);
+  assert.equal(h.modal.props.kind, 'DOCUMENT');
+  assert.equal(h.params.get('add'), null);
+  assert.ok(h.requests.some(r => r.path === '/sites/8/materials'));
+  assert.ok(!h.requests.some(r => r.path === '/sites/7/materials'));
+
+  h.ui.closeModal(); h.render();
+  assert.equal(h.modal, null);
+  const refreshed = harness(components.SiteMaterials, {}, { params: h.params.toString(), sites: [...otherSites, created] });
+  await refreshed.settle();
+  assert.equal(refreshed.modal, null);
+
+  const beforeBack = harness(components.SiteMaterials, {}, { params: 'site=8&org=10&add=DOCUMENT', sites: [...otherSites, created] });
+  await beforeBack.settle();
+  assert.ok(beforeBack.modal);
+  beforeBack.unmount();
+  assert.equal(beforeBack.modal, null);
+});
+
+test('등록한 사업장을 확인할 수 없으면 다른 사업장의 첨부를 열지 않는다', async () => {
+  for (const params of ['site=8&org=10&add=DOCUMENT', 'site=7&org=99&add=DOCUMENT']) {
+    const h = harness(components.SiteMaterials, {}, { params });
+    await h.settle();
+    assert.equal(h.modal, null);
+    assert.ok(text(h.tree).includes('등록한 사업장을 확인할 수 없습니다'));
+    assert.ok(!h.requests.some(r => r.path.endsWith('/materials')));
+  }
+});
+
+test('보고서의 새 문서 올리기는 기존 사업장 문서 첨부를 연다', async () => {
+  const picker = harness(components.DocPickerModal, { siteId: site.id, framework: 'TNFD' });
+  picker.reply('/doc-sources?siteId=7', []); await picker.settle();
+  picker.find(n => n.type === 'button' && text(n).includes('새 문서 올리기')).props.onClick();
+  const [destination] = picker.navigations;
+  assert.equal(destination, '/materials?site=7&add=DOCUMENT');
+  const h = harness(components.SiteMaterials, {}, { params: destination.split('?')[1] });
+  await h.settle();
+  assert.equal(h.modal.props.site.id, site.id);
+  assert.equal(h.modal.props.kind, 'DOCUMENT');
 });
 
 for (const siteId of [null, 7]) test(`공시 첨부 PDF 이력은 파일·항목·${siteId == null ? '기업 공통' : '사업장'} 범위를 유지한다`, () => {

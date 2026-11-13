@@ -31,7 +31,14 @@ const LAST_TEXT: Record<RunStatus, string> = {
 
 export function SiteMaterials() {
   const { list, sites, site, choose } = useSites();
+  const [sp] = useSearchParams();
   if (!list.data) return <Loading cards={2} error={list.error} />;
+  // 등록 직후에는 기업과 사업장이 모두 지정된다. 기본 선택으로 다른 사업장의 첨부 창을 열지 않는다.
+  if (sp.get('add') === 'DOCUMENT' && sp.has('org') && (site?.id !== Number(sp.get('site')) || site?.orgId !== Number(sp.get('org')))) return (
+    <div className="page"><PageHead title="사업장 문서" />
+      <section className="card"><Empty icon="site" title="등록한 사업장을 확인할 수 없습니다"
+        action={<Link className="primary sm" to="/map">지도 보기</Link>} /></section></div>
+  );
   if (!site) return (
     <div className="page"><PageHead title="사업장 문서" />
       <section className="card"><Empty icon="site" title="등록된 사업장이 없습니다" desc="지도에서 사업장을 등록한 뒤 자료를 연결할 수 있습니다."
@@ -73,11 +80,12 @@ function MaterialsFor({ site }: { site: Site }) {
     const id = r.material.summary?.id;
     if (id != null) nav(`/materials/${id}`); else list.reload();
   }} />);
-  // 보고서 항목의 '새 문서 올리기'로 들어오면 등록 창을 바로 연다
+  // 사업장 등록 또는 보고서에서 문서 올리기를 선택하면 등록 창을 바로 연다
   useEffect(() => {
     if (!addParam) return;
     setSp(p => { p.delete('add'); p.set('kind', addParam); return p; }, { replace: true });
     register();
+    if (sp.has('org')) return ui.closeModal;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
