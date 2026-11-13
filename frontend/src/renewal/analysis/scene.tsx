@@ -182,6 +182,13 @@ function useMapState(map: MapCtl | null) {
     });
   }, [setSp, sites, loadRegion]);
 
+  const selectRegisteredSite = (saved: Site) => {
+    setSites(current => current.some(s => s.id === saved.id)
+      ? current.map(s => s.id === saved.id ? saved : s)
+      : [...current, saved]);
+    chooseSite(saved.id, [saved]);
+  };
+
   useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
 
   useEffect(() => {
@@ -204,7 +211,7 @@ function useMapState(map: MapCtl | null) {
   return { me, ui, map, layers, setLayer, mapLayers: registry?.layers ?? [], kindOn, setKind, setAllKinds,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers: registryLoad.reload,
     sites, sitesLoad, site, detail: detail?.id === site?.id ? detail : null, nearby: nearby?.siteId === site?.id ? nearby : null,
-    nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, reloadSites, region, species, speciesFailed, regionBusy,
+    nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, selectRegisteredSite, reloadSites, region, species, speciesFailed, regionBusy,
     regionFailed: !!regionFailed, retryRegion: () => { const t = regionFailed ?? (region ? { codes: region.codes, fit: false } : null); if (t) loadRegion(t.codes, t.fit); }, selectRegion, multi, setMulti, hexLegend, setHexLegend };
 }
 

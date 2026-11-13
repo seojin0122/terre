@@ -29,7 +29,7 @@ const shortRegion = (name: string | null, all: (string | null)[]) => {
 export function LocateView() {
   const app = useMapView();
   const corp = app.me?.role === 'CORP';
-  const addSite = () => app.ui.openModal(<AddSiteModal onDone={async s => app.chooseSite(s.id, await app.reloadSites())} />);
+  const addSite = () => app.ui.openModal(<AddSiteModal onDone={app.selectRegisteredSite} />);
   return (
     <>
       <div className={`panel-b enter ${app.regionBusy ? 'is-busy' : ''}`} aria-busy={app.regionBusy} key={app.site ? `s${app.site.id}` : app.region ? `r${app.region.codes.join()}` : 'all'}>

@@ -195,6 +195,15 @@ test('사업장 지역은 코드 하나가 정확히 일치할 때만 재사용�
   assert.equal(isSingleSiteRegion([A], null), false);
 });
 
+test('등록 응답으로 신규 사업장을 목록에 추가하고 바로 선택한다', async () => {
+  const h = await harness();
+  const saved = { ...h.state().sites[0], id: 4, name: '신규 사업장' };
+  h.state().selectRegisteredSite(saved); h.render();
+  assert.equal(h.state().site?.id, saved.id);
+  assert.deepEqual(h.state().sites.map(s => s.id), [1, 2, 3, 4]);
+  assert.equal(h.requests.filter(r => r.path === '/sites').length, 1);
+});
+
 for (const codes of [[A, B], [B, A]]) test(`다중 선택 ${codes.join(',')} 뒤 사업장을 고르면 단독 범위를 즉시 요청한다`, async () => {
   const h = await harness(); await prepareMulti(h, codes);
   assert.equal(h.state().multi, false);

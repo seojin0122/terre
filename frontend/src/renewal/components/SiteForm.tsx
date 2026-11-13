@@ -1,7 +1,8 @@
 // 사업장 등록 · 수정(기능명세 9행): 이름, 위치(행정구역을 찾은 뒤 지도 클릭 좌표 또는 폴리곤), 면적(ha), 업종(KSIC), 활동 내용.
 // 주소를 좌표로 바꾸는 지오코딩은 쓰지 않는다. 영역을 그리면 서버가 위치를 영역 안의 점으로 바꾸고, 면적을 비우면 영역 면적으로 저장한다.
 
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import type { IndustryHit, RegionHit, Site, SiteBody, SiteDetail } from '../lib/api';
 import { useBoundApi } from '../lib/useBoundApi';
 import { useUI } from '../lib/ui';
@@ -81,17 +82,33 @@ export function SiteForm({ initial, submitLabel, onSubmit }: {
   );
 }
 
-/** 사업장 등록 대화상자. 저장하면 그 사업장을 고른다 */
+/** 사업장 등록 후 같은 사업장의 문서 첨부로 이어 간다 */
 export function AddSiteModal({ onDone }: { onDone: (s: Site) => void }) {
   const ui = useUI();
   const api = useBoundApi();
+  const [saved, setSaved] = useState<Site | null>(null);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const save = async (body: SiteBody) => {
     const s = await api.post<Site>('/sites', body);
     api.assertCurrent();
-    ui.closeModal();
-    ui.toast('사업장을 등록했습니다.');
+    if (!active.current) return;
     onDone(s);
+    setSaved(s);
   };
+  if (saved) return (
+    <>
+      <h3>사업장을 등록했습니다</h3>
+      <p className="s"><b>{saved.name}</b>에 보고서나 조사 자료를 올릴 수 있습니다.</p>
+      <div className="btns">
+        <button className="ghost" onClick={ui.closeModal}>나중에</button>
+        <Link className="primary" to={`/materials?site=${saved.id}&org=${saved.orgId}&add=DOCUMENT`} onClick={ui.closeModal}>문서 올리기</Link>
+      </div>
+    </>
+  );
   return <><h3>사업장 등록</h3><SiteForm submitLabel="등록" onSubmit={save} /></>;
 }
 
