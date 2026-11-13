@@ -2,7 +2,7 @@
 // 주소를 좌표로 바꾸는 지오코딩은 쓰지 않는다. 영역을 그리면 서버가 위치를 영역 안의 점으로 바꾸고, 면적을 비우면 영역 면적으로 저장한다.
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { IndustryHit, RegionHit, Site, SiteBody, SiteDetail } from '../lib/api';
 import { useBoundApi } from '../lib/useBoundApi';
 import { useUI } from '../lib/ui';
@@ -83,21 +83,27 @@ export function SiteForm({ initial, submitLabel, onSubmit }: {
 }
 
 /** 사업장 등록 후 같은 사업장의 문서 첨부로 이어 간다 */
-export function AddSiteModal({ onDone }: { onDone: (s: Site) => void }) {
+export function AddSiteModal({ onDone }: { onDone: (s: Site, select?: boolean) => void }) {
   const ui = useUI();
   const api = useBoundApi();
+  const loc = useLocation();
   const [saved, setSaved] = useState<Site | null>(null);
   const active = useRef(true);
+  const openedAt = useRef(loc.key);
+  const departed = useRef(false);
   useEffect(() => {
-    active.current = true;
+    // 창을 닫거나 다른 방문 기록으로 이동한 뒤에는 늦은 응답이 선택과 완료 창을 되살리지 않는다.
+    if (loc.key !== openedAt.current) departed.current = true;
+    active.current = !departed.current;
     return () => { active.current = false; };
-  }, []);
+  }, [loc.key]);
   const save = async (body: SiteBody) => {
     const s = await api.post<Site>('/sites', body);
     api.assertCurrent();
-    if (!active.current) return;
-    onDone(s);
-    setSaved(s);
+    // 창을 닫아도 서버 저장은 끝날 수 있다. 목록 반영과 후속 화면 선택을 구분한다.
+    const select = active.current;
+    onDone(s, select);
+    if (select) setSaved(s);
   };
   if (saved) return (
     <>

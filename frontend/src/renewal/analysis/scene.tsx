@@ -35,6 +35,11 @@ export const pad = () => {
 function useMapState(map: MapCtl | null) {
   const { me } = useAuth();
   const ui = useUI();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [sp, setSp] = useSearchParams();
   const [layers, setLayersState] = useState<Layers>({ admin: true, relief: true, rings: true, kinds: {} });
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
@@ -182,11 +187,12 @@ function useMapState(map: MapCtl | null) {
     });
   }, [setSp, sites, loadRegion]);
 
-  const selectRegisteredSite = (saved: Site) => {
+  const selectRegisteredSite = (saved: Site, select = true) => {
+    if (!mounted.current) return;
     setSites(current => current.some(s => s.id === saved.id)
       ? current.map(s => s.id === saved.id ? saved : s)
       : [...current, saved]);
-    chooseSite(saved.id, [saved]);
+    if (select) chooseSite(saved.id, [saved]);
   };
 
   useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
