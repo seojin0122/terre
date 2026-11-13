@@ -13,3 +13,16 @@
 .settings-save{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 0 24px}
 @media(max-width:850px){.settings-roles{grid-template-columns:1fr}.settings-field-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.settings-field-options{grid-template-columns:1fr}}
+/* 종 정보 표시 항목: 항목(줄) × 역할(칸) 표. 역할끼리 한눈에 비교하고, 표를 내려도 역할 이름 줄이 위에 남는다 */
+.settings-matrix{margin-top:4px}
+.settings-matrix th.c,.settings-matrix td.c{text-align:center;width:22%}
+.settings-matrix thead th{position:sticky;top:0;z-index:2;background:#fff;vertical-align:bottom;border-bottom:1.5px solid var(--line-2)}
+.settings-matrix thead th.c{display:table-cell}
+.settings-matrix thead th.c>span{display:block;font-size:var(--fs-md);font-weight:700;color:var(--ink)}
+.settings-matrix thead th.c>small{display:block;margin:2px 0 4px;font-size:var(--fs-xs);font-weight:500;color:var(--ink-3)}
+.settings-matrix thead th.c>.linkbtn{font-size:var(--fs-xs);color:var(--blue)}
+.settings-matrix tr.grp th{padding:12px 10px 6px;background:var(--soft);font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);text-align:left}
+.settings-matrix td{padding:7px 10px}
+.settings-matrix td input{width:16px;height:16px;cursor:pointer}
+.settings-matrix tbody tr:not(.grp):hover td{background:var(--hover)}
+.settings-open,.settings-limited{font-size:var(--fs-sm)}

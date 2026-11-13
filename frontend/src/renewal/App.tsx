@@ -22,6 +22,7 @@ import { MaterialPage, SiteMaterials } from './pages/SiteMaterials';
 import { AdminTables } from './pages/admin/Tables';
 import { AdminUploads } from './pages/admin/Uploads';
 import { AdminSettings } from './pages/admin/Settings';
+import { AdminFrameworks } from './pages/admin/Frameworks';
 import { NotFound, Privacy, Terms } from './pages/Legal';
 import { Home as HomePage } from './pages/Home';
 import { DocAnalysis } from './pages/DocAnalysis';
@@ -29,9 +30,6 @@ import { EvidenceFilePage } from './pages/EvidenceFile';
 
 // 지도 라이브러리(MapLibre)는 지도 위 단계 화면에서만 써서, 그 화면에 들어갈 때 따로 받는다
 const MapPage = lazy(() => import('./analysis/AnalysisPage').then(m => ({ default: m.AnalysisPage })));
-const LegacyIsic5 = lazy(() => import('../pages/AdminIsic5Mappings').then(m => ({ default: m.AdminIsic5Mappings })));
-const LegacyFrameworks = lazy(() => import('../pages/AdminFrameworks').then(m => ({ default: m.AdminFrameworks })));
-const LegacyServiceSettings = lazy(() => import('../pages/AdminServiceSettings').then(m => ({ default: m.AdminServiceSettings })));
 
 export function App() {
   return (
@@ -72,11 +70,12 @@ export function App() {
           <Route path="/admin/materials" element={<Staff allow={['ADMIN']}><AdminMaterials /></Staff>} />
           <Route path="/admin/tables" element={<Staff allow={['ADMIN']}><AdminTables /></Staff>} />
           <Route path="/admin/uploads" element={<Staff allow={['ADMIN']}><AdminUploads /></Staff>} />
-          <Route path="/admin/settings" element={<Staff allow={['ADMIN']}><div className="page legacy-admin"><LegacyServiceSettings /></div></Staff>} />
+          {/* 같은 설정을 두 화면에 두지 않는다: 서비스 설정 한 곳, ISIC5 연계는 대조표 관리 안, 공시 기준 한 화면. 예전 주소는 옮긴 곳으로 보낸다 */}
+          <Route path="/admin/settings" element={<Staff allow={['ADMIN']}><AdminSettings /></Staff>} />
           <Route path="/admin/service-settings" element={<Navigate to="/admin/settings" replace />} />
-          <Route path="/admin/preferences" element={<Staff allow={['ADMIN']}><AdminSettings /></Staff>} />
-          <Route path="/admin/isic5" element={<Staff allow={['ADMIN']}><div className="page legacy-admin"><LegacyIsic5 /></div></Staff>} />
-          <Route path="/admin/frameworks" element={<Staff allow={['ADMIN']}><div className="page legacy-admin"><LegacyFrameworks /></div></Staff>} />
+          <Route path="/admin/preferences" element={<Navigate to="/admin/settings" replace />} />
+          <Route path="/admin/isic5" element={<Navigate to="/admin/tables#isic5" replace />} />
+          <Route path="/admin/frameworks" element={<Staff allow={['ADMIN']}><AdminFrameworks /></Staff>} />
           <Route path="/admin/accounts" element={<Navigate to="/admin/users" replace />} />
         </Route>
       </Route>
@@ -91,9 +90,9 @@ const TITLES: [string, string][] = [
   ['/login', '로그인'], ['/signup', '회원가입'], ['/welcome', '첫 설정'], ['/terms', '이용약관'], ['/privacy', '개인정보 처리방침'],
   ['/pending', '가입 승인 대기'], ['/home', '홈'],
   ['/map', '지도(현황)'], ['/diagnosis', '진단'], ['/action', '액션'], ['/report', '보고서'], ['/materials', '사업장 문서'], ['/materials/:id', '사업장 문서'], ['/evidence/files/:id', '근거 첨부 문서'], ['/materials/legacy/:id', '근거 첨부 문서'], ['/analyses/:id', 'AI 근거 찾기'], ['/admin/materials', '고객사 사후환경영향조사'],
-  ['/projects', '고객 프로젝트'], ['/projects/:id', '고객 프로젝트'], ['/monitoring', '모니터링'], ['/monitoring/report', '모니터링 중간 보고서'], ['/review', '근거 검토'],
+  ['/projects', '고객 프로젝트'], ['/projects/:id', '고객 프로젝트'], ['/monitoring', '모니터링'], ['/monitoring/report', '모니터링 중간 보고서'], ['/review', '종 후보 근거 검토'],
   ['/admin/users', '계정 관리'], ['/admin/customers', '고객사 조회'], ['/admin/layers', '레이어 설정'], ['/admin/tables', '활동유형 · 대조표 관리'], ['/admin/uploads', '업로드 현황'],
-  ['/admin/settings', '서비스 설정'], ['/admin/preferences', '가입 · 서비스 설정'], ['/admin/isic5', 'ISIC5 연계'], ['/admin/frameworks', '공시 기준'],
+  ['/admin/settings', '서비스 설정'], ['/admin/frameworks', '공시 기준'], ['/admin/reference', '기준 자료'],
 ];
 
 function PageTitle() {

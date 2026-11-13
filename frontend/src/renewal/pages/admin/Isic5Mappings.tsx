@@ -48,7 +48,7 @@ export function Isic5Mappings() {
     } catch (e) { setFailure(e instanceof ApiError ? e.message : '연계 버전을 적용하지 못했습니다.'); }
     finally { setBusy(false); }
   };
-  return <section className="card isic5-admin">
+  return <section className="card isic5-admin" id="isic5">
     <div className="card-h"><h2>국제 업종 연계 <small>· KSIC Rev.11 → ISIC Rev.5</small></h2></div>
     <p className="note">KSIC 업종에 연결할 ISIC Rev.5 코드와 명칭을 관리합니다. 업종과 발전원의 압력 값 및 ENCORE 연결 근거는 기존 대조표를 유지합니다.</p>
     <div className="tbl-up">

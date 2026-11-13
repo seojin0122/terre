@@ -48,6 +48,8 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
       ? [...prev.speciesFieldsByRole[role], key] : prev.speciesFieldsByRole[role].filter(v => v !== key) },
   }));
   const reset = () => { setForm(editable(saved)); setLimit(String(saved.freeIssueLimit)); };
+  // 기본 표시 항목(종 번호 · 국명 · 학명 · 분류군). 원본(source.) 항목은 필요할 때만 더한다
+  const baseFields = saved.availableSpeciesFields.filter(f => !f.key.startsWith('source.')).map(f => f.key);
   const save = async () => {
     if (!/^\d+$/.test(limit) || Number(limit) > 1000) return ui.toast('무료 이슈 수를 0부터 1,000까지의 정수로 입력하세요');
     if (!form.freeIssueGroups.length) return ui.toast('무료 열람 그룹을 하나 이상 선택하세요');
@@ -60,7 +62,7 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
     } catch (e) { ui.fail(e); } finally { setBusy(false); }
   };
   return <div className="page service-settings">
-    <PageHead title="서비스 설정" desc="기업의 열람 범위와 사용자 역할별 지도 종 정보 표시 항목을 설정합니다." />
+    <PageHead title="서비스 설정" desc="무료로 이용하는 기업이 볼 수 있는 범위와, 역할마다 지도의 종 카드에 보일 항목을 정합니다. 저장하면 다음 조회부터 적용됩니다." />
     <section className="card">
       <div className="card-h"><h2>무료 열람 범위</h2><strong className={form.paywallEnabled ? 'settings-limited' : 'settings-open'}>
         {form.paywallEnabled ? '열람 제한 사용' : '전체 무료'}</strong></div>
@@ -89,13 +91,26 @@ function SettingsForm({ saved, onSaved }: { saved: ServiceSettingsView; onSaved:
     </section>
     <section className="card">
       <div className="card-h"><h2>지도 종 정보 표시 항목</h2></div>
-      <p className="note">원본 데이터는 보관하고, 역할별로 지도에 표시할 항목을 선택합니다. 선택을 해제한 항목은 해당 역할의 지도에서 숨깁니다. 진단 근거의 종 목록은 별도로 제공하며, 기업 화면에는 정확한 관측 위치를 공개하지 않습니다.</p>
-      <div className="settings-roles">{ROLES.map(role => <fieldset key={role.key} disabled={busy}>
-        <legend>{role.label}</legend>
-        <div className="settings-field-options">{saved.availableSpeciesFields.map(field => <label key={field.key} className="chk">
-          <input type="checkbox" checked={form.speciesFieldsByRole[role.key].includes(field.key)}
-              onChange={e => changeField(role.key, field.key, e.target.checked)} />{field.key.startsWith('source.') ? `원본: ${field.label}` : field.label}</label>)}</div>
-      </fieldset>)}</div>
+      <p className="note">역할마다 지도의 종 카드에 보일 항목을 고릅니다. 원본 데이터는 그대로 보관하고, 고르지 않은 항목은 그 역할의 지도에서만 숨깁니다. 진단 근거의 종 목록은 따로 보이며, 기업 화면에는 정확한 관측 위치를 공개하지 않습니다.</p>
+      <table className="tbl admin-table settings-matrix">
+        <thead><tr><th>표시 항목</th>{ROLES.map(role => <th key={role.key} className="c">
+          <span>{role.label}</span><small>{form.speciesFieldsByRole[role.key].length}개 선택</small>
+          <button type="button" className="linkbtn" disabled={busy} onClick={() => setForm(prev => ({ ...prev, speciesFieldsByRole: { ...prev.speciesFieldsByRole, [role.key]: [...baseFields] } }))}>기본 {baseFields.length}개로</button>
+        </th>)}</tr></thead>
+        <tbody>
+          {[{ title: '기본 항목', fields: saved.availableSpeciesFields.filter(f => !f.key.startsWith('source.')) },
+            { title: '국가생물종목록 원본 항목', fields: saved.availableSpeciesFields.filter(f => f.key.startsWith('source.')) }]
+            .filter(g => g.fields.length).map(g => [
+              <tr key={g.title} className="grp"><th colSpan={ROLES.length + 1}>{g.title}</th></tr>,
+              ...g.fields.map(field => <tr key={field.key}>
+                <td>{field.label}</td>
+                {ROLES.map(role => <td key={role.key} className="c"><input type="checkbox" disabled={busy}
+                  aria-label={`${role.label} · ${field.label}`} checked={form.speciesFieldsByRole[role.key].includes(field.key)}
+                  onChange={e => changeField(role.key, field.key, e.target.checked)} /></td>)}
+              </tr>),
+            ])}
+        </tbody>
+      </table>
     </section>
     <div className="settings-save"><span className="muted" role="status">{dirty ? '저장하지 않은 변경사항이 있습니다.' : '저장된 설정입니다.'}</span>
       <div className="btns"><button className="ghost" disabled={busy || !dirty} onClick={reset}>변경 취소</button>

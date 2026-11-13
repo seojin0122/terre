@@ -30,7 +30,9 @@ export function clearJourney(params: URLSearchParams) {
 export function journeySearch(params: URLSearchParams, path: string) {
   const keep = new URLSearchParams();
   // 사업장 문서는 사업장 · 고객사만 넘긴다(진단 · 이슈 같은 단계 값은 그 화면에서 쓰지 않는다)
-  (path === '/materials' ? ['site', 'org'] : ['site', 'org', 'scopeSite', 'assessment', 'issue', 'activity', 'fw', ...(path === '/report' ? ['evidence'] : [])])
+  // 프로젝트 · 모니터링 · 종 후보 검토는 고객사(관리자의 조회 고객사)만 넘긴다
+  (path === '/materials' ? ['site', 'org'] : ['/projects', '/monitoring', '/review'].includes(path) ? ['org']
+    : ['site', 'org', 'scopeSite', 'assessment', 'issue', 'activity', 'fw', ...(path === '/report' ? ['evidence'] : [])])
     .forEach(key => { const value = params.get(key); if (value) keep.set(key, value); });
   return keep.size ? `?${keep}` : '';
 }

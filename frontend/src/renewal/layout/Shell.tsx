@@ -28,34 +28,33 @@ const CORP_MENU: Item[] = [
   { to: '/report', label: '보고서', short: '보고서', icon: 'report', tint: 'var(--m-rep)', keep: true },
 ];
 
+// 컨설턴트 · 관리자가 함께 쓰는 고객 업무 메뉴. 아이콘은 모든 메뉴에서 서로 다른 모양을 쓴다
+const CUSTOMER_WORK: Item[] = [
+  { to: '/projects', label: '고객 프로젝트', short: '프로젝트', icon: 'briefcase', tint: 'var(--m-pink)' },
+  { to: '/monitoring', label: '모니터링', short: '모니터링', icon: 'trend', tint: 'var(--m-indigo)' },
+  { to: '/review', label: '종 후보 근거 검토', short: '종 후보', icon: 'check', tint: 'var(--m-lime)' },
+];
+
 const MENU: Record<string, Item[]> = {
   CORP: [
     { to: '/home', label: '홈', short: '홈', icon: 'home', tint: 'var(--m-home)' },
     ...CORP_MENU,
     // 사업장에 올린 문서(사후환경영향조사 · 보고서 등)와 AI 근거 찾기. 지도에서 고른 사업장을 그대로 연다
-    { to: '/materials', label: '사업장 문서', short: '문서', icon: 'file', tint: 'var(--m-mat)', keep: true },
+    { to: '/materials', label: '사업장 문서', short: '문서', icon: 'folder', tint: 'var(--m-mat)', keep: true },
   ],
-  CONSULTANT: [
-    ...CORP_MENU,
-    { to: '/projects', label: '고객 프로젝트', short: '고객', icon: 'folder', tint: 'var(--m-pink)' },
-    { to: '/monitoring', label: '모니터링', short: '모니터링', icon: 'trend', tint: 'var(--m-indigo)' },
-    { to: '/review', label: '종 후보 근거 검토', short: '종 후보', icon: 'check', tint: 'var(--m-lime)' },
-  ],
+  CONSULTANT: [...CORP_MENU, ...CUSTOMER_WORK],
+  // 같은 설정을 두 메뉴에 두지 않는다: 서비스 설정은 한 곳, ISIC5 연계는 대조표 관리 안, 공시 기준은 한 화면
   ADMIN: [
-    { to: '/admin/customers', label: '고객사 조회', short: '고객사', icon: 'users', tint: 'var(--m-home)', keep: true, group: 'customer' },
+    { to: '/admin/customers', label: '고객사 조회', short: '고객사', icon: 'building', tint: 'var(--m-home)', keep: true, group: 'customer' },
     ...CORP_MENU.map(item => ({ ...item, group: 'customer' })),
-    { to: '/projects', label: '고객 프로젝트', short: '프로젝트', icon: 'folder', tint: 'var(--m-pink)', group: 'customer' },
-    { to: '/monitoring', label: '모니터링', short: '모니터링', icon: 'trend', tint: 'var(--m-indigo)', group: 'customer' },
-    { to: '/review', label: '종 후보 근거 검토', short: '종 후보', icon: 'check', tint: 'var(--m-lime)', group: 'customer' },
-    { to: '/admin/users', label: '계정 관리', short: '계정', icon: 'users', tint: 'var(--m-diag)', group: 'ops' },
-    { to: '/admin/preferences', label: '가입 · 서비스 설정', short: '가입', icon: 'settings', tint: 'var(--m-home)', group: 'ops' },
+    ...CUSTOMER_WORK.map(item => ({ ...item, keep: true, group: 'customer' })),
+    { to: '/admin/users', label: '계정 관리', short: '계정', icon: 'userCog', tint: 'var(--m-diag)', group: 'ops' },
     { to: '/admin/settings', label: '서비스 설정', short: '설정', icon: 'settings', tint: 'var(--m-home)', group: 'ops' },
-    { to: '/admin/frameworks', label: '공시 기준', short: '공시', icon: 'folder', tint: 'var(--m-rep)', group: 'ops' },
-    { to: '/admin/isic5', label: 'ISIC5 연계', short: 'ISIC5', icon: 'table', tint: 'var(--m-act)', group: 'ops' },
+    { to: '/admin/frameworks', label: '공시 기준', short: '공시 기준', icon: 'book', tint: 'var(--m-rep)', group: 'ops' },
     { to: '/admin/tables', label: '활동유형 · 대조표 관리', short: '대조표', icon: 'table', tint: 'var(--m-act)', group: 'ops' },
     { to: '/admin/layers', label: '레이어 설정', short: '레이어', icon: 'layers', tint: 'var(--m-map)', group: 'ops' },
-    { to: '/admin/reference', label: '기준 자료', short: '기준 자료', icon: 'folder', tint: 'var(--m-rep)', group: 'ops' },
-    { to: '/admin/materials', label: '고객사 사후환경영향조사', short: '고객 자료', icon: 'report', tint: 'var(--m-mat)', group: 'ops' },
+    { to: '/admin/reference', label: '기준 자료', short: '기준 자료', icon: 'database', tint: 'var(--m-indigo)', group: 'ops' },
+    { to: '/admin/materials', label: '고객사 사후환경영향조사', short: '고객 자료', icon: 'clipboard', tint: 'var(--m-mat)', group: 'ops' },
     { to: '/admin/uploads', label: '업로드 현황', short: '업로드', icon: 'upload', tint: 'var(--m-pink)', group: 'ops' },
   ],
 };
