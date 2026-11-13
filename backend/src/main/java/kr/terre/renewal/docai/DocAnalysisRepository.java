@@ -1,5 +1,6 @@
 package kr.terre.renewal.docai;
 
+import kr.terre.renewal.material.MaterialRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -20,10 +21,12 @@ public class DocAnalysisRepository {
 
     private final JdbcTemplate db;
     private final org.springframework.transaction.support.TransactionTemplate tx;
+    private final MaterialRepository materials;
 
-    public DocAnalysisRepository(JdbcTemplate db, org.springframework.transaction.support.TransactionTemplate tx) {
+    public DocAnalysisRepository(JdbcTemplate db, org.springframework.transaction.support.TransactionTemplate tx, MaterialRepository materials) {
         this.db = db;
         this.tx = tx;
+        this.materials = materials;
     }
 
     /** 이 작업자가 아직 실행을 맡고 있으면 실행 행을 잠근다(같은 트랜잭션 안에서만 쓴다) */
@@ -37,7 +40,8 @@ public class DocAnalysisRepository {
                       String indicatorDefs, String analyzerVersion, String status, String phase, Integer pageCount,
                       Integer pagesText, Integer pagesScan, String errorCode, int attempts, int calls, long inputTokens,
                       long outputTokens, String createdAt, String startedAt, String finishedAt, String seenAt,
-                      String fileName, String siteName, String materialKind, String storagePath, String title, boolean archived) {
+                      String fileName, String siteName, String materialKind, String storagePath, String title, boolean archived,
+                      long revisionId, Long requestedBy, boolean consultantRequested, Long consultantProjectId) {
     }
 
     public record Page(int page, String kind, int chars, int images, String aiState, String ocrState, String errorCode) {
@@ -66,10 +70,12 @@ public class DocAnalysisRepository {
                    a.analyzer_version, a.status, a.phase, a.page_count, a.pages_text, a.pages_scan, a.error_code, a.attempts,
                    a.calls, a.input_tokens, a.output_tokens, a.created_at::text AS created_at, a.started_at::text AS started_at,
                    a.finished_at::text AS finished_at, a.seen_at::text AS seen_at, f.file_name, s.name AS site_name,
-                   m.kind AS material_kind, f.storage_path, m.title, m.archived_at IS NOT NULL AS archived
+                   m.kind AS material_kind, f.storage_path, m.title, m.archived_at IS NOT NULL AS archived,
+                   f.revision_id, a.requested_by, a.consultant_requested, a.consultant_project_id
               FROM rnw_doc_analysis a
               JOIN rnw_material_file f ON f.id = a.file_id
-              JOIN rnw_material m ON m.id = a.material_id
+              JOIN rnw_material_revision r ON r.id = f.revision_id AND r.material_id = a.material_id
+              JOIN rnw_material m ON m.id = a.material_id AND m.site_id = a.site_id AND m.org_id = a.org_id
               JOIN site s ON s.id = a.site_id
             """;
 
@@ -81,11 +87,20 @@ public class DocAnalysisRepository {
                 rs.getString("error_code"), rs.getInt("attempts"), rs.getInt("calls"), rs.getLong("input_tokens"),
                 rs.getLong("output_tokens"), rs.getString("created_at"), rs.getString("started_at"), rs.getString("finished_at"),
                 rs.getString("seen_at"), rs.getString("file_name"), rs.getString("site_name"), rs.getString("material_kind"),
-                rs.getString("storage_path"), rs.getString("title"), rs.getBoolean("archived"));
+                rs.getString("storage_path"), rs.getString("title"), rs.getBoolean("archived"),
+                rs.getLong("revision_id"), rs.getObject("requested_by", Long.class), rs.getBoolean("consultant_requested"),
+                rs.getObject("consultant_project_id", Long.class));
     }
 
     public Optional<Run> run(long id) {
         return db.query(RUN_SELECT + " WHERE a.id = ?", DocAnalysisRepository::run, id).stream().findFirst();
+    }
+
+    boolean stillAuthorized(Run run) {
+        if (!run.consultantRequested()) return true;
+        if (run.requestedBy() == null || run.consultantProjectId() == null) return false;
+        return materials.consultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId())
+                .filter(m -> m.currentRevisionId() == run.revisionId()).isPresent();
     }
 
     public Optional<Long> sameRun(long fileId, String defsHash, String version) {
@@ -95,11 +110,20 @@ public class DocAnalysisRepository {
 
     public long insertRun(long orgId, long siteId, long materialId, long fileId, String sha, String framework, String defsJson,
                           String defsHash, String version, long userId) {
-        return db.queryForObject("""
+        return insertRun(orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId, null);
+    }
+
+    public long insertRun(long orgId, long siteId, long materialId, long fileId, String sha, String framework, String defsJson,
+                          String defsHash, String version, long userId, Long consultantProjectId) {
+        return db.query("""
                 INSERT INTO rnw_doc_analysis (org_id, site_id, material_id, file_id, file_sha256, framework, indicator_defs, defs_hash,
-                                          analyzer_version, requested_by, attempts)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, 1) RETURNING id""", Long.class,
-                orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId);
+                                          analyzer_version, requested_by, consultant_requested, consultant_project_id, attempts)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT (file_id, defs_hash, analyzer_version) DO NOTHING RETURNING id""",
+                (rs, i) -> rs.getLong(1),
+                orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId,
+                consultantProjectId != null, consultantProjectId)
+                .stream().findFirst().orElseGet(() -> sameRun(fileId, defsHash, version).orElseThrow());
     }
 
     /** 기업의 진행 중 작업과, 끝났지만 알림을 아직 보지 않은 최근 작업 */
@@ -118,26 +142,37 @@ public class DocAnalysisRepository {
     /** 분석할 수 있는 사업장 문서(일반 문서 · 사후조사 원본 PDF)와 그 파일의 가장 최근 분석 */
     public record Source(long materialId, long siteId, String siteName, String kind, Integer reportYear, long fileId, String fileName,
                          long sizeBytes, String sha256, String storagePath, String createdAt, Long lastAnalysisId, String lastStatus,
-                         String title) {
+                         String title, long revisionId) {
     }
 
     public List<Source> sources(long orgId, Long siteId) {
+        return sources(orgId, siteId, null);
+    }
+
+    List<Source> sources(long orgId, Long siteId, Long consultantId) {
         return db.query("""
                 SELECT m.id, m.site_id, s.name, m.kind, r.report_year, f.id AS file_id, f.file_name, f.size_bytes, f.sha256,
                        f.storage_path, m.created_at::text AS created_at,
-                       (SELECT a.id FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_id,
-                       (SELECT a.status FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_status,
-                       m.title
+                       last.id AS last_id, last.status AS last_status,
+                       m.title, r.id
                   FROM rnw_material m
                   JOIN site s ON s.id = m.site_id
                   JOIN rnw_material_revision r ON r.id = m.current_revision_id
                   JOIN rnw_material_file f ON f.revision_id = r.id AND f.role = 'ORIGINAL' AND lower(f.file_name) LIKE '%.pdf'
+                  LEFT JOIN LATERAL (
+                    SELECT a.id, a.status FROM rnw_doc_analysis a
+                     WHERE a.file_id = f.id AND (?::bigint IS NULL OR (
+                        a.consultant_requested AND a.requested_by = ? AND a.consultant_project_id = r.consultant_project_id))
+                     ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+                  ) last ON true
                  WHERE m.org_id = ? AND m.archived_at IS NULL AND m.kind IN ('DOCUMENT', 'POST_EIA')
                    AND (?::bigint IS NULL OR m.site_id = ?)
+                   AND (?::bigint IS NULL OR f.mime = 'application/pdf')
                  ORDER BY m.created_at DESC""",
                 (rs, i) -> new Source(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), (Integer) rs.getObject(5),
                         rs.getLong(6), rs.getString(7), rs.getLong(8), rs.getString(9), rs.getString(10), rs.getString(11),
-                        (Long) rs.getObject(12), rs.getString(13), rs.getString(14)), orgId, siteId, siteId);
+                        (Long) rs.getObject(12), rs.getString(13), rs.getString(14), rs.getLong(15)),
+                consultantId, consultantId, orgId, siteId, siteId, consultantId);
     }
 
     // ── 작업자 ─────────────────────────────────────────────
@@ -316,6 +351,14 @@ public class DocAnalysisRepository {
                 (rs, i) -> new Page(rs.getInt(1), rs.getString(2), rs.getInt(3), rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7)), id);
     }
 
+    void resumeRevoked(long id) {
+        var revoked = db.queryForList("""
+                SELECT id FROM rnw_doc_analysis
+                WHERE id = ? AND status = 'FAILED' AND error_code = 'DOCUMENT_ACCESS_REVOKED' FOR UPDATE
+                """, Long.class, id);
+        if (!revoked.isEmpty()) retry(id);
+    }
+
     public List<Unit> units(long id) {
         return db.query("""
                 SELECT seq, first_page, last_page, status, error_code, attempts, NULL::text AS facts, ms, finished_at::text AS finished_at
@@ -390,20 +433,22 @@ public class DocAnalysisRepository {
                                 ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
                 RETURNING j.id, j.analysis_id, j.page""", (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getInt(3)},
                 lease, leaseSeconds, OCR_MAX_ATTEMPTS).stream().findFirst()
-                .flatMap(r -> db.query("""
-                        SELECT f.storage_path, a.file_sha256 FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id = a.file_id WHERE a.id = ?""",
-                        (rs, i) -> new OcrJob(r[0], r[1], (int) r[2], lease, rs.getString(1), rs.getString(2)), r[1]).stream().findFirst());
+                .flatMap(r -> {
+                    var run = run(r[1]).filter(this::stillAuthorized);
+                    if (run.isEmpty()) completeOcr(r[0], lease, false, null, "DOCUMENT_ACCESS_REVOKED", null);
+                    return run.map(a -> new OcrJob(r[0], r[1], (int) r[2], lease, a.storagePath(), a.fileSha256()));
+                });
     }
 
     /** A GPU worker receives source bytes only for its current, unexpired job lease. */
     public Optional<String> ocrSource(long jobId, UUID lease) {
         return db.query("""
-                SELECT f.storage_path FROM rnw_doc_ocr_job j
+                SELECT a.id FROM rnw_doc_ocr_job j
                 JOIN rnw_doc_analysis a ON a.id=j.analysis_id JOIN rnw_material m ON m.id=a.material_id
-                JOIN rnw_material_file f ON f.id=a.file_id
                 WHERE j.id=? AND j.lease_token=? AND j.status='RUNNING' AND j.lease_until>now()
                   AND m.archived_at IS NULL
-                """, (rs,n)->rs.getString(1), jobId, lease).stream().findFirst();
+                """, (rs,n)->rs.getLong(1), jobId, lease).stream().findFirst()
+                .flatMap(this::run).filter(this::stillAuthorized).map(Run::storagePath);
     }
 
     /** OCR 결과 저장. 임대가 맞을 때만(늦게 온 결과는 버린다). @return 저장한 작업의 실행 번호 · 쪽 */

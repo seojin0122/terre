@@ -63,6 +63,21 @@ public class MaterialController {
         return materials.listSite(current.actor(), siteId);
     }
 
+    @GetMapping("/projects/{projectId}/analysis-documents")
+    public ResponseEntity<List<MaterialSummary>> consultantDocuments(@PathVariable long projectId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(materials.consultantDocuments(current.actor(), projectId));
+    }
+
+    @GetMapping("/site-materials/{id}/consultant-share")
+    public ResponseEntity<MaterialViews.ConsultantShare> consultantShare(@PathVariable long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(materials.consultantShare(current.actor(), id));
+    }
+
+    @PutMapping("/site-materials/{id}/consultant-share")
+    public MaterialViews.ConsultantShare shareWithConsultant(@PathVariable long id, @RequestBody MaterialViews.ConsultantShareRequest request) {
+        return materials.shareWithConsultant(current.actor(), id, request);
+    }
+
     @PostMapping("/sites/{siteId}/materials")
     public ResponseEntity<RegisterResult> create(@PathVariable long siteId, @RequestBody MaterialRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(materials.create(current.actor(), siteId, req));

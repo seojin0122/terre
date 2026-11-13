@@ -117,9 +117,15 @@ public class DocOcrService {
 
     /** 그 쪽의 그림 후보를 OCR 결과와 대조한다 */
     void apply(long analysisId, int page) {
+        var run = repo.run(analysisId).orElse(null);
+        if (run == null) return;
         List<DocAnalysisRepository.Candidate> cands = repo.candidates(analysisId).stream()
                 .filter(c -> c.page() == page && "IMAGE".equals(c.source())).toList();
         if (cands.isEmpty()) return;
+        if (run.consultantRequested() && !repo.stillAuthorized(run)) {
+            cands.forEach(c -> repo.updateCheck(analysisId, c.ordinal(), "OCR_FAILED", null, null, null));
+            return;
+        }
         Optional<String> blocks = repo.ocrBlocks(analysisId, page);
         if (blocks.isEmpty()) {
             cands.forEach(c -> repo.updateCheck(analysisId, c.ordinal(), "OCR_FAILED", null, null, null));
@@ -141,7 +147,6 @@ public class DocOcrService {
             items.add(m);
         }
         try {
-            DocAnalysisRepository.Run run = repo.run(analysisId).orElseThrow();
             JsonNode r = screening.ocrCheck(Map.of("page", page, "candidates", items, "blocks", json.readTree(blocks.get()),
                     "indicators", json.readTree(run.indicatorDefs()), "framework", run.framework()));
             for (JsonNode x : r.path("results")) {

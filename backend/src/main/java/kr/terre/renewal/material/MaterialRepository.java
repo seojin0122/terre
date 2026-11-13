@@ -1,5 +1,6 @@
 package kr.terre.renewal.material;
 
+import kr.terre.renewal.material.MaterialViews.ConsultantProject;
 import kr.terre.renewal.material.MaterialViews.FileRow;
 import kr.terre.renewal.material.MaterialViews.MaterialSummary;
 import kr.terre.renewal.material.MaterialViews.ReviewCounts;
@@ -63,10 +64,76 @@ public class MaterialRepository {
             WHERE m.archived_at IS NULL""";
     private static final String SUMMARY_ORDER = " ORDER BY coalesce(r.reference_date, make_date(r.report_year, 1, 1)) DESC NULLS LAST, m.id DESC";
 
+    // 담당자·기업·읍면동이 맞는 프로젝트에 공유한 현재 판만 열 수 있다.
+    private static final String CONSULTANT_DOCUMENT = """
+            FROM rnw_material m
+            JOIN rnw_material_revision r ON r.id = m.current_revision_id AND r.material_id = m.id
+            JOIN site s ON s.id = m.site_id AND s.org_id = m.org_id AND s.deleted_at IS NULL
+            JOIN customer_project p ON p.id = r.consultant_project_id
+                                    AND p.org_id = s.org_id AND p.region_code = s.region_code
+            JOIN organization o ON o.id = p.org_id AND o.contract_status = 'ACTIVE'
+            JOIN member c ON c.id = p.created_by AND c.role = 'CONSULTANT' AND c.status = 'ACTIVE'
+            WHERE m.kind = 'DOCUMENT' AND m.archived_at IS NULL AND c.id = ?
+            """;
+
     private final JdbcTemplate db;
 
     public MaterialRepository(JdbcTemplate db) {
         this.db = db;
+    }
+
+    public Optional<MaterialHead> consultantDocument(long userId, long id) {
+        return consultantDocument(userId, id, null, false);
+    }
+
+    public Optional<MaterialHead> consultantDocument(long userId, long id, long projectId) {
+        return consultantDocument(userId, id, projectId, false);
+    }
+
+    /** 요청 저장까지 공유 해제·새 판 전환·담당 변경과 순서를 맞춘다. */
+    public Optional<MaterialHead> consultantDocumentForRequest(long userId, long id) {
+        return consultantDocument(userId, id, null, true);
+    }
+
+    private Optional<MaterialHead> consultantDocument(long userId, long id, Long projectId, boolean lock) {
+        return db.query("""
+                SELECT m.id, m.org_id, m.site_id, m.kind, m.current_revision_id, false AS archived
+                """ + CONSULTANT_DOCUMENT + " AND m.id = ? AND (?::bigint IS NULL OR p.id = ?)"
+                + (lock ? " FOR SHARE OF m, r, s, p, o, c" : ""),
+                MaterialRepository::head, userId, id, projectId, projectId).stream().findFirst();
+    }
+
+    public List<MaterialHead> consultantDocumentsAtSite(long userId, long siteId) {
+        return db.query("""
+                SELECT m.id, m.org_id, m.site_id, m.kind, m.current_revision_id, false AS archived
+                """ + CONSULTANT_DOCUMENT + " AND m.site_id = ?", MaterialRepository::head, userId, siteId);
+    }
+
+    public List<MaterialSummary> consultantDocuments(long userId, Long siteId, Long projectId) {
+        return db.query(SUMMARY + " AND m.id IN (SELECT m.id " + CONSULTANT_DOCUMENT + """
+                 AND (?::bigint IS NULL OR m.site_id = ?) AND (?::bigint IS NULL OR p.id = ?))
+                """ + SUMMARY_ORDER, MaterialRepository::summary, userId, siteId, siteId, projectId, projectId);
+    }
+
+    public List<ConsultantProject> shareableProjects(long orgId, long siteId) {
+        return db.query("""
+                SELECT p.id, r.full_name, p.start_month, c.name
+                FROM site s
+                JOIN customer_project p ON p.org_id = s.org_id AND p.region_code = s.region_code
+                JOIN admin_region r ON r.code = p.region_code
+                JOIN organization o ON o.id = p.org_id AND o.contract_status = 'ACTIVE'
+                JOIN member c ON c.id = p.created_by AND c.role = 'CONSULTANT' AND c.status = 'ACTIVE'
+                WHERE s.org_id = ? AND s.id = ? AND s.deleted_at IS NULL
+                ORDER BY p.start_month DESC, p.id DESC
+                """, (rs, i) -> new ConsultantProject(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)), orgId, siteId);
+    }
+
+    public Long consultantProject(long revisionId) {
+        return db.queryForObject("SELECT consultant_project_id FROM rnw_material_revision WHERE id = ?", Long.class, revisionId);
+    }
+
+    public void shareWithConsultant(long revisionId, Long projectId) {
+        db.update("UPDATE rnw_material_revision SET consultant_project_id = ? WHERE id = ?", projectId, revisionId);
     }
 
     public long insertMaterial(long orgId, long siteId, String kind, long userId) {

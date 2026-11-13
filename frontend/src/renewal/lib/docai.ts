@@ -92,6 +92,7 @@ export function errorText(code: string | null | undefined): string {
     case 'ENCRYPTED_PDF': return '암호가 걸린 PDF 예요. 암호를 푼 파일을 올려 주세요.';
     case 'DOCUMENT_LIMIT': return '문서가 분석 한도(500MB · 500쪽)를 넘어요. 필요한 쪽만 나눈 파일을 올려 주세요.';
     case 'SOURCE_CHANGED': return '분석한 뒤 원본 파일이 바뀌었어요. 다시 분석해 주세요.';
+    case 'DOCUMENT_ACCESS_REVOKED': return '문서 공유 또는 프로젝트 담당이 변경되어 분석을 멈췄어요.';
     case 'INVALID_PDF': case 'EMPTY_FILE': case 'UNSUPPORTED_FILE': return '파일을 읽을 수 없어요. 올바른 PDF 인지 확인해 주세요.';
     case 'ANALYZER_NOT_CONFIGURED': case 'UPSTREAM_REJECTED': return 'AI 분석 연결이 준비되지 않았어요. 관리자에게 알려 주세요.';
     case 'ANALYSIS_TIMEOUT': case 'ANALYZER_UNAVAILABLE': case 'UPSTREAM_BUSY': return 'AI 응답이 늦거나 끊겼어요. 그 쪽만 다시 분석할 수 있어요.';

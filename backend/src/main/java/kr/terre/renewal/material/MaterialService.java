@@ -77,7 +77,7 @@ public class MaterialService {
     }
 
     public List<MaterialSummary> listSite(Actor actor, long siteId) {
-        MaterialAccess.rejectConsultant(actor);
+        if (actor.isConsultant()) return repo.consultantDocuments(actor.userId(), siteId, null);
         SiteRow site = sites.get(siteId, actor);
         legacy.importSite(actor, siteId);
         return repo.summariesOfSite(site.id()).stream().filter(m -> MaterialAccess.canRead(actor, m.orgId(), m.kind())).toList();
@@ -98,10 +98,11 @@ public class MaterialService {
     }
 
     public MaterialDetail detail(Actor actor, long id, Integer revisionNo) {
-        MaterialAccess.rejectConsultant(actor);
         MaterialHead head = readable(actor, id);
         Long revisionId = head.currentRevisionId();
-        if (revisionNo != null) {
+        if (revisionNo != null && actor.isConsultant()) {
+            if (repo.revision(revisionId).filter(r -> r.revisionNo() == revisionNo).isEmpty()) throw notFound();
+        } else if (revisionNo != null) {
             revisionId = repo.revisions(id, head.currentRevisionId()).stream().filter(r -> r.revisionNo() == revisionNo).map(MaterialViews.RevisionRow::id)
                     .findFirst().orElseThrow(() -> notFound());
         }
@@ -114,8 +115,47 @@ public class MaterialService {
         MaterialSummary summary = repo.summary(head.id()).orElse(null);
         boolean editable = actor.isCorp() && !head.archived() && head.currentRevisionId() != null && head.currentRevisionId() == revisionId;
         List<String> notes = r.extractNotes() == null || r.extractNotes().isBlank() ? List.of() : Arrays.asList(r.extractNotes().split("\n"));
+        List<MaterialViews.FileRow> files = repo.files(r.id());
+        if (actor.isConsultant()) {
+            files = files.stream().filter(f -> originalPdf(f.role(), f.mime()))
+                    .map(f -> new MaterialViews.FileRow(f.id(), f.role(), f.fileName(), f.mime(), f.sizeBytes(), f.sha256(), null)).toList();
+            return new MaterialDetail(summary, false, r.id(), r.revisionNo(), r.reportYear(), null, null, null,
+                    r.status(), null, null, List.of(), files, List.of(), List.of(), List.of(), List.of());
+        }
         return new MaterialDetail(summary, editable, r.id(), r.revisionNo(), r.reportYear(), r.surveyRound(), r.surveyScope(), r.referenceDate(), r.status(),
-                r.extractMessage(), r.mappingVersion(), notes, repo.files(r.id()), repo.values(r.id()), repo.surveyRows(r.id()), repo.revisions(head.id(), head.currentRevisionId()), evidence.links(actor, head));
+                r.extractMessage(), r.mappingVersion(), notes, files, repo.values(r.id()), repo.surveyRows(r.id()), repo.revisions(head.id(), head.currentRevisionId()), evidence.links(actor, head));
+    }
+
+    public List<MaterialSummary> consultantDocuments(Actor actor, long projectId) {
+        if (!actor.isConsultant()) throw new ApiException(HttpStatus.FORBIDDEN, "컨설턴트만 조회할 수 있습니다");
+        return repo.consultantDocuments(actor.userId(), null, projectId);
+    }
+
+    public MaterialViews.ConsultantShare consultantShare(Actor actor, long id) {
+        MaterialAccess.requireCorp(actor);
+        return shareView(readable(actor, id));
+    }
+
+    @Transactional
+    public MaterialViews.ConsultantShare shareWithConsultant(Actor actor, long id, MaterialViews.ConsultantShareRequest request) {
+        MaterialAccess.requireCorp(actor);
+        MaterialHead head = editable(actor, id);
+        if (request.revisionId() != head.currentRevisionId()) {
+            throw new ApiException(HttpStatus.CONFLICT, "문서의 새 판이 등록되었습니다. 다시 확인해 주세요");
+        }
+        var share = shareView(head);
+        Long projectId = request.projectId();
+        if (projectId != null && share.projects().stream().noneMatch(p -> p.id() == projectId)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "이 사업장의 담당 프로젝트를 골라 주세요");
+        }
+        repo.shareWithConsultant(head.currentRevisionId(), projectId);
+        return new MaterialViews.ConsultantShare(share.revisionId(), projectId, share.projects());
+    }
+
+    private MaterialViews.ConsultantShare shareView(MaterialHead head) {
+        if (!MaterialKinds.DOCUMENT.equals(head.kind()) || head.currentRevisionId() == null) throw notFound();
+        return new MaterialViews.ConsultantShare(head.currentRevisionId(), repo.consultantProject(head.currentRevisionId()),
+                repo.shareableProjects(head.orgId(), head.siteId()));
     }
 
     @Transactional
@@ -506,10 +546,19 @@ public class MaterialService {
 
     /** 원본 파일 열기. 판이 지나도 그 판의 파일을 열 수 있다 */
     public StoredFile file(Actor actor, long fileId) {
-        MaterialAccess.rejectConsultant(actor);
+        if (actor.isConsultant()) {
+            StoredFile file = repo.storedFile(fileId).orElseThrow(MaterialService::notFound);
+            MaterialHead head = readable(actor, file.materialId());
+            if (head.currentRevisionId() != file.revisionId() || !originalPdf(file.role(), file.mime())) throw notFound();
+            return file;
+        }
         StoredFile f = repo.storedFile(fileId).filter(x -> MaterialAccess.canRead(actor, x.orgId(), x.kind())).orElseThrow(MaterialService::notFound);
         // Storage keys may point to RustFS/S3; open via AttachmentStore only.
         return f;
+    }
+
+    private static boolean originalPdf(String role, String mime) {
+        return MaterialKinds.ORIGINAL.equals(role) && "application/pdf".equals(mime);
     }
 
     /** 저장한 원본 Excel 의 그 칸을 다시 읽어, 추출한 값과 같은지 보여 준다 */
@@ -536,6 +585,7 @@ public class MaterialService {
     public record EvidenceFile(long fileId, long uploadId, long orgId, long siteId, String kind, String fileName) {}
     @Transactional
     public EvidenceFile evidenceFile(Actor actor, long fileId) {
+        MaterialAccess.rejectConsultant(actor);
         StoredFile f = file(actor, fileId);
         MaterialHead h = readable(actor, f.materialId());
         long uploadId = legacy.ensureNativeUpload(f, actor.userId());
@@ -543,6 +593,7 @@ public class MaterialService {
     }
 
     private MaterialHead readable(Actor actor, long id) {
+        if (actor.isConsultant()) return repo.consultantDocument(actor.userId(), id).orElseThrow(MaterialService::notFound);
         MaterialHead head = repo.head(id).orElseThrow(MaterialService::notFound);
         if (head.archived() || !MaterialAccess.canRead(actor, head.orgId(), head.kind())) throw notFound();
         return head;

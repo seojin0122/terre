@@ -97,6 +97,6 @@ class DocAnalysisWorkerRetryTest {
     private static DocAnalysisRepository.Run run() {
         return new DocAnalysisRepository.Run(1, 100, 1, 1, 1, "a".repeat(64), "TNFD", "[]", "test", "RUNNING", "INSPECT",
                 null, null, null, null, 1, 0, 0, 0, "created", null, null, null,
-                "synthetic.pdf", "synthetic site", "DOCUMENT", "opaque.pdf", "synthetic title", false);
+                "synthetic.pdf", "synthetic site", "DOCUMENT", "opaque.pdf", "synthetic title", false, 1, 1L, false, null);
     }
 }

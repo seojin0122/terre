@@ -91,6 +91,10 @@ public class DocAnalysisWorker {
     void step(long id, UUID token) {
         Run run = repo.run(id).orElse(null);
         if (run == null) return;
+        if (run.consultantRequested() && !repo.stillAuthorized(run)) {
+            repo.fail(id, token, "FAILED", "DOCUMENT_ACCESS_REVOKED");
+            return;
+        }
         String rel = screening.relative(run.storagePath());
         if ("INSPECT".equals(run.phase())) {
             inspect(run, rel, token);

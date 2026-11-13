@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, type IndicatorRow, type ReportSummary } from '../lib/api';
+import { api, ApiError, type IndicatorRow, type ReportSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useUI } from '../lib/ui';
 import {
@@ -26,6 +26,8 @@ export function DocAnalysis() {
 function DocAnalysisRun({ runId }: { runId: number }) {
   const nav = useNavigate();
   const jobs = useJobs();
+  const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const gate = useRef(0);
@@ -35,22 +37,26 @@ function DocAnalysisRun({ runId }: { runId: number }) {
     const n = ++gate.current;
     return docai.detail(runId).then(x => {
       if (n === gate.current) { setD(x); setError(null); }
-    }).catch(e => { if (n === gate.current) setError(e instanceof Error ? e.message : '분석을 불러오지 못했습니다'); });
+    }).catch(e => {
+      if (n !== gate.current) return;
+      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setD(null);
+      setError(e instanceof Error ? e.message : '분석을 불러오지 못했습니다');
+    });
   };
   useEffect(() => { load(); }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
   // 진행 중이거나 글자 대조가 남았으면 짧게 다시 읽는다(늦게 온 응답은 순번으로 버린다)
   const busy = !!d && (working(d.brief.status) || d.brief.ocrPending > 0);
   useEffect(() => {
-    if (!busy) return;
-    const t = setInterval(load, 3000);
+    if (!busy && (!consultant || !d)) return;
+    const t = setInterval(load, busy ? 3000 : 15000);
     return () => clearInterval(t);
-  }, [busy, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, consultant, !!d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
+    if (!consultant && d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
       seenSent.current = true;
       docai.seen(runId).then(() => jobs.refresh()).catch(() => {});
     }
-  }, [d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [consultant, d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error && !d) return <div className="page"><Loading error={error} /></div>;
   if (!d) return <div className="page"><Loading cards={2} /></div>;

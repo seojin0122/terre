@@ -73,7 +73,8 @@ before(async () => {
     shell: `export const Shell='shell',PageHead=({title,desc,crumb,right})=>({type:'header',props:{children:[crumb,title,desc,right]}});`,
     common: `export const Loading=({error})=>({type:'loading',props:{children:error??'불러오는 중'}}),Empty=({title,desc,action})=>({type:'empty',props:{children:[title,desc,action]}}),Spinner=()=>null,LockNote=()=>null;`,
     format: `export const byFw=()=>[],fwShort=x=>x,siteStatusText=()=>'',Src=({source})=>({type:'source',props:{children:source}}),DownloadIcon=()=>null,LockIcon=()=>null,Term=()=>null,EV_CSS={},EV_NAME={},EV_SOURCE={},EXPLAIN_NAME={},STATUS_CSS={},STATUS_NAME={};`,
-    misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({}),infoHint=()=>({});`,
+    misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({refresh(){}}),infoHint=()=>({});`,
+    projectDeps: `export const gradeLabel=x=>x,attachObsMap=()=>null,detachObsMap=()=>{},RegionSearch=()=>null;`,
   };
   const appPages = {
     './pages/Login': 'Login', './pages/Welcome': 'PendingApproval,Welcome', './pages/Diagnosis': 'Diagnosis',
@@ -103,6 +104,7 @@ before(async () => {
         if (target.endsWith('/renewal/lib/useBoundApi')) return moduleId('bound');
         if (target.endsWith('/renewal/layout/Shell')) return moduleId('shell');
         if (target.endsWith('/renewal/components/Common')) return moduleId('common');
+        if (from.endsWith('/renewal/pages/Projects.tsx') && ['/lib/format', '/lib/map', '/components/RegionSearch'].some(s => target.endsWith(s))) return moduleId('projectDeps');
         if (target.endsWith('/renewal/lib/format')) return moduleId('format');
         if (['/components/Modals', '/components/Diagnosis', '/components/DocumentEntry', '/components/Hero', '/components/Icon', '/components/JobsDock', '/lib/term'].some(s => target.endsWith(s))) return moduleId('misc');
       },
@@ -112,13 +114,13 @@ before(async () => {
       },
     }],
   });
-  const [materials, evidence, report, connections, urls, app, api, docRequest] = await Promise.all([
+  const [materials, evidence, report, connections, urls, app, api, docRequest, projects] = await Promise.all([
     server.ssrLoadModule('/src/renewal/pages/SiteMaterials.tsx'), server.ssrLoadModule('/src/renewal/pages/EvidenceFile.tsx'),
     server.ssrLoadModule('/src/renewal/pages/Report.tsx'), server.ssrLoadModule('/src/renewal/components/DocumentConnections.tsx'),
     server.ssrLoadModule('/src/renewal/lib/evidenceDocuments.ts'), server.ssrLoadModule('/src/renewal/App.tsx'), server.ssrLoadModule(moduleId('api')),
-    server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'),
+    server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'), server.ssrLoadModule('/src/renewal/pages/Projects.tsx'),
   ]);
-  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest };
+  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest, ...projects };
   ApiError = api.ApiError;
 });
 
@@ -434,4 +436,44 @@ test('새 첨부 화면은 기업 역할에만 열리고 기존 관리자 첨부
 test('판 번호는 양의 안전 정수만 허용한다', () => {
   assert.equal(components.documentRevision('2'), 2);
   for (const value of [null, '', '0', '-1', '1.5', '01', '2e1', '9007199254740992']) assert.equal(components.documentRevision(value), null);
+});
+
+const consultant = { ...corp, role: 'CONSULTANT', org: {}, frameworks: [] };
+
+test('담당 프로젝트의 문서만 링크하고 컨설턴트가 첨부를 수정하지 못한다', async () => {
+  const p = harness(components.ProjectAnalysisDocuments, { projectId: 12 }, { me: consultant });
+  p.reply('/projects/12/analysis-documents', [summary()]); await p.settle();
+  const link = p.find(n => n.type === 'a' && n.props.href === '/materials/21?project=12');
+  assert.ok(text(link).includes('사업장 원본 보고서'));
+  p.update({ projectId: 13 }); p.reply('/projects/13/analysis-documents', []); await p.settle();
+  assert.ok(!text(p.tree).includes('사업장 원본 보고서'));
+  const h = harness(components.MaterialPage, {}, { id: '21', params: 'project=12', me: consultant });
+  h.reply('/site-materials/21', detail({ editable: false, revisions: [], files: [file({ uploadId: null })] })); await h.settle();
+  h.reply('/doc-sources?siteId=7', [source()]);
+  h.reply('/materials/21/analyses', [run()]); await h.settle();
+  assert.ok(h.button('이 문서에서 근거 찾기'));
+  assert.ok(!text(h.tree).includes('문서 삭제'));
+  assert.ok(!text(h.tree).includes('컨설턴트 공유'));
+  assert.ok(h.find(n => n.type === 'a' && n.props.href === '/projects/12'));
+  const denied = harness(components.MaterialPage, {}, { id: '99', me: consultant });
+  denied.fail('/site-materials/99', '자료를 찾을 수 없습니다'); await denied.settle();
+  assert.ok(text(denied.tree).includes('자료를 찾을 수 없습니다'));
+  assert.ok(!denied.requests.some(r => r.path.endsWith('/analyses')));
+});
+
+test('컨설턴트는 문서 기업의 공시 기준으로 기존 분석을 요청하고 결과로 이동한다', async () => {
+  const h = harness(components.RequestModal, { source: source(), framework: 'TNFD' }, { me: consultant });
+  assert.ok(!h.requests.some(r => r.path.includes('analysis-targets')));
+  h.reply('/materials/21/analysis-frameworks', [{ code: 'GRI101' }]);
+  h.reply('/materials/21/pages-info?fileId=31', { pageCount: 2, textPages: 2, scanPages: 0, errorCode: null });
+  await h.settle();
+  h.reply('/materials/21/analysis-targets?framework=GRI101', [{ id: 10, code: 'X', name: '합성 지표' }]);
+  await h.settle();
+  const ask = h.button('분석 맡기기');
+  assert.equal(ask.props.disabled, false);
+  const pending = ask.props.onClick();
+  const write = h.requests.find(r => r.method === 'post');
+  assert.deepEqual(write.body, { framework: 'GRI101', indicatorIds: null, fileId: 31 });
+  h.reply('/materials/21/analyses', { brief: run({ status: 'QUEUED' }) }); await pending; await h.settle();
+  assert.deepEqual(h.navigations, ['/analyses/401']);
 });

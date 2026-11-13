@@ -194,6 +194,29 @@ public class ReportItemQueryService {
 	}
 
 	private List<Item> itemsOf(Actor actor, long orgId, String frameworkCode, Long siteId) {
+		List<Item> items = composeItems(actor, orgId, frameworkCode, siteId);
+		// 실제 조회 범위에 포함된 비공개 근거는 거절하되 다른 사업장·과거 근거로 정상 조회를 막지 않는다.
+		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
+				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
+				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
+		if (privateEvidence) throw new CustomException(ErrorCode.REPORT_PRIVATE_EVIDENCE);
+		return items;
+	}
+
+	public record AnalysisTarget(long id, String code, String name, String disclosureName, String inputType, boolean siteScoped) {}
+
+	/** 문서 권한을 먼저 확인한 분석 서비스에 해당 사업장의 미충족 지표 정의만 넘긴다. */
+	@Transactional(readOnly = true)
+	public List<AnalysisTarget> openSiteInputTargets(Actor actor, long orgId, String frameworkCode, long siteId) {
+		if (!frameworkService.exists(frameworkCode)) throw new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND);
+		if (!siteAccess.belongsToOrg(siteId, orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
+		return composeItems(actor, orgId, frameworkCode, siteId).stream()
+				.filter(item -> item.siteScoped() && "corp".equals(item.rule()) && item.status() == Status.OPEN)
+				.map(item -> new AnalysisTarget(item.indicatorId(), item.code(), item.name(), item.disclosureName(), item.inputType(), true))
+				.toList();
+	}
+
+	private List<Item> composeItems(Actor actor, long orgId, String frameworkCode, Long siteId) {
 		List<SiteRef> sites = siteAccess.sitesOf(orgId);
 		List<EvidenceItem> evidence = evidenceReportQueryService.evidenceOf(orgId, frameworkCode);
 		List<ActiveIndicator> activeIndicators = indicatorInputService.listActive(frameworkCode);
@@ -202,16 +225,10 @@ public class ReportItemQueryService {
 		Map<Long, Map<Long, Explanation>> explanations = evidenceReportQueryService.explanationsOf(orgId,
 				frameworkCode);
 
-		List<Item> items = activeIndicators.stream()
+		return activeIndicators.stream()
 				.map(indicator -> toItem(indicator, byIndicator.getOrDefault(indicator.id(), List.of()),
 						explanations.getOrDefault(indicator.id(), Map.of()), sites, siteId))
 				.toList();
-		// 실제 조회 범위에 포함된 비공개 근거는 거절하되 다른 사업장·과거 근거로 정상 조회를 막지 않는다.
-		boolean privateEvidence = items.stream().flatMap(item -> Stream.concat(
-				Stream.ofNullable(item.evidence()), item.sites().stream().map(SiteView::evidence).filter(Objects::nonNull)))
-				.anyMatch(e -> e.uploadId() != null && !materialAccess.canReadUpload(actor, e.uploadId()));
-		if (privateEvidence) throw new CustomException(ErrorCode.REPORT_PRIVATE_EVIDENCE);
-		return items;
 	}
 
 	private List<EvidenceItem> maskLockedIssueNames(Actor actor, List<SiteRef> sites, List<EvidenceItem> evidence) {

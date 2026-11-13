@@ -54,10 +54,10 @@ export function App() {
             <Route path="/report" element={<InPanel><Report /></InPanel>} />
           </Route>
           <Route path="/materials" element={<Staff allow={['CORP']}><SiteMaterials /></Staff>} />
-          <Route path="/materials/:id" element={<Staff allow={['CORP']}><MaterialPage /></Staff>} />
+          <Route path="/materials/:id" element={<Staff allow={['CORP', 'CONSULTANT']}><MaterialPage /></Staff>} />
           <Route path="/evidence/files/:id" element={<Staff allow={['CORP']}><EvidenceFilePage /></Staff>} />
           <Route path="/materials/legacy/:id" element={<Staff allow={['CORP', 'ADMIN']}><EvidenceFilePage /></Staff>} />
-          <Route path="/analyses/:id" element={<Staff allow={['CORP', 'ADMIN']}><DocAnalysis /></Staff>} />
+          <Route path="/analyses/:id" element={<Staff allow={['CORP', 'CONSULTANT', 'ADMIN']}><DocAnalysis /></Staff>} />
           <Route path="/projects" element={<Staff allow={['CONSULTANT', 'ADMIN']}><Projects /></Staff>} />
           <Route path="/projects/:id" element={<Staff allow={['CONSULTANT', 'ADMIN']}><ProjectDetailPage /></Staff>} />
           <Route path="/monitoring" element={<Staff allow={['CONSULTANT', 'ADMIN']}><Monitoring /></Staff>} />

@@ -103,15 +103,30 @@ export function RequestModal({ source, framework: initial }: { source: DocSource
   const nav = useNavigate();
   const jobs = useJobs();
   const { me } = useAuth();
-  const [fws, setFws] = useState<Framework[]>([]);
-  const [framework, setFramework] = useState(initial);
+  const consultant = me?.role === 'CONSULTANT';
+  const [fws, setFws] = useState<Pick<Framework, 'code'>[]>([]);
+  const [framework, setFramework] = useState(consultant ? '' : initial);
+  const [frameworkError, setFrameworkError] = useState(false);
   const [info, setInfo] = useState<PagesInfo | null>(null);
   const [targetResult, setTargetResult] = useState<{ framework: string; rows: { id: number; code: string; name: string }[] } | null>(null);
   const targets = targetResult?.framework === framework ? targetResult.rows : null;
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get<Framework[]>('/frameworks').then(all => setFws(all.filter(f => me?.frameworks.includes(f.code)))).catch(() => {}); }, [me]);
+  useEffect(() => {
+    let live = true;
+    const path = consultant ? `/materials/${source.materialId}/analysis-frameworks` : '/frameworks';
+    api.get<Pick<Framework, 'code'>[]>(path).then(all => {
+      if (!live) return;
+      setFws(consultant ? all : all.filter(f => me?.frameworks.includes(f.code)));
+      if (consultant) {
+        if (all.length) setFramework(leadFramework(all.map(f => f.code)));
+        else setFrameworkError(true);
+      }
+    }).catch(() => { if (live && consultant) setFrameworkError(true); });
+    return () => { live = false; };
+  }, [me, consultant, source.materialId]);
   useEffect(() => { docai.pagesInfo(source.materialId, source.fileId).then(setInfo).catch(() => setInfo({ pageCount: 0, textPages: 0, scanPages: 0, errorCode: 'UNKNOWN' })); }, [source.materialId, source.fileId]);
   useEffect(() => {
+    if (!framework) return;
     let live = true;
     api.get<{ id: number; code: string; name: string }[]>(`/materials/${source.materialId}/analysis-targets?framework=${encodeURIComponent(framework)}`)
       .then(rows => { if (live) setTargetResult({ framework, rows }); }).catch(() => { if (live) setTargetResult({ framework, rows: [] }); });
@@ -131,21 +146,22 @@ export function RequestModal({ source, framework: initial }: { source: DocSource
     <div className="dr">
       <div className="ai-label"><Icon name="sparkle" size={14} />AI 근거 찾기</div>
       <h3>{source.title.replace(/\.pdf$/i, '')}에서 근거를 찾을게요</h3>
-      <p className="s">찾은 내용은 후보로만 보여 드리고, 확인하신 것만 근거에 넣습니다.</p>
+      <p className="s">{consultant ? '찾은 근거 후보와 원문 쪽을 확인할 수 있습니다.' : '찾은 내용은 후보로만 보여 드리고, 확인하신 것만 근거에 넣습니다.'}</p>
       <div className="dr-sum">
         <div><b className="num">{info ? (info.pageCount || '-') : <Spinner />}<em>쪽</em></b><span>읽을 쪽</span>
           <small>{info && info.scanPages > 0 ? `스캔 쪽 ${info.scanPages}개는 그림으로 읽고, 글자 인식으로 따로 대조합니다` : info ? '모두 글자가 있는 쪽입니다' : ''}</small></div>
-        <div><b className="num">{targets ? targets.length : <Spinner />}<em>개</em></b><span>찾을 항목</span>
-          <small>{fwShort(framework)} 미충족 항목{fws.length > 1 && <> · <select className="fw-sel" value={framework} onChange={e => setFramework(e.target.value)} aria-label="공시 기준">
+        <div><b className="num">{targets ? targets.length : frameworkError ? '-' : <Spinner />}<em>개</em></b><span>찾을 항목</span>
+          <small>{framework ? `${fwShort(framework)} 미충족 항목` : '기업 공시 기준'}{fws.length > 1 && <> · <select className="fw-sel" value={framework} onChange={e => setFramework(e.target.value)} aria-label="공시 기준">
             {fws.map(f => <option key={f.code} value={f.code}>{fwShort(f.code)}</option>)}</select></>}</small></div>
         <div><b className="sm">처음 몇 쪽<br />읽은 뒤</b><span>남은 시간 안내</span><small>미리 짐작한 시간은 쓰지 않습니다</small></div>
       </div>
       {targets && targets.length > 0 && <details className="dr-targets"><summary>찾을 항목 {targets.length}개 보기</summary>
         <div className="chips">{targets.map(t => <span key={t.id} data-hint={t.code}>{t.name}</span>)}</div></details>}
       {fileProblem && <div className="notebox warn" role="alert">이 파일은 분석할 수 없어요({info?.errorCode}). 파일을 확인해 주세요.</div>}
+      {frameworkError && <p className="note" role="alert">분석에 사용할 기업 공시 기준을 확인할 수 없습니다.</p>}
       {source.kind === 'POST_EIA' && <div className="dr-send"><Icon name="alert" size={16} /><span>사후환경영향조사는 요약표 직접 입력이 기본입니다. AI 분석은 요청할 때만 하고, 결과를 요약표에 자동으로 옮기지 않습니다. 주변 농도 값은 배출량 근거로 쓰지 않습니다.</span></div>}
       <div className="dr-send"><Icon name="alert" size={16} /><span>문서 글자와 일부 쪽 그림이 <b>SSAFY GMS(외부 AI)</b>로 전송됩니다. 저장하지 않도록 요청하지만, 외부로 나가면 안 되는 문서라면 분석하지 마세요.</span></div>
-      <div className="dr-foot"><span className="muted">맡겨 두고 다른 메뉴를 써도 됩니다. 끝나면 알려 드려요.</span>
+      <div className="dr-foot"><span className="muted">{consultant ? '다른 메뉴를 사용한 뒤 문서의 분석 이력에서 다시 확인할 수 있습니다.' : '맡겨 두고 다른 메뉴를 써도 됩니다. 끝나면 알려 드려요.'}</span>
         <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
           <button className="primary ai" disabled={busy || !targets?.length || !!fileProblem} onClick={go}>{busy ? <Spinner /> : null}분석 맡기기</button></div></div>
       {targets && targets.length === 0 && <p className="muted">이 사업장 기준으로 찾을 미충족 항목이 없습니다.</p>}

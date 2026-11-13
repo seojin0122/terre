@@ -3,6 +3,9 @@ package kr.terre.renewal.docai;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -19,10 +22,13 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.ObjectMapper;
 
 /** Real migrations/repository and worker; synthetic metadata and screening replies, no source files/models. */
-@Tag("integration") @SpringBootTest @DirtiesContext @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Tag("integration") @SpringBootTest @AutoConfigureMockMvc @DirtiesContext @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DocAnalysisRetryIntegrationTest {
     static final String SCHEMA = "renewal_retry_" + UUID.randomUUID().toString().replace("-", "");
     static final Actor CORP = new Actor(1000, "CORP", 100L, "PRO", "retry@example.invalid", "검증 담당", false);
@@ -32,6 +38,8 @@ class DocAnalysisRetryIntegrationTest {
     @Autowired DocOcrService ocr;
     @Autowired RenewalProperties properties;
     @Autowired ObjectMapper json;
+    @Autowired MockMvc mvc;
+    @Autowired kr.terre.global.storage.AttachmentStore files;
     @MockitoBean TokenStore tokens;
     @MockitoBean DocScreeningClient screening;
     @MockitoBean DocAnalysisWorker scheduledWorker;
@@ -66,13 +74,200 @@ class DocAnalysisRetryIntegrationTest {
 
     @AfterAll void cleanup() { db.execute("DROP SCHEMA " + SCHEMA + " CASCADE"); }
 
-    long run(String name) {
-        long material = db.queryForObject("INSERT INTO rnw_material(org_id,site_id,kind,created_by,title) VALUES(100,1,'DOCUMENT',1000,?) RETURNING id", Long.class, name);
+    record Document(long material, long revision, long file) {}
+
+    Document document(long org, long site, String kind, String name) {
+        long material = db.queryForObject("INSERT INTO rnw_material(org_id,site_id,kind,created_by,title) VALUES(?,?,?,1000,?) RETURNING id",
+                Long.class, org, site, kind, name);
         long revision = db.queryForObject("INSERT INTO rnw_material_revision(material_id,revision_no,status,created_by) VALUES(?,1,'REGISTERED',1000) RETURNING id", Long.class, material);
         long file = db.queryForObject("INSERT INTO rnw_material_file(revision_id,role,file_name,mime,size_bytes,sha256,storage_path) VALUES(?,'ORIGINAL',?,'application/pdf',1,?,?) RETURNING id", Long.class,
                 revision, name + ".pdf", "a".repeat(64), name + ".pdf");
         db.update("UPDATE rnw_material SET current_revision_id=? WHERE id=?", revision, material);
-        return repo.insertRun(100, 1, material, file, "a".repeat(64), "TNFD", "[]", "b".repeat(64), "test", 1000);
+        return new Document(material, revision, file);
+    }
+
+    long run(String name) {
+        var d = document(100, 1, "DOCUMENT", name);
+        return repo.insertRun(100, 1, d.material(), d.file(), "a".repeat(64), "TNFD", "[]", "b".repeat(64), "test", 1000);
+    }
+
+    private static final String API = "/api/v1/renewal";
+
+    private RequestPostProcessor user(long id, String role) {
+        return jwt().jwt(j -> j.subject(Long.toString(id)))
+                .authorities(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role));
+    }
+
+    private void assignments() {
+        db.update("""
+                INSERT INTO member(id,email,password_hash,name,role,status,org_id) VALUES
+                (1001,'assigned@example.invalid','unused','담당 컨설턴트','CONSULTANT','ACTIVE',NULL),
+                (1002,'other@example.invalid','unused','다른 컨설턴트','CONSULTANT','ACTIVE',NULL)
+                """);
+        db.update("INSERT INTO organization(id,name,contract_status,plan) VALUES(200,'다른 기업','ACTIVE','PRO')");
+        db.update("""
+                INSERT INTO admin_region(code,name,full_name,level,geom,source)
+                SELECT code,code,code,'EMD',ST_GeomFromText('MULTIPOLYGON(((127 35,128 35,128 36,127 36,127 35)))',4326),'test'
+                FROM (VALUES ('1101000100'),('1101000200')) AS regions(code) ON CONFLICT DO NOTHING
+                """);
+        db.update("UPDATE site SET region_code='1101000100' WHERE id=1");
+        db.update("""
+                INSERT INTO site(id,org_id,name,geom,region_code) VALUES
+                (2,100,'다른 읍면동',ST_SetSRID(ST_MakePoint(127,35),4326),'1101000200'),
+                (3,200,'다른 기업 사업장',ST_SetSRID(ST_MakePoint(127,35),4326),'1101000100')
+                """);
+        db.update("""
+                INSERT INTO customer_project(id,org_id,region_code,start_month,created_by) VALUES
+                (10,100,'1101000100','2026-11',1001),(11,100,'1101000200','2026-11',1001),
+                (20,200,'1101000100','2026-11',1002),(21,100,'1101000100','2026-11',1002),
+                (30,100,'1101000100','2026-11',NULL),(31,100,'1101000100','2026-11',1001)
+                """);
+        db.update("INSERT INTO org_framework(org_id,framework_code) VALUES(100,'TNFD') ON CONFLICT DO NOTHING");
+    }
+
+    private String material(Document d) { return API + "/site-materials/" + d.material(); }
+    private String analysis(Document d) { return API + "/materials/" + d.material(); }
+
+    private org.springframework.test.web.servlet.ResultActions share(Document d, Long project) throws Exception {
+        return mvc.perform(put(material(d) + "/consultant-share").with(user(1000, "CORP"))
+                .contentType("application/json").content("""
+                        {"revisionId":%d,"projectId":%s}
+                        """.formatted(d.revision(), project)));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions request(Document d, long file, long userId, String role) throws Exception {
+        return mvc.perform(post(analysis(d) + "/analyses").with(user(userId, role))
+                .contentType("application/json").content("""
+                        {"framework":"TNFD","fileId":%d}
+                        """.formatted(file)));
+    }
+
+    @Test void assignedConsultantRequestsAndReadsOnlySharedCurrentDocument() throws Exception {
+        assignments();
+        var allowed = document(100, 1, "DOCUMENT", "shared");
+        var restricted = document(100, 1, "DOCUMENT", "private");
+        share(allowed, 10L).andExpect(status().isOk());
+        var c = user(1001, "CONSULTANT");
+        inspection("shared");
+        when(screening.render(eq("shared.pdf"), anyString(), eq(1), eq(1600))).thenReturn(new byte[]{1, 2, 3});
+        mvc.perform(get(API + "/projects/10/analysis-documents").with(c))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(allowed.material()));
+        mvc.perform(get(API + "/doc-sources").param("siteId", "1").with(c))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileId").value(allowed.file()));
+        mvc.perform(get(material(allowed)).with(c)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.editable").value(false)).andExpect(jsonPath("$.files[0].uploadId").isEmpty());
+        mvc.perform(get(analysis(allowed) + "/pages-info").param("fileId", Long.toString(allowed.file())).with(c))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.pageCount").value(1));
+        mvc.perform(get(analysis(allowed) + "/analysis-frameworks").with(c))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].code").value("TNFD"));
+        mvc.perform(get(analysis(allowed) + "/analysis-targets").param("framework", "TNFD").with(c))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(9101));
+        request(allowed, restricted.file(), 1001, "CONSULTANT").andExpect(status().isBadRequest());
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.brief.status").value("QUEUED"));
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, allowed.material());
+        String run = API + "/analyses/" + id;
+        when(screening.unit(anyMap())).thenReturn(json.readTree("""
+                {"status":"DONE","candidates":[{"indicatorId":9101,"page":1,"quote":"synthetic candidate","statementKind":"DOCUMENTED"}]}
+                """));
+        worker().tick(); worker().tick(); worker().tick();
+        mvc.perform(get(run).with(c)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidates[0].quote").value("synthetic candidate"));
+        mvc.perform(get(run + "/pages/1").with(c)).andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1, 2, 3}));
+        byte[] original = "%PDF-1.4 synthetic original".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var stored = files.save(100, "pdf", new java.io.ByteArrayInputStream(original));
+        db.update("UPDATE rnw_material_file SET storage_path=? WHERE id=?", stored.storagePath(), allowed.file());
+        String rawFile = API + "/site-materials/files/" + allowed.file() + "/content";
+        var stream = mvc.perform(get(rawFile).with(c))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(stream)).andExpect(status().isOk()).andExpect(content().bytes(original));
+        mvc.perform(post(run + "/candidates/0/dismiss").with(c)).andExpect(status().isForbidden());
+        mvc.perform(post(run + "/retry").with(c)).andExpect(status().isForbidden());
+        mvc.perform(delete(material(allowed) + "/permanent").with(c)).andExpect(status().isForbidden());
+        mvc.perform(put(material(allowed) + "/consultant-share").with(c)
+                .contentType("application/json").content("{\"revisionId\":1}")).andExpect(status().isForbidden());
+        mvc.perform(get(run).with(user(1002, "CONSULTANT"))).andExpect(status().isNotFound());
+        request(allowed, allowed.file(), 1000, "CORP").andExpect(status().isAccepted());
+        long companyRun = db.queryForObject("""
+                SELECT id FROM rnw_doc_analysis WHERE material_id=? AND requested_by=1000
+                """, Long.class, allowed.material());
+        mvc.perform(get(API + "/analyses/" + companyRun).with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(analysis(allowed) + "/analyses").with(c)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(id));
+        mvc.perform(get(API + "/doc-sources").param("siteId", "1").with(c)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].lastAnalysisId").value(id));
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE material_id=?", Integer.class, allowed.material())).isEqualTo(2);
+        db.update("UPDATE customer_project SET created_by=NULL WHERE id=10");
+        mvc.perform(get(API + "/projects/10/analysis-documents").with(c)).andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(get(analysis(allowed) + "/analyses").with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(run).with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(run + "/pages/1").with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(rawFile).with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(run).with(user(1000, "CORP"))).andExpect(status().isOk());
+        share(allowed, 31L).andExpect(status().isOk());
+        mvc.perform(get(run).with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(analysis(allowed) + "/analyses").with(c)).andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(get(API + "/doc-sources").param("siteId", "1").with(c)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].lastAnalysisId").isEmpty());
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE material_id=?", Integer.class, allowed.material())).isEqualTo(3);
+        verify(screening, times(1)).render(anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test void restrictedKindAndWrongProjectCannotOpenDocumentsAndRevokedQueueStopsBeforeScreening() throws Exception {
+        assignments();
+        var allowed = document(100, 1, "DOCUMENT", "allowed");
+        var survey = document(100, 1, "POST_EIA", "survey");
+        var ibat = document(100, 1, "IBAT", "ibat");
+        var wwf = document(100, 1, "WWF_BRF", "wwf");
+        var elsewhere = document(100, 2, "DOCUMENT", "elsewhere");
+        var otherCompany = document(200, 3, "DOCUMENT", "other");
+        for (long id : List.of(11L, 20L, 30L)) share(allowed, id).andExpect(status().isBadRequest());
+        var c = user(1001, "CONSULTANT");
+        for (var doc : List.of(survey, ibat, wwf, elsewhere, otherCompany, allowed)) {
+            mvc.perform(get(material(doc)).with(c)).andExpect(status().isNotFound());
+            mvc.perform(get(analysis(doc) + "/pages-info").with(c)).andExpect(status().isNotFound());
+            request(doc, doc.file(), 1001, "CONSULTANT").andExpect(status().isNotFound());
+        }
+        for (var doc : List.of(survey, ibat, wwf)) share(doc, 10L).andExpect(status().isNotFound());
+        for (long id : List.of(11L, 20L, 21L, 30L))
+            mvc.perform(get(API + "/projects/" + id + "/analysis-documents").with(c)).andExpect(status().isOk()).andExpect(content().json("[]"));
+        share(allowed, 10L).andExpect(status().isOk());
+        db.update("UPDATE rnw_material_file SET mime='application/octet-stream' WHERE id=?", allowed.file());
+        mvc.perform(get(analysis(allowed) + "/pages-info").with(c)).andExpect(status().isNotFound());
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isBadRequest());
+        db.update("UPDATE rnw_material_file SET mime='application/pdf' WHERE id=?", allowed.file());
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        share(allowed, null).andExpect(status().isOk());
+        worker().tick();
+        verify(screening, never()).inspect(anyString(), anyString());
+        verify(screening, never()).unit(anyMap());
+        assertThat(db.queryForObject("SELECT error_code FROM rnw_doc_analysis WHERE material_id=?", String.class, allowed.material()))
+                .isEqualTo("DOCUMENT_ACCESS_REVOKED");
+        share(allowed, 10L).andExpect(status().isOk());
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+    }
+
+    @Test void oldRevisionAndItsRunStayPrivateAfterTheReplacementIsShared() throws Exception {
+        assignments();
+        var old = document(100, 1, "DOCUMENT", "old");
+        share(old, 10L).andExpect(status().isOk());
+        request(old, old.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, old.material());
+        long next = db.queryForObject("""
+                INSERT INTO rnw_material_revision(material_id,revision_no,status) VALUES(?,2,'REGISTERED') RETURNING id
+                """, Long.class, old.material());
+        db.update("UPDATE rnw_material SET current_revision_id=? WHERE id=?", next, old.material());
+        var c = user(1001, "CONSULTANT");
+        mvc.perform(get(material(old)).with(c)).andExpect(status().isNotFound());
+        share(old, 10L).andExpect(status().isConflict());
+        share(new Document(old.material(), next, 0), 10L).andExpect(status().isOk());
+        mvc.perform(get(material(old)).param("revision", "1").with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(API + "/site-materials/files/" + old.file() + "/content").with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(API + "/analyses/" + id).with(c)).andExpect(status().isNotFound());
+        mvc.perform(get(analysis(old) + "/analyses").with(c)).andExpect(status().isOk()).andExpect(content().json("[]"));
     }
 
     void due(long id) { db.update("UPDATE rnw_doc_analysis SET next_retry_at=now()-interval '1 second' WHERE id=?", id); }
@@ -84,6 +279,23 @@ class DocAnalysisRetryIntegrationTest {
     }
     void timeout(String name) {
         when(screening.inspect(eq(name + ".pdf"), anyString())).thenThrow(new DocScreeningClient.ScreeningFailure(504, "ANALYSIS_TIMEOUT"));
+    }
+
+    @Test void ocrWorkerLosesLeasedAndQueuedSourceAfterUnsharing() throws Exception {
+        assignments();
+        var document = document(100, 1, "DOCUMENT", "ocr-shared");
+        share(document, 10L).andExpect(status().isOk());
+        request(document, document.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, document.material());
+        repo.enqueueOcr(id, 1);
+        var leased = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        assertThat(repo.ocrSource(leased.id(), leased.lease())).contains("ocr-shared.pdf");
+        repo.enqueueOcr(id, 2);
+        share(document, null).andExpect(status().isOk());
+        assertThat(repo.ocrSource(leased.id(), leased.lease())).isEmpty();
+        assertThat(repo.claimOcr(UUID.randomUUID(), 600)).isEmpty();
+        assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE analysis_id=? AND page=2", String.class, id))
+                .isEqualTo("FAILED");
     }
 
     @Test void failingOldInspectionYieldsToNewDocumentAndQueuedOcrReconciliation() {

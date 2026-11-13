@@ -64,6 +64,11 @@ public class DocAnalysisController {
         return noStore(HttpStatus.OK, service.targets(current.actor(), materialId, framework));
     }
 
+    @GetMapping("/api/v1/renewal/materials/{materialId}/analysis-frameworks")
+    public ResponseEntity<List<kr.terre.domain.disclosure.application.OrgFrameworkSelection>> frameworks(@PathVariable long materialId) {
+        return noStore(HttpStatus.OK, service.frameworks(current.actor(), materialId));
+    }
+
     @GetMapping("/api/v1/renewal/analyses/active")
     public ResponseEntity<List<DocAnalysisViews.Brief>> active() {
         return noStore(HttpStatus.OK, service.active(current.actor()));
