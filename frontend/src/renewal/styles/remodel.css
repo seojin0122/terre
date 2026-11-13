@@ -788,7 +788,7 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 .home-site{animation-delay:.22s}
 @media (prefers-reduced-motion:reduce){.home-profile,.home-step-cell,.home-site{animation:none}.home-step,.home-site,.side.rail nav a .sq{transition:none}}
 @media (max-width:1100px){.home-flow{grid-template-columns:repeat(2,minmax(0,1fr))}.home-step-cell:nth-child(2) .home-step-arrow{display:none}}
-@media (max-width:760px){.home-profile{flex-wrap:wrap;padding:22px}.home-kpis{width:100%;justify-content:space-between;gap:12px}.home-kpi{text-align:left}.home-kpi b{font-size:32px}.home-flow{grid-template-columns:minmax(0,1fr)}.home-step::after{display:none}}
+@media (max-width:760px){.home-profile{flex-wrap:wrap;padding:22px}.home-kpis{width:100%;justify-content:space-between;gap:12px}.home-kpi{text-align:left}.home-kpi b{font-size:32px}.home-flow{grid-template-columns:minmax(0,1fr)}.home-step-arrow{display:none}}
 
 /* ── AI 문서 분석(시안 1109): 작업 표시 · 요청 · 진행 · 결과 검토 ───────────────── */
 :root{--ai:#5b5bd6;--ai-soft:#eceefe;--ai-ink:#4343b8}
@@ -888,16 +888,22 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 .da-strip .pg.scan{background:repeating-linear-gradient(45deg,#f6d9a6 0 3px,#fbecd0 3px 6px)}
 .da-strip .pg.ai{background:var(--ai-soft);color:var(--ai);box-shadow:inset 0 0 0 2px var(--ai);animation:da-pulse 1s ease-in-out infinite}
 .da-strip .pg.done{background:#edf3ee;color:var(--ink-2)}
-.da-strip .pg.fail{background:#fde8e6;color:var(--crit)}
+.da-strip .pg.fail{background:#fde8e6;color:#b42318}
 .da-strip .pg.hit{background:#157a49;color:#fff}   /* 후보가 나온 쪽: 끝남(옅은 초록) · 보는 중(보라)과 다른 진한 초록 칸 */
 .da-strip .pg.ocr::before{content:"\2713";position:absolute;left:3px;bottom:1px;font-size:9px;color:var(--ai)}
+/* 상태가 겹칠 때: 보는 중(다시 분석) > 읽지 못함 > 후보 있음. 실패했어도 앞서 찾은 후보가 남은 쪽은 실패 바탕 + 초록 테두리 */
+.da-strip .pg.fail.hit{background:#fde8e6;color:#b42318;box-shadow:inset 0 0 0 2px #157a49}
+.da-strip .pg.ai.hit{background:var(--ai-soft);color:var(--ai-ink);box-shadow:inset 0 0 0 2px var(--ai)}
+/* 글자 인식 완료 체크: 진한 초록 칸 위에서는 흰색(보라는 대비 1:1) */
+.da-strip .pg.hit.ocr::before{color:#fff}
+.da-strip .pg.fail.hit.ocr::before,.da-strip .pg.ai.hit.ocr::before{color:var(--ai)}
 @keyframes da-pulse{50%{opacity:.6}}
 @media (prefers-reduced-motion:reduce){.da-strip .pg.ai,.da-steps li.now i{animation:none}}
 .da-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;color:var(--ink-2);font-size:12px}
 .da-legend span{display:inline-flex;align-items:center;gap:6px}
 .da-legend i{width:12px;height:16px;border-radius:3px;display:inline-block;background:#eef1f5}
 .da-legend i.scan{background:repeating-linear-gradient(45deg,#f6d9a6 0 3px,#fbecd0 3px 6px)} .da-legend i.ai{background:var(--ai-soft);box-shadow:inset 0 0 0 2px var(--ai)}
-.da-legend i.done{background:#edf3ee} .da-legend i.fail{background:#fde8e6} .da-legend i.hit{background:#157a49}
+.da-legend i.done{background:#edf3ee} .da-legend i.fail{background:#fde8e6} .da-legend i.hit{background:#157a49} .da-legend i.fail.hit{background:#fde8e6;box-shadow:inset 0 0 0 2px #157a49}
 .da-leave{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;background:var(--soft,#f6f7f9);border-radius:12px;padding:10px 12px;font-size:13px;flex-wrap:wrap}
 .da-live-h{display:flex;justify-content:space-between;align-items:baseline} .da-live-h small{color:var(--ink-3)}
 .da-live-c{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:none;padding:10px 0;cursor:pointer;animation:jobs-in .35s ease}

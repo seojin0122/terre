@@ -124,7 +124,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
             const inUnit = unit && p.page >= unit.firstPage && p.page <= unit.lastPage && p.ai === 'WAIT';
             const cls = `pg ${p.ai === 'FAILED' ? 'fail' : p.ai === 'DONE' ? 'done' : inUnit ? 'ai' : p.kind === 'SCAN' ? 'scan' : 'wait'} ${hits.has(p.page) ? 'hit' : ''} ${p.ocr === 'DONE' ? 'ocr' : ''} ${current?.page === p.page ? 'sel' : ''}`;
             return hits.has(p.page)
-              ? <button key={p.page} className={cls} onClick={() => pickPage(p.page)} aria-label={`${p.page}쪽 후보 보기`}>{p.page}</button>
+              ? <button key={p.page} className={cls} onClick={() => pickPage(p.page)} aria-label={`${p.page}쪽 후보 보기${p.ai === 'FAILED' ? ' · 일부 읽지 못함' : ''}`}>{p.page}</button>
               : <span key={p.page} className={cls} data-hint={`${p.page}쪽${p.kind === 'SCAN' ? ' · 스캔 쪽' : ''}`}>{p.page}</span>;
           })}
           {d.pages.length === 0 && <span className="muted">파일을 확인하는 중입니다</span>}
@@ -132,6 +132,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
         <div className="da-legend">
           <span><i className="wait" />아직</span><span><i className="scan" />스캔 쪽</span><span><i className="ai" />AI 가 보는 중</span>
           <span><i className="done" />끝남</span><span><i className="hit" />후보 있음</span><span><i className="fail" />읽지 못함</span>
+          {d.pages.some(p => p.ai === 'FAILED' && hits.has(p.page)) && <span><i className="fail hit" />읽지 못했지만 후보 있음</span>}
         </div>
         {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. 왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</span>
           <button className="mini" onClick={onLeave}>다른 일 하기</button></div>}

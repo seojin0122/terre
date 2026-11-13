@@ -55,3 +55,26 @@ test('지도를 덮는 카드에는 접기 손잡이가 있고, 접으면 검색
   assert.match(remodel, /\.scene\.embedded:has\(\.panel\.folded\)\{--side-w:0px\}/);
   assert.match(remodel, /\.scene\.embedded \.panel-fold\{[^}]*right:var\(--side-w\)/);
 });
+
+test('AI 분석 쪽 띠: 실패한 쪽은 후보가 있어도 실패 색을 지키고, 후보는 테두리로 · 진한 초록 칸의 글자 인식 체크는 흰색이다', () => {
+  // 선택자 그대로 찾아 그 규칙의 본문을 읽는다(정규식을 쓰지 않는다)
+  const rule = sel => { const at = remodel.indexOf(`${sel}{`); return at < 0 ? '' : remodel.slice(at + sel.length + 1, remodel.indexOf('}', at)); };
+  const failHit = rule('.da-strip .pg.fail.hit');
+  assert.match(failHit, /background:#fde8e6/, '실패 바탕을 유지한다');
+  assert.match(failHit, /inset 0 0 0 2px #157a49/, '후보는 초록 테두리로 함께 보인다');
+  // 같은 우선순위의 .pg.hit 보다 뒤 · 더 구체적인 규칙이어야 실패가 이긴다
+  assert.ok(remodel.indexOf('.da-strip .pg.fail.hit{') > remodel.indexOf('.da-strip .pg.hit{'));
+  assert.match(rule('.da-strip .pg.hit.ocr::before'), /color:#fff/);
+  assert.ok(contrast('#ffffff', '#157a49') >= 4.5, '흰 숫자 · 체크와 진한 초록 칸');
+  assert.ok(contrast('#b42318', '#fde8e6') >= 4.5, '실패 쪽 숫자');
+  // 다시 분석 중인 쪽은 앞서 찾은 후보가 있어도 보는 중 표시가 먼저다
+  assert.match(rule('.da-strip .pg.ai.hit'), /background:var\(--ai-soft\)/);
+});
+
+test('홈 단계 화살표는 카드 밖 칸에 있고, 한 열(760px 이하)에서는 숨긴다 · 두 열에서는 줄 끝 화살표를 숨긴다', () => {
+  assert.match(remodel, /\.home-step-arrow\{position:absolute;right:-8px;top:50%/);
+  const narrow = remodel.slice(remodel.indexOf('@media (max-width:760px){.home-profile'));
+  assert.match(narrow.slice(0, narrow.indexOf('}}') + 2), /\.home-step-arrow\{display:none\}/);
+  assert.match(remodel, /@media \(max-width:1100px\)\{[^@]*\.home-step-cell:nth-child\(2\) \.home-step-arrow\{display:none\}/);
+  assert.equal(/\.home-step:not\(:last-child\)::after/.test(remodel), false, '카드에 붙은 옛 화살표가 남지 않는다');
+});
