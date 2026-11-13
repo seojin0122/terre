@@ -2,7 +2,6 @@ import { Link, useSearchParams } from 'react-router';
 import { api } from '../lib/api';
 import { customerId, selectCustomer, staffOrgIds } from '../lib/customerContext';
 import { useLoad } from '../lib/useLoad';
-import { useLeaveGuard } from './LeaveGuard';
 
 interface Customer { id: number; name: string }
 
@@ -16,7 +15,6 @@ interface Customer { id: number; name: string }
  */
 export function AdminCustomerBar({ all = false, page = false }: { all?: boolean; page?: boolean }) {
   const [params, setParams] = useSearchParams();
-  const leaveGuard = useLeaveGuard();
   const orgs = useLoad(() => api.get<Customer[]>('/orgs'));
   const users = useLoad(() => api.get<{ orgId: number | null; role: string }[]>('/admin/users'));
   // 관리자 · 컨설턴트 소속 기업은 고를 고객사에서 뺀다(계정 목록을 못 받으면 전체를 보인다)
@@ -34,7 +32,7 @@ export function AdminCustomerBar({ all = false, page = false }: { all?: boolean;
           <Link className="linkbtn" to={list}>고객사 목록</Link>
         </div>
         <select className="sel" aria-label="조회할 고객사" value={selected ?? ''} disabled={customers.loading && !customers.data}
-          onChange={event => { const next = customerId(event.target.value); leaveGuard(() => setParams(p => selectCustomer(p, next), { replace: true })); }}>
+          onChange={event => { const next = customerId(event.target.value); setParams(p => selectCustomer(p, next), { replace: true }); }}>
           {(all || !selected) && <option value="">{customers.loading ? '고객사 확인 중…' : all ? '전체 고객사' : '고객사 선택'}</option>}
           {selected && !customers.data && <option value={selected}>고객사 확인 중…</option>}
           {!known && <option value={selected ?? ''}>찾을 수 없는 고객사</option>}

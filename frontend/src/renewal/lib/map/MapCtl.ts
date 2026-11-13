@@ -40,6 +40,10 @@ export class MapCtl {
   private site: Site | null = null;
   /** 화면이 위치를 정했는지(기억한 위치 · 전체 지도 · 사업장). 정했으면 첫 로드의 한국 전체 맞춤이 덮어쓰지 않는다 */
   private cameraSet = false;
+  /** 카메라를 옮기려는 의도가 바뀔 때마다 늘어난다(화면 맞춤 · 전체 지도 · 위치 복원 · 사용자가 직접 움직임) */
+  private intent = 0;
+  /** 지도가 준비되기 전에 받은 카메라 명령은 마지막 하나만 남긴다(늦게 실행된 옛 명령이 새 위치를 덮지 않게) */
+  private pendingCam: (() => void) | null = null;
   private layers: Layers = { admin: true, relief: true, rings: true, kinds: {} };
   /** 반경 원을 퍼뜨린 사업장(같은 사업장을 다시 그릴 때는 퍼뜨리지 않는다) · 퍼지는 중인 애니메이션 */
   private ringFor: number | null = null;
@@ -107,9 +111,19 @@ export class MapCtl {
     el.className = 'rg-mk';
     this.regionMk = new Marker({ element: el });
     m.on('move', () => this.placeRegionLabel());
+    // 사용자가 끌거나 확대하면 그 전에 보낸 화면 맞춤(늦은 지역 응답 등)은 쓰지 않는다
+    m.on('movestart', e => { if ((e as { originalEvent?: unknown }).originalEvent) this.intent++; });
+    this.applyLayersWhenReady();
+  }
+
+  /** 준비 완료: 레이어를 적용하고 기다리던 명령을 실행한다. 카메라는 마지막으로 받은 명령 하나만 실행한다 */
+  private applyLayersWhenReady() {
     this.ready = true;
     this.applyLayers();
     this.queue.splice(0).forEach(f => f());
+    const cam = this.pendingCam;
+    this.pendingCam = null;
+    cam?.();
   }
 
   /** 지역을 고를 수 있는 화면인지 정한다. 끄면 이름 말풍선과 강조선도 함께 지운다 */
@@ -279,7 +293,7 @@ export class MapCtl {
   }
 
   fitRegion(r: RegionDetail, padding: { top: number; bottom: number; left: number; right: number }) {
-    this.whenReady(() => {
+    this.cam(() => {
       const [x0, y0, x1, y1] = r.bbox;
       const cam = this.map.cameraForBounds([[x0, y0], [x1, y1]], { padding, bearing: 0 });
       if (!cam) return;
@@ -355,12 +369,12 @@ export class MapCtl {
   /** 사업장으로: 가장 큰 분석 반경이 다 보이게 */
   /** 지도를 가로로만 옮긴다(기울기 · 방향 · 확대는 그대로). 패널을 접고 펼 때 쓴다 */
   panX(dx: number) {
+    this.intent++;
     this.whenReady(() => this.map.panBy([dx, 0], { duration: 450 }));
   }
 
   flyToSite(site: Site, padding: { top: number; bottom: number; left: number; right: number }) {
-    this.cameraSet = true;
-    this.whenReady(() => {
+    this.cam(() => {
       const r = Math.max(...RADII_KM) + 0.6;
       const c: [number, number] = [site.lng, site.lat];
       const sw = off(c, -r, -r), ne = off(c, r, r);
@@ -372,9 +386,18 @@ export class MapCtl {
 
   /** 서비스의 전체 지도(한국 전체). 고른 고객사 · 사업장 · 진단은 그대로 두고 위치만 바꾼다 */
   overview(padding?: { top: number; bottom: number; left: number; right: number }, animate = false) {
-    this.cameraSet = true;
-    this.map.fitBounds(KOREA_BOUNDS, { padding: padding ?? 40, pitch: 0, bearing: 0, duration: animate ? 700 : 0 });
+    this.cam(() => this.map.fitBounds(KOREA_BOUNDS, { padding: padding ?? 40, pitch: 0, bearing: 0, duration: animate ? 700 : 0 }));
   }
+
+  /** 카메라 명령: 지도가 준비됐으면 바로, 아니면 마지막 명령으로 남긴다 */
+  private cam(fn: () => void) {
+    this.cameraSet = true;
+    this.intent++;
+    if (this.ready) { this.pendingCam = null; fn(); } else this.pendingCam = fn;
+  }
+
+  /** 늦게 도착한 응답이 카메라를 옮겨도 되는지 볼 때 쓴다(요청할 때 값과 같으면 그사이 다른 이동이 없었다) */
+  cameraIntent() { return this.intent; }
 
   /** 지금 위치 · 확대 · 기울기(화면별로 기억해 두었다가 돌아오면 되돌린다) */
   camera() {
@@ -383,8 +406,7 @@ export class MapCtl {
   }
 
   restoreCamera(c: { center: [number, number]; zoom: number; pitch: number; bearing: number }) {
-    this.cameraSet = true;
-    this.map.jumpTo({ center: c.center, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing });
+    this.cam(() => this.map.jumpTo({ center: c.center, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing }));
   }
 
   /** 지도가 멈출 때마다(사용자 이동 · 화면 맞춤 모두) 부른다. 돌려준 함수로 해제한다 */

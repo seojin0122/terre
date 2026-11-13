@@ -9,8 +9,8 @@ import { useAuth } from '../lib/auth';
 import { ROLE_NAME } from '../lib/format';
 import { AppFooter } from '../components/Common';
 import { Icon } from '../components/Icon';
-import { rememberWorkContext, workContextParams } from '../lib/viewState';
-import { hasUnsavedChanges } from '../lib/unsaved';
+import { nextWorkContext, readWorkContext, saveWorkContext, workContextParams } from '../lib/viewState';
+import { discardUnsavedChanges } from '../lib/unsaved';
 import { useLeaveGuard } from '../components/LeaveGuard';
 import { journeySearch } from '../lib/journey';
 import { useUI } from '../lib/ui';
@@ -84,11 +84,14 @@ export function Shell() {
   const main = useRef<HTMLDivElement>(null);
   const leaveGuard = useLeaveGuard();
   useEffect(() => { main.current?.scrollTo(0, 0); }, [loc.pathname]);
-  // 작업 화면 주소의 고객사 · 사업장을 기억해 두었다가, 주소에 없는 화면(홈 · 운영 관리)에서 메뉴로 옮길 때 이어 준다
-  useEffect(() => { if (me) rememberWorkContext(me.id, me.role, loc.pathname, new URLSearchParams(loc.search)); }, [me, loc.pathname, loc.search]);
+  // 작업 대상(고객사 · 사업장)은 렌더할 때 지금 주소로 정하고(전체 고객사 선택 등이 바로 메뉴에 반영된다), 그 값을 기억해 둔다.
+  // 주소에 없는 화면(홈 · 운영 관리 · 같은 고객사의 목록)에서 메뉴로 옮길 때 이어 준다
+  const work = me ? nextWorkContext(readWorkContext(me.id), me.role, loc.pathname, new URLSearchParams(loc.search)) : null;
+  const workKey = JSON.stringify(work);
+  useEffect(() => { if (me) saveWorkContext(me.id, workKey === 'null' ? null : JSON.parse(workKey)); }, [me, workKey]);
   if (!me) return null;
   // 고른 사업장 · 고객사는 메뉴를 옮겨도 그대로 넘긴다(메뉴 이동만으로 작업 대상을 지우지 않는다)
-  const cur = workContextParams(me.id, new URLSearchParams(loc.search));
+  const cur = workContextParams(work, new URLSearchParams(loc.search));
   // 지도 · 진단 · 액션 · 보고서는 지도 위 단계 화면(지도가 본문을 가득 채운다)
   const mapMode = ['/map', '/diagnosis', '/action', '/report'].includes(loc.pathname);
   return (
@@ -96,7 +99,7 @@ export function Shell() {
     <div className={`svc ${menuOpen ? 'menu-open' : ''} ${mapMode ? 'map-mode' : ''}`}>
       <aside className={`side rail ${me.role === 'ADMIN' ? 'admin-rail' : ''}`}>
         <div className="brand"><span className="mark">T</span><b>Terre</b></div>
-        <WorkspaceMenu role={me.role} params={cur} guard={leaveGuard} />
+        <WorkspaceMenu role={me.role} params={cur} />
         <div className="side-f">
           {me.role === 'CORP' && <JobsButton />}
           <button className={`me-btn ${meOpen ? 'on' : ''}`} aria-expanded={meOpen} aria-label={`${me.name} · ${ROLE_NAME[me.role]}`} onClick={() => setMeOpen(o => !o)}>
@@ -106,7 +109,7 @@ export function Shell() {
             <span>{me.org.name ?? 'Terre 운영'}{me.role === 'CORP' && me.paywall && <small>{me.org.plan === 'PRO' ? '유료 이용' : '무료 이용'}</small>}</span>
             <OpenProject consultant={me.role !== 'CORP'} />
           </div>}
-          <button className="side-logout" onClick={() => leaveGuard(async () => { try { await logout(); nav('/login', { replace: true }); } catch (e) { ui.fail(e); } })}>
+          <button className="side-logout" onClick={() => leaveGuard(async () => { try { discardUnsavedChanges(); await logout(); nav('/login', { replace: true }); } catch (e) { ui.fail(e); } })}>
             <Icon name="logout" size={20} /><span>로그아웃</span>
           </button>
         </div>
@@ -124,25 +127,18 @@ export function Shell() {
 }
 
 /** 메뉴는 로그인 역할을 유지한다. 고객 조회를 위해 기업 계정으로 바꾸지 않는다. */
-export function WorkspaceMenu({ role, params, guard }: { role: string; params: URLSearchParams; guard?: (proceed: () => void) => void }) {
+export function WorkspaceMenu({ role, params }: { role: string; params: URLSearchParams }) {
   const { pathname } = useLocation();
-  const nav = useNavigate();
-  // 저장하지 않은 입력이 있으면 옮기기 전에 묻는다
-  const onGo = (to: string) => (e: React.MouseEvent) => {
-    if (!guard || !hasUnsavedChanges() || e.metaKey || e.ctrlKey || e.shiftKey) return;
-    e.preventDefault();
-    guard(() => nav(to));
-  };
   const mode = role === 'ADMIN' ? adminMode(pathname) : null;
   const items = (MENU[role] ?? []).filter(item => !mode || item.group === mode);
   const link = (to: string, keep?: boolean) => keep ? to + journeySearch(params, to) : to;
   return <nav aria-label="메뉴">
     {mode && <div className="mode-switch" role="group" aria-label="관리자 업무">
-      {ADMIN_MODES.map(m => <Link key={m.key} to={link(m.to, m.key === 'customer')} onClick={onGo(link(m.to, m.key === 'customer'))} className={mode === m.key ? 'on' : ''}
+      {ADMIN_MODES.map(m => <Link key={m.key} to={link(m.to, m.key === 'customer')} className={mode === m.key ? 'on' : ''}
         aria-current={mode === m.key ? 'true' : undefined} data-hint={m.hint} data-hint-side="">{m.label}</Link>)}
     </div>}
     {items.map(item => (
-      <NavLink key={item.to} to={link(item.to, item.keep)} onClick={onGo(link(item.to, item.keep))} className={({ isActive }) => isActive ? 'on' : ''}
+      <NavLink key={item.to} to={link(item.to, item.keep)} className={({ isActive }) => isActive ? 'on' : ''}
         data-hint={item.label !== item.short ? item.label : undefined} data-hint-side="" aria-label={item.label} style={{ '--c': item.tint } as React.CSSProperties}>
         <span className="sq"><Icon name={item.icon} size={21} /></span><span>{item.short}</span>
       </NavLink>))}

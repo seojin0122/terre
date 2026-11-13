@@ -40,16 +40,21 @@ test('운영 관리 화면에서는 운영 메뉴만 보이고, 고객 업무 �
 
 test('실제 왕복 순서: 고객 업무(고객사 · 사업장) → 운영 관리 → 고객 업무 단추가 보던 고객사 · 사업장을 이어서 연다', () => {
   view.clearViewState();
-  // 1) 고객 업무 지도: 주소의 고객사 · 사업장을 작업 대상으로 기억한다(Shell 이 주소가 바뀔 때마다 부른다)
-  view.rememberWorkContext(1, 'ADMIN', '/map', new URLSearchParams('org=2&site=21'));
-  // 2) 운영 관리 단추는 운영 화면으로 가고, 운영 화면 주소에는 문맥이 없다
-  const atMap = render(h(Router, { initialEntries: ['/map?org=2&site=21'] }, h(Menu, { role: 'ADMIN', params: view.workContextParams(1, new URLSearchParams('org=2&site=21')) })));
-  assert.ok(atMap.includes('href="/admin/users"'));
-  view.rememberWorkContext(1, 'ADMIN', '/admin/users', new URLSearchParams(''));
-  // 3) 운영 관리 화면의 메뉴: 고객 업무 단추가 기억한 고객사 · 사업장으로 돌아간다(운영 메뉴 링크에는 붙이지 않는다)
-  const atOps = render(h(Router, { initialEntries: ['/admin/users'] }, h(Menu, { role: 'ADMIN', params: view.workContextParams(1, new URLSearchParams('')) })));
+  const links = (at, query) => {
+    const params = new URLSearchParams(query);
+    const ctx = view.rememberWorkContext(1, 'ADMIN', at, params);   // Shell 이 렌더마다 정하고 저장한다
+    return render(h(Router, { initialEntries: [at + (query ? `?${query}` : '')] }, h(Menu, { role: 'ADMIN', params: view.workContextParams(ctx, params) })));
+  };
+  assert.ok(links('/map', 'org=2&site=21').includes('href="/admin/users"'));
+  const atOps = links('/admin/users', '');
   assert.ok(atOps.includes('href="/admin/customers?site=21&amp;org=2"'), '고객 업무 단추가 고객사 · 사업장을 이어야 한다');
   assert.ok(atOps.includes('href="/admin/settings"'), '운영 메뉴 링크에는 고객 문맥을 붙이지 않는다');
+  // 같은 고객사의 프로젝트 목록을 거쳐도 지도 링크에 사업장이 남는다
+  const atProjects = links('/projects', 'org=2');
+  assert.ok(atProjects.includes('href="/map?site=21&amp;org=2"'), atProjects.match(/href="\/map[^"]*"/)?.[0]);
+  // 전체 고객사를 고르면 그 렌더부터 고객사 문맥을 붙이지 않는다
+  const atAll = links('/projects', '');
+  assert.ok(atAll.includes('href="/map"'), atAll.match(/href="\/map[^"]*"/)?.[0]);
   view.clearViewState();
 });
 

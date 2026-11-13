@@ -83,6 +83,8 @@ function useMapState(map: MapCtl | null) {
     // 다른 범위를 기다리는 동안 이전 합산 요약·종 카드·지도 강조를 새 사업장 정보처럼 보여 주지 않는다.
     if (changed) { setRegion(null); setSpecies([]); setSpeciesFailed(false); map?.showRegion(null); }
     setRegionBusy(true);
+    // 응답을 기다리는 동안 전체 지도 · 화면 전환 · 사업장 보기 · 직접 이동이 있었으면 늦은 응답으로 지도를 옮기지 않는다
+    const intent = map?.cameraIntent();
     try {
       const q = codes.join(',');
       // 보호종만 실패해도 지역 요약은 보여 준다
@@ -95,7 +97,7 @@ function useMapState(map: MapCtl | null) {
       setSpecies(cards ?? []);
       setSpeciesFailed(cards == null);
       map?.showRegion(r);
-      if (fit) map?.fitRegion(r, pad());
+      if (fit && map?.cameraIntent() === intent) map?.fitRegion(r, pad());
     } catch {
       if (n === regionSeq.current) setRegionFailed({ codes, fit });
     } finally {

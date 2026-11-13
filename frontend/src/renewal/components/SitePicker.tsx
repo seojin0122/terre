@@ -8,24 +8,18 @@ import { siteStatusText } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
 import { clearJourney } from '../lib/journey';
 import { customerSites, selectedCustomerSite } from '../lib/customerContext';
-import { useLeaveGuard } from './LeaveGuard';
 
 /** 사업장 목록과 고른 사업장(?site=, 없으면 첫 사업장) */
 export function useSites() {
   const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
   const list = useLoad(() => api.get<Site[]>('/sites'), [me?.id, me?.role]);
-  const leaveGuard = useLeaveGuard();
   const wanted = Number(sp.get('site'));
   const sites = customerSites(list.data ?? [], me?.role, sp.get('org'));
   const site = selectedCustomerSite(sites, me?.role, wanted, sp.get('org'));
   const choose = (id: number) => {
     if (!sites.some(site => site.id === id)) return;
-    // 사업장을 바꾸면 그 사업장의 입력 · 결과를 새로 연다. 저장하지 않은 입력이 있으면 먼저 묻는다
-    if (String(id) !== sp.get('site')) return leaveGuard(() => apply(id));
-    apply(id);
-  };
-  const apply = (id: number) => {
+    // 사업장을 바꾸면 그 사업장의 입력 · 결과를 새로 연다(주소 이동이라 저장하지 않은 입력은 공통 차단이 묻는다)
     setSp(p => {
     if (p.get('site') !== String(id)) clearJourney(p);
     p.set('site', String(id));

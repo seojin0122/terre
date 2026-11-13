@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import { useUnsavedChanges } from '../lib/unsaved';
+import { useLeaveGuard } from '../components/LeaveGuard';
 import { Link, useOutletContext } from 'react-router';
 import { api, PRIVATE_EVIDENCE, siteBody, type Assessment, type AssessmentHistoryRow, type Coverage, type GroupCounts, type IndustryHit, type SiteDetail } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -43,6 +44,8 @@ export function Diagnosis() {
 
 function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: React.ReactNode; onChanged: () => void }) {
   const { me } = useAuth();
+  // 이전 진단 보기는 주소를 바꾸지 않고 사업 활동 입력 카드를 내린다. 저장하지 않은 입력이 있으면 먼저 묻는다
+  const leaveGuard = useLeaveGuard();
   const corp = me?.role === 'CORP';
   const detail = useLoad(() => api.get<SiteDetail>(`/sites/${siteId}`), [siteId]);
   const latest = useLoad(() => api.get<Assessment | undefined>(`/sites/${siteId}/assessments/latest`), [siteId]);
@@ -140,7 +143,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
       {corp && !viewingPast && <SiteMaterialNote siteId={s.id} orgId={s.orgId} />}
       {!!history.data?.length && <details className="card fold-card" id="diagnosis-history">
         <summary><strong>진단 이력 {history.data.length}건</strong><span>다시 진단해도 이전 결과는 남습니다</span></summary>
-        <HistoryTable rows={history.data} latestId={latest.data?.id ?? null} viewId={viewId} onView={id => { setViewId(id === latest.data?.id ? null : id); document.querySelector('.diagnosis-page')?.scrollIntoView({ block: 'start' }); }} />
+        <HistoryTable rows={history.data} latestId={latest.data?.id ?? null} viewId={viewId} onView={id => leaveGuard(() => { setViewId(id === latest.data?.id ? null : id); document.querySelector('.diagnosis-page')?.scrollIntoView({ block: 'start' }); })} />
       </details>}
     </div>
   );
@@ -266,7 +269,7 @@ export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBu
     || (ind?.energyMode === 'select' && energy !== s.energySource)
     || f.processText.trim() !== (s.processText ?? '') || f.materialText.trim() !== (s.materialText ?? '')
     || (scalePreview === null ? scale.trim() !== '' || s.scaleM2 != null : scalePreview !== s.scaleM2));
-  useUnsavedChanges(unsaved && !busy);
+  useUnsavedChanges(unsaved);
   return (
     <details className="card fold-card activity-card" id="diagnosis-input" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
       <summary><strong>사업 활동 정보</strong><span>{hasResult ? '업종 · 공정 · 규모 · 원료' : '진단에 사용할 업종과 활동 정보'}</span></summary>

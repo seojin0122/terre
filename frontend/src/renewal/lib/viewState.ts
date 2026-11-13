@@ -55,32 +55,46 @@ export function loadCamera(userId: number, scope: string | null, screen: CameraS
 }
 
 // ── 마지막 작업 고객사 · 사업장 ──────────────────────────────────
-/** 고객사 · 사업장을 다루는 화면. 이 화면들의 주소에 있는 고객사 · 사업장을 작업 대상으로 기억한다 */
-const WORK_PATHS = ['/map', '/diagnosis', '/action', '/report', '/materials', '/projects', '/monitoring', '/review', '/admin/customers'];
-/** 고객사 칸을 비우는 것이 '전체 고객사'를 고른 뜻인 목록 화면(관리자) */
-const ALL_CUSTOMER_PATHS = ['/projects', '/monitoring', '/review', '/admin/customers'];
+/** 사업장까지 주소에 담는 화면: 주소가 곧 작업 대상이다(사업장을 빼면 사업장 선택을 해제한 것) */
+const SITE_PATHS = ['/map', '/diagnosis', '/action', '/report', '/materials'];
+/** 고객사만 주소에 담는 목록 화면: 같은 고객사면 앞서 고른 사업장을 그대로 잇는다 */
+const LIST_PATHS = ['/projects', '/monitoring', '/review', '/admin/customers'];
 const workKey = (userId: number) => `${PREFIX}work:${userId}`;
-interface WorkContext { org?: string; site?: string }
+export interface WorkContext { org?: string; site?: string }
 
 /**
- * 주소가 바뀔 때마다 부른다. 작업 화면 주소에 고객사 · 사업장이 있으면 기억하고,
- * 관리자가 목록 화면에서 고객사를 비우면(전체 고객사) 기억을 지운다. 그 밖의 화면(홈 · 운영 관리)은 건드리지 않는다
+ * 지금 주소에서 작업 대상(고객사 · 사업장)을 정한다. 렌더할 때 바로 계산해 메뉴 링크에 쓰고, 그 값을 저장한다.
+ * - 사업장 화면: 주소의 고객사 · 사업장이 그대로 작업 대상(주소에 둘 다 없으면 기억한 값)
+ * - 목록 화면: 같은 고객사면 기억한 사업장을 잇고, 다른 고객사면 사업장 없이. 관리자가 고객사를 비우면(전체 고객사) 비운다
+ * - 그 밖의 화면(홈 · 운영 관리 · 프로젝트 상세): 기억한 값 그대로
  */
-export function rememberWorkContext(userId: number, role: string | undefined, pathname: string, params: URLSearchParams) {
-  const path = pathname.replace(/\/\d+$/, '');
-  if (!WORK_PATHS.includes(path)) return;
-  const org = params.get('org') ?? undefined;
-  const site = params.get('site') ?? undefined;
-  if (org || site) { write(workKey(userId), { org, site } satisfies WorkContext); return; }
-  if (role === 'ADMIN' && ALL_CUSTOMER_PATHS.includes(path)) remove(workKey(userId));
+export function nextWorkContext(saved: WorkContext | null, role: string | undefined, pathname: string, params: URLSearchParams): WorkContext | null {
+  const org = params.get('org') || undefined;
+  const site = params.get('site') || undefined;
+  if (SITE_PATHS.includes(pathname)) return org || site ? { org, site } : saved;
+  if (LIST_PATHS.includes(pathname)) {
+    if (org) return saved?.org === org ? { org, site: saved.site } : { org };
+    return role === 'ADMIN' ? null : saved;
+  }
+  return saved;
 }
 
-/** 주소에 고객사 · 사업장이 없을 때(홈 · 운영 관리 화면) 메뉴 이동에 이어 줄 마지막 작업 대상 */
-export function workContextParams(userId: number, current: URLSearchParams): URLSearchParams {
-  if (current.has('org') || current.has('site')) return current;
-  const saved = read<WorkContext>(workKey(userId));
+export const readWorkContext = (userId: number) => read<WorkContext>(workKey(userId));
+export function saveWorkContext(userId: number, context: WorkContext | null) {
+  if (context && (context.org || context.site)) write(workKey(userId), context); else remove(workKey(userId));
+}
+/** 시험 · 간단한 호출용: 주소를 보고 정한 작업 대상을 저장하고 돌려준다 */
+export function rememberWorkContext(userId: number, role: string | undefined, pathname: string, params: URLSearchParams) {
+  const next = nextWorkContext(readWorkContext(userId), role, pathname, params);
+  saveWorkContext(userId, next);
+  return next;
+}
+
+/** 메뉴 링크용: 주소에 없는 고객사 · 사업장을 작업 대상에서 채운다. 다른 고객사의 사업장은 섞지 않는다 */
+export function workContextParams(context: WorkContext | null, current: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(current);
-  if (saved?.org) next.set('org', saved.org);
-  if (saved?.site) next.set('site', saved.site);
+  const org = current.get('org') ?? context?.org;
+  if (!current.has('org') && context?.org) next.set('org', context.org);
+  if (!current.has('site') && context?.site && (!org || context.org === org)) next.set('site', context.site);
   return next;
 }

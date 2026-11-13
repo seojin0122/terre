@@ -141,6 +141,10 @@ async function harness(params = '') {
   const map = Object.fromEntries(['overview', 'setSites', 'showBoundary', 'flyToSite', 'showRegion', 'fitRegion', 'setRegistry', 'setLayers', 'setMulti']
     .map(name => [name, (...args) => calls.push({ name, args: structuredClone(args) })]));
   map.setHandlers = value => { map.handlers = value; };
+  // 카메라 의도 번호: 화면 맞춤 · 전체 지도 명령마다 늘어난다(실제 MapCtl 과 같은 규칙)
+  let intent = 0;
+  map.cameraIntent = () => intent;
+  for (const name of ['overview', 'flyToSite', 'fitRegion']) { const call = map[name]; map[name] = (...args) => { intent++; return call(...args); }; }
   const localNetwork = { get(path) {
     if (path === '/layers') return Promise.resolve({ revision: 'synthetic', layers: [] });
     return new Promise((resolve, reject) => requests.push({ path, resolve, reject, done: false }));
@@ -355,4 +359,16 @@ test('사업장이 바뀌어도 지도 상태는 위치를 직접 옮기지 않�
   assert.equal(h.calls.some(c => c.name === 'flyToSite' || c.name === 'overview'), false);
   assert.equal(h.state().takeExplicitPick(2), true, '직접 고른 사업장은 지도 메뉴가 그리로 옮길 수 있게 남긴다');
   assert.equal(h.state().takeExplicitPick(2), false, '한 번만 쓴다');
+});
+
+test('지역 응답을 기다리는 동안 전체 지도 보기를 누르면 늦게 온 응답은 지역 정보만 바꾸고 지도를 그 지역으로 옮기지 않는다', async () => {
+  const h = await harness();
+  h.pick(B, false);
+  h.state().map.overview();   // 전체 지도 보기
+  await resolve(h, [B]);
+  assert.deepEqual(h.state().region.codes, [B], '지역 자료는 그대로 받는다');
+  assert.equal(h.calls.some(c => c.name === 'fitRegion'), false, '늦은 응답으로 다시 확대하지 않는다');
+  // 다른 이동이 없었다면 고른 지역으로 맞춘다
+  h.pick(A, false); await resolve(h, [A]);
+  assert.equal(h.calls.filter(c => c.name === 'fitRegion').length, 1);
 });
