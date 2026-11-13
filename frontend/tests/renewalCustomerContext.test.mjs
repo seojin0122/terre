@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { adminMode, customerId, customerRows, customerSites, selectedCustomerSite, selectCustomer } from '../src/renewal/lib/customerContext.ts';
+import { adminMode, customerId, customerRows, customerSites, selectedCustomerSite, selectCustomer, staffOrgIds } from '../src/renewal/lib/customerContext.ts';
 
 const sites = [{ id: 11, orgId: 1, name: 'A 사업장' }, { id: 12, orgId: 1, name: 'A 두 번째' }, { id: 21, orgId: 2, name: 'B 사업장' }];
 
@@ -62,4 +62,13 @@ test('고객사 조회 목록은 실행 계약 중인 기업을 먼저, 같은 �
   assert.deepEqual(customerRows(list, '', ' 가 ').map(c => c.id), [2, 5]);
   assert.deepEqual(customerRows(list, 'ENDED', '가람'), []);
   assert.deepEqual(list.map(c => c.id), [1, 2, 3, 4, 5], '원래 목록 순서는 바꾸지 않는다');
+});
+
+test('관리자 · 컨설턴트만 있는 기업은 고객사가 아니고, 기업 담당자가 한 명이라도 있으면 고객사다', () => {
+  const users = [
+    { orgId: 1, role: 'ADMIN' }, { orgId: 2, role: 'CONSULTANT' }, { orgId: 2, role: 'CONSULTANT' },
+    { orgId: 3, role: 'CORP' }, { orgId: 4, role: 'CORP' }, { orgId: 4, role: 'CONSULTANT' }, { orgId: null, role: 'ADMIN' },
+  ];
+  assert.deepEqual([...staffOrgIds(users)].sort(), [1, 2]);
+  assert.equal(staffOrgIds([]).size, 0, '계정이 없으면 아무 기업도 빼지 않는다');
 });

@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../lib/api';
-import { customerId, selectCustomer } from '../lib/customerContext';
+import { customerId, selectCustomer, staffOrgIds } from '../lib/customerContext';
 import { useLoad } from '../lib/useLoad';
 
 interface Customer { id: number; name: string }
@@ -15,7 +15,11 @@ interface Customer { id: number; name: string }
  */
 export function AdminCustomerBar({ all = false, page = false }: { all?: boolean; page?: boolean }) {
   const [params, setParams] = useSearchParams();
-  const customers = useLoad(() => api.get<Customer[]>('/orgs'));
+  const orgs = useLoad(() => api.get<Customer[]>('/orgs'));
+  const users = useLoad(() => api.get<{ orgId: number | null; role: string }[]>('/admin/users'));
+  // 관리자 · 컨설턴트 소속 기업은 고를 고객사에서 뺀다(계정 목록을 못 받으면 전체를 보인다)
+  const staff = users.data ? staffOrgIds(users.data) : new Set<number>();
+  const customers = { ...orgs, data: orgs.data?.filter(customer => !staff.has(customer.id)) };
   const selected = customerId(params.get('org'));
   const known = !selected || !customers.data || customers.data.some(customer => customer.id === selected);
   const list = `/admin/customers${selected ? `?org=${selected}` : ''}`;

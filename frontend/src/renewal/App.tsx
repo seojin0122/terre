@@ -99,7 +99,7 @@ function PageTitle() {
   const { pathname } = useLocation();
   useEffect(() => {
     const hit = TITLES.find(([p]) => matchPath(p, pathname));
-    document.title = `${hit ? hit[1] : 'Terre'} · Terre`;
+    document.title = hit ? `${hit[1]} · Terre` : 'Terre';
   }, [pathname]);
   return null;
 }

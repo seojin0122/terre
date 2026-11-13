@@ -43,3 +43,17 @@ export function customerRows<T extends { name: string; contractStatus: string }>
     .filter(c => (!contract || c.contractStatus === contract) && (!q || c.name.toLocaleLowerCase().includes(q)))
     .sort((a, b) => (CONTRACT_ORDER[a.contractStatus] ?? 9) - (CONTRACT_ORDER[b.contractStatus] ?? 9) || a.name.localeCompare(b.name, 'ko'));
 }
+
+/**
+ * 관리자 · 컨설턴트만 소속된 기업(운영사 쪽 소속)은 고객사가 아니다. 기업 담당자가 한 명이라도 있으면 고객사로 본다.
+ * 계정이 없는 기업은 판단할 근거가 없어 고객사로 남긴다.
+ */
+export function staffOrgIds(users: { orgId: number | null; role: string }[]): Set<number> {
+  const roles = new Map<number, Set<string>>();
+  for (const u of users) {
+    if (u.orgId == null) continue;
+    if (!roles.has(u.orgId)) roles.set(u.orgId, new Set());
+    roles.get(u.orgId)!.add(u.role);
+  }
+  return new Set([...roles].filter(([, r]) => !r.has('CORP')).map(([id]) => id));
+}

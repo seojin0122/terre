@@ -20,6 +20,8 @@ interface AdminOrg { id: number; name: string; plan: string; contractStatus: str
 const STATUS_NAME: Record<string, string> = { PENDING: '승인 대기', ACTIVE: '사용 중', DISABLED: '정지' };
 const STATUS_DOT: Record<string, string> = { PENDING: 'can', ACTIVE: 'done', DISABLED: 'open' };
 const CONTRACT_NAME: Record<string, string> = { NONE: '계약 없음', ACTIVE: '실행 계약 중', ENDED: '계약 종료' };
+/** 첫 설정의 담당 업무(서버 저장값 → 첫 설정 화면과 같은 이름) */
+const USER_TYPE_NAME: Record<string, string> = { ESG: 'ESG 담당', ENV: '환경 · 안전', PLANNING: '경영기획 · 재무', OTHER: '기타' };
 /** '(으)로' 대신 앞말 받침에 맞는 조사를 붙인다(받침이 없거나 ㄹ이면 '로') */
 const withRo = (word: string) => {
   const code = word.charCodeAt(word.length - 1) - 0xac00;
@@ -88,7 +90,7 @@ function Accounts({ list, error, reload }: { list: AdminUser[] | null; error: st
           return (
             <tr key={u.id} className={u.status === 'DISABLED' ? 'off' : ''}>
               <td><b>{u.name}</b>{mine && <small className="me">나</small>}<br /><small>{u.email}</small></td>
-              <td>{u.org ?? <span className="muted">없음</span>}{u.userType && <><br /><small>{u.userType}</small></>}</td>
+              <td>{u.org ?? <span className="muted">없음</span>}{u.userType && <><br /><small>{USER_TYPE_NAME[u.userType] ?? u.userType}</small></>}</td>
               <td><select className="sel role-sel" value={u.role} disabled={mine || u.status === 'PENDING'} aria-label={`${u.name} 역할`}
                 data-hint={mine ? '본인의 역할은 바꿀 수 없습니다' : u.status === 'PENDING' ? '가입을 승인한 뒤 바꿀 수 있습니다' : undefined}
                 onChange={e => changeRole(u, e.target.value)}>

@@ -5,7 +5,7 @@ import { useLoad } from '../../lib/useLoad';
 import { PageHead } from '../../layout/Shell';
 import { Empty, Loading } from '../../components/Common';
 import { Icon } from '../../components/Icon';
-import { customerId, customerRows, selectCustomer } from '../../lib/customerContext';
+import { customerId, customerRows, selectCustomer, staffOrgIds } from '../../lib/customerContext';
 import { journeySearch } from '../../lib/journey';
 
 interface Customer { id: number; name: string; contractStatus: string; plan: string; users: number; sites: number; projects: number }
@@ -24,8 +24,11 @@ export function AdminCustomers() {
   const [query, setQuery] = useState('');
   const [contract, setContract] = useState<Contract>('');
   const customers = useLoad(() => api.get<Customer[]>('/admin/orgs'));
-  if (!customers.data) return <Loading error={customers.error} />;
-  const all = customers.data;
+  const users = useLoad(() => api.get<{ orgId: number | null; role: string }[]>('/admin/users'));
+  if (!customers.data || !users.data) return <Loading error={customers.error ?? users.error} />;
+  // 관리자 · 컨설턴트 소속 기업은 고객사 목록에서 뺀다
+  const staff = staffOrgIds(users.data);
+  const all = customers.data.filter(customer => !staff.has(customer.id));
   const recentId = customerId(params.get('org'));
   const recent = all.find(customer => customer.id === recentId);
   const q = query.trim();

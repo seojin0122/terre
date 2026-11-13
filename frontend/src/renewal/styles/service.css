@@ -710,7 +710,7 @@ i.mx.inc{border:1px dashed var(--line-2);box-shadow:none}
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
 .kpi-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:4px 0 8px}
 .kpi-nums div{display:flex;flex-direction:column;background:var(--soft-2);border-radius:10px;padding:8px 10px}
-.kpi-nums span{font-size:12px;color:var(--ink-3)} .kpi-nums b{font-size:17px} .kpi-nums small{font-size:var(--fs-xs);color:var(--ink-3)}
+.kpi-nums span{font-size:var(--fs-xs);color:var(--ink-2)} .kpi-nums b{font-size:17px} .kpi-nums small{font-size:var(--fs-xs);color:var(--ink-2)}   /* 옅은 바탕 위라 보조 글자도 ink-2(대비 4.5:1 이상) */
 .kpi-chart{width:100%;height:auto;display:block}
 .kpi-empty{margin:8px 0}
 .kpi-values summary{cursor:pointer;font-weight:700;font-size:13px;margin-top:6px}
