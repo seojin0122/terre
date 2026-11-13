@@ -1,5 +1,5 @@
 // AI 문서 분석(사업장 문서에서 공시 근거 후보 찾기) 화면 공통: 응답 모양 · 부르기 · 쉬운 말 · 초안 만들기.
-// 후보는 언제나 확인 전 제안이다. 근거 저장은 기존 근거 입력으로만 하고, 저장해도 Verified 가 되지 않는다.
+// 후보는 확인 전 제안이다. 사람이 저장·승인한 뒤에도 근거의 신뢰도는 별도로 관리한다.
 // 원문 · 측정값은 화면 상태에만 두고 주소 · 브라우저 저장소에 남기지 않는다.
 
 import { api } from './api';
@@ -25,7 +25,7 @@ export interface RangeView { metric: string; lowerBound: string | number; upperB
 export interface CandidateView {
   ordinal: number; indicatorId: number; page: number; quote: string; reason: string | null; valueText: string | null;
   statementKind: StatementKind; period: string | null; scope: string | null; measurements: Measurement[]; ranges: RangeView[];
-  source: 'TEXT' | 'IMAGE'; checkState: CheckState; regions: Box[]; ocrReading: string | null; reviewNotes: string[]; dismissed: boolean;
+  source: 'TEXT' | 'IMAGE'; checkState: CheckState; regions: Box[]; ocrReading: string | null; reviewNotes: string[]; dismissed: boolean; approvedAt?: string | null;
 }
 export interface IndicatorDef {
   id: number; framework: string; code: string; name: string; requirements: string; disclosure: string | null; inputType: string | null; siteScoped: boolean;

@@ -17,6 +17,9 @@ public interface EvidenceInputRepository {
 	 */
 	void upsertManual(long orgId, Long siteId, long indicatorId, CorpEvidence evidence, String sourceLabel);
 
+	/** 승인할 때 다른 사람이 이미 입력한 근거는 보존한다. */
+	boolean insertManualIfAbsent(long orgId, long siteId, long indicatorId, CorpEvidence evidence, String sourceLabel);
+
 	/** 저장된 기업 입력 근거. 없으면 빈 Optional 이다. */
 	Optional<ManualEvidence> findManual(long orgId, Long siteId, long indicatorId);
 

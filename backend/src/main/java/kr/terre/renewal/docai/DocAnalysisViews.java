@@ -37,7 +37,7 @@ public final class DocAnalysisViews {
     public record CandidateView(int ordinal, long indicatorId, int page, String quote, String reason, String valueText,
                                 String statementKind, String period, String scope, JsonNode measurements, JsonNode ranges,
                                 String source, String checkState, JsonNode regions, String ocrReading, JsonNode reviewNotes,
-                                boolean dismissed) {
+                                boolean dismissed, String approvedAt) {
     }
 
     public record Usage(int calls, long inputTokens, long outputTokens) {
@@ -81,7 +81,7 @@ public final class DocAnalysisViews {
                 units.stream().map(u -> new UnitView(u.seq(), u.firstPage(), u.lastPage(), u.status(), u.errorCode(), u.attempts(), u.ms(), u.finishedAt())).toList(),
                 cands.stream().map(c -> new CandidateView(c.ordinal(), c.indicatorId(), c.page(), c.quote(), c.reason(), c.valueText(),
                         c.statementKind(), c.period(), c.scope(), json.readTree(c.measurements()), json.readTree(c.ranges()), c.source(),
-                        c.checkState(), json.readTree(c.regions()), c.ocrReading(), json.readTree(c.reviewNotes()), c.dismissedAt() != null)).toList(),
+                        c.checkState(), json.readTree(c.regions()), c.ocrReading(), json.readTree(c.reviewNotes()), c.dismissedAt() != null, c.approvedAt())).toList(),
                 new Usage(r.calls(), r.inputTokens(), r.outputTokens()), r.attempts(), r.analyzerVersion());
     }
 }

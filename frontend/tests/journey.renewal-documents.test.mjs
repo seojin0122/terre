@@ -63,7 +63,7 @@ before(async () => {
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { title: '' } });
   const ref = "globalThis[Symbol.for('terre.test.journey.renewal-documents')]";
   const modules = {
-    react: `const h=${ref}; export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useMemo=(...a)=>h.useMemo(...a),useCallback=(...a)=>h.useCallback(...a),useEffect=(...a)=>h.useEffect(...a),useId=()=>h.useRef('synthetic-id').current; export const lazy=()=>props=>({type:'analysis-panel',props}),Suspense='suspense';`,
+    react: `const h=${ref}; export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useMemo=(...a)=>h.useMemo(...a),useCallback=(...a)=>h.useCallback(...a),useEffect=(...a)=>h.useEffect(...a),useLayoutEffect=useEffect,useId=()=>h.useRef('synthetic-id').current; export const lazy=()=>props=>({type:'analysis-panel',props}),Suspense='suspense';`,
     jsx: `export const Fragment=Symbol.for('react.fragment'); export const jsxDEV=(type,props,key)=>({type,props,key}),jsx=jsxDEV,jsxs=jsxDEV;`,
     router: `const h=${ref}; export const Link=({to,...props})=>({type:'a',props:{...props,href:to}}),useSearchParams=()=>h.useSearchParams(),useParams=()=>h.params,useNavigate=()=>to=>h.navigate(to),useLocation=()=>({pathname:'/materials'}),matchPath=()=>false,Routes='routes',Route='route',Outlet='outlet',Navigate='navigate';`,
     api: `const h=${ref}; export class ApiError extends Error { constructor(message,status=403){super(message);this.status=status;} } export const api=Object.fromEntries(['get','post','put','patch','del','download','putBytes','assertCurrent'].map(k=>[k,(...a)=>h.api[k](...a)]));`,
@@ -114,13 +114,14 @@ before(async () => {
       },
     }],
   });
-  const [materials, evidence, report, connections, urls, app, api, docRequest, projects] = await Promise.all([
+  const [materials, evidence, report, connections, urls, app, api, docRequest, projects, analysis] = await Promise.all([
     server.ssrLoadModule('/src/renewal/pages/SiteMaterials.tsx'), server.ssrLoadModule('/src/renewal/pages/EvidenceFile.tsx'),
     server.ssrLoadModule('/src/renewal/pages/Report.tsx'), server.ssrLoadModule('/src/renewal/components/DocumentConnections.tsx'),
     server.ssrLoadModule('/src/renewal/lib/evidenceDocuments.ts'), server.ssrLoadModule('/src/renewal/App.tsx'), server.ssrLoadModule(moduleId('api')),
     server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'), server.ssrLoadModule('/src/renewal/pages/Projects.tsx'),
+    server.ssrLoadModule('/src/renewal/pages/DocAnalysis.tsx'),
   ]);
-  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest, ...projects };
+  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest, ...projects, ...analysis };
   ApiError = api.ApiError;
 });
 
@@ -476,4 +477,29 @@ test('컨설턴트는 문서 기업의 공시 기준으로 기존 분석을 요�
   assert.deepEqual(write.body, { framework: 'GRI101', indicatorIds: null, fileId: 31 });
   h.reply('/materials/21/analyses', { brief: run({ status: 'QUEUED' }) }); await pending; await h.settle();
   assert.deepEqual(h.navigations, ['/analyses/401']);
+});
+
+test('컨설턴트는 원문 후보를 확인한 뒤 승인하고 서버의 승인 상태를 다시 읽는다', async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+  const c = { ordinal: 0, indicatorId: 10, page: 1, quote: '복원 조치를 실시했다', statementKind: 'DOCUMENTED',
+    source: 'TEXT', checkState: 'TEXT_MATCHED', reviewNotes: [], measurements: [], ranges: [], regions: [], dismissed: false };
+  const response = candidate => ({
+    brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 2, pagesFailed: 0 }),
+    candidates: [candidate], indicators: [{ id: 10, name: '합성 지표', inputType: 'text', siteScoped: true }],
+    pages: [{ page: 1, kind: 'TEXT', ai: 'DONE', ocr: 'NONE' }], units: [],
+  });
+  h.reply('/analyses/401', response(c)); await h.settle();
+  assert.ok(!text(h.tree).includes('근거 채우기'));
+  h.button('공시 근거 승인').props.onClick();
+  assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+  const modal = harness(h.modal.type, h.modal.props, { me: consultant });
+  assert.match(text(modal.tree), /과거 판 분석\.pdf\s+1\s*쪽/);
+  const saving = modal.button('근거 승인').props.onClick();
+  const path = '/analyses/401/candidates/0/approve';
+  assert.deepEqual(modal.requests.map(r => [r.method, r.path, r.body]), [['post', path, undefined]]);
+  h.render();
+  modal.reply(path, undefined); await saving;
+  h.reply('/analyses/401', response({ ...c, approvedAt: '2026-11-13T01:00:00Z' })); await h.settle();
+  assert.ok(text(h.tree).includes('공시 근거로 승인됨'));
+  assert.ok(!nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'));
 });

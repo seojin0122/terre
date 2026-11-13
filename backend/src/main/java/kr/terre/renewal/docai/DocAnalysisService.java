@@ -3,6 +3,8 @@ package kr.terre.renewal.docai;
 import kr.terre.domain.evidence.model.CompanyReviewRules;
 import kr.terre.domain.disclosure.application.OrgFrameworkSelection;
 import kr.terre.domain.disclosure.application.OrgFrameworkSelectionService;
+import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.evidence.model.CorpEvidence;
 import kr.terre.domain.report.application.ReportItemQueryService;
 import kr.terre.domain.report.application.ReportItemQueryService.AnalysisTarget;
 import kr.terre.renewal.RenewalProperties;
@@ -12,8 +14,10 @@ import kr.terre.renewal.material.MaterialAccess;
 import kr.terre.renewal.material.MaterialKinds;
 import kr.terre.renewal.material.MaterialEvidencePolicy;
 import kr.terre.renewal.material.MaterialRepository;
+import kr.terre.renewal.material.MaterialService;
 import kr.terre.renewal.material.MaterialRepository.StoredFile;
 import kr.terre.renewal.report.CoverageService;
+import kr.terre.renewal.report.EvidenceInputService;
 import kr.terre.renewal.report.dto.IndicatorRow;
 import kr.terre.renewal.security.Actor;
 import org.springframework.http.HttpStatus;
@@ -22,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -40,7 +45,7 @@ import java.util.stream.Collectors;
  * - 대상: 사업장 자료의 일반 문서(DOCUMENT)와 사후환경영향조사 원본 PDF(사용자가 직접 요청할 때만).
  *   IBAT · WWF BRF 파일은 유료 자료 약관이 확인되지 않아 외부 AI 로 보내지 않는다.
  * - 컨설턴트는 자신이 담당하는 프로젝트에 고객사가 공유한 문서의 현재 판만 분석하고 본다.
- * - 분석은 후보만 만든다. 근거 저장 · 대응률 · 진단은 바꾸지 않는다.
+ * - 분석은 후보를 만든다. 담당자가 원문을 확인하고 승인해야 공시 근거가 된다.
  */
 @Service("renewalDocAnalysisService")
 public class DocAnalysisService {
@@ -57,10 +62,14 @@ public class DocAnalysisService {
     private final ObjectMapper json;
     private final OrgFrameworkSelectionService selections;
     private final ReportItemQueryService reports;
+    private final IndicatorInputService indicators;
+    private final MaterialService materialService;
+    private final EvidenceInputService evidenceInput;
 
     public DocAnalysisService(DocAnalysisRepository repo, MaterialRepository materials, CoverageService coverage,
                               DocScreeningClient screening, RenewalProperties props, ObjectMapper json,
-                              OrgFrameworkSelectionService selections, ReportItemQueryService reports) {
+                              OrgFrameworkSelectionService selections, ReportItemQueryService reports,
+                              IndicatorInputService indicators, MaterialService materialService, EvidenceInputService evidenceInput) {
         this.repo = repo;
         this.materials = materials;
         this.coverage = coverage;
@@ -69,6 +78,9 @@ public class DocAnalysisService {
         this.json = json;
         this.selections = selections;
         this.reports = reports;
+        this.indicators = indicators;
+        this.materialService = materialService;
+        this.evidenceInput = evidenceInput;
     }
 
     public record RequestBody(String framework, List<Long> indicatorIds, Long fileId) {
@@ -291,6 +303,61 @@ public class DocAnalysisService {
         if (repo.dismiss(id, ordinal, dismissed ? actor.userId() : null) == 0) {
             throw new ApiException(HttpStatus.NOT_FOUND, "후보를 찾을 수 없습니다");
         }
+    }
+
+    @Transactional
+    public void approve(Actor actor, long id, int ordinal) {
+        if (!actor.isConsultant()) throw new ApiException(HttpStatus.FORBIDDEN, "담당 컨설턴트만 이 경로에서 승인할 수 있습니다");
+        Run requested = readable(actor, id);
+        var file = materialService.consultantEvidenceFile(actor, requested.fileId(), requested.consultantProjectId(),
+                requested.revisionId(), requested.fileSha256());
+        Run run = repo.lockRun(id).orElseThrow(DocAnalysisService::missingDocument);
+        var candidate = repo.lockCandidate(id, ordinal)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "후보를 찾을 수 없습니다"));
+        if (candidate.approvedAt() != null) return;
+        if (!Set.of("SUCCEEDED", "PARTIAL").contains(run.status()) || candidate.dismissedAt() != null
+                || candidate.page() < 1 || run.pageCount() == null || candidate.page() > run.pageCount()
+                || repo.pages(id).stream().noneMatch(p -> p.page() == candidate.page() && "DONE".equals(p.aiState()))
+                || !Set.of("TEXT_MATCHED", "OCR_MATCHED", "OCR_NUMBERS").contains(candidate.checkState())
+                || !"DOCUMENTED".equals(candidate.statementKind()) || candidate.quote().isBlank()
+                || candidate.quote().length() > 5000) {
+            throw approvalBlocked("원문 대조가 끝난 실적 후보만 승인할 수 있습니다");
+        }
+        var definition = indicators.activeDefinition(candidate.indicatorId())
+                .filter(d -> d.siteScoped() && "corp".equals(d.evidenceRule()) && run.framework().equals(d.frameworkCode()))
+                .orElseThrow(() -> approvalBlocked("이 후보의 공시 항목은 승인할 수 없습니다"));
+        boolean matchesRun = json.readTree(run.indicatorDefs()).valueStream().anyMatch(d ->
+                d.path("id").asLong() == definition.id() && Objects.equals(text(d.get("inputType")), definition.inputType()));
+        if (!matchesRun || selections.frameworks(actor.toNative(), file.orgId()).stream().noneMatch(f -> f.code().equals(run.framework()))) {
+            throw approvalBlocked("현재 기업 공시 기준이나 항목과 일치하지 않습니다");
+        }
+        if ("OCR_NUMBERS".equals(candidate.checkState()) && !"number".equals(definition.inputType())) {
+            throw approvalBlocked("글이나 파일 항목은 원문 문장까지 대조된 후보만 승인할 수 있습니다");
+        }
+        CorpEvidence evidence = approvalEvidence(candidate, definition.inputType(), file.uploadId());
+        evidenceInput.insertApprovedCandidate(actor, definition.id(), evidence, file, candidate.page());
+        repo.markApproved(id, ordinal, actor.userId());
+    }
+
+    private CorpEvidence approvalEvidence(DocAnalysisRepository.Candidate candidate, String type, long uploadId) {
+        if (!"number".equals(type)) {
+            return CorpEvidence.of(type, candidate.quote(), null, null, uploadId, false, null);
+        }
+        var measurements = json.readTree(candidate.measurements());
+        JsonNode m = measurements.path(0);
+        String value = m.path("value").asString("").trim();
+        String unit = text(m.get("unit"));
+        if (measurements.size() != 1 || !json.readTree(candidate.ranges()).isEmpty()
+                || !"ACTUAL".equals(m.path("kind").asString()) || (unit != null && unit.length() > 30)
+                || !value.matches("[-+]?(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,4})?")
+                || !value.replace(",", "").matches("[-+]?\\d{1,14}(?:\\.\\d{1,4})?")) {
+            throw approvalBlocked("숫자 항목은 원문에서 확인된 단일 실측값만 승인할 수 있습니다");
+        }
+        return CorpEvidence.of(type, null, new BigDecimal(value.replace(",", "")), unit, uploadId, false, null);
+    }
+
+    private static ApiException approvalBlocked(String message) {
+        return new ApiException(HttpStatus.CONFLICT, "CANDIDATE_APPROVAL_BLOCKED", message);
     }
 
     /** 문서 고르기 목록(보고서 항목의 '문서에서 근거 찾기' · 사업장 문서) */

@@ -592,6 +592,18 @@ public class MaterialService {
         return new EvidenceFile(f.id(), uploadId, f.orgId(), h.siteId(), f.kind(), f.fileName());
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public EvidenceFile consultantEvidenceFile(Actor actor, long fileId, long projectId, long revisionId, String sha256) {
+        if (!actor.isConsultant()) throw notFound();
+        StoredFile f = repo.storedFile(fileId).orElseThrow(MaterialService::notFound);
+        MaterialHead head = repo.lockConsultantDocument(actor.userId(), f.materialId(), projectId)
+                .orElseThrow(MaterialService::notFound);
+        if (head.currentRevisionId() != revisionId || f.revisionId() != revisionId
+                || !originalPdf(f.role(), f.mime()) || !f.sha256().equals(sha256)) throw notFound();
+        long uploadId = legacy.ensureNativeUpload(f, actor.userId());
+        return new EvidenceFile(f.id(), uploadId, head.orgId(), head.siteId(), f.kind(), f.fileName());
+    }
+
     private MaterialHead readable(Actor actor, long id) {
         if (actor.isConsultant()) return repo.consultantDocument(actor.userId(), id).orElseThrow(MaterialService::notFound);
         MaterialHead head = repo.head(id).orElseThrow(MaterialService::notFound);

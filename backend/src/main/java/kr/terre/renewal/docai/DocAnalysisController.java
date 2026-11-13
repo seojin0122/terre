@@ -102,6 +102,12 @@ public class DocAnalysisController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/api/v1/renewal/analyses/{id}/candidates/{ordinal}/approve")
+    public ResponseEntity<Void> approve(@PathVariable long id, @PathVariable int ordinal) {
+        service.approve(current.actor(), id, ordinal);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping(value = "/api/v1/renewal/analyses/{id}/pages/{page}", produces = MediaType.IMAGE_JPEG_VALUE)
     public ResponseEntity<byte[]> page(@PathVariable long id, @PathVariable int page) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG).body(service.page(current.actor(), id, page));

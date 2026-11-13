@@ -59,7 +59,8 @@ public class DocAnalysisRepository {
 
     public record Candidate(int ordinal, int unitSeq, long indicatorId, int page, String quote, String reason, String valueText,
                             String statementKind, String period, String scope, String measurements, String ranges, String source,
-                            String checkState, String regions, String ocrReading, String reviewNotes, String dismissedAt) {
+                            String checkState, String regions, String ocrReading, String reviewNotes, String dismissedAt,
+                            String approvedAt) {
     }
 
     /** 새로 저장할 후보(순번은 저장할 때 붙인다) */
@@ -100,6 +101,10 @@ public class DocAnalysisRepository {
 
     public Optional<Run> run(long id) {
         return db.query(RUN_SELECT + " WHERE a.id = ?", DocAnalysisRepository::run, id).stream().findFirst();
+    }
+
+    Optional<Run> lockRun(long id) {
+        return db.query(RUN_SELECT + " WHERE a.id = ? FOR UPDATE OF a", DocAnalysisRepository::run, id).stream().findFirst();
     }
 
     boolean stillAuthorized(Run run) {
@@ -378,13 +383,28 @@ public class DocAnalysisRepository {
     }
 
     public List<Candidate> candidates(long id) {
-        return db.query("""
+        return db.query(CANDIDATE_SELECT + " WHERE analysis_id = ? ORDER BY ordinal", DocAnalysisRepository::candidate, id);
+    }
+
+    Optional<Candidate> lockCandidate(long id, int ordinal) {
+        return db.query(CANDIDATE_SELECT + " WHERE analysis_id = ? AND ordinal = ? FOR UPDATE",
+                DocAnalysisRepository::candidate, id, ordinal).stream().findFirst();
+    }
+
+    private static final String CANDIDATE_SELECT = """
                 SELECT ordinal, unit_seq, indicator_id, page, quote, reason, value_text, statement_kind, period, scope,
                        measurements::text, ranges::text, source, check_state, regions::text, ocr_reading, review_notes::text,
-                       dismissed_at::text FROM rnw_doc_analysis_candidate WHERE analysis_id = ? ORDER BY ordinal""",
-                (rs, i) -> new Candidate(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
-                        rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
-                        rs.getString(13), rs.getString(14), rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18)), id);
+                       dismissed_at::text, approved_at::text FROM rnw_doc_analysis_candidate""";
+
+    private static Candidate candidate(ResultSet rs, int i) throws SQLException {
+        return new Candidate(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
+                rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
+                rs.getString(13), rs.getString(14), rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18), rs.getString(19));
+    }
+
+    void markApproved(long id, int ordinal, long userId) {
+        db.update("UPDATE rnw_doc_analysis_candidate SET approved_by = ?, approved_at = now() WHERE analysis_id = ? AND ordinal = ?",
+                userId, id, ordinal);
     }
 
     /** 후보 빼기(userId) · 되살리기(null) */
