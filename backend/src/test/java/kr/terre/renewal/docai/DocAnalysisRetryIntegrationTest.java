@@ -351,6 +351,50 @@ class DocAnalysisRetryIntegrationTest {
         }
     }
 
+    @Test void externalOcrSourceSendsNoBytesIfUnsharedWhileOpeningStorage() throws Exception {
+        assignments();
+        var d = document(100, 1, "DOCUMENT", "ocr-stream");
+        var stored = files.save(100, "pdf", new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}));
+        db.update("UPDATE rnw_material_file SET storage_path=? WHERE id=?", stored.storagePath(), d.file());
+        share(d, 10L).andExpect(status().isOk());
+        request(d, d.file(), 1001, "CONSULTANT").andExpect(status().isAccepted());
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, d.material());
+        repo.enqueueOcr(id, 1);
+        var job = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        var storage = mock(kr.terre.global.storage.AttachmentStore.class);
+        var workerProps = new RenewalProperties("unused", "http://127.0.0.1:1", "unused", true, "synthetic-ocr-token");
+        var controller = new DocAnalysisController(null, service, new DocOcrService(repo, screening, workerProps, json, storage));
+        when(storage.open(stored.storagePath())).thenAnswer(call -> files.open(stored.storagePath()));
+        var bytes = new java.io.ByteArrayOutputStream();
+        controller.ocrSource("synthetic-ocr-token", job.lease().toString(), job.id()).getBody().writeTo(bytes);
+        assertThat(bytes.toByteArray()).containsExactly(1, 2, 3);
+
+        doAnswer(call -> {
+            var copy = files.open(stored.storagePath());
+            share(d, null).andExpect(status().isOk());
+            return copy;
+        }).when(storage).open(stored.storagePath());
+        var stream = controller.ocrSource("synthetic-ocr-token", job.lease().toString(), job.id()).getBody();
+        bytes.reset();
+        assertThatThrownBy(() -> stream.writeTo(bytes)).isInstanceOfSatisfying(kr.terre.renewal.common.ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+        assertThat(bytes.toByteArray()).isEmpty();
+
+        share(d, 10L).andExpect(status().isOk());
+        doAnswer(call -> {
+            var copy = files.open(stored.storagePath());
+            db.update("UPDATE rnw_doc_ocr_job SET lease_until=now()-interval '1 second' WHERE id=?", job.id());
+            return copy;
+        }).when(storage).open(stored.storagePath());
+        var workerMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new kr.terre.renewal.common.RenewalExceptionHandler()).build();
+        var response = workerMvc.perform(get(API + "/internal/ocr/" + job.id() + "/source")
+                        .header("X-OCR-Worker-Token", "synthetic-ocr-token").header("X-OCR-Lease", job.lease().toString()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        assertThat(response.getResponse().getContentAsByteArray()).isEmpty();
+        workerMvc.perform(asyncDispatch(response)).andExpect(status().isConflict());
+    }
+
     @Test void revokingWhileRenderingOrCheckingOcrDoesNotExposeThePageOrReplaceExistingEvidence() throws Exception {
         assignments();
         var d = document(100, 1, "DOCUMENT", "late-review");

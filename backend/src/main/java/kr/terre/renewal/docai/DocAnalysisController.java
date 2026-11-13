@@ -129,6 +129,11 @@ public class DocAnalysisController {
             @RequestHeader("X-OCR-Lease") String lease,@PathVariable long jobId){
         ocr.checkWorker(token);ocr.sourceKey(jobId,lease);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
-            .body(out->{try(var local=ocr.source(jobId,lease);var in=java.nio.file.Files.newInputStream(local.path())){in.transferTo(out);}});
+            .body(out -> {
+                try (var local = ocr.source(jobId, lease); var in = java.nio.file.Files.newInputStream(local.path())) {
+                    ocr.sourceKey(jobId, lease);
+                    in.transferTo(out);
+                }
+            });
     }
 }
