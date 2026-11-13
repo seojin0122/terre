@@ -26,3 +26,20 @@ export function selectedCustomerSite<T extends { id: number; orgId: number }>(si
   if (role === 'ADMIN') return selected ?? (wanted ? null : sites[0]) ?? null;
   return selected ?? (org ? sites.find(site => String(site.orgId) === org) : sites[0]) ?? null;
 }
+
+/** 관리자 메뉴의 두 가지 일. 운영 관리 화면(/admin/*)이 아니면 고객 업무다(고객사 조회 포함). */
+export function adminMode(path: string): 'customer' | 'ops' {
+  return path.startsWith('/admin/') && path !== '/admin/customers' ? 'ops' : 'customer';
+}
+
+const CONTRACT_ORDER: Record<string, number> = { ACTIVE: 0, NONE: 1, ENDED: 2 };
+/**
+ * 고객사 조회 목록: 실행 계약 상태 · 이름으로 거르고, 실행 계약 중인 기업(지금 지원하는 고객)을 먼저,
+ * 같은 상태끼리는 이름 순으로 둔다.
+ */
+export function customerRows<T extends { name: string; contractStatus: string }>(list: T[], contract: string, query: string): T[] {
+  const q = query.trim().toLocaleLowerCase();
+  return list
+    .filter(c => (!contract || c.contractStatus === contract) && (!q || c.name.toLocaleLowerCase().includes(q)))
+    .sort((a, b) => (CONTRACT_ORDER[a.contractStatus] ?? 9) - (CONTRACT_ORDER[b.contractStatus] ?? 9) || a.name.localeCompare(b.name, 'ko'));
+}

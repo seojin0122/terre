@@ -3,7 +3,7 @@
 // 사업장 등록 값(9행)을 차례로 둔다. 사업장을 고르지 않았으면 고른 지역의 자연 현황 또는 내 사업장 전체를 요약한다.
 // 레이어 켜고 끄기(7행)는 지도 위 칩(MapChips)이 맡는다.
 
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api, type RegionDetail, type SiteNearby, type SpeciesCard } from '../../lib/api';
 import { gradeLabel, siteIssueText, siteLocText, siteTone, sourceName, Src, Term } from '../../lib/format';
 import { ConfirmModal } from '../../components/Modals';
@@ -14,6 +14,7 @@ import { useMapView } from '../scene';
 import { isSingleSiteRegion } from '../regionSelection';
 import '../styles/species-info.css';
 import { infoHint } from '../../lib/term';
+import { customerId } from '../../lib/customerContext';
 
 const m = (v: number | null | undefined) => (v == null ? '데이터 없음' : `${Math.round(v).toLocaleString()} m`);
 const km2 = (v: number) => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString());
@@ -50,7 +51,10 @@ export function LocateView() {
 /** 사업장을 고르지 않고 지역도 고르지 않았을 때: 내 사업장 전체를 한 문장으로 */
 function Overview() {
   const app = useMapView();
+  const [sp] = useSearchParams();
   const corp = app.me?.role === 'CORP';
+  // 관리자가 아직 고객사를 고르지 않았으면 '사업장 0곳'이 아니라 고르기 전이라고 알린다(위쪽 '조회할 고객사를 고르세요')
+  const noCustomer = app.me?.role === 'ADMIN' && customerId(sp.get('org')) == null;
   const list = app.sites;
   const done = list.filter(s => s.priorityFirst != null);
   const high = done.filter(s => s.locationLevel === 'HIGH').length;
@@ -65,6 +69,10 @@ function Overview() {
       <div className="card-head"><h1>{corp ? '내 사업장' : '사업장'}</h1></div>
       <div className="notebox warn" role="alert"><span>사업장 목록을 불러오지 못했습니다.</span><button className="mini" onClick={() => app.reloadSites()}>다시 불러오기</button></div>
     </>
+  );
+  if (noCustomer) return (
+    <div className="card-head"><h1>사업장</h1>
+      <p>고객사를 고르면 그 기업의 사업장이 여기에 나옵니다. 고르기 전에도 지도에서 시군구나 읍면동을 선택해 지역 자연 현황을 볼 수 있습니다.</p></div>
   );
   return (
     <>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { customerId, customerSites, selectedCustomerSite, selectCustomer } from '../src/renewal/lib/customerContext.ts';
+import { adminMode, customerId, customerRows, customerSites, selectedCustomerSite, selectCustomer } from '../src/renewal/lib/customerContext.ts';
 
 const sites = [{ id: 11, orgId: 1, name: 'A 사업장' }, { id: 12, orgId: 1, name: 'A 두 번째' }, { id: 21, orgId: 2, name: 'B 사업장' }];
 
@@ -45,4 +45,21 @@ test('기업 담당자와 컨설턴트의 기존 고객사별 첫 사업장 선�
     assert.equal(selectedCustomerSite(sites, role, 0, '3'), null);
     assert.equal(selectedCustomerSite(sites, role, 0)?.id, 11);
   }
+});
+
+test('관리자 메뉴는 운영 관리 화면(/admin/*)과 그 밖의 고객 업무 화면으로 나뉘고, 고객사 조회는 고객 업무다', () => {
+  for (const path of ['/map', '/diagnosis', '/report', '/projects', '/monitoring', '/review', '/admin/customers']) assert.equal(adminMode(path), 'customer', path);
+  for (const path of ['/admin/users', '/admin/settings', '/admin/layers', '/admin/uploads']) assert.equal(adminMode(path), 'ops', path);
+});
+
+test('고객사 조회 목록은 실행 계약 중인 기업을 먼저, 같은 상태끼리는 이름 순으로 두고 상태 · 이름으로 거른다', () => {
+  const list = [
+    { id: 1, name: '하늘', contractStatus: 'NONE' }, { id: 2, name: '가람', contractStatus: 'ACTIVE' },
+    { id: 3, name: '나무', contractStatus: 'ENDED' }, { id: 4, name: '다솜', contractStatus: 'ACTIVE' }, { id: 5, name: '가온', contractStatus: 'NONE' },
+  ];
+  assert.deepEqual(customerRows(list, '', '').map(c => c.id), [2, 4, 5, 1, 3]);
+  assert.deepEqual(customerRows(list, 'NONE', '').map(c => c.id), [5, 1]);
+  assert.deepEqual(customerRows(list, '', ' 가 ').map(c => c.id), [2, 5]);
+  assert.deepEqual(customerRows(list, 'ENDED', '가람'), []);
+  assert.deepEqual(list.map(c => c.id), [1, 2, 3, 4, 5], '원래 목록 순서는 바꾸지 않는다');
 });

@@ -183,7 +183,8 @@ function ReportContent() {
   const orgName = (corp ? me?.org.name : customers.data?.find(c => String(c.id) === org)?.name)
     ?? scopeSites?.[0]?.orgName ?? '선택한 기업';
   const locked = corp && !!me?.paywall && me?.org.plan !== 'PRO';
-  const orgPicker = !corp && (
+  // 관리자는 화면 맨 위 '조회 중인 고객사'에서 고른다(같은 선택을 두 번 두지 않는다)
+  const orgPicker = !corp && me?.role !== 'ADMIN' && (
     <label className="site-pick"><span>고객사</span>
       <select className="sel" value={org ?? ''} onChange={e => setSp(p => { if (me?.role === 'ADMIN') return selectCustomer(p, customerId(e.target.value)); clearFlow(p); p.set('org', e.target.value); p.delete('site'); p.delete('scopeSite'); return p; })}>
         <option value="">고객사 선택</option>

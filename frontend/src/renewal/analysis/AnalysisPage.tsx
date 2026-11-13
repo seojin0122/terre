@@ -16,7 +16,7 @@ import { MapChips } from './MapChips';
 import { NO_HIT } from '../components/RegionSearch';
 import { Icon } from '../components/Icon';
 import { useAuth } from '../lib/auth';
-import { AdminCustomerPicker } from '../components/AdminCustomerPicker';
+import { AdminCustomerBar } from '../components/AdminCustomerPicker';
 
 const STEPS = ['/map', '/diagnosis', '/action', '/report'];
 
@@ -49,7 +49,7 @@ export function AnalysisPage() {
         {!page && <SubBar pickRegion={step === 0} />}
         <aside className={`panel ${step > 0 ? 'wide' : ''} ${page ? 'page-panel' : ''} ${foldable && folded ? 'folded' : ''}`} id="panel"
           aria-label={step === 0 ? '지역 · 사업장 요약' : '진단 결과'}>
-          {me?.role === 'ADMIN' && <div className="admin-customer-empty">관리자 권한으로 고객사의 정보를 조회합니다. <Link to="/admin/customers">다른 고객사 선택</Link></div>}
+          {me?.role === 'ADMIN' && <AdminCustomerBar />}
           {step === 0 ? <LocateView /> : <Outlet context={{ setPastOpen } satisfies DiagnosisOutlet} />}
           {step === 1 && !pastOpen && <NextStep />}
         </aside>
@@ -182,7 +182,6 @@ function SubBar({ pickRegion }: { pickRegion: boolean }) {
   const parts = r && r.codes.length === 1 ? r.fullName.split(' ') : [];
   return (
     <div className={`subbar ${pickRegion ? '' : 'site-only'}`}>
-      {s.me?.role === 'ADMIN' && <AdminCustomerPicker />}
       {pickRegion && <div className="sb-wrap">
         <label className="sb-search">
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M12 12l4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
