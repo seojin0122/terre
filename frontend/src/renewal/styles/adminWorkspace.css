@@ -1,0 +1,139 @@
+/* 관리자 화면(docs/screen-rules-109.md 규칙을 따른다: 글자 12px 이상 · --fs 단계 · 묶음은 옅은 바탕 · 한 줄에 동작 하나) */
+
+/* ── 왼쪽 메뉴: 위쪽 두 단추로 '고객 업무 · 운영 관리'를 오가고, 그 아래에는 고른 쪽 메뉴만 둔다 ── */
+.side.rail.admin-rail nav{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 0 8px}
+.side.rail.admin-rail nav a,.side.rail.admin-rail .brand,.side.rail.admin-rail .side-f{flex-shrink:0}
+.side.rail .mode-switch{display:grid;gap:2px;width:72px;margin:0 auto 8px;padding:3px;border-radius:10px;background:var(--soft-2);flex-shrink:0}
+.side.rail nav .mode-switch a{width:auto;padding:6px 2px;border-radius:7px;font-size:var(--fs-xs);font-weight:600;line-height:1.3;color:var(--ink-2);text-decoration:none}
+.side.rail nav .mode-switch a:hover{background:rgba(255,255,255,.6);color:var(--ink)}
+.side.rail nav .mode-switch a.on{background:#fff;color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(31,35,41,.14)}
+.side.rail nav .mode-switch a:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+/* 관리자 메뉴는 항목이 많아 네모를 조금 작게 해 노트북 화면(높이 760px 안팎)에서 스크롤 없이 들어가게 한다 */
+.side.rail.admin-rail nav{gap:2px}
+.side.rail.admin-rail nav>a{padding:3px 2px;gap:3px}
+.side.rail.admin-rail nav>a .sq{width:36px;height:36px;border-radius:11px}
+
+/* ── 조회 중인 고객사: 지도 · 진단 카드와 액션 · 보고서 화면 맨 위 한 곳 ── */
+.admin-context{flex-shrink:0;padding:12px 22px;border-bottom:1px solid var(--line);background:var(--soft)}
+.admin-context-in{display:grid;gap:6px}
+.admin-context-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+.admin-context-h small{margin-left:8px;font-size:var(--fs-xs);font-weight:500;color:var(--ink-3)}
+.admin-context-h .linkbtn{font-size:var(--fs-sm);font-weight:600;color:#1558b0;white-space:nowrap}
+.admin-context .sel{width:100%;padding:8px 32px 8px 12px;font-size:var(--fs-lg);font-weight:700;color:var(--ink);background-color:#fff}
+.admin-context p{margin:2px 0 0;font-size:var(--fs-sm);line-height:1.55;color:var(--ink-2)}
+.admin-context.none{background:var(--blue-soft);border-bottom-color:var(--blue-line)}
+.admin-context.none .admin-context-h>span{color:#1558b0;font-weight:700}
+.admin-context.none .admin-context-h small{color:var(--ink-2)}
+/* 액션 · 보고서(넓은 화면)에서는 본문과 같은 폭의 한 줄: 이름표 · 고객사 고르기 · (빈칸) · 목록 */
+.page-panel .admin-context{padding:10px 40px}
+.admin-context.page-bar{padding:10px 28px}
+.page-panel .admin-context-in,.page-bar .admin-context-in{max-width:1080px;margin:0 auto;grid-template-columns:auto minmax(220px,340px) 1fr auto;grid-template-areas:"label sel . link" "note note note note";align-items:center;column-gap:12px}
+.page-bar .admin-context-in{max-width:1124px}
+.page-panel .admin-context-h,.page-bar .admin-context-h{display:contents}
+.page-panel .admin-context-h>span,.page-bar .admin-context-h>span{grid-area:label}
+.page-panel .admin-context-h>.linkbtn,.page-bar .admin-context-h>.linkbtn{grid-area:link}
+.page-panel .admin-context .sel,.page-bar .sel{grid-area:sel;padding:6px 30px 6px 10px;font-size:var(--fs-md)}
+.page-panel .admin-context-in>p,.page-panel .admin-context-in>[role=alert],.page-bar .admin-context-in>p,.page-bar .admin-context-in>[role=alert]{grid-area:note}
+
+/* ── 목록 화면 공통(고객사 조회 · 계정 관리) ── */
+.admin-list-h{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.admin-list-h .inp{width:min(320px,100%);font-size:var(--fs-md)}
+.admin-filter{display:flex;gap:4px;flex-wrap:wrap;padding:3px;border-radius:10px;background:var(--soft)}
+.admin-filter button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:7px 12px;border-radius:7px;font-size:var(--fs-sm);font-weight:600;color:var(--ink-2);cursor:pointer}
+.admin-filter button .num{font-size:var(--fs-xs);font-weight:600;color:var(--ink-3)}
+.admin-filter button:hover{color:var(--ink)}
+.admin-filter button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(31,35,41,.14)}
+.admin-filter button.on .num{color:var(--ink-2)}
+.admin-filter button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.admin-count{font-size:var(--fs-sm);color:var(--ink-2)}
+.admin-table{font-size:var(--fs-md)}
+.admin-table th{font-size:var(--fs-xs);font-weight:700;color:var(--ink-2)}
+.admin-table td{vertical-align:middle}
+.admin-table td small{font-size:var(--fs-xs)}
+.admin-table th.r,.admin-table td.r{text-align:right}
+.admin-table .st{font-size:var(--fs-sm)}
+.admin-table .muted{color:var(--ink-3)}
+button.row-open{border:0;background:none;font-family:inherit;cursor:pointer}
+.admin-table .row-open,.row-open{display:inline-flex;align-items:center;gap:2px;padding:6px 8px;border-radius:6px;font-size:var(--fs-sm);font-weight:600;color:#1558b0;text-decoration:none;white-space:nowrap}
+.row-open svg{transform:rotate(-90deg)}
+.row-open:hover{background:var(--blue-soft)}
+.row-open:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* 고객사 조회: 줄 전체를 눌러 연다. 최근에 보던 고객사는 위에 한 줄로 */
+.admin-customers .admin-table tbody tr{cursor:pointer}
+.admin-customers .admin-table tbody tr:hover td{background:var(--hover)}
+.admin-customers .admin-table tr.cur td{background:var(--blue-soft)}
+.admin-customers .admin-table td small{margin-left:8px;color:#1558b0;font-weight:600}
+.admin-recent{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-radius:10px;background:var(--soft)}
+.admin-recent>span{font-size:var(--fs-sm);color:var(--ink-2)}
+.admin-recent>b{font-size:var(--fs-lg)}
+.admin-recent .primary{margin-left:auto}
+
+/* 계정 관리: 계정 · 기업 계약을 탭으로 나눈다 */
+.admin-tabs{margin:0 0 -6px}
+.admin-tabs button{font-size:var(--fs-md)}
+.admin-tabs button .num{margin-left:4px;font-size:var(--fs-xs);color:var(--ink-3)}
+.admin-pending{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;border-radius:8px;background:var(--warn-soft);font-size:var(--fs-sm);color:var(--ink)}
+.admin-note{margin:0 0 12px;font-size:var(--fs-sm);line-height:1.6;color:var(--ink-2)}
+.admin-users .role-sel{min-width:140px;padding:6px 30px 6px 10px;font-size:var(--fs-sm)}
+.admin-users .admin-table td small.me{margin-left:6px;padding:0;font-size:var(--fs-xs);font-weight:700;color:var(--blue)}
+.admin-users .admin-table tr.off td{color:var(--ink-3)}
+.admin-users .admin-table .sel{font-size:var(--fs-sm)}
+
+@media(max-width:980px){
+  .page-panel .admin-context,.admin-context.page-bar{padding:12px 16px}
+  .page-panel .admin-context-in,.page-bar .admin-context-in{grid-template-columns:1fr;grid-template-areas:"label" "sel" "link" "note"}
+  .admin-customers .admin-table th:nth-child(4),.admin-customers .admin-table td:nth-child(4),
+  .admin-customers .admin-table th:nth-child(5),.admin-customers .admin-table td:nth-child(5),
+  .admin-table.accounts th:nth-child(5),.admin-table.accounts td:nth-child(5){display:none}
+}
+
+/* 고객 프로젝트: 줄 전체를 눌러 연다 · 받은 문의는 다섯 칸 · 상세 요약은 숫자 세 개를 한 줄에 */
+.projects-page .project-table tbody tr{cursor:pointer}
+.projects-page .project-table tbody tr:hover td{background:var(--hover)}
+.admin-note-after{margin:12px 0 0}
+.inquiry-table td{vertical-align:top}
+.inquiry-table td.nowrap{white-space:nowrap}
+.inquiry-table .inq-body{min-width:280px;max-width:460px}
+.inquiry-table .inq-body p{margin:4px 0 0;font-size:var(--fs-sm);line-height:1.55;color:var(--ink-2)}
+.inquiry-table td small{font-size:var(--fs-xs);color:var(--ink-3)}
+.project-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;padding:0}
+.project-stats>div{padding:16px 20px;border-left:1px solid var(--line)}
+.project-stats>div:first-child{border-left:0}
+.project-stats span{display:block;font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
+.project-stats b{display:block;margin-top:4px;font-size:var(--fs-2xl);font-weight:800;color:var(--ink)}
+.project-stats b small{margin-left:3px;font-size:var(--fs-sm);font-weight:600;color:var(--ink-2)}
+.project-stats p{margin:4px 0 0;font-size:var(--fs-xs);line-height:1.5;color:var(--ink-3)}
+@media(max-width:760px){.project-stats{grid-template-columns:1fr}.project-stats>div{border-left:0;border-top:1px solid var(--line)}.project-stats>div:first-child{border-top:0}}
+
+/* 모니터링 중간 보고서: KPI가 없을 때 빈 표 머리 대신 안내 */
+.mon-report-empty{margin:4px 0 12px;padding:14px 16px;border-radius:8px;background:var(--soft);font-size:var(--fs-md);color:var(--ink-2)}
+
+/* 저장되지 않은 업로드: 주황 점(설명 완료의 민트색과 구분) */
+.st.fail::before{background:#d97706}
+.material-detail-anchor{scroll-margin-top:16px}
+
+/* 레이어 설정: 레이어마다 이름 · 순서 한 줄, 켜기 세 가지 한 줄, 이름표가 붙은 칸 세 개 */
+.layers-page .layer-row{gap:10px}
+.layers-page .layer-main{grid-template-columns:40px minmax(0,1fr) 120px auto}
+.layers-page .layer-main .inp{font-size:var(--fs-md);font-weight:600}
+.layer-sort{display:flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-2)}
+.layer-sort .inp{width:70px}
+.layer-checks{display:flex;flex-wrap:wrap;gap:6px 18px}
+.layer-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 170px;gap:10px}
+.layer-fields label{display:grid;gap:4px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-2)}
+.layer-fields .inp{font-weight:400}
+.layer-color{width:56px;height:38px;padding:2px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.field-l{font-size:var(--fs-sm);font-weight:600;color:var(--ink)}
+@media(max-width:900px){.layer-fields{grid-template-columns:1fr}}
+
+/* 고객 자료: 조사 범위가 길면 표에서는 세 줄까지만(전체는 열기 뒤 상세) · 칸 위쪽 맞춤 */
+.material-page .admin-table td{vertical-align:top}
+.clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+
+/* 이름과 값이 화면 양 끝으로 벌어지지 않게 이름 바로 옆에 값을 둔다 */
+.kv-left .kv{justify-content:flex-start;gap:16px}
+.kv-left .kv>span{flex:none;min-width:140px;color:var(--ink-2)}
+.kv-left .kv>b{text-align:left}
+.credit{overflow-wrap:anywhere}

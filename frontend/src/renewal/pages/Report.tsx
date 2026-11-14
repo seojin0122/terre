@@ -20,6 +20,7 @@ import { FileAnalysisHistory } from '../components/FileAnalysisHistory';
 import { documentReportUrl, evidenceDocumentUrl } from '../lib/evidenceDocuments';
 import { canContinueJourney, journeyUrl } from '../lib/journey';
 import { displayDateTime } from '../lib/dateTime';
+import { customerId, selectCustomer } from '../lib/customerContext';
 import { CONFLICT_NOTICE } from '../copy/legal';
 import { Hero } from '../components/Hero';
 import { Icon } from '../components/Icon';
@@ -96,7 +97,7 @@ function ReportContent() {
   const org = sp.get('org');
   const orgQ = !corp && org ? `orgId=${org}` : '';
   const fws = useLoad(() => api.get<Framework[]>('/frameworks'));
-  const customers = useLoad(() => (corp ? Promise.resolve([] as Customer[]) : api.get<Customer[]>('/projects/customers')));
+  const customers = useLoad(() => (corp ? Promise.resolve([] as Customer[]) : api.get<Customer[]>(me?.role === 'ADMIN' ? '/orgs' : '/projects/customers')), [me?.role]);
   // 온보딩에서 고른 공시 기준을 그대로 쓰고, 고르지 않았으면 모든 기준
   const all = (fws.data ?? []).filter(f => f.indicator_count > 0).map(f => f.code).sort(byFw);
   const mine = corp && me?.frameworks.length ? [...me.frameworks].sort(byFw) : all;
@@ -182,9 +183,10 @@ function ReportContent() {
   const orgName = (corp ? me?.org.name : customers.data?.find(c => String(c.id) === org)?.name)
     ?? scopeSites?.[0]?.orgName ?? '선택한 기업';
   const locked = corp && !!me?.paywall && me?.org.plan !== 'PRO';
-  const orgPicker = !corp && (
+  // 관리자는 화면 맨 위 '조회 중인 고객사'에서 고른다(같은 선택을 두 번 두지 않는다)
+  const orgPicker = !corp && me?.role !== 'ADMIN' && (
     <label className="site-pick"><span>고객사</span>
-      <select className="sel" value={org ?? ''} onChange={e => setSp(p => { clearFlow(p); p.set('org', e.target.value); p.delete('site'); p.delete('scopeSite'); return p; })}>
+      <select className="sel" value={org ?? ''} onChange={e => setSp(p => { if (me?.role === 'ADMIN') return selectCustomer(p, customerId(e.target.value)); clearFlow(p); p.set('org', e.target.value); p.delete('site'); p.delete('scopeSite'); return p; })}>
         <option value="">고객사 선택</option>
         {(customers.data ?? []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select></label>
@@ -296,7 +298,7 @@ function ReportContent() {
               <div className="disc-h"><b>{g.code}</b><span {...infoHint(g.orig, '공시 항목 원문')}>{g.name}</span>
                 <span className="num">{g.items.filter(x => x.fulfilled).length}/{g.items.length} 충족</span></div>
               <div className="ind-table">
-                {g.items.map(x => <IndicatorItem key={x.indicatorId} x={x} fw={fwShort(fw)} fwCode={fw} scopeSiteId={reportScope.siteId ?? null} siteView={siteView} canInput={corp} canExplain={corp || !!orgQ} orgQ={orgQ} onSaved={rep.reload}
+                {g.items.map(x => <IndicatorItem key={x.indicatorId} x={x} fw={fwShort(fw)} fwCode={fw} scopeSiteId={reportScope.siteId ?? null} siteView={siteView} canInput={corp} canExplain={corp || (me?.role === 'CONSULTANT' && !!orgQ)} orgQ={orgQ} onSaved={rep.reload}
                   preparing={selectedEvidence?.indicatorId === x.indicatorId} preparingSiteId={highlightSiteId} focusReady={!flowLoading}
                   picked={picked?.id === x.indicatorId} pickOpen={picked?.id === x.indicatorId && picked.open} jump={picked?.id === x.indicatorId && picked.jump}
                   onJumped={() => setPicked(p => p && { ...p, jump: false })} onPickClose={() => setPicked(p => p && { ...p, open: false })} />)}

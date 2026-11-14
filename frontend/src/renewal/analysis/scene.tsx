@@ -12,6 +12,8 @@ import { useLoad } from '../lib/useLoad';
 import { setAllProtectedLayers } from './mapLayerState';
 import { isSingleSiteRegion, nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
 import { isPanelFolded } from './panelFold';
+import { customerSites } from '../lib/customerContext';
+import { useLeaveGuard } from '../components/LeaveGuard';
 
 let panelWide = false;
 export interface HexLegend { title: string; rows: { label: string; color?: string; dashed?: boolean }[] }
@@ -34,7 +36,9 @@ export const pad = () => {
 
 function useMapState(map: MapCtl | null) {
   const { me } = useAuth();
+  const role = me?.role;
   const ui = useUI();
+  const leaveGuard = useLeaveGuard();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -45,7 +49,9 @@ function useMapState(map: MapCtl | null) {
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
   const registryLoad = useLoad(() => api.get<MapLayers>('/layers'));
   const registry = registryLoad.error ? null : registryLoad.data;
-  const [sites, setSites] = useState<Site[]>([]);
+  const [allSites, setSites] = useState<Site[]>([]);
+  const org = sp.get('org');
+  const sites = useMemo(() => customerSites(allSites, role, org), [allSites, role, org]);
   const [sitesLoad, setSitesLoad] = useState<'loading' | 'ok' | 'failed'>('loading');
   const sitesLoaded = useRef(false);
   const [region, setRegion] = useState<RegionDetail | null>(null);
@@ -77,6 +83,8 @@ function useMapState(map: MapCtl | null) {
     // 다른 범위를 기다리는 동안 이전 합산 요약·종 카드·지도 강조를 새 사업장 정보처럼 보여 주지 않는다.
     if (changed) { setRegion(null); setSpecies([]); setSpeciesFailed(false); map?.showRegion(null); }
     setRegionBusy(true);
+    // 응답을 기다리는 동안 전체 지도 · 화면 전환 · 사업장 보기 · 직접 이동이 있었으면 늦은 응답으로 지도를 옮기지 않는다
+    const intent = map?.cameraIntent();
     try {
       const q = codes.join(',');
       // 보호종만 실패해도 지역 요약은 보여 준다
@@ -89,7 +97,7 @@ function useMapState(map: MapCtl | null) {
       setSpecies(cards ?? []);
       setSpeciesFailed(cards == null);
       map?.showRegion(r);
-      if (fit) map?.fitRegion(r, pad());
+      if (fit && map?.cameraIntent() === intent) map?.fitRegion(r, pad());
     } catch {
       if (n === regionSeq.current) setRegionFailed({ codes, fit });
     } finally {
@@ -106,12 +114,10 @@ function useMapState(map: MapCtl | null) {
     // 멀리서 누르면 시군구가 온다. 여러 곳 고르기는 읍면동끼리만이라 지금 고른 곳을 지우지 않고 안내한다
     if (pick.kind === 'needEmd') return ui.toast('여러 곳 선택은 읍면동 단위입니다. 지도를 확대한 뒤 읍면동을 선택하세요.');
     if (pick.kind === 'limit') return ui.toast(`읍면동은 한 번에 ${REGION_SELECT_LIMIT}곳까지 선택할 수 있습니다.`);
-    const next = pick.codes;
-    // 사업장을 고른 채 다른 지역을 고르면 사업장 카드를 내리고 고른 지역 요약을 보인다
+    // 지역을 고르면 지역 정보만 바꾼다. 작업 중인 사업장 선택은 그대로 두고, 패널은 고른 지역 요약을 보인다
     // (사업장이 있는 읍면동 하나만 고르면 사업장 카드 안에 그 지역 요약이 붙는다)
-    if (site && !(next.length === 1 && next[0] === site.regionCode)) setSp(p => { clearJourney(p); p.delete('site'); return p; });
-    loadRegion(next, !pick.add);
-  }, [loadRegion, ui, site, setSp]);
+    loadRegion(pick.codes, !pick.add);
+  }, [loadRegion, ui]);
 
   const reloadSites = useCallback(async () => {
     if (!sitesLoaded.current) setSitesLoad('loading');
@@ -120,42 +126,55 @@ function useMapState(map: MapCtl | null) {
       sitesLoaded.current = true;
       setSites(list);
       setSitesLoad('ok');
-      return list;
+      return customerSites(list, role, org);
     } catch (e) {
       // 못 받은 것을 '사업장 없음'으로 보이지 않는다. 받아 둔 목록이 있으면 그대로 둔다
       if (sitesLoaded.current) fail(e); else setSitesLoad('failed');
       return undefined;
     }
-  }, [fail]);
+  }, [fail, role, org]);
 
-  // 처음 들어올 때: 분석 반경 · 사업장 목록. 고른 사업장이 없으면 전국 보기
+  // 주소를 직접 바꿔도 다른 기업의 사업장·진단을 선택한 기업의 화면에 가져오지 않는다.
+  useEffect(() => {
+    if (me?.role !== 'ADMIN' || sitesLoad !== 'ok' || !siteId || site) return;
+    setSp(params => {
+      if (params.get('site') !== String(siteId)) return params;
+      const next = new URLSearchParams(params);
+      clearJourney(next); next.delete('site'); next.delete('scopeSite');
+      return next;
+    }, { replace: true });
+  }, [me?.role, sitesLoad, siteId, site, setSp]);
+
+  // 처음 들어올 때: 분석 반경 · 사업장 목록. 지도 위치는 화면별 기억(CameraSync)이 정한다
   useEffect(() => {
     if (!me || !map) return;
     (async () => {
       const meta = await getMeta().catch(() => null);
       if (meta) setRadiiKm(meta.analysis.radiiKm);
-      const list = await reloadSites();
-      if (!list?.find(s => s.id === siteId)) map.overview();
+      await reloadSites();
     })().catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id, map]);
 
-  // 고른 사업장이 바뀌면: 지도 표시 · 영역 · 주변 집계(8 · 10행) · 그 사업장의 읍면동 요약
+  // 고른 사업장이 바뀌면: 지도 표시 · 영역 · 주변 집계(8 · 10행) · 그 사업장의 읍면동 요약.
+  // 지도 위치는 여기서 옮기지 않는다(지도 메뉴는 기억한 위치, 진단은 사업장 맞춤: CameraSync)
   useEffect(() => {
     if (!map) return;
     map.setSites(sites, site);
-    if (!site) { map.showBoundary(null); return; }
-    // 위치는 이미 알고 있다. 주변 집계를 기다렸다 이동하면 사용자가 켠 3D 시점을 뒤늦게 덮어쓴다.
-    map.flyToSite(site, pad());
+    if (!site) map.showBoundary(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, sites, site?.id]);
 
   // 다른 사업장의 집계를 새 결과가 올 때까지 남겨 두지 않는다(같은 사업장을 다시 받을 때는 그대로 둔다)
+  const regionSite = useRef<number | null>(null);
   useEffect(() => {
-    if (!map || !site) return;
-    // 사업장 선택은 단독 지역 선택이다. 주변 집계가 느려도 이전 다중 선택 요청부터 무효화한다.
-    if (site.regionCode && !isSingleSiteRegion(selectedCodes.current, site.regionCode)) loadRegion([site.regionCode], false);
-    else if (!site.regionCode && selectedCodes.current.length) loadRegion([], false);
+    if (!map || !site) { regionSite.current = null; return; }
+    // 사업장이 바뀔 때만 그 사업장의 읍면동을 고른다. 목록을 다시 받아도 사용자가 고른 다른 지역을 되돌리지 않는다
+    if (regionSite.current !== site.id) {
+      regionSite.current = site.id;
+      if (site.regionCode && !isSingleSiteRegion(selectedCodes.current, site.regionCode)) loadRegion([site.regionCode], false);
+      else if (!site.regionCode && selectedCodes.current.length) loadRegion([], false);
+    }
     let cancel = false;
     (async () => {
       const [d, n] = await Promise.all([api.get<SiteDetail>(`/sites/${site.id}`), api.get<SiteNearby>(`/sites/${site.id}/nearby`)]);
@@ -169,7 +188,15 @@ function useMapState(map: MapCtl | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, sites, site?.id, nearbyTry]);
 
-  const chooseSite = useCallback((id: number | null, list: Site[] = sites) => {
+  // 사용자가 직접 고른 사업장(목록 · 지도 표시 · 등록 직후). 지도 메뉴는 이때만 그 사업장으로 옮긴다
+  const explicitPick = useRef<number | null>(null);
+  const takeExplicitPick = useCallback((id: number) => {
+    const hit = explicitPick.current === id;
+    explicitPick.current = null;
+    return hit;
+  }, []);
+  const doChooseSite = useCallback((id: number | null, list: Site[]) => {
+    explicitPick.current = id;
     const selected = list.find(s => s.id === id);
     // 같은 사업장을 다시 골라도 남아 있는 합산 범위를 단독 지역으로 바꾼다.
     if (selected && !isSingleSiteRegion(selectedCodes.current, selected.regionCode)) loadRegion(selected.regionCode ? [selected.regionCode] : [], false);
@@ -185,14 +212,28 @@ function useMapState(map: MapCtl | null) {
       }
       return p;
     });
-  }, [setSp, sites, loadRegion]);
+  }, [setSp, loadRegion]);
+  /** 사업장 바꾸기. 저장하지 않은 입력이 있으면 먼저 묻는다 */
+  const chooseSite = useCallback((id: number | null, list: Site[] = sites) => {
+    if (id != null && id === siteId) return doChooseSite(id, list);
+    leaveGuard(() => doChooseSite(id, list));
+  }, [sites, siteId, doChooseSite, leaveGuard]);
+  /** 선택한 사업장 보기: 지도를 그 사업장으로 옮기고, 다른 지역을 보고 있었으면 사업장 카드로 돌아온다 */
+  const focusSite = useCallback(() => {
+    if (!site) return;
+    if (site.regionCode && !isSingleSiteRegion(selectedCodes.current, site.regionCode)) loadRegion([site.regionCode], false);
+    else if (!site.regionCode && selectedCodes.current.length) loadRegion([], false);
+    map?.flyToSite(site, pad());
+  }, [site, map, loadRegion]);
+  /** 사업장을 고른 채 다른 지역을 보고 있는지(지역 클릭 · 검색). 이때 패널은 지역 요약 + 작업 중 사업장 표시 */
+  const regionFocus = !!site && !!region && !(region.codes.length === 1 && region.codes[0] === site.regionCode);
 
   const selectRegisteredSite = (saved: Site, select = true) => {
     if (!mounted.current) return;
     setSites(current => current.some(s => s.id === saved.id)
       ? current.map(s => s.id === saved.id ? saved : s)
       : [...current, saved]);
-    if (select) chooseSite(saved.id, [saved]);
+    if (select) doChooseSite(saved.id, [saved]);
   };
 
   useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
@@ -216,7 +257,7 @@ function useMapState(map: MapCtl | null) {
 
   return { me, ui, map, layers, setLayer, mapLayers: registry?.layers ?? [], kindOn, setKind, setAllKinds,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers: registryLoad.reload,
-    sites, sitesLoad, site, detail: detail?.id === site?.id ? detail : null, nearby: nearby?.siteId === site?.id ? nearby : null,
+    sites, sitesLoad, site, regionFocus, focusSite, takeExplicitPick, detail: detail?.id === site?.id ? detail : null, nearby: nearby?.siteId === site?.id ? nearby : null,
     nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, selectRegisteredSite, reloadSites, region, species, speciesFailed, regionBusy,
     regionFailed: !!regionFailed, retryRegion: () => { const t = regionFailed ?? (region ? { codes: region.codes, fit: false } : null); if (t) loadRegion(t.codes, t.fit); }, selectRegion, multi, setMulti, hexLegend, setHexLegend };
 }

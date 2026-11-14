@@ -125,12 +125,15 @@ export function Home() {
 
       <section className="home-flow" aria-label="진행 단계">
         {steps.map((s, k) => (
-          <Link key={s.title} to={s.to} className="home-step" style={{ '--c': s.tint } as CSSProperties}>
-            <div className="home-step-top"><span className="sq"><Icon name={s.icon} size={24} /></span><span className="no">{String(k + 1).padStart(2, '0')}</span></div>
-            <b>{s.title}</b>
-            <p>{s.text}</p>
-            {s.done ? <span className="ok"><Icon name="check" size={14} />완료</span> : <span className="go">{s.cta || '열기'} ›</span>}
-          </Link>
+          <div key={s.title} className="home-step-cell">
+            <Link to={s.to} className="home-step" style={{ '--c': s.tint } as CSSProperties}>
+              <div className="home-step-top"><span className="sq"><Icon name={s.icon} size={24} /></span><span className="no">{String(k + 1).padStart(2, '0')}</span></div>
+              <b>{s.title}</b>
+              <p>{s.text}</p>
+              {s.done ? <span className="ok"><Icon name="check" size={14} />완료</span> : <span className="go">{s.cta || '열기'} ›</span>}
+            </Link>
+            {k < steps.length - 1 && <span className="home-step-arrow" aria-hidden="true" />}
+          </div>
         ))}
       </section>
 

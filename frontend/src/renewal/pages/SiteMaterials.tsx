@@ -18,6 +18,7 @@ import { useBoundApi } from '../lib/useBoundApi';
 import { FileAnalysisHistory } from '../components/FileAnalysisHistory';
 import { DocumentConnections } from '../components/DocumentConnections';
 import { documentRevision } from '../lib/evidenceDocuments';
+import { siteDocumentTargetMatches } from '../lib/siteDocuments';
 import {
   CRITERION_TEXT, fileSize, fileUrl, ibatSpeciesText, KIND_NAME, KINDS, missingParts, referenceText, REVIEW_TEXT, ROLE_TEXT, STATUS_TEXT, SURVEY_ITEMS, uploadFile, VALUE_STATE_TEXT, valueText,
   type CriterionMet, type FileRole, type MaterialDetail, type MaterialFile, type MaterialKind, type MaterialStatus, type MaterialSummary, type MaterialValue,
@@ -80,10 +81,15 @@ function MaterialsFor({ site }: { site: Site }) {
     const id = r.material.summary?.id;
     if (id != null) nav(`/materials/${id}`); else list.reload();
   }} />);
-  // 사업장 등록 또는 보고서에서 문서 올리기를 선택하면 등록 창을 바로 연다
+  // 사업장 등록 또는 보고서에서 문서 올리기를 선택하면 등록 창을 바로 연다.
+  // 주소에 적힌 사업장 · 기업이 지금 고른 사업장과 다르면(삭제 · 다른 기업) 다른 사업장에 대신 열지 않는다
   useEffect(() => {
-    if (!addParam) return;
+    if (!addParam || !KINDS.includes(addParam)) return;
     setSp(p => { p.delete('add'); p.set('kind', addParam); return p; }, { replace: true });
+    if (!siteDocumentTargetMatches(site, sp)) {
+      ui.toast('지정한 사업장을 찾을 수 없습니다. 사업장을 다시 고르세요.');
+      return;
+    }
     register();
     if (sp.has('org')) return ui.closeModal;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -154,6 +160,8 @@ export function MaterialPage() {
       {past && <div className="notebox" role="status"><span><b>{d.revisionNo}번째 판입니다.</b> 근거로 사용한 원본과 이력을 확인할 수 있습니다.</span>
         <button className="ghost sm" onClick={() => chooseRevision(null)}>지금 판으로</button></div>}
       <DocumentConnections links={d.evidenceLinks} />
+      {/* 다음 할 일(AI 근거 찾기 · 분석 이력)을 첨부 파일 목록보다 먼저 둔다 */}
+      <MaterialAiPanel key={`${materialId}:${d.revisionId}`} materialId={materialId} kind={summary.kind} siteId={summary.siteId} readOnly={past} fileIds={d.files.map(f => f.id)} />
       {doc && <section className="card"><div className="card-h"><h2>첨부 문서</h2></div>
         <FileList files={d.files} siteId={summary.siteId} siteName={summary.siteName} />
         {d.revisions.length > 1 && <details className="credit material-history"><summary>올린 이력 {d.revisions.length}건</summary>
@@ -161,7 +169,6 @@ export function MaterialPage() {
             {r.id !== d.revisionId && <> <button className="linkbtn" onClick={() => chooseRevision(r.current ? null : r.revisionNo)}>보기</button></>}</li>)}</ul>
         </details>}
       </section>}
-      <MaterialAiPanel key={`${materialId}:${d.revisionId}`} materialId={materialId} kind={summary.kind} siteId={summary.siteId} readOnly={past} fileIds={d.files.map(f => f.id)} />
       {!doc && <MaterialDetailLoader id={materialId} site={site} selectedRevision={revision} onRevisionChange={chooseRevision} onChanged={() => { load.reload(); }} />}
     </div>
   );
@@ -584,7 +591,7 @@ function RegisterModal({ kind, site, material, materialId, onDone }: { kind: Mat
   return (
     <>
       <h3>{material ? `${KIND_NAME[kind]} 파일 다시 올리기` : `${KIND_NAME[kind]} 올리기`}</h3>
-      {site && <p className="s">{site.name}에 연결합니다.</p>}
+      {site && <p className="s">{site.name}에 올립니다.</p>}
       {material && <p className="s">새 판으로 저장합니다. {survey ? '입력한 요약표는 새 판으로 옮깁니다.' : '새 Excel 을 읽지 못하면 지금 값을 그대로 둡니다. Excel 을 그대로 두면 값과 확인 상태도 그대로입니다.'}</p>}
       {survey ? <>
         <div className="row2">

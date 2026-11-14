@@ -3,21 +3,26 @@
 // 지도(현황) · 진단 · 액션 · 보고서 사이를 오갈 때 고른 사업장(?site=)과 고객사(?org=)를 그대로 넘긴다.
 
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { api, type Project, type ProjectDetail, type Site } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ROLE_NAME } from '../lib/format';
 import { AppFooter } from '../components/Common';
 import { Icon } from '../components/Icon';
+import { nextWorkContext, readWorkContext, saveWorkContext, workContextParams } from '../lib/viewState';
+import { logoutAndLeave } from '../lib/unsaved';
+import { useLeaveGuard } from '../components/LeaveGuard';
 import { journeySearch } from '../lib/journey';
 import { useUI } from '../lib/ui';
 import { JobsButton, JobsProvider, JobsToast } from '../components/JobsDock';
+import '../styles/adminWorkspace.css';
+import { adminMode } from '../lib/customerContext';
 
 /**
  * label 은 기능명세 4행의 메뉴 이름, short 는 좁은 메뉴 줄에 쓰는 이름, tint 는 앱 아이콘처럼 채우는 메뉴 색.
  * 빨강 · 주황은 확인 우선 그룹(우선 확인 · 확인)에 쓰므로 메뉴 색으로 쓰지 않는다.
  */
-interface Item { to: string; label: string; short: string; icon: string; tint: string; keep?: boolean }
+interface Item { to: string; label: string; short: string; icon: string; tint: string; keep?: boolean; group?: string }
 
 const CORP_MENU: Item[] = [
   { to: '/map', label: '지도(현황)', short: '지도', icon: 'map', tint: 'var(--m-map)', keep: true },
@@ -26,33 +31,46 @@ const CORP_MENU: Item[] = [
   { to: '/report', label: '보고서', short: '보고서', icon: 'report', tint: 'var(--m-rep)', keep: true },
 ];
 
+// 컨설턴트 · 관리자가 함께 쓰는 고객 업무 메뉴. 아이콘은 모든 메뉴에서 서로 다른 모양을 쓴다
+const CUSTOMER_WORK: Item[] = [
+  { to: '/projects', label: '고객 프로젝트', short: '프로젝트', icon: 'briefcase', tint: 'var(--m-pink)' },
+  { to: '/monitoring', label: '모니터링', short: '모니터링', icon: 'trend', tint: 'var(--m-indigo)' },
+  { to: '/review', label: '종 후보 근거 검토', short: '종 후보', icon: 'check', tint: 'var(--m-lime)' },
+];
+
 const MENU: Record<string, Item[]> = {
   CORP: [
     { to: '/home', label: '홈', short: '홈', icon: 'home', tint: 'var(--m-home)' },
     ...CORP_MENU,
     // 사업장에 올린 문서(사후환경영향조사 · 보고서 등)와 AI 근거 찾기. 지도에서 고른 사업장을 그대로 연다
-    { to: '/materials', label: '사업장 문서', short: '문서', icon: 'file', tint: 'var(--m-mat)', keep: true },
+    { to: '/materials', label: '사업장 문서', short: '문서', icon: 'folder', tint: 'var(--m-mat)', keep: true },
   ],
-  CONSULTANT: [
-    ...CORP_MENU,
-    { to: '/projects', label: '고객 프로젝트', short: '고객', icon: 'folder', tint: 'var(--m-pink)' },
-    { to: '/monitoring', label: '모니터링', short: '모니터링', icon: 'trend', tint: 'var(--m-indigo)' },
-    { to: '/review', label: '종 후보 근거 검토', short: '종 후보', icon: 'check', tint: 'var(--m-lime)' },
-  ],
+  CONSULTANT: [...CORP_MENU, ...CUSTOMER_WORK],
+  // 같은 설정을 두 메뉴에 두지 않는다: 서비스 설정은 한 곳, ISIC5 연계는 대조표 관리 안, 공시 기준은 한 화면
   ADMIN: [
-    { to: '/admin/settings', label: '서비스 설정', short: '설정', icon: 'settings', tint: 'var(--m-home)' },
-    { to: '/admin/isic5', label: 'ISIC5 연계', short: 'ISIC5', icon: 'table', tint: 'var(--m-act)' },
-    { to: '/admin/frameworks', label: '공시 기준', short: '공시', icon: 'folder', tint: 'var(--m-rep)' },
-    { to: '/projects', label: '고객 프로젝트', short: '고객', icon: 'folder', tint: 'var(--m-pink)' },
-    { to: '/admin/preferences', label: '가입 · 서비스 설정', short: '가입', icon: 'settings', tint: 'var(--m-home)' },
-    { to: '/admin/users', label: '계정 관리', short: '계정', icon: 'users', tint: 'var(--m-diag)' },
-    { to: '/admin/layers', label: '레이어 설정', short: '레이어', icon: 'layers', tint: 'var(--m-map)' },
-    { to: '/admin/reference', label: '기준 자료', short: '기준 자료', icon: 'folder', tint: 'var(--m-rep)' },
-    { to: '/admin/materials', label: '고객사 사후환경영향조사', short: '고객 자료', icon: 'report', tint: 'var(--m-mat)' },
-    { to: '/admin/tables', label: '활동유형 · 대조표 관리', short: '대조표', icon: 'table', tint: 'var(--m-act)' },
-    { to: '/admin/uploads', label: '업로드 현황', short: '업로드', icon: 'upload', tint: 'var(--m-pink)' },
+    { to: '/admin/customers', label: '고객사 조회', short: '고객사', icon: 'building', tint: 'var(--m-home)', keep: true, group: 'customer' },
+    ...CORP_MENU.map(item => ({ ...item, group: 'customer' })),
+    ...CUSTOMER_WORK.map(item => ({ ...item, keep: true, group: 'customer' })),
+    { to: '/admin/users', label: '계정 관리', short: '계정', icon: 'userCog', tint: 'var(--m-diag)', group: 'ops' },
+    { to: '/admin/settings', label: '서비스 설정', short: '설정', icon: 'settings', tint: 'var(--m-home)', group: 'ops' },
+    { to: '/admin/frameworks', label: '공시 기준', short: '공시 기준', icon: 'book', tint: 'var(--m-rep)', group: 'ops' },
+    { to: '/admin/tables', label: '활동유형 · 대조표 관리', short: '대조표', icon: 'table', tint: 'var(--m-act)', group: 'ops' },
+    { to: '/admin/layers', label: '레이어 설정', short: '레이어', icon: 'layers', tint: 'var(--m-map)', group: 'ops' },
+    { to: '/admin/reference', label: '기준 자료', short: '기준 자료', icon: 'database', tint: 'var(--m-indigo)', group: 'ops' },
+    { to: '/admin/materials', label: '고객사 사후환경영향조사', short: '고객 자료', icon: 'clipboard', tint: 'var(--m-mat)', group: 'ops' },
+    { to: '/admin/uploads', label: '업로드 현황', short: '업로드', icon: 'upload', tint: 'var(--m-pink)', group: 'ops' },
   ],
 };
+
+/**
+ * 관리자 메뉴는 두 가지 일로 나눈다. 한 번에 한쪽 메뉴만 보여 좁은 메뉴 줄이 길어지지 않게 하고,
+ * 위쪽 두 단추로 오간다. 지금 화면이 어느 쪽인지는 주소로 정한다(고객사 조회는 고객 업무)
+ */
+const ADMIN_MODES = [
+  { key: 'customer', label: '고객 업무', hint: '고객사를 골라 기업 담당자 화면 보기', to: '/admin/customers' },
+  { key: 'ops', label: '운영 관리', hint: '계정 · 기준 자료 · 서비스 설정', to: '/admin/users' },
+] as const;
+
 
 export function Shell() {
   const { me, logout } = useAuth();
@@ -64,25 +82,24 @@ export function Shell() {
   const [menuPath, setMenuPath] = useState(loc.pathname);
   if (menuPath !== loc.pathname) { setMenuPath(loc.pathname); setMenuOpen(false); setMeOpen(false); }
   const main = useRef<HTMLDivElement>(null);
+  const leaveGuard = useLeaveGuard();
   useEffect(() => { main.current?.scrollTo(0, 0); }, [loc.pathname]);
+  // 작업 대상(고객사 · 사업장)은 렌더할 때 지금 주소로 정하고(전체 고객사 선택 등이 바로 메뉴에 반영된다), 그 값을 기억해 둔다.
+  // 주소에 없는 화면(홈 · 운영 관리 · 같은 고객사의 목록)에서 메뉴로 옮길 때 이어 준다
+  const work = me ? nextWorkContext(readWorkContext(me.id), me.role, loc.pathname, new URLSearchParams(loc.search)) : null;
+  const workKey = JSON.stringify(work);
+  useEffect(() => { if (me) saveWorkContext(me.id, workKey === 'null' ? null : JSON.parse(workKey)); }, [me, workKey]);
   if (!me) return null;
-  // 고른 사업장 · 고객사는 지도 · 진단 · 액션 · 보고서 메뉴로 옮겨 갈 때 그대로 넘긴다
-  const cur = new URLSearchParams(loc.search);
+  // 고른 사업장 · 고객사는 메뉴를 옮겨도 그대로 넘긴다(메뉴 이동만으로 작업 대상을 지우지 않는다)
+  const cur = workContextParams(work, new URLSearchParams(loc.search));
   // 지도 · 진단 · 액션 · 보고서는 지도 위 단계 화면(지도가 본문을 가득 채운다)
   const mapMode = ['/map', '/diagnosis', '/action', '/report'].includes(loc.pathname);
   return (
     <JobsProvider enabled={me.role === 'CORP'}>
     <div className={`svc ${menuOpen ? 'menu-open' : ''} ${mapMode ? 'map-mode' : ''}`}>
-      <aside className="side rail">
+      <aside className={`side rail ${me.role === 'ADMIN' ? 'admin-rail' : ''}`}>
         <div className="brand"><span className="mark">T</span><b>Terre</b></div>
-        <nav aria-label="메뉴">
-          {MENU[me.role].map(i => (
-            <NavLink key={i.to} to={i.keep ? i.to + journeySearch(cur, i.to) : i.to} className={({ isActive }) => (isActive ? 'on' : '')}
-              data-hint={i.label !== i.short ? i.label : undefined} data-hint-side="" aria-label={i.label} style={{ '--c': i.tint } as React.CSSProperties}>
-              <span className="sq"><Icon name={i.icon} size={21} /></span><span>{i.short}</span>
-            </NavLink>
-          ))}
-        </nav>
+        <WorkspaceMenu role={me.role} params={cur} />
         <div className="side-f">
           {me.role === 'CORP' && <JobsButton />}
           <button className={`me-btn ${meOpen ? 'on' : ''}`} aria-expanded={meOpen} aria-label={`${me.name} · ${ROLE_NAME[me.role]}`} onClick={() => setMeOpen(o => !o)}>
@@ -90,9 +107,9 @@ export function Shell() {
           {meOpen && <div className="me-pop" role="dialog" aria-label="내 정보">
             <span><b>{me.name}</b><small>{ROLE_NAME[me.role]}</small></span>
             <span>{me.org.name ?? 'Terre 운영'}{me.role === 'CORP' && me.paywall && <small>{me.org.plan === 'PRO' ? '유료 이용' : '무료 이용'}</small>}</span>
-            {me.role !== 'ADMIN' && <OpenProject consultant={me.role === 'CONSULTANT'} />}
+            <OpenProject consultant={me.role !== 'CORP'} />
           </div>}
-          <button className="side-logout" onClick={async () => { try { await logout(); nav('/login', { replace: true }); } catch (e) { ui.fail(e); } }}>
+          <button className="side-logout" onClick={() => leaveGuard(async () => { try { await logoutAndLeave(logout, () => nav('/login', { replace: true })); } catch (e) { ui.fail(e); } })}>
             <Icon name="logout" size={20} /><span>로그아웃</span>
           </button>
         </div>
@@ -107,6 +124,25 @@ export function Shell() {
     </div>
     </JobsProvider>
   );
+}
+
+/** 메뉴는 로그인 역할을 유지한다. 고객 조회를 위해 기업 계정으로 바꾸지 않는다. */
+export function WorkspaceMenu({ role, params }: { role: string; params: URLSearchParams }) {
+  const { pathname } = useLocation();
+  const mode = role === 'ADMIN' ? adminMode(pathname) : null;
+  const items = (MENU[role] ?? []).filter(item => !mode || item.group === mode);
+  const link = (to: string, keep?: boolean) => keep ? to + journeySearch(params, to) : to;
+  return <nav aria-label="메뉴">
+    {mode && <div className="mode-switch" role="group" aria-label="관리자 업무">
+      {ADMIN_MODES.map(m => <Link key={m.key} to={link(m.to, m.key === 'customer')} className={mode === m.key ? 'on' : ''}
+        aria-current={mode === m.key ? 'true' : undefined} data-hint={m.hint} data-hint-side="">{m.label}</Link>)}
+    </div>}
+    {items.map(item => (
+      <NavLink key={item.to} to={link(item.to, item.keep)} className={({ isActive }) => isActive ? 'on' : ''}
+        data-hint={item.label !== item.short ? item.label : undefined} data-hint-side="" aria-label={item.label} style={{ '--c': item.tint } as React.CSSProperties}>
+        <span className="sq"><Icon name={item.icon} size={21} /></span><span>{item.short}</span>
+      </NavLink>))}
+  </nav>;
 }
 
 /**

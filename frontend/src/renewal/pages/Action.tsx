@@ -82,7 +82,7 @@ function ActionFor({ siteId, siteName, orgId, picker }: { siteId: number; siteNa
   if (!a || !a.summary.groupCounts) return (
     <div className="page"><PageHead crumb={siteName} title="액션" right={<>{picker}{corp && <button className="primary sm" onClick={generalInquiry}>프로젝트 문의</button>}</>} />
       <section className="card"><Empty icon="chart" title="사업장 진단이 필요합니다" desc="진단 결과에 연결된 활동 후보를 확인할 수 있습니다."
-        action={<Link className="primary sm" to={`/diagnosis?site=${siteId}`}>진단 화면 보기</Link>} /></section></div>
+        action={<Link className="primary sm" to={journeyUrl('/diagnosis', { siteId, orgId })}>진단 화면 보기</Link>} /></section></div>
   );
   if (!canContinue) return (
     <div className="page action-page"><PageHead crumb={siteName} title="액션" right={<>{picker}{corp && <button className="primary sm" onClick={generalInquiry}>프로젝트 문의</button>}</>} />

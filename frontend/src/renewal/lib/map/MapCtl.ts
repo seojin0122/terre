@@ -38,6 +38,14 @@ export class MapCtl {
   private tipTimer = 0;
   private tipCode = '';
   private site: Site | null = null;
+  /** 화면이 위치를 정했는지(기억한 위치 · 전체 지도 · 사업장). 정했으면 첫 로드의 한국 전체 맞춤이 덮어쓰지 않는다 */
+  private cameraSet = false;
+  /** 카메라를 옮기려는 의도가 바뀔 때마다 늘어난다(화면 맞춤 · 전체 지도 · 위치 복원 · 사용자가 직접 움직임) */
+  private intent = 0;
+  /** 지도가 준비되기 전에 받은 카메라 명령은 마지막 하나만 남긴다(늦게 실행된 옛 명령이 새 위치를 덮지 않게) */
+  private pendingCam: (() => void) | null = null;
+  /** 그 명령 뒤에 받은 패널 접기 · 펼치기 이동의 합(준비되면 맞춤이 끝난 뒤에 더한다) */
+  private pendingPan = 0;
   private layers: Layers = { admin: true, relief: true, rings: true, kinds: {} };
   /** 반경 원을 퍼뜨린 사업장(같은 사업장을 다시 그릴 때는 퍼뜨리지 않는다) · 퍼지는 중인 애니메이션 */
   private ringFor: number | null = null;
@@ -65,10 +73,12 @@ export class MapCtl {
     // 출처 줄은 화면 폭에 따라 1~6줄이 된다. 높이를 CSS 변수로 알려 왼쪽 아래 범례가 그 위에 놓이게 한다
     const attrib = container.querySelector('.maplibregl-ctrl-attrib');
     if (attrib) this.attribObs.observe(attrib);
+    // 사용자가 끌거나 확대하면(지도 준비 전이라도) 그 전에 보낸 화면 맞춤은 쓰지 않는다
+    this.map.on('movestart', e => this.onMoveStart(e));
     this.map.on('load', () => {
       // 처음 화면: 아직 사업장 · 지역으로 옮기지 않았으면 한국 전체를 패널에 가리지 않게 맞춘다(크기가 정해진 뒤에)
       this.map.resize();
-      if (!this.site && this.map.getZoom() <= 6) {
+      if (!this.cameraSet && !this.site && this.map.getZoom() <= 6) {
         const narrow = innerWidth <= 980;
         this.map.fitBounds(KOREA_BOUNDS, { duration: 0,
           padding: narrow ? { top: 30, bottom: innerHeight * 0.5, left: 20, right: 20 } : { top: 90, bottom: 40, left: 40, right: 460 } });
@@ -105,9 +115,31 @@ export class MapCtl {
     el.className = 'rg-mk';
     this.regionMk = new Marker({ element: el });
     m.on('move', () => this.placeRegionLabel());
+    this.applyLayersWhenReady();
+  }
+
+  /** 사용자가 직접 움직임: 늦은 응답의 맞춤을 막고, 준비 전이면 기다리던 맞춤과 첫 한국 전체 맞춤도 취소한다 */
+  private onMoveStart(e: { originalEvent?: unknown }) {
+    if (!e.originalEvent) return;
+    this.intent++;
+    if (!this.ready) { this.cameraSet = true; this.pendingCam = null; this.pendingPan = 0; }
+  }
+
+  /** 준비 완료: 레이어를 적용하고 기다리던 명령을 실행한다. 카메라는 마지막으로 받은 명령 하나와 그 뒤의 패널 이동만 순서대로 */
+  private applyLayersWhenReady() {
     this.ready = true;
     this.applyLayers();
     this.queue.splice(0).forEach(f => f());
+    const cam = this.pendingCam, dx = this.pendingPan;
+    this.pendingCam = null; this.pendingPan = 0;
+    const pan = () => this.map.panBy([dx, 0], { duration: 450 });
+    if (cam && dx) {
+      // 맞춤이 끝난 뒤에 더한다(움직이는 중에 옮기면 맞춤이 중간에 멈춘다). 그사이 다른 이동이 있었으면 더하지 않는다
+      const intent = this.intent;
+      this.map.once('moveend', () => { if (this.intent === intent) pan(); });
+    }
+    cam?.();
+    if (!cam && dx) pan();
   }
 
   /** 지역을 고를 수 있는 화면인지 정한다. 끄면 이름 말풍선과 강조선도 함께 지운다 */
@@ -277,7 +309,7 @@ export class MapCtl {
   }
 
   fitRegion(r: RegionDetail, padding: { top: number; bottom: number; left: number; right: number }) {
-    this.whenReady(() => {
+    this.cam(() => {
       const [x0, y0, x1, y1] = r.bbox;
       const cam = this.map.cameraForBounds([[x0, y0], [x1, y1]], { padding, bearing: 0 });
       if (!cam) return;
@@ -353,11 +385,12 @@ export class MapCtl {
   /** 사업장으로: 가장 큰 분석 반경이 다 보이게 */
   /** 지도를 가로로만 옮긴다(기울기 · 방향 · 확대는 그대로). 패널을 접고 펼 때 쓴다 */
   panX(dx: number) {
-    this.whenReady(() => this.map.panBy([dx, 0], { duration: 450 }));
+    this.intent++;
+    if (this.ready) this.map.panBy([dx, 0], { duration: 450 }); else this.pendingPan += dx;
   }
 
   flyToSite(site: Site, padding: { top: number; bottom: number; left: number; right: number }) {
-    this.whenReady(() => {
+    this.cam(() => {
       const r = Math.max(...RADII_KM) + 0.6;
       const c: [number, number] = [site.lng, site.lat];
       const sw = off(c, -r, -r), ne = off(c, r, r);
@@ -367,7 +400,36 @@ export class MapCtl {
     });
   }
 
-  overview() { this.map.jumpTo({ center: [127.9, 36.1], zoom: 5.4, pitch: 0, bearing: 0 }); }
+  /** 서비스의 전체 지도(한국 전체). 고른 고객사 · 사업장 · 진단은 그대로 두고 위치만 바꾼다 */
+  overview(padding?: { top: number; bottom: number; left: number; right: number }, animate = false) {
+    this.cam(() => this.map.fitBounds(KOREA_BOUNDS, { padding: padding ?? 40, pitch: 0, bearing: 0, duration: animate ? 700 : 0 }));
+  }
+
+  /** 카메라 명령: 지도가 준비됐으면 바로, 아니면 마지막 명령으로 남긴다 */
+  private cam(fn: () => void) {
+    this.cameraSet = true;
+    this.intent++;
+    if (this.ready) fn(); else { this.pendingCam = fn; this.pendingPan = 0; }
+  }
+
+  /** 늦게 도착한 응답이 카메라를 옮겨도 되는지 볼 때 쓴다(요청할 때 값과 같으면 그사이 다른 이동이 없었다) */
+  cameraIntent() { return this.intent; }
+
+  /** 지금 위치 · 확대 · 기울기(화면별로 기억해 두었다가 돌아오면 되돌린다) */
+  camera() {
+    const c = this.map.getCenter();
+    return { center: [c.lng, c.lat] as [number, number], zoom: this.map.getZoom(), pitch: this.map.getPitch(), bearing: this.map.getBearing() };
+  }
+
+  restoreCamera(c: { center: [number, number]; zoom: number; pitch: number; bearing: number }) {
+    this.cam(() => this.map.jumpTo({ center: c.center, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing }));
+  }
+
+  /** 지도가 멈출 때마다(사용자 이동 · 화면 맞춤 모두) 부른다. 돌려준 함수로 해제한다 */
+  onMoveEnd(fn: () => void) {
+    this.map.on('moveend', fn);
+    return () => { this.map.off('moveend', fn); };
+  }
 }
 
 /** 멈춘 뒤 말풍선을 띄우기까지(지나가는 동안 깜빡이지 않게) */

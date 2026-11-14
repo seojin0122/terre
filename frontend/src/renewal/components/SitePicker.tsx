@@ -7,15 +7,20 @@ import { useAuth } from '../lib/auth';
 import { siteStatusText } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
 import { clearJourney } from '../lib/journey';
+import { customerSites, selectedCustomerSite } from '../lib/customerContext';
 
 /** 사업장 목록과 고른 사업장(?site=, 없으면 첫 사업장) */
 export function useSites() {
+  const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const list = useLoad(() => api.get<Site[]>('/sites'));
+  const list = useLoad(() => api.get<Site[]>('/sites'), [me?.id, me?.role]);
   const wanted = Number(sp.get('site'));
-  const sites = list.data ?? [];
-  const site = sites.find(s => s.id === wanted) ?? (sp.get('org') ? sites.find(s => String(s.orgId) === sp.get('org')) : sites[0]) ?? null;
-  const choose = (id: number) => setSp(p => {
+  const sites = customerSites(list.data ?? [], me?.role, sp.get('org'));
+  const site = selectedCustomerSite(sites, me?.role, wanted, sp.get('org'));
+  const choose = (id: number) => {
+    if (!sites.some(site => site.id === id)) return;
+    // 사업장을 바꾸면 그 사업장의 입력 · 결과를 새로 연다(주소 이동이라 저장하지 않은 입력은 공통 차단이 묻는다)
+    setSp(p => {
     if (p.get('site') !== String(id)) clearJourney(p);
     p.set('site', String(id));
     const s = sites.find(x => x.id === id);
@@ -25,7 +30,8 @@ export function useSites() {
       p.set('org', String(s.orgId));
     }
     return p;
-  });
+    });
+  };
   return { list, sites, site, choose };
 }
 
@@ -36,7 +42,8 @@ export function SitePicker({ sites, site, onChoose }: { sites: Site[]; site: Sit
   return (
     <label className="site-pick">
       <span>사업장</span>
-      <select className="sel" value={site?.id ?? ''} onChange={e => onChoose(Number(e.target.value))}>
+      <select className="sel" value={site?.id ?? ''} disabled={!sites.length} onChange={e => onChoose(Number(e.target.value))}>
+        {!site && <option value="" disabled>사업장 선택</option>}
         {staff ? orgs.map(([id, name]) => (
           <optgroup key={id} label={name}>
             {sites.filter(s => s.orgId === id).map(s => <option key={s.id} value={s.id}>{s.name} · {siteStatusText(s)}</option>)}

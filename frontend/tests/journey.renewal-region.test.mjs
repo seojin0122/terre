@@ -141,6 +141,10 @@ async function harness(params = '') {
   const map = Object.fromEntries(['overview', 'setSites', 'showBoundary', 'flyToSite', 'showRegion', 'fitRegion', 'setRegistry', 'setLayers', 'setMulti']
     .map(name => [name, (...args) => calls.push({ name, args: structuredClone(args) })]));
   map.setHandlers = value => { map.handlers = value; };
+  // 카메라 의도 번호: 화면 맞춤 · 전체 지도 명령마다 늘어난다(실제 MapCtl 과 같은 규칙)
+  let intent = 0;
+  map.cameraIntent = () => intent;
+  for (const name of ['overview', 'flyToSite', 'fitRegion']) { const call = map[name]; map[name] = (...args) => { intent++; return call(...args); }; }
   const localNetwork = { get(path) {
     if (path === '/layers') return Promise.resolve({ revision: 'synthetic', layers: [] });
     return new Promise((resolve, reject) => requests.push({ path, resolve, reject, done: false }));
@@ -329,4 +333,42 @@ test('사업장 카드도 이전 합산 지역·종을 표시하지 않고 유�
     assert.ok(single.includes('단독 표시 종'));
     assert.ok(single.includes(`단독 ${A}`));
   } finally { bridge.viewState = null; }
+});
+
+test('사업장을 고른 채 다른 지역을 누르면 지역 정보만 바뀌고 작업 중인 사업장은 그대로이며, 선택한 사업장 보기로 돌아온다', async () => {
+  const h = await harness('site=1&org=10'); await resolve(h, [A]);
+  const params = h.params();
+  h.pick(B, false); await resolve(h, [B]);
+  assert.equal(h.params(), params, '지역 클릭으로 주소의 사업장 · 고객사가 바뀌지 않는다');
+  assert.equal(h.state().site.id, 1);
+  assert.deepEqual(h.state().region.codes, [B]);
+  assert.equal(h.state().regionFocus, true, '패널은 다른 지역 요약 + 작업 중인 사업장 표시');
+  // 사업장 목록을 다시 받아도 사용자가 고른 지역을 사업장 지역으로 되돌리지 않는다
+  const reloading = h.state().reloadSites(); h.reply('/sites', sites); await reloading; await h.settle();
+  assert.deepEqual(h.state().region.codes, [B]);
+  const flights = h.calls.filter(c => c.name === 'flyToSite').length;
+  h.state().focusSite(); h.render(); await resolve(h, [A]);
+  assert.deepEqual(h.state().region.codes, [A]);
+  assert.equal(h.state().regionFocus, false);
+  assert.equal(h.calls.filter(c => c.name === 'flyToSite').length, flights + 1, '선택한 사업장 보기는 그 사업장으로 옮긴다');
+});
+
+test('사업장이 바뀌어도 지도 상태는 위치를 직접 옮기지 않는다(지도 메뉴 · 진단의 위치는 화면별 기억이 정한다)', async () => {
+  const h = await harness('site=1&org=10'); await resolve(h, [A]);
+  h.choose(2); await resolve(h, [B]);
+  assert.equal(h.calls.some(c => c.name === 'flyToSite' || c.name === 'overview'), false);
+  assert.equal(h.state().takeExplicitPick(2), true, '직접 고른 사업장은 지도 메뉴가 그리로 옮길 수 있게 남긴다');
+  assert.equal(h.state().takeExplicitPick(2), false, '한 번만 쓴다');
+});
+
+test('지역 응답을 기다리는 동안 전체 지도 보기를 누르면 늦게 온 응답은 지역 정보만 바꾸고 지도를 그 지역으로 옮기지 않는다', async () => {
+  const h = await harness();
+  h.pick(B, false);
+  h.state().map.overview();   // 전체 지도 보기
+  await resolve(h, [B]);
+  assert.deepEqual(h.state().region.codes, [B], '지역 자료는 그대로 받는다');
+  assert.equal(h.calls.some(c => c.name === 'fitRegion'), false, '늦은 응답으로 다시 확대하지 않는다');
+  // 다른 이동이 없었다면 고른 지역으로 맞춘다
+  h.pick(A, false); await resolve(h, [A]);
+  assert.equal(h.calls.filter(c => c.name === 'fitRegion').length, 1);
 });

@@ -51,8 +51,11 @@ export function UIProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useUI() {
+/** optional: 대화상자가 없을 수도 있는 곳(시험 렌더 등)에서는 null 을 돌려준다 */
+export function useUI(): UI;
+export function useUI(optional: true): UI | null;
+export function useUI(optional = false) {
   const u = useContext(Ctx);
-  if (!u) throw new Error('UIProvider 안에서만 쓸 수 있습니다');
+  if (!u && !optional) throw new Error('UIProvider 안에서만 쓸 수 있습니다');
   return u;
 }

@@ -65,20 +65,18 @@ export function JobsButton() {
   const running = jobs.filter(j => working(j.status));
   const fresh = jobs.filter(j => !working(j.status) && !j.seen);
   const pct = running.length ? running.reduce((a, j) => a + ratio(j), 0) / running.length : 1;
-  const C = 2 * Math.PI * 19;
   return (
     <div className="jobs" ref={ref}>
       <button className={`jobs-btn ${running.length ? 'on' : ''}`} aria-expanded={open} aria-label={`AI 분석 작업 ${running.length ? `진행 중 ${running.length}건` : ''}`}
         onClick={() => setOpen(o => !o)}>
-        <span className="ring">
-          <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
-            <circle cx="22" cy="22" r="19" fill="none" stroke="var(--line)" strokeWidth="4" />
-            {running.length > 0 && <circle cx="22" cy="22" r="19" fill="none" stroke="var(--ai)" strokeWidth="4" strokeLinecap="round"
-              strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 22 22)" />}
-          </svg>
-          <span className="ic"><Icon name="sparkle" size={14} /></span>
+        <span className="sq">
+          <Icon name="sparkle" size={22} />
+          {running.length > 0 && <svg className="prog" width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
+            <rect x="2" y="2" width="48" height="48" rx="17" pathLength={100} fill="none" stroke="var(--ai)" strokeWidth="3" strokeLinecap="round"
+              strokeDasharray="100" strokeDashoffset={100 * (1 - pct)} />
+          </svg>}
+          {(running.length > 0 || fresh.length > 0) && <span className={`badge ${running.length ? '' : 'ok'}`}>{running.length || '✓'}</span>}
         </span>
-        {(running.length > 0 || fresh.length > 0) && <span className={`badge ${running.length ? '' : 'ok'}`}>{running.length || '✓'}</span>}
         <span>작업</span>
       </button>
       {open && <div className="jobs-pop" role="dialog" aria-label="AI 분석 작업">

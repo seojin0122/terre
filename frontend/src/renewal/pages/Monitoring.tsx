@@ -9,9 +9,12 @@ import { api, ApiError, type KpiBody, type MonitoringCsvResult, type MonitoringK
 import { fwShort } from '../lib/format';
 import { useLoad } from '../lib/useLoad';
 import { useUI } from '../lib/ui';
+import { useAuth } from '../lib/auth';
 import { PageHead } from '../layout/Shell';
 import { ConfirmModal } from '../components/Modals';
 import { Empty, Loading, Spinner } from '../components/Common';
+import { AdminCustomerBar } from '../components/AdminCustomerPicker';
+import { customerId } from '../lib/customerContext';
 
 const CONTRACT_NAME: Record<string, string> = { NONE: '계약 없음', ACTIVE: '실행 계약 중', ENDED: '계약 종료' };
 const num = (v: number | null | undefined) => (v == null ? '-' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 }));
@@ -20,44 +23,53 @@ const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 export function Monitoring() {
   const [sp, setSp] = useSearchParams();
+  const { me } = useAuth();
+  const admin = me?.role === 'ADMIN';
+  const org = admin ? customerId(sp.get('org')) : null;
   const projects = useLoad(() => api.get<Project[]>('/projects'));
-  const id = Number(sp.get('project')) || projects.data?.[0]?.id || null;
+  // 관리자가 고객사를 골랐으면 그 기업의 프로젝트만 고른다
+  const list = projects.data ? (org ? projects.data.filter(p => p.orgId === org) : projects.data) : [];
+  const wanted = Number(sp.get('project'));
+  const id = (list.some(p => p.id === wanted) ? wanted : list[0]?.id) || null;
   const from = sp.get('from') ?? '';
   const to = sp.get('to') ?? '';
   if (!projects.data) return <Loading error={projects.error} />;
+  // 같은 고객사 · 대상지 프로젝트가 여럿일 수 있어 프로젝트 번호와 시작월로 구분한다
   const picker = (
     <label className="site-pick"><span>고객 프로젝트</span>
       <select className="sel" value={id ?? ''} onChange={e => setSp(p => { p.set('project', e.target.value); return p; })}>
-        {projects.data.map(p => <option key={p.id} value={p.id}>{p.orgName} · {p.regionName}</option>)}
+        {list.map(p => <option key={p.id} value={p.id}>{p.orgName} · {p.regionName} · #{p.id} · {p.startMonth} 시작</option>)}
       </select></label>
   );
-  return (
+  return (<>
+    {admin && <AdminCustomerBar all page />}
     <div className="page">
-      <PageHead title="모니터링" desc="활동별 KPI와 기준선, 목표치를 등록하고 월별 측정값의 변화율과 달성률을 확인합니다." right={projects.data.length ? picker : undefined} />
-      {!id ? <section className="card"><Empty icon="chart" title="등록된 고객 프로젝트가 없습니다" desc={<>먼저 <Link to="/projects">고객 프로젝트</Link>를 등록하세요.</>} /></section>
+      <PageHead title="모니터링" right={list.length ? picker : undefined} />
+      {!id ? <section className="card"><Empty icon="chart" title={org ? '이 고객사의 고객 프로젝트가 없습니다' : '등록된 고객 프로젝트가 없습니다'} desc={<>먼저 <Link to={`/projects${org ? `?org=${org}` : ''}`}>고객 프로젝트</Link>를 등록하세요.</>} /></section>
         : <Dashboard key={`${id}-${from}-${to}`} projectId={id} from={from} to={to}
           setPeriod={(f, t) => setSp(p => { if (f) p.set('from', f); else p.delete('from'); if (t) p.set('to', t); else p.delete('to'); return p; })} />}
     </div>
-  );
+  </>);
 }
 
 function Dashboard({ projectId, from, to, setPeriod }: { projectId: number; from: string; to: string; setPeriod: (f: string, t: string) => void }) {
   const ui = useUI();
+  const { me } = useAuth();
   const q = [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join('&');
   const { data, error, reload } = useLoad(() => api.get<MonitoringView>(`/projects/${projectId}/monitoring${q ? `?${q}` : ''}`), [projectId, q]);
   const [f, setF] = useState(from);
   const [t, setT] = useState(to);
   if (!data) return <Loading error={error} />;
-  const editable = data.contractStatus === 'ACTIVE';
+  const editable = data.contractStatus === 'ACTIVE' && me?.role !== 'ADMIN';
   const openForm = (k?: MonitoringKpi) => ui.openModal(<KpiForm view={data} kpi={k} onDone={reload} />);
   return (
     <>
       <section className="card">
-        <div className="card-h"><h2>{data.orgName} · {data.regionName ?? '-'} <small>· 시작 {data.startMonth} · {CONTRACT_NAME[data.contractStatus]}</small></h2>
+        <div className="card-h"><h2>{data.orgName} · {data.regionName ?? '-'} <small>· 프로젝트 #{projectId} · {data.startMonth} 시작 · {CONTRACT_NAME[data.contractStatus]}</small></h2>
           <span className="btns" style={{ margin: 0 }}>
             <Link className="ghost" to={`/monitoring/report?project=${projectId}${q ? `&${q}` : ''}`} target="_blank">중간 보고서 보기</Link>
             {editable && <button className="primary sm" onClick={() => openForm()}>+ KPI 등록</button>}</span></div>
-        {!editable && <p className="warn-text">실행 계약 중인 고객사만 값을 등록하거나 수정할 수 있습니다. 현재는 조회만 가능합니다. 계약 상태는 관리자가 계정 관리에서 변경할 수 있습니다.</p>}
+        {!editable && <p className="admin-note">{me?.role === 'ADMIN' ? '관리자는 볼 수만 있습니다. 등록과 수정은 담당 컨설턴트가 합니다.' : '실행 계약 중인 고객사만 값을 등록하고 고칠 수 있습니다. 계약 상태는 관리자가 바꿉니다.'}</p>}
         <div className="mon-period">
           <span>기간</span>
           <input className="inp" type="month" value={f} aria-label="시작 연월" onChange={e => setF(e.target.value)} />
@@ -68,7 +80,8 @@ function Dashboard({ projectId, from, to, setPeriod }: { projectId: number; from
           <small className="muted">성과는 기간 안 마지막 측정값으로 계산합니다.</small>
         </div>
       </section>
-      {data.kpis.length === 0 ? <section className="card"><Empty icon="chart" title="등록된 KPI가 없습니다" desc="활동별 KPI에 기준선(측정 시작값)과 목표치를 등록한 뒤 월별 측정값을 입력하세요." /></section>
+      {data.kpis.length === 0 ? <section className="card"><Empty icon="chart" title="등록된 KPI가 없습니다"
+        desc={editable ? 'KPI의 기준선과 목표치를 등록한 뒤 월별 측정값을 입력하세요.' : '담당 컨설턴트가 KPI와 월별 측정값을 등록하면 여기에 나옵니다.'} /></section>
         : <div className="kpi-grid">{data.kpis.map(k => <KpiCard key={k.id} k={k} view={data} editable={editable} onEdit={() => openForm(k)} onChange={reload} />)}</div>}
       {editable && data.kpis.length > 0 && <CsvCard projectId={projectId} kpis={data.kpis} onDone={reload} />}
     </>
@@ -242,11 +255,12 @@ export function MonitoringReport() {
         <tr><th>작성일</th><td colSpan={3}>{new Date().toISOString().slice(0, 10)}</td></tr>
       </tbody></table>
       <h2>KPI 성과 요약</h2>
+      {data.kpis.length === 0 ? <p className="mon-report-empty">등록된 KPI가 없습니다. 모니터링 화면에서 KPI를 등록하면 성과가 나옵니다.</p> :
       <table className="tbl"><thead><tr><th>KPI</th><th>활동</th><th className="r">기준선</th><th className="r">목표</th><th className="r">기간 마지막 측정값</th><th className="r">변화율</th><th className="r">달성률</th></tr></thead><tbody>
         {data.kpis.map(k => <tr key={k.id}><td><b>{k.name}</b> ({k.unit})</td><td>{k.activityName ?? '-'}</td>
           <td className="num r">{num(k.baseline)} <small>{k.baselineMonth}</small></td><td className="num r">{num(k.target)} <small>{k.targetMonth ?? ''}</small></td>
           <td className="num r">{k.latest ? `${num(k.latest.value)} (${k.latest.month})` : '측정값 없음'}</td><td className="num r">{pct(k.changeRate)}</td><td className="num r">{pct(k.achievement)}</td></tr>)}
-      </tbody></table>
+      </tbody></table>}
       {data.kpis.map(k => <div key={k.id} className="mon-report-kpi"><h3>{k.name}</h3><LineChart k={k} w={680} h={170} />
         {k.values.length > 0 && <p className="note">{k.values.map(v => `${v.month} ${num(v.value)}`).join(' · ')}</p>}</div>)}
       <p className="note">변화율 = (기간 마지막 측정값 − 기준선) ÷ |기준선|. 기준선이 0이면 변화율을 계산하지 않습니다.<br />

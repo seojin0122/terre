@@ -16,6 +16,7 @@ import { fwShort } from '../lib/format';
 import { InputModal } from '../components/Modals';
 import { useJobs } from '../components/JobsDock';
 import { Loading, Spinner } from '../components/Common';
+import { Icon } from '../components/Icon';
 
 export function DocAnalysis() {
   const { id } = useParams();
@@ -123,14 +124,15 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
             const inUnit = unit && p.page >= unit.firstPage && p.page <= unit.lastPage && p.ai === 'WAIT';
             const cls = `pg ${p.ai === 'FAILED' ? 'fail' : p.ai === 'DONE' ? 'done' : inUnit ? 'ai' : p.kind === 'SCAN' ? 'scan' : 'wait'} ${hits.has(p.page) ? 'hit' : ''} ${p.ocr === 'DONE' ? 'ocr' : ''} ${current?.page === p.page ? 'sel' : ''}`;
             return hits.has(p.page)
-              ? <button key={p.page} className={cls} onClick={() => pickPage(p.page)} aria-label={`${p.page}쪽 후보 보기`}>{p.page}</button>
+              ? <button key={p.page} className={cls} onClick={() => pickPage(p.page)} aria-label={`${p.page}쪽 후보 보기${p.ai === 'FAILED' ? ' · 일부 읽지 못함' : ''}`}>{p.page}</button>
               : <span key={p.page} className={cls} data-hint={`${p.page}쪽${p.kind === 'SCAN' ? ' · 스캔 쪽' : ''}`}>{p.page}</span>;
           })}
           {d.pages.length === 0 && <span className="muted">파일을 확인하는 중입니다</span>}
         </div>
         <div className="da-legend">
           <span><i className="wait" />아직</span><span><i className="scan" />스캔 쪽</span><span><i className="ai" />AI 가 보는 중</span>
-          <span><i className="done" />끝남</span><span><i className="dot ok" />후보 있음</span><span><i className="fail" />읽지 못함</span>
+          <span><i className="done" />끝남</span><span><i className="hit" />후보 있음</span><span><i className="fail" />읽지 못함</span>
+          {d.pages.some(p => p.ai === 'FAILED' && hits.has(p.page)) && <span><i className="fail hit" />읽지 못했지만 후보 있음</span>}
         </div>
         {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. 왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</span>
           <button className="mini" onClick={onLeave}>다른 일 하기</button></div>}
@@ -210,7 +212,7 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
   const [opening, setOpening] = useState(false);
   const [full, setFull] = useState(false);
   // 인용이 3줄을 실제로 넘을 때만 '원문 더 보기'를 둔다(글자 수가 아니라 그려진 높이로 판단)
-  const quoteRef = useRef<HTMLQuoteElement>(null);
+  const quoteRef = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
   useLayoutEffect(() => {
     const el = quoteRef.current;
@@ -239,8 +241,9 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
   return (
     <div className="da-open">
       <div className="da-open-h"><i className={`dot ${dotOf(c)}`} /><b>{heading}</b><small>{c.page}쪽</small></div>
-      <blockquote ref={quoteRef} className={`da-open-q ${full ? 'full' : ''}`}>“{quote}”</blockquote>
-      {(clipped || full) && <button className="linkbtn" onClick={() => setFull(v => !v)}>{full ? '접기' : '원문 더 보기'}</button>}
+      <blockquote className="da-open-q"><span ref={quoteRef} className={full ? 'full' : clipped ? 'fade' : ''}>“{quote}”</span></blockquote>
+      {(clipped || full) && <button className="da-q-more" aria-expanded={full} onClick={() => setFull(v => !v)}>
+        {full ? '접기' : '원문 더 보기'}<Icon name="chevron" size={14} /></button>}
       <p className={`da-trust ${dotOf(c)}`}>{CHECK_TEXT[c.checkState]}{c.statementKind !== 'DOCUMENTED' ? ` · ${KIND_TEXT[c.statementKind]}` : ''}</p>
       <CandidateFacts c={c} />
       {lead && <p className="da-lead">{lead}</p>}

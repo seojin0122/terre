@@ -7,6 +7,7 @@ import { App } from './App';
 import { AuthProvider, useAuth } from './lib/auth';
 import { UIProvider } from './lib/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NavigationGuard } from './components/NavigationGuard';
 import { setUnauthorizedHandler } from '../lib/api';
 import { principalKey } from '../lib/authSession';
 import './styles/legacy-admin.css';
@@ -25,7 +26,7 @@ function SessionWorkspace() {
   const { me } = useAuth();
   // 같은 계정의 토큰 갱신은 입력을 유지하고, 주체·기업·역할 변경은 초안과 열린 창을 폐기한다.
   return <UIProvider key={principalKey(me)}>
-    <LegacySessionBridge /><App />
+    <LegacySessionBridge /><App /><NavigationGuard />
   </UIProvider>;
 }
 
