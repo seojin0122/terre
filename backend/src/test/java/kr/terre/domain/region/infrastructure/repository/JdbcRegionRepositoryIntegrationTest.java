@@ -24,6 +24,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,10 +41,13 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 지역 요약의 보호지역 목록·합계(S15P31C107-165)를 전용 PostGIS DB 의 임시 스키마와 가상 도형으로 검증한다.
  *
+ * <p>가상 자료를 넣은 뒤 적재기처럼 {@code refresh_protected_area_display()} 를 불러 읍면동별 값을 미리 계산해 둔다.
+ * 그래서 기본은 미리 계산한 값을 더하는 길이고, 원래 계산(공간 교차)은 자료를 바꿔 미리 계산을 낡게 만든 테스트에서 본다.
+ *
  * <p>가상 도형(경도 127.0~127.4, 위도 37.0~37.1 의 직사각형)
  * <pre>
  *   지역 A(읍면동) 127.00~127.10   지역 B(읍면동) 127.10~127.20   지역 S(시군구) = A ∪ B   지역 C(읍면동) 127.30~127.40
- *   지역 D(읍면동) 126.90~126.95 — p6 의 서쪽 경계에만 닿는다
+ *   지역 D(읍면동) 126.90~126.95 — p6 의 서쪽 경계에만 닿는다     지역 S2(시군구) = C ∪ D
  *   p0 가상 습지 조각 — 선택 지역 밖. 같은 그룹의 대표 ID(가장 작은 번호)·기준일(가장 늦은 날)을 정한다
  *   p1 가상 공원 조각 — A 안           p2 가상 공원 조각 — B 안 (p1 과 같은 그룹)
  *   p3 가상 습지 조각 — A 안, p1 과 일부 겹침(다른 그룹끼리의 겹침)
@@ -68,12 +73,16 @@ class JdbcRegionRepositoryIntegrationTest {
     private static final String S = "99901";
     private static final String C = "9990201";
     private static final String D = "9990202";
+    private static final String S2 = "99902";
 
     private static final String REGION_A = rect(127.00, 37.00, 127.10, 37.10);
     private static final String REGION_B = rect(127.10, 37.00, 127.20, 37.10);
-    private static final String REGION_S = rect(127.00, 37.00, 127.20, 37.10);
+    /** 적재기처럼 A, B 를 합친 모양이라 맞닿는 127.10 에도 꼭짓점이 있다(지구 곡면 면적이 A + B 와 같다). */
+    private static final String REGION_S =
+            "POLYGON((127 37,127.1 37,127.2 37,127.2 37.1,127.1 37.1,127 37.1,127 37))";
     private static final String REGION_C = rect(127.30, 37.00, 127.40, 37.10);
     private static final String REGION_D = rect(126.90, 37.00, 126.95, 37.10);
+    private static final String REGION_S2 = multi(REGION_C, REGION_D);
 
     private static final String P0_FAR_WETLAND = rect(127.50, 37.50, 127.51, 37.51);
     private static final String P1_PARK_IN_A = rect(127.02, 37.02, 127.06, 37.06);
@@ -114,8 +123,9 @@ class JdbcRegionRepositoryIntegrationTest {
         region(A, "가상 A동", "EMD", S, REGION_A);
         region(B, "가상 B동", "EMD", S, REGION_B);
         region(S, "가상 시군", "SGG", null, REGION_S);
-        region(C, "가상 C동", "EMD", S, REGION_C);
-        region(D, "가상 D동", "EMD", S, REGION_D);
+        region(C, "가상 C동", "EMD", S2, REGION_C);
+        region(D, "가상 D동", "EMD", S2, REGION_D);
+        region(S2, "가상 시군2", "SGG", null, REGION_S2);
 
         kind("TEST_PARK", "가상 공원 종류", true);
         kind("TEST_WETLAND", "가상 습지 종류", true);
@@ -130,6 +140,9 @@ class JdbcRegionRepositoryIntegrationTest {
         p4 = area("NATIONAL_PARK_3KM", "가상 공원 3km", "출처-참고", "2024-06-01", P4_BUFFER_IN_A);
         area("TEST_PRIVATE", "비공개 구역", "출처-비공개", "2024-01-01", P5_PRIVATE_IN_A);
         area("TEST_PARK", "닿기만 하는 공원", "출처-경계", "2024-01-01", P6_TOUCHING_A);
+
+        // 적재기가 적재 끝에 하듯 표시 자료와 읍면동별 겹침을 미리 계산해 둔다.
+        assertThat(jdbc.queryForObject("select refresh_protected_area_display()", Boolean.class)).isTrue();
     }
 
     @AfterAll
@@ -219,7 +232,63 @@ class JdbcRegionRepositoryIntegrationTest {
     }
 
     @Test
+    void 미리_계산해_두면_공간_교차와_표시_그룹_계산_없이_답한다() {
+        // 실행(When): 미리 계산이 최신인 상태에서 읍면동 · 시군구 · 여러 읍면동을 차례로 읽는다.
+        //            (값이 원래 계산과 같은지는 위의 테스트들이 같은 상태에서 검증한다)
+        for (List<String> codes : List.of(List.of(A), List.of(S), List.of(A, B), List.of(C))) {
+            SENT_SQL.clear();
+            regions.protectedAreas(codes);
+            String sent = String.join("\n", SENT_SQL);
+
+            // 검증(Then): 보호지역 원본과의 공간 교차도, 전체 보호지역 대상 표시 그룹 계산도 보내지 않는다.
+            assertThat(count(sent, "st_intersection(")).as("%s 교차", codes).isZero();
+            assertThat(count(sent, "protected_display_ids as (")).as("%s 표시 그룹", codes).isZero();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "update protected_area set source = source",   // 보호지역이 바뀜
+            "update admin_region set name = name"           // 행정경계가 바뀜
+    })
+    @Transactional
+    void 자료가_바뀌어_미리_계산이_낡으면_원래_계산으로_같은_결과를_준다(String change) {
+        // 준비(Given): 미리 계산한 뒤에 자료가 바뀐 상태를 만든다(테스트가 끝나면 되돌린다).
+        jdbc.update(change);
+
+        // 실행(When): 시군구 S 를 읽는다.
+        SENT_SQL.clear();
+        ProtectedSummary summary = regions.protectedAreas(List.of(S));
+
+        // 검증(Then): 낡은 값을 쓰지 않고 원래 계산(공간 교차)으로 같은 결과를 낸다.
+        assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isEqualTo(1);
+        assertSameAsWholeDistrict(summary, km2(REGION_S));
+    }
+
+    @Test
+    @Transactional
+    void 자식_경계가_부모를_빈틈_겹침_없이_나누지_않으면_그_부모만_원래_계산으로_구한다() {
+        // 준비(Given): 지역 A 와 겹치는 옛 읍면동이 시군구 S 아래에 남은 채로 다시 미리 계산한다(테스트가 끝나면 되돌린다).
+        region("9990103", "가상 옛 A동", "EMD", S, REGION_A);
+        assertThat(jdbc.queryForObject("select refresh_protected_area_display()", Boolean.class)).isTrue();
+
+        // 실행(When) · 검증(Then): 자식 값을 더하면 A 를 두 번 세게 되는 S 는 원래 계산으로 구해 값이 그대로다.
+        SENT_SQL.clear();
+        ProtectedSummary district = regions.protectedAreas(List.of(S));
+        assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isEqualTo(1);
+        assertSameAsWholeDistrict(district, km2(REGION_S));
+
+        // 실행(When) · 검증(Then): 읍면동 A 하나는 그대로 미리 계산한 값을 쓴다.
+        SENT_SQL.clear();
+        regions.protectedAreas(List.of(A));
+        assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isZero();
+    }
+
+    @Test
+    @Transactional
     void 목록과_합계는_보호지역_교차와_표시_그룹_계산을_한번만_한다() {
+        // 준비(Given): 미리 계산을 낡게 만들어 원래 계산으로 답하게 한다.
+        makePreparedStale();
         // 실행(When): 기록을 비운 뒤 지역 A 의 요약을 한 번 읽는다.
         SENT_SQL.clear();
         regions.protectedAreas(List.of(A));
@@ -233,8 +302,10 @@ class JdbcRegionRepositoryIntegrationTest {
     }
 
     @Test
+    @Transactional
     void 실행_계획에서도_보호지역_교차는_한_곳에서만_계산한다() {
-        // 준비(Given): 지역 A 를 한 번 읽어, 공간 교차를 하는 SQL 문장을 잡아 둔다.
+        // 준비(Given): 미리 계산을 낡게 만든 뒤 지역 A 를 한 번 읽어, 공간 교차를 하는 SQL 문장을 잡아 둔다.
+        makePreparedStale();
         SENT_SQL.clear();
         regions.protectedAreas(List.of(A));
         String clipping = SENT_SQL.stream().filter(sql -> count(sql, "st_intersection(") > 0).findFirst().orElseThrow();
@@ -249,6 +320,11 @@ class JdbcRegionRepositoryIntegrationTest {
     }
 
     // ------------------------------------------------------------------ 검증 도우미
+
+    /** 미리 계산한 뒤 보호지역이 바뀐 것처럼 만든다. 같은 테스트 트랜잭션 안에서만 쓰고 끝나면 되돌린다. */
+    private void makePreparedStale() {
+        jdbc.update("update protected_area set source = source");
+    }
 
     /**
      * JDBC 자리표시자 ? 를 값 모양의 리터럴로 바꾼다. EXPLAIN 만 보려는 용도다.
@@ -330,6 +406,12 @@ class JdbcRegionRepositoryIntegrationTest {
     private static String rect(double west, double south, double east, double north) {
         return String.format(Locale.ROOT, "POLYGON((%s %s,%s %s,%s %s,%s %s,%s %s))",
                 west, south, east, south, east, north, west, north, west, south);
+    }
+
+    /** 여러 직사각형(POLYGON WKT)을 떨어진 조각으로 가진 MULTIPOLYGON WKT */
+    private static String multi(String... polygons) {
+        List<String> parts = java.util.Arrays.stream(polygons).map(polygon -> polygon.substring("POLYGON".length())).toList();
+        return "MULTIPOLYGON(" + String.join(",", parts) + ")";
     }
 
     private static Path emptyDirectory() {
