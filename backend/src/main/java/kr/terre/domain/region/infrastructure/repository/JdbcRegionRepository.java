@@ -93,6 +93,63 @@ public class JdbcRegionRepository implements RegionRepository {
             FROM unnest(?::bytea[]) shape
             """;
 
+    // 미리 계산한 길(V35). 적재할 때 refresh_protected_area_display() 가 읍면동마다 그룹별 겹친 면적과 합계를 저장해 둔다.
+    // 미리 계산이 최신이고 고른 지역을 읍면동 값으로 나눠 더할 수 있으면, 위의 2~5단계 대신 아래 행만 더해 답한다.
+    //
+    //   준비 1단계 IS_PREPARED           "미리 계산을 쓸 수 있나"   → 세대가 최신이고 고른 지역이 모두 합계 표에 있나
+    //   준비 2단계 FIND_LEAVES           "어느 읍면동을 더하나"     → 고른 지역 아래 읍면동 코드 (겹치게 골라도 한 번씩)
+    //   준비 3단계 READ_PREPARED_GROUPS  "그룹별로 얼마나 겹치나"   → 대표 ID → 읍면동 면적의 합 · 표시 정보
+    //   준비 4단계 READ_PREPARED_TOTAL   "지역 · 합계 면적은"       → 지역 면적의 합 · 보호지역 합친 면적의 합
+
+    /**
+     * 준비 1단계. 보호지역 · 행정경계가 미리 계산한 뒤로 바뀌지 않았고, 고른 지역이 모두 합계 표에 있는가.
+     * 합계 표에는 읍면동과, 자식 경계가 빈틈 · 겹침 없이 나누는 상위 지역만 있다(V35).
+     */
+    private static final String IS_PREPARED = """
+            SELECT s.generation = s.built_generation
+               AND s.generation = s.overlap_generation
+               AND s.region_generation = s.overlap_region_generation
+               AND NOT EXISTS (
+                   SELECT 1 FROM unnest(string_to_array(?, ',')) picked(code)
+                   WHERE NOT EXISTS (SELECT 1 FROM protected_area_region_total t WHERE t.region_code = picked.code))
+            FROM protected_area_display_state s
+            """;
+
+    /** 준비 2단계. 고른 지역 아래로 내려가 자식이 없는 지역(읍면동)만 모은다. 시군구와 그 읍면동을 같이 골라도 한 번씩이다. */
+    private static final String FIND_LEAVES = """
+            WITH RECURSIVE tree AS (
+                SELECT code FROM admin_region WHERE code = ANY(string_to_array(?, ','))
+                UNION
+                SELECT c.code FROM admin_region c JOIN tree t ON c.parent_code = t.code
+            )
+            SELECT t.code FROM tree t
+            WHERE NOT EXISTS (SELECT 1 FROM admin_region c WHERE c.parent_code = t.code)
+            """;
+
+    /** 준비 3단계. 읍면동별 그룹 면적을 그룹끼리 더하고, 미리 만든 표시 자료에서 표시 정보를 붙인다. */
+    private static final String READ_PREPARED_GROUPS = """
+            SELECT o.display_id, sum(o.overlap_km2) area, c.kind, k.name kind_name, c.name, c.source, c.source_date
+            FROM protected_area_region_overlap o
+            JOIN protected_area_display_cache c ON c.id = o.display_id
+            JOIN protected_kind k ON k.code = c.kind
+            WHERE o.region_code = ANY(string_to_array(?, ','))
+            GROUP BY o.display_id, c.kind, k.name, c.name, c.source, c.source_date
+            """;
+
+    /** 준비 4단계. 지역 면적과 보호지역 합친 면적(3km 참고 영역 제외)을 읍면동별 값에서 더한다. */
+    private static final String READ_PREPARED_TOTAL = """
+            SELECT coalesce(sum(region_km2), 0) region_km2, coalesce(sum(protected_km2), 0) protected_km2
+            FROM protected_area_region_total
+            WHERE region_code = ANY(string_to_array(?, ','))
+            """;
+
+    /** 준비 3단계 한 줄: 표시 그룹 하나의 읍면동 면적 합과 표시 정보 */
+    private record PreparedGroup(long displayId, double km2, String kind, String kindName, String name,
+                                 String source, String sourceDate) {}
+
+    /** 준비 4단계 한 줄: 고른 지역의 면적과 보호지역 합친 면적 */
+    private record PreparedTotal(double regionKm2, double protectedKm2) {}
+
     /** 3단계 한 줄: 원본 하나가 속한 표시 그룹과 그 그룹의 표시 정보 */
     private record DisplayGroup(long rawId, long displayId, String sourceDate, String kind, String kindName,
                                 String name, String source) {}
@@ -140,35 +197,72 @@ public class JdbcRegionRepository implements RegionRepository {
         if (!hasPublicAreas()) return new ProtectedSummary(false, List.of(), null);
         String joinedCodes = String.join(",", codes);
 
-        // 2) [2단계 FIND_OVERLAPPING_IDS] 선택 지역과 닿는 원본 번호만 고른다. 하나도 없으면 자료는 있지만 실제 0 건이다.
+        // 2) [준비 1단계 IS_PREPARED] 미리 계산이 최신이고 고른 지역을 읍면동 값으로 나눠 더할 수 있으면, 저장된 값만 더해 답한다.
+        if (Boolean.TRUE.equals(db.queryForObject(IS_PREPARED, Boolean.class, joinedCodes))) {
+            return preparedSummary(joinedCodes);
+        }
+
+        // 3) [2단계 FIND_OVERLAPPING_IDS] 선택 지역과 닿는 원본 번호만 고른다. 하나도 없으면 자료는 있지만 실제 0 건이다.
         List<Long> rawIds = db.queryForList(FIND_OVERLAPPING_IDS, Long.class, joinedCodes);
         if (rawIds.isEmpty()) return new ProtectedSummary(true, List.of(), new ProtectedSummary.Total(0, 0, 0));
 
-        // 3) [3단계 READ_DISPLAY_GROUPS] 원본마다 표시 그룹을 읽고, 대표 ID 로 그룹의 표시 정보를 찾을 수 있게 모은다.
+        // 4) [3단계 READ_DISPLAY_GROUPS] 원본마다 표시 그룹을 읽고, 대표 ID 로 그룹의 표시 정보를 찾을 수 있게 모은다.
         List<DisplayGroup> displayGroups = db.query(READ_DISPLAY_GROUPS, this::displayGroup, toSqlArray(rawIds));
         Map<Long, DisplayGroup> groupInfo = new HashMap<>();
         displayGroups.forEach(group -> groupInfo.putIfAbsent(group.displayId(), group));
 
-        // 4) [4단계 READ_CLIPPED_GROUPS] 원본을 선택 지역 안으로 잘라 대표 ID 끼리 합친다. 무거운 공간 교차는 이 한 번뿐이다.
+        // 5) [4단계 READ_CLIPPED_GROUPS] 원본을 선택 지역 안으로 잘라 대표 ID 끼리 합친다. 무거운 공간 교차는 이 한 번뿐이다.
         //    원본 번호와 대표 ID 를 같은 순서의 두 배열로 넘겨 SQL 에서 짝지어 쓰고, 합계에서 뺄 종류도 넘긴다.
         List<ClippedGroup> clipped = db.query(READ_CLIPPED_GROUPS, this::clippedGroup, joinedCodes,
                 toSqlArray(displayGroups.stream().map(DisplayGroup::rawId).toList()),
                 toSqlArray(displayGroups.stream().map(DisplayGroup::displayId).toList()),
                 BUFFER_KIND);
 
-        // 5) [Java] 지역 면적은 4단계가 모든 행에 같은 값으로 실어 준다. 행이 없으면 비율을 쓰지 않으므로 0 이다.
+        // 6) [Java] 지역 면적은 4단계가 모든 행에 같은 값으로 실어 준다. 행이 없으면 비율을 쓰지 않으므로 0 이다.
         double regionKm2 = clipped.isEmpty() ? 0 : clipped.get(0).regionKm2();
 
-        // 6) [Java] 목록 — 잘린 면적에 표시 정보를 붙이고, 면적이 큰 순서 · 같으면 대표 ID 순서로 놓는다(3km 참고 영역도 보인다).
+        // 7) [Java] 목록 — 잘린 면적에 표시 정보를 붙이고, 면적이 큰 순서 · 같으면 대표 ID 순서로 놓는다(3km 참고 영역도 보인다).
         List<ProtectedSummary.Overlap> areas = clipped.stream()
                 .sorted(Comparator.comparingDouble(ClippedGroup::km2).reversed()
                         .thenComparingLong(ClippedGroup::displayId))
                 .map(group -> overlap(group, groupInfo.get(group.displayId()), regionKm2))
                 .toList();
 
-        // 7) [Java → 5단계 UNION_AREA] 합계 — 4단계가 도형을 준 그룹(3km 참고 영역 제외)만으로 개수 · 합친 면적 · 비율을 만든다.
+        // 8) [Java → 5단계 UNION_AREA] 합계 — 4단계가 도형을 준 그룹(3km 참고 영역 제외)만으로 개수 · 합친 면적 · 비율을 만든다.
         List<byte[]> counted = clipped.stream().map(ClippedGroup::shape).filter(Objects::nonNull).toList();
         return new ProtectedSummary(true, areas, total(counted, regionKm2));
+    }
+
+    /** 미리 계산한 값으로 만든 요약. 목록 순서 · 합계 규칙은 원래 계산과 같다. */
+    private ProtectedSummary preparedSummary(String joinedCodes) {
+        // 1) [준비 2단계 FIND_LEAVES] 고른 지역 아래 읍면동을 모은다. 상위 지역은 읍면동 값의 합으로 답한다.
+        String leaves = String.join(",", db.queryForList(FIND_LEAVES, String.class, joinedCodes));
+
+        // 2) [준비 3단계 READ_PREPARED_GROUPS] 읍면동별 그룹 면적을 그룹끼리 더한 값과 표시 정보를 읽는다.
+        List<PreparedGroup> groups = db.query(READ_PREPARED_GROUPS, this::preparedGroup, leaves);
+
+        // 3) [준비 4단계 READ_PREPARED_TOTAL] 지역 면적과 보호지역 합친 면적을 읍면동별 값에서 더한다.
+        PreparedTotal total = db.queryForObject(READ_PREPARED_TOTAL,
+                (rs, n) -> new PreparedTotal(rs.getDouble("region_km2"), rs.getDouble("protected_km2")), leaves);
+
+        // 4) [Java] 목록 — 원래 계산과 같이 면적이 큰 순서 · 같으면 대표 ID 순서로 놓는다(3km 참고 영역도 보인다).
+        List<ProtectedSummary.Overlap> areas = groups.stream()
+                .sorted(Comparator.comparingDouble(PreparedGroup::km2).reversed()
+                        .thenComparingLong(PreparedGroup::displayId))
+                .map(group -> new ProtectedSummary.Overlap(group.displayId(), group.kind(), group.kindName(),
+                        group.name(), group.km2(), share(group.km2(), total.regionKm2()), group.source(),
+                        group.sourceDate()))
+                .toList();
+
+        // 5) [Java] 합계 — 개수는 3km 참고 영역을 뺀 그룹 수, 면적은 읍면동별로 합친 면적의 합이다.
+        long designations = groups.stream().filter(group -> !BUFFER_KIND.equals(group.kind())).count();
+        return new ProtectedSummary(true, areas, new ProtectedSummary.Total(designations, total.protectedKm2(),
+                share(total.protectedKm2(), total.regionKm2())));
+    }
+
+    private PreparedGroup preparedGroup(ResultSet rs, int n) throws SQLException {
+        return new PreparedGroup(rs.getLong("display_id"), rs.getDouble("area"), rs.getString("kind"),
+                rs.getString("kind_name"), rs.getString("name"), rs.getString("source"), rs.getString("source_date"));
     }
 
     private boolean hasPublicAreas() {
