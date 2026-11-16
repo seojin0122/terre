@@ -653,7 +653,8 @@ def main(argv=None):
                     load_vworld(conn, settings["VWORLD_API_KEY"], kinds,
                                 domain=settings.get("VWORLD_DOMAIN", "localhost"))
             # 종류마다 큰 합집합을 반복하지 않고 모든 적재를 마친 뒤 같은 트랜잭션에서 한 번 준비한다.
-            if any(target in {"parks3km", "vworld"} or target.startswith("vworld:") for target in targets):
+            # 지역 요약의 읍면동별 보호지역 겹침(V37)은 행정경계에도 기대므로 경계를 적재해도 다시 준비한다.
+            if any(target in {"regions", "parks3km", "vworld"} or target.startswith("vworld:") for target in targets):
                 with conn.cursor() as cur:
                     cur.execute("SELECT refresh_protected_area_display()")
                     prepared = cur.fetchone()
