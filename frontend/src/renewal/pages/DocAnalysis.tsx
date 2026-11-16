@@ -323,7 +323,9 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
         {c.reason && <p><b>AI 가 고른 이유</b> {c.reason}</p>}
       </details>}
       {c.approvedAt && <p className="note" role="status">공시 근거로 승인됨</p>}
-      {consultant && !c.approvedAt && (canApprove
+      {consultant && !c.approvedAt && (def?.siteScoped === false
+        ? <p className="note">기업 전체 항목은 기업 담당자가 원문을 확인한 뒤 보고서에서 근거를 입력해야 합니다.</p>
+        : canApprove
         ? <button className="primary sm" onClick={() => ui.openModal(<CandidateApproval d={d} c={c} reload={reload} />)}>공시 근거 승인</button>
         : <p className="note">분석이 끝나고 원문과 대조된 실적 후보를 승인할 수 있습니다. 숫자 항목은 단일 실측값이 필요합니다.</p>)}
       {corp && def?.saveBlocked && <p className="note" role="note">{def.saveBlocked}</p>}

@@ -90,6 +90,37 @@ class ReportItemQueryServiceTest {
 			"SECURED", "사업장 정보", "SITE-1", "사업장 정보", null, "auto", false);
 
 	@Test
+	void 문서분석은_기업공통과_사업장별_미충족_기업입력의_정의만_반환한다() {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		when(indicatorInputService.listActive("TNFD")).thenReturn(List.of(COMMON, SITE_SCOPED, DIAG, FILE));
+		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of());
+		when(evidenceReportQueryService.explanationsOf(3L, "TNFD"))
+				.thenReturn(Map.of(4L, Map.of(0L, new Explanation("NOT_MATERIAL", "설명 완료", null, null, null, null, NOW))));
+		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장")));
+		when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
+
+		var targets = service.openInputTargets(consultant, 3L, "TNFD", 10L);
+
+		assertThat(targets).extracting(ReportItemQueryService.AnalysisTarget::id).containsExactly(1L, 2L);
+		assertThat(targets).extracting(ReportItemQueryService.AnalysisTarget::siteScoped).containsExactly(false, true);
+		// 기존 사업장별 조회 계약과 비공개 근거 원문 접근 범위는 그대로 둔다.
+		assertThat(service.openSiteInputTargets(consultant, 3L, "TNFD", 10L))
+				.extracting(ReportItemQueryService.AnalysisTarget::id).containsExactly(2L);
+		verifyNoInteractions(materialAccess);
+	}
+
+	@Test
+	void 분석_정의_조회도_선택_기업의_사업장인지_먼저_검사한다() {
+		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
+		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(false);
+
+		assertThatThrownBy(() -> service.openInputTargets(consultant, 3L, "TNFD", 20L))
+				.isInstanceOfSatisfying(CustomException.class,
+						e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SITE_NOT_FOUND));
+		verifyNoInteractions(indicatorInputService, evidenceReportQueryService);
+	}
+
+	@Test
 	void 다른_사업장의_비공개_첨부는_선택한_사업장의_정상_근거_조회와_대응률을_막지_않는다() {
 		var consultant = new Actor(9L, MemberRole.CONSULTANT, null);
 		var privateA = new EvidenceItem(2L, 10L, "MANUAL", "기업 입력", "CORP_INPUT", "PREDICTED",

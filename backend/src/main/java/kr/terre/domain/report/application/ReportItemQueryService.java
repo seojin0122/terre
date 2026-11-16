@@ -214,11 +214,21 @@ public class ReportItemQueryService {
 	/** 문서 권한을 먼저 확인한 분석 서비스에 해당 사업장의 미충족 지표 정의만 넘긴다. */
 	@Transactional(readOnly = true)
 	public List<AnalysisTarget> openSiteInputTargets(Actor actor, long orgId, String frameworkCode, long siteId) {
+		return openInputTargets(actor, orgId, frameworkCode, siteId).stream()
+				.filter(AnalysisTarget::siteScoped).toList();
+	}
+
+	/**
+	 * 문서 권한을 확인한 분석 서비스에 미충족 기업 입력 항목의 정의만 넘긴다.
+	 * 분석은 기업 공통 항목도 포함하지만, 근거 원문 조회나 컨설턴트 승인 권한을 넓히지는 않는다.
+	 */
+	@Transactional(readOnly = true)
+	public List<AnalysisTarget> openInputTargets(Actor actor, long orgId, String frameworkCode, long siteId) {
 		if (!frameworkService.exists(frameworkCode)) throw new CustomException(ErrorCode.FRAMEWORK_NOT_FOUND);
 		if (!siteAccess.belongsToOrg(siteId, orgId)) throw new CustomException(ErrorCode.SITE_NOT_FOUND);
 		return composeItems(actor, orgId, frameworkCode, siteId).stream()
-				.filter(item -> item.siteScoped() && "corp".equals(item.rule()) && item.status() == Status.OPEN)
-				.map(item -> new AnalysisTarget(item.indicatorId(), item.code(), item.name(), item.disclosureName(), item.inputType(), true))
+				.filter(item -> "corp".equals(item.rule()) && item.status() == Status.OPEN)
+				.map(item -> new AnalysisTarget(item.indicatorId(), item.code(), item.name(), item.disclosureName(), item.inputType(), item.siteScoped()))
 				.toList();
 	}
 

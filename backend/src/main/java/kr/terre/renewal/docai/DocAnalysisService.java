@@ -190,7 +190,7 @@ public class DocAnalysisService {
             if (selections.frameworks(actor.toNative(), head.orgId()).stream().noneMatch(f -> f.code().equals(framework))) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "이 기업에서 선택한 공시 기준을 골라 주세요");
             }
-            var available = reports.openSiteInputTargets(actor.toNative(), head.orgId(), framework, head.siteId());
+            var available = reports.openInputTargets(actor.toNative(), head.orgId(), framework, head.siteId());
             if (want.isEmpty()) return available;
             var selected = available.stream().filter(r -> want.contains(r.id())).toList();
             if (selected.size() != want.size()) {
