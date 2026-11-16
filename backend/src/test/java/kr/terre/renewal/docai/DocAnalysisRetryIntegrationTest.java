@@ -231,6 +231,63 @@ class DocAnalysisRetryIntegrationTest {
         verify(screening, times(1)).render(anyString(), anyString(), anyInt(), anyInt());
     }
 
+    @Test void consultantCanAnalyzeOpenCompanyWideTnfdButCannotApproveItOrOverwriteCompanyInput() throws Exception {
+        assignments();
+        // 운영 TNFD처럼 사업장별 기업 입력 항목이 없어도 공통 미충족 항목을 분석할 수 있어야 한다.
+        db.update("UPDATE indicator SET site_scoped=false,code='TNFD-GovernanceA-1',name='이사회 감독' WHERE id=9101");
+        db.update("""
+                INSERT INTO indicator(id,framework_code,code,name,evidence_rule,sort,active,site_scoped,input_type) VALUES
+                (9102,'TNFD','TNFD-GovernanceB-1','이미 입력한 경영진 역할','corp',991,true,false,'text'),
+                (9103,'TNFD','TNFD-TestAuto','자동 판정','diag',992,true,false,'auto')
+                """);
+        mvc.perform(put(API + "/evidence/indicators/9102").with(user(1000, "CORP"))
+                        .contentType("application/json").content("{\"valueText\":\"기업이 직접 작성한 역할\"}"))
+                .andExpect(status().isOk());
+        String existingInput = db.queryForObject("SELECT to_jsonb(e)::text FROM evidence e WHERE org_id=100 AND indicator_id=9102", String.class);
+        var allowed = document(100, 1, "DOCUMENT", "company-common");
+        var unshared = document(100, 1, "DOCUMENT", "company-common-private");
+        share(allowed, 10L).andExpect(status().isOk());
+        var consultant = user(1001, "CONSULTANT");
+        mvc.perform(get(analysis(allowed) + "/analysis-targets").param("framework", "TNFD").with(consultant))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(9101));
+        mvc.perform(get(analysis(unshared) + "/analysis-targets").param("framework", "TNFD").with(consultant))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(analysis(allowed) + "/analysis-targets").param("framework", "TNFD").with(user(1002, "CONSULTANT")))
+                .andExpect(status().isNotFound());
+        for (long rejectedId : List.of(9102L, 9103L)) {
+            mvc.perform(post(analysis(allowed) + "/analyses").with(consultant).contentType("application/json")
+                            .content("{\"framework\":\"TNFD\",\"indicatorIds\":[" + rejectedId + "],\"fileId\":" + allowed.file() + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(analysis(allowed) + "/analysis-targets").param("framework", "GRI101").with(consultant))
+                .andExpect(status().isBadRequest());
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis", Integer.class)).isZero();
+        verify(screening, never()).unit(anyMap());
+
+        inspection("company-common");
+        request(allowed, allowed.file(), 1001, "CONSULTANT").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.indicators[0].siteScoped").value(false));
+        long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, allowed.material());
+        when(screening.unit(anyMap())).thenReturn(json.readTree("""
+                {"status":"DONE","candidates":[{"indicatorId":9101,"page":1,"quote":"공통 이사회 감독 설명","statementKind":"DOCUMENTED","checkState":"TEXT_MATCHED"}]}
+                """));
+        worker().tick(); worker().tick(); worker().tick();
+        mvc.perform(get(API + "/analyses/" + id).with(consultant)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.brief.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.candidates[0].quote").value("공통 이사회 감독 설명"));
+        // 분석·검토 권한은 늘려도 기업 공통 근거를 대신 승인·저장하는 권한은 늘리지 않는다.
+        mvc.perform(post(API + "/analyses/" + id + "/candidates/0/approve").with(consultant))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CANDIDATE_APPROVAL_BLOCKED"));
+        assertThat(db.queryForObject("SELECT to_jsonb(e)::text FROM evidence e WHERE org_id=100 AND indicator_id=9102", String.class))
+                .isEqualTo(existingInput);
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence WHERE org_id=100 AND indicator_id=9101", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_evidence_source", Integer.class)).isZero();
+        assertThat(repo.candidates(id)).allMatch(c -> c.approvedAt() == null);
+        share(allowed, null).andExpect(status().isOk());
+        mvc.perform(get(API + "/analyses/" + id).with(consultant)).andExpect(status().isNotFound());
+    }
+
     @Test void consultantCannotListOrAnalyzeSharedImagesEvenWhenIncludingImages() throws Exception {
         assignments();
         var image = document(100, 1, "DOCUMENT", "shared-image");

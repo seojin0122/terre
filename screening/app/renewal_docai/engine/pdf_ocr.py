@@ -78,8 +78,15 @@ class OcrResponse(StrictModel):
 def paddle_engine():
     from paddleocr import PaddleOCR
 
+    device = os.getenv("OCR_DEVICE", "gpu:0")
+    cpu_options = {}
+    if device == "cpu":
+        threads = int(os.getenv("OCR_CPU_THREADS", "2"))
+        if not 1 <= threads <= 8:
+            raise ValueError("OCR_CPU_THREADS must be between 1 and 8")
+        cpu_options["cpu_threads"] = threads
     return PaddleOCR(
-        device=os.getenv("OCR_DEVICE", "gpu:0"),
+        device=device,
         text_detection_model_name="PP-OCRv5_server_det",
         text_recognition_model_name="korean_PP-OCRv5_mobile_rec",
         use_doc_orientation_classify=False,
@@ -87,6 +94,7 @@ def paddle_engine():
         use_textline_orientation=False,
         text_det_limit_side_len=MAX_DETECTION_SIDE,
         text_det_limit_type="max",
+        **cpu_options,
     )
 
 

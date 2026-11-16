@@ -547,6 +547,38 @@ test('컨설턴트는 보고서의 승인 출처를 공유 문서에서 열고 �
   assert.ok(!text(h.tree).includes('분석 이력'));
 });
 
+test('컨설턴트는 기업의 TNFD 미충족 항목으로 공유 문서 분석을 요청한다', async () => {
+  const h = harness(components.RequestModal, { source: source(), framework: 'TNFD' }, { me: consultant });
+  h.reply('/materials/21/analysis-frameworks', [{ code: 'TNFD' }]);
+  h.reply('/materials/21/pages-info?fileId=31', { pageCount: 2, textPages: 2, scanPages: 0, errorCode: null });
+  await h.settle();
+  h.reply('/materials/21/analysis-targets?framework=TNFD', [{ id: 10, code: 'TNFD-RIMB-1', name: '기업 전체 관리 절차' }]);
+  await h.settle();
+  assert.match(text(h.tree), /기업 전체 관리 절차/);
+  assert.equal(h.button('분석 맡기기').props.disabled, false);
+  const pending = h.button('분석 맡기기').props.onClick();
+  assert.deepEqual(h.requests.find(r => r.method === 'post').body, { framework: 'TNFD', indicatorIds: null, fileId: 31 });
+  h.reply('/materials/21/analyses', { brief: run({ status: 'QUEUED' }) });
+  await pending; await h.settle();
+  assert.deepEqual(h.navigations, ['/analyses/401']);
+});
+
+test('컨설턴트의 TNFD 기업 전체 후보는 조회하되 기업 공통 근거를 직접 승인하지 않는다', async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+  h.reply('/analyses/401', {
+    brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 2, pagesFailed: 0 }),
+    candidates: [{ ordinal: 0, indicatorId: 10, page: 1, quote: '관련 부서 협의체가 이행 현황을 검토했다', statementKind: 'DOCUMENTED',
+      source: 'TEXT', checkState: 'TEXT_MATCHED', reviewNotes: [], measurements: [], ranges: [], regions: [], dismissed: false }],
+    indicators: [{ id: 10, code: 'TNFD-RIMB-1', name: '기업 전체 관리 절차', inputType: 'text', siteScoped: false }],
+    pages: [{ page: 1, kind: 'TEXT', ai: 'DONE', ocr: 'NONE' }], units: [],
+  });
+  await h.settle();
+  assert.match(text(h.tree), /관련 부서 협의체가 이행 현황을 검토했다/);
+  assert.match(text(h.tree), /기업 전체 항목은 기업 담당자가 원문을 확인한 뒤 보고서에서 근거를 입력해야 합니다/);
+  assert.ok(!nodes(h.tree).some(n => n.type === 'button' && ['공시 근거 승인', '근거 채우기'].includes(text(n))));
+  assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+});
+
 test('숫자만 OCR과 일치한 후보는 컨설턴트가 승인할 수 없다', async () => {
   const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
   h.reply('/analyses/401', {
