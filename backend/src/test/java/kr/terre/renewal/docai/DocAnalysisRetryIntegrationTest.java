@@ -288,7 +288,7 @@ class DocAnalysisRetryIntegrationTest {
         mvc.perform(get(API + "/analyses/" + id).with(consultant)).andExpect(status().isNotFound());
     }
 
-    @Test void consultantCannotListOrAnalyzeSharedImagesEvenWhenIncludingImages() throws Exception {
+    @Test void consultantCanAnalyzeOnlyAssignedSharedCurrentImagesWithAFramework() throws Exception {
         assignments();
         var image = document(100, 1, "DOCUMENT", "shared-image");
         var pdf = document(100, 1, "DOCUMENT", "shared-pdf");
@@ -302,16 +302,20 @@ class DocAnalysisRetryIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[?(@.fileId == " + image.file() + ")].mime")
                         .value(org.hamcrest.Matchers.hasItem("image/png")));
-        // 같은 옵션을 직접 보내도 컨설턴트의 기존 공유 PDF 범위를 넓히지 않는다.
+        // 파일 형식만 넓히며 기존 담당 프로젝트·현재 공유 판 권한은 그대로 적용한다.
         mvc.perform(get(API + "/doc-sources").param("siteId", "1").param("includeImages", "true")
                         .with(user(1001, "CONSULTANT")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].fileId").value(pdf.file()))
-                .andExpect(jsonPath("$[0].mime").value("application/pdf"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.fileId == " + image.file() + ")].mime")
+                        .value(org.hamcrest.Matchers.hasItem("image/png")));
         mvc.perform(post(analysis(image) + "/analyses").with(user(1001, "CONSULTANT"))
                         .contentType("application/json").content("{\"fileId\":" + image.file() + "}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNSUPPORTED"));
+                .andExpect(status().isBadRequest());
         assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE file_id=?", Integer.class, image.file())).isZero();
+        request(image, image.file(), 1002, "CONSULTANT").andExpect(status().isNotFound());
+        request(image, image.file(), 1001, "CONSULTANT").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.brief.framework").value("TNFD"));
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE file_id=?", Integer.class, image.file())).isOne();
         verify(screening, never()).inspect(anyString(), anyString());
         verify(screening, never()).unit(anyMap());
         verify(screening, never()).ocr(anyString(), anyString(), anyInt());
@@ -370,6 +374,140 @@ class DocAnalysisRetryIntegrationTest {
         mvc.perform(get(API + "/site-materials/files/" + old.file() + "/content").with(c)).andExpect(status().isNotFound());
         mvc.perform(get(API + "/analyses/" + id).with(c)).andExpect(status().isNotFound());
         mvc.perform(get(analysis(old) + "/analyses").with(c)).andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
+    @Test void imageEvidenceWaitsForOcrThenCreatesVerifiedCandidatesWithoutChangingLegacyHistory() {
+        assignments();
+        var d = imageDocument("image-evidence", "image/jpeg");
+        long legacy = service.request(CORP, d.material(), new DocAnalysisService.RequestBody(null, null, d.file())).brief().id();
+        var oldJob = ocr.claim(true).orElseThrow();
+        ocr.complete(oldJob.id(), new DocOcrService.Result(oldJob.lease(), true, imageBlocks(), null, 1));
+        String oldRow = db.queryForObject("SELECT to_jsonb(a)::text FROM rnw_doc_analysis a WHERE id=?", String.class, legacy);
+        String oldOcr = repo.ocrBlocks(legacy, 1).orElseThrow();
+
+        var request = new DocAnalysisService.RequestBody("TNFD", List.of(9101L), d.file());
+        long id = service.request(CORP, d.material(), request).brief().id();
+        assertThat(id).isNotEqualTo(legacy);
+        assertThat(service.request(CORP, d.material(), request).brief().id()).isEqualTo(id);
+        assertThat(repo.run(id).orElseThrow().analyzerVersion()).endsWith(":image-evidence-v2");
+        var v2 = repo.run(id).orElseThrow();
+        String hash = db.queryForObject("SELECT defs_hash FROM rnw_doc_analysis WHERE id=?", String.class, id);
+        long v1 = repo.insertRun(100, 1, d.material(), d.file(), v2.fileSha256(), "TNFD", v2.indicatorDefs(), hash,
+                v2.analyzerVersion().replace(":image-evidence-v2", ":image-evidence-v1"), 1000);
+        db.update("UPDATE rnw_doc_analysis SET status='NO_EVIDENCE',phase='DONE',finished_at=now() WHERE id=?", v1);
+        String v1Row = db.queryForObject("SELECT to_jsonb(a)::text FROM rnw_doc_analysis a WHERE id=?", String.class, v1);
+        assertThat(service.request(CORP, d.material(), request).brief().id()).isEqualTo(id);
+        imageInspection(d, "image/jpeg");
+        var w = withoutOcr(); w.tick(); w.tick();
+        assertThat(repo.run(id).orElseThrow().status()).isEqualTo("RUNNING");
+        verify(screening, never()).unit(anyMap());
+        assertThat(repo.claimOcr(UUID.randomUUID(), 600, false)).isEmpty(); // old worker must not claim a TNFD image
+        var imageJob = ocr.claim(true).orElseThrow();
+        assertThat(imageJob.mime()).isEqualTo("image/jpeg");
+        ocr.complete(imageJob.id(), new DocOcrService.Result(imageJob.lease(), true, imageBlocks(), null, 1));
+        when(screening.unit(anyMap())).thenReturn(json.readTree("""
+                {"status":"DONE","candidates":[{"indicatorId":9101,"page":1,"quote":"실제 원문 근거","valueText":"실제 원문 근거","statementKind":"DOCUMENTED","source":"IMAGE","checkState":"IMAGE_ONLY","measurements":[],"ranges":[],"regions":[],"reviewNotes":[]}],"usage":{}}
+                """));
+        when(screening.ocrCheck(anyMap())).thenReturn(json.readTree("""
+                {"results":[{"ordinal":0,"checkState":"OCR_MATCHED","regions":[[0.1,0.2,0.8,0.3]],"reviewNotes":[]}]}
+                """));
+        due(id); w.tick(); ocr.apply(id, 1); w.tick();
+        verify(screening).unit(argThat(body -> "image/jpeg".equals(body.get("mime")) && imageBlocks().equals(body.get("ocrBlocks"))));
+        assertThat(repo.run(id).orElseThrow().status()).isEqualTo("SUCCEEDED");
+        assertThat(repo.candidates(id)).hasSize(1);
+        assertThat(repo.candidates(id).get(0).checkState()).isEqualTo("OCR_MATCHED");
+        assertThat(repo.candidates(id).get(0).approvedAt()).isNull();
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT to_jsonb(a)::text FROM rnw_doc_analysis a WHERE id=?", String.class, legacy)).isEqualTo(oldRow);
+        assertThat(repo.ocrBlocks(legacy, 1)).contains(oldOcr);
+        assertThat(db.queryForObject("SELECT to_jsonb(a)::text FROM rnw_doc_analysis a WHERE id=?", String.class, v1)).isEqualTo(v1Row);
+        assertThat(service.detail(CORP, legacy).imageBlocks()).isEqualTo(imageBlocks());
+        when(screening.render(anyString(), anyString(), eq(1), eq(1600), eq("image/jpeg"))).thenReturn(new byte[]{1, 2});
+        assertThat(service.page(CORP, id, 1)).containsExactly((byte)1, (byte)2);
+    }
+
+    @Test void failedImageOcrCanRetryWithoutReplacingItsRunOrExistingHistory() {
+        assignments(); var d = imageDocument("image-retry", "image/png");
+        long id = service.request(CORP, d.material(), new DocAnalysisService.RequestBody("TNFD", List.of(9101L), d.file())).brief().id();
+        imageInspection(d, "image/png"); var w = withoutOcr(); w.tick();
+        var job = ocr.claim(true).orElseThrow();
+        ocr.complete(job.id(), new DocOcrService.Result(job.lease(), false, null, "OCR_UNAVAILABLE", 1));
+        w.tick(); w.tick();
+        assertThat(repo.run(id).orElseThrow().status()).isEqualTo("FAILED");
+        verify(screening, never()).unit(anyMap());
+        service.retry(CORP, id);
+        assertThat(repo.run(id).orElseThrow().status()).isEqualTo("QUEUED");
+        assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE analysis_id=?", String.class, id)).isEqualTo("QUEUED");
+        var retried = ocr.claim(true).orElseThrow();
+        assertThat(retried.id()).isEqualTo(job.id());
+        ocr.complete(retried.id(), new DocOcrService.Result(retried.lease(), true, json.readTree("[]"), null, 1));
+        when(screening.unit(anyMap())).thenReturn(json.readTree("{\"status\":\"NO_EVIDENCE\",\"candidates\":[]}"));
+        w.tick(); w.tick();
+        assertThat(repo.run(id).orElseThrow().status()).isEqualTo("NO_EVIDENCE");
+        assertThat(repo.run(id).orElseThrow().attempts()).isEqualTo(2);
+    }
+
+    @Test void approvedSharedImageEvidenceRemainsVisibleOnlyToTheAssignedConsultant() throws Exception {
+        assignments(); var d = imageDocument("image-approval", "image/png"); share(d, 10L).andExpect(status().isOk());
+        var consultant = new Actor(1001, "CONSULTANT", null, "FREE", "assigned@example.invalid", "담당 컨설턴트", false);
+        long id = service.request(consultant, d.material(), new DocAnalysisService.RequestBody("TNFD", List.of(9101L), d.file())).brief().id();
+        UUID lease = UUID.randomUUID(); assertThat(repo.claim(lease, 900)).contains(id);
+        assertThat(repo.saveInspection(id, lease, 1, 0, 1,
+                List.of(new DocAnalysisRepository.Page(1,"SCAN",0,1,"WAIT","DONE",null)), List.of(new int[]{0,1,1}))).isTrue();
+        assertThat(repo.saveUnit(id, lease, 0, "DONE", null, "{}", 1,
+                List.of(new DocAnalysisRepository.NewCandidate(9101,1,"확인된 이미지 원문",null,"확인된 이미지 원문","DOCUMENTED",null,null,
+                        "[]","[]","IMAGE","OCR_MATCHED","[[0.1,0.2,0.8,0.3]]","[]")),0,0,0,"DONE",null)).isTrue();
+        repo.finish(id, lease, "SUCCEEDED", null);
+        service.approve(consultant, id, 0);
+        assertThat(repo.candidates(id).get(0).approvedAt()).isNotNull();
+        assertThat(db.queryForMap("""
+                SELECT e.value_text,u.mime,s.material_file_id,s.page_ref FROM evidence e JOIN upload u ON u.id=e.upload_id
+                JOIN rnw_evidence_source s ON s.upload_id=u.id WHERE e.indicator_id=9101
+                """)).containsEntry("value_text", "확인된 이미지 원문").containsEntry("mime", "image/png")
+                .containsEntry("material_file_id", d.file()).containsEntry("page_ref", "1쪽");
+        mvc.perform(get(API + "/reports/summary").param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                        .with(user(1001, "CONSULTANT"))).andExpect(status().isOk());
+        mvc.perform(get(API + "/reports/summary").param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                        .with(user(1002, "CONSULTANT"))).andExpect(status().isForbidden());
+        share(d, null).andExpect(status().isOk());
+        mvc.perform(get(API + "/reports/summary").param("framework", "TNFD").param("scopeSiteId", "1").param("orgId", "100")
+                        .with(user(1001, "CONSULTANT"))).andExpect(status().isForbidden());
+    }
+
+    @Test void revokedImageOcrBeforeAnyCandidatesOnlyResumesAfterExplicitAuthorizedRequest() throws Exception {
+        assignments(); var d = imageDocument("image-share", "image/png"); share(d, 10L).andExpect(status().isOk());
+        var consultant = new Actor(1001, "CONSULTANT", null, "FREE", "assigned@example.invalid", "담당 컨설턴트", false);
+        var req = new DocAnalysisService.RequestBody("TNFD", List.of(9101L), d.file());
+        long id = service.request(consultant, d.material(), req).brief().id();
+        imageInspection(d, "image/png"); withoutOcr().tick();
+        var job = ocr.claim(true).orElseThrow();
+        share(d, null).andExpect(status().isOk());
+        assertThat(repo.ocrSource(job.id(), UUID.fromString(job.lease()))).isEmpty();
+        assertThatThrownBy(() -> ocr.complete(job.id(), new DocOcrService.Result(job.lease(), false, null, "DOCUMENT_ACCESS_REVOKED", 1)))
+                .isInstanceOf(RuntimeException.class);
+        withoutOcr().tick();
+        assertThat(repo.run(id).orElseThrow().errorCode()).isEqualTo("DOCUMENT_ACCESS_REVOKED");
+        assertThatThrownBy(() -> service.request(consultant, d.material(), req)).isInstanceOf(RuntimeException.class);
+        share(d, 10L).andExpect(status().isOk());
+        assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE id=?", String.class, job.id())).isEqualTo("FAILED");
+        assertThat(service.request(consultant, d.material(), req).brief().id()).isEqualTo(id);
+        assertThat(db.queryForObject("SELECT status FROM rnw_doc_ocr_job WHERE id=?", String.class, job.id())).isEqualTo("QUEUED");
+        assertThat(repo.candidates(id)).isEmpty();
+    }
+
+    private Document imageDocument(String name, String mime) {
+        var d = document(100, 1, "DOCUMENT", name);
+        String filename = name + ("image/jpeg".equals(mime) ? ".jpg" : ".png");
+        db.update("UPDATE rnw_material_file SET file_name=?,mime=?,storage_path=? WHERE id=?", filename, mime, filename, d.file());
+        return d;
+    }
+
+    private tools.jackson.databind.JsonNode imageBlocks() {
+        return json.readTree("[{\"text\":\"실제 원문 근거\",\"region\":[0.1,0.2,0.8,0.3],\"confidence\":0.98}]");
+    }
+
+    private void imageInspection(Document d, String mime) {
+        when(screening.inspect(anyString(), eq("a".repeat(64)), eq(mime))).thenReturn(json.readTree("{\"pageCount\":1,\"pages\":[{\"page\":1,\"kind\":\"SCAN\",\"chars\":0,\"images\":1}]}"));
     }
 
     void due(long id) { db.update("UPDATE rnw_doc_analysis SET next_retry_at=now()-interval '1 second' WHERE id=?", id); }

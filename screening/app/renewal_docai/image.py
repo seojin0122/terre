@@ -14,6 +14,13 @@ MAX_BYTES = 30 * 1024 * 1024
 MAX_PIXELS = 25_000_000
 
 
+def inspect_image(path: Path, mime: str, expected_sha: str | None):
+    """이미지는 원본을 바꾸지 않고 방향·형식·지문·한도를 확인한 한 쪽 문서로 취급한다."""
+    with upright_image(path, mime, expected_sha, 1600) as (_, sha):
+        return {"sha256": sha, "sizeBytes": path.stat().st_size, "pageCount": 1,
+                "pages": [{"page": 1, "chars": 0, "images": 1, "kind": "SCAN"}]}
+
+
 @contextmanager
 def upright_image(path: Path, mime: str, expected_sha: str | None, max_side: int):
     try:

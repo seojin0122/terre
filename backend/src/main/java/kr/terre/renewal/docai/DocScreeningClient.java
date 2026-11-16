@@ -59,12 +59,21 @@ public class DocScreeningClient {
         return post("/renewal-doc/inspect", Map.of("filePath", rel, "expectedSha256", sha), SHORT_TIMEOUT);
     }
 
+    public JsonNode inspect(String rel, String sha, String mime) {
+        return post("/renewal-doc/inspect", Map.of("filePath", rel, "expectedSha256", sha, "mime", mime), SHORT_TIMEOUT);
+    }
+
     public JsonNode unit(Map<String, Object> body) {
         return post("/renewal-doc/unit", body, UNIT_TIMEOUT);
     }
 
     public JsonNode ocrCheck(Map<String, Object> body) {
         return post("/renewal-doc/ocr-check", body, SHORT_TIMEOUT);
+    }
+
+    /** 과거 결과의 표시용 위치만 계산한다. 장애가 상세 화면을 오래 붙잡지 않도록 짧게 기다린다. */
+    public JsonNode ocrDisplayRegions(Map<String, Object> body) {
+        return post("/renewal-doc/ocr-check", body, Duration.ofSeconds(3));
     }
 
     public JsonNode ocr(String key, String sha, int page) {

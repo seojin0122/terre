@@ -106,6 +106,17 @@ public class DocAnalysisRepository {
         return db.query(RUN_SELECT + " WHERE a.id = ?", DocAnalysisRepository::run, id).stream().findFirst();
     }
 
+    /** 확장자가 아닌 등록 때 확인한 실제 형식으로 이미지 분석·미리보기 경로를 고른다. */
+    public String sourceMime(long id) {
+        return db.query("SELECT f.mime FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id=a.file_id WHERE a.id=?",
+                (rs, i) -> rs.getString(1), id).stream().findFirst().orElse("application/pdf");
+    }
+
+    /** 이미지의 글자 읽기가 끝나기를 기다리는 동안 다른 분석에도 차례를 준다. */
+    public void waitForOcr(long id, UUID token) {
+        db.update("UPDATE rnw_doc_analysis SET lease_until=now(),next_retry_at=now()+interval '3 seconds' WHERE id=? AND lease_token=? AND lease_until>now() AND status='RUNNING'", id, token);
+    }
+
     Optional<Run> lockRun(long id) {
         return db.query(RUN_SELECT + " WHERE a.id = ? FOR UPDATE OF a", DocAnalysisRepository::run, id).stream().findFirst();
     }
@@ -162,13 +173,27 @@ public class DocAnalysisRepository {
         return id;
     }
 
-    /** 기업의 진행 중 작업과, 끝났지만 알림을 아직 보지 않은 최근 작업 */
+    /** AI 처리뿐 아니라 OCR·인용 대조가 남은 작업도 완료 알림 정리 대상에서 제외한다. */
+    private static final String NOTIFICATION_BUSY = """
+            (a.status IN ('QUEUED', 'RUNNING')
+             OR EXISTS (SELECT 1 FROM rnw_doc_ocr_job j WHERE j.analysis_id = a.id AND j.status IN ('QUEUED', 'RUNNING'))
+             OR EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c WHERE c.analysis_id = a.id
+                         AND c.dismissed_at IS NULL AND c.check_state = 'IMAGE_ONLY'))
+            """;
+
+    /** 진행 중 작업을 먼저 보이고, 읽음 처리한 완료 알림은 다시 표시하지 않는다. 지난 분석은 ofMaterial에 남는다. */
     public List<Run> active(long orgId) {
-        return db.query(RUN_SELECT + """
-                 WHERE a.org_id = ? AND m.archived_at IS NULL AND (a.status IN ('QUEUED', 'RUNNING')
-                    OR (a.seen_at IS NULL AND a.finished_at > now() - interval '3 days')
-                    OR a.finished_at > now() - interval '1 day')
-                 ORDER BY a.created_at DESC LIMIT 10""", DocAnalysisRepository::run, orgId);
+        return db.query(RUN_SELECT + " WHERE a.org_id = ? AND m.archived_at IS NULL AND (" + NOTIFICATION_BUSY
+                + " OR (a.seen_at IS NULL AND a.finished_at > now() - interval '3 days'))"
+                + " ORDER BY CASE WHEN " + NOTIFICATION_BUSY + " THEN 0 ELSE 1 END, a.created_at DESC LIMIT 10",
+                DocAnalysisRepository::run, orgId);
+    }
+
+    /** 현재 기업의 완료 알림만 한 번에 읽음 처리한다. 분석·후보·원본·진행 중 작업은 지우지 않는다. */
+    public int clearFinishedNotifications(long orgId) {
+        return db.update("UPDATE rnw_doc_analysis a SET seen_at = now() WHERE a.org_id = ?"
+                + " AND a.seen_at IS NULL AND a.finished_at > now() - interval '3 days' AND NOT " + NOTIFICATION_BUSY
+                + " AND EXISTS (SELECT 1 FROM rnw_material m WHERE m.id = a.material_id AND m.archived_at IS NULL)", orgId);
     }
 
     public List<Run> ofMaterial(long materialId) {
@@ -193,7 +218,7 @@ public class DocAnalysisRepository {
         return sources(orgId, siteId, consultantId, false);
     }
 
-    private List<Source> sources(long orgId, Long siteId, Long consultantId, boolean includeImages) {
+    List<Source> sources(long orgId, Long siteId, Long consultantId, boolean includeImages) {
         return db.query("""
                 SELECT m.id, m.site_id, s.name, m.kind, r.report_year, f.id AS file_id, f.file_name, f.size_bytes, f.sha256,
                        f.storage_path, m.created_at::text AS created_at,
@@ -211,12 +236,13 @@ public class DocAnalysisRepository {
                   ) last ON true
                  WHERE m.org_id = ? AND m.archived_at IS NULL AND m.kind IN ('DOCUMENT', 'POST_EIA')
                    AND (?::bigint IS NULL OR m.site_id = ?)
-                   AND (?::bigint IS NULL OR f.mime = 'application/pdf')
+                   AND (?::bigint IS NULL OR f.mime = 'application/pdf'
+                        OR (? AND m.kind = 'DOCUMENT' AND f.mime IN ('image/jpeg','image/png')))
                  ORDER BY m.created_at DESC""",
                 (rs, i) -> new Source(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), (Integer) rs.getObject(5),
                         rs.getLong(6), rs.getString(7), rs.getLong(8), rs.getString(9), rs.getString(10), rs.getString(11),
                         (Long) rs.getObject(12), rs.getString(13), rs.getString(14), rs.getLong(15), rs.getString(16)),
-                includeImages && consultantId == null, consultantId, consultantId, orgId, siteId, siteId, consultantId);
+                includeImages, consultantId, consultantId, orgId, siteId, siteId, consultantId, includeImages);
     }
 
     // ── 작업자 ─────────────────────────────────────────────
@@ -443,7 +469,8 @@ public class DocAnalysisRepository {
     }
 
     public void seen(long id) {
-        db.update("UPDATE rnw_doc_analysis SET seen_at = now() WHERE id = ? AND finished_at IS NOT NULL AND seen_at IS NULL", id);
+        db.update("UPDATE rnw_doc_analysis a SET seen_at = now() WHERE a.id = ? AND a.finished_at IS NOT NULL"
+                + " AND a.seen_at IS NULL AND NOT " + NOTIFICATION_BUSY, id);
     }
 
     // ── OCR 작업 ───────────────────────────────────────────
@@ -451,6 +478,12 @@ public class DocAnalysisRepository {
     public void enqueueOcr(long id, int page) {
         int n = db.update("INSERT INTO rnw_doc_ocr_job (analysis_id, page) VALUES (?, ?) ON CONFLICT DO NOTHING", id, page);
         if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED' WHERE analysis_id = ? AND page = ?", id, page);
+    }
+
+    /** 새 이미지 근거 분석의 재시도는 실패한 글자 읽기만 다시 큐에 넣는다. 예전 완료 결과는 보존한다. */
+    public void retryFailedImageOcr(long id) {
+        int n = db.update("UPDATE rnw_doc_ocr_job SET status='QUEUED',attempts=0,lease_token=NULL,lease_until=NULL,blocks=NULL,error_code=NULL,finished_at=NULL WHERE analysis_id=? AND status='FAILED'", id);
+        if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state='QUEUED' WHERE analysis_id=? AND ocr_state='FAILED'", id);
     }
 
     /** 재공유 뒤 같은 분석을 명시적으로 요청했을 때만, 권한 회수로 끝난 OCR의 미승인 후보를 다시 대조한다. */
@@ -464,10 +497,14 @@ public class DocAnalysisRepository {
                        SET status = 'QUEUED', attempts = 0, lease_token = NULL, lease_until = NULL,
                            blocks = NULL, error_code = NULL, ms = NULL, finished_at = NULL
                      WHERE j.analysis_id = ? AND j.status = 'FAILED' AND j.error_code = 'DOCUMENT_ACCESS_REVOKED'
-                       AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
+                       AND (EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
                                     WHERE c.analysis_id = j.analysis_id AND c.page = j.page
                                       AND c.source = 'IMAGE' AND c.check_state = 'OCR_FAILED'
                                       AND c.approved_at IS NULL AND c.dismissed_at IS NULL)
+                            OR EXISTS (SELECT 1 FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id=a.file_id
+                                        WHERE a.id=j.analysis_id AND a.framework <> 'OCR'
+                                          AND f.mime IN ('image/jpeg','image/png')
+                                          AND NOT EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c WHERE c.analysis_id=a.id)))
                     RETURNING j.page""", (rs, i) -> rs.getInt(1), id);
             for (int page : pages) {
                 db.update("""
@@ -522,8 +559,9 @@ public class DocAnalysisRepository {
                        attempts = attempts + 1
                  WHERE j.id = (SELECT q.id FROM rnw_doc_ocr_job q
                                  JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
+                                 JOIN rnw_material_file source ON source.id = a.file_id
                                 WHERE (q.status = 'QUEUED' OR (q.status = 'RUNNING' AND q.lease_until < now())) AND q.attempts < ?
-                                  AND m.archived_at IS NULL AND (? OR a.framework <> 'OCR')
+                                  AND m.archived_at IS NULL AND (? OR source.mime NOT IN ('image/jpeg','image/png'))
                                 ORDER BY q.created_at LIMIT 1 FOR UPDATE OF a, q SKIP LOCKED)
                 RETURNING j.id, j.analysis_id, j.page
                 ), started AS (
@@ -570,7 +608,9 @@ public class DocAnalysisRepository {
             // 이미지 문서 숨김은 분석 행을 먼저 잠근다. 완료도 같은 순서로 잠가 결과를 되살리지 않는다.
             db.query("""
                     SELECT a.id FROM rnw_doc_ocr_job j JOIN rnw_doc_analysis a ON a.id = j.analysis_id
-                     WHERE j.id = ? AND j.lease_token = ? AND a.framework = 'OCR' FOR UPDATE OF a
+                    JOIN rnw_material_file source ON source.id = a.file_id
+                     WHERE j.id = ? AND j.lease_token = ?
+                       AND (a.framework = 'OCR' OR source.mime IN ('image/jpeg','image/png')) FOR UPDATE OF a
                     """, (rs, i) -> rs.getLong(1), jobId, lease);
             String state = accepted ? "DONE" : "FAILED";
             String savedError = allowed ? errorCode : "DOCUMENT_ACCESS_REVOKED";
@@ -578,8 +618,10 @@ public class DocAnalysisRepository {
                     UPDATE rnw_doc_ocr_job j SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?,
                            finished_at = now(), lease_until = now()
                       FROM rnw_doc_analysis a JOIN rnw_material m ON m.id = a.material_id
+                      JOIN rnw_material_file source ON source.id = a.file_id
                      WHERE j.id = ? AND j.lease_token = ? AND j.status = 'RUNNING' AND a.id = j.analysis_id
-                       AND (a.framework <> 'OCR' OR (j.lease_until > clock_timestamp() AND m.archived_at IS NULL))
+                       AND ((a.framework <> 'OCR' AND source.mime NOT IN ('image/jpeg','image/png'))
+                            OR (j.lease_until > clock_timestamp() AND m.archived_at IS NULL))
                     RETURNING j.analysis_id, j.page,
                               CASE WHEN jsonb_typeof(j.blocks) = 'array' THEN jsonb_array_length(j.blocks) ELSE 0 END
                     """, (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2), rs.getInt(3)}, state,

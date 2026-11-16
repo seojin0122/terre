@@ -115,15 +115,17 @@ public class DocAnalysisService {
         List<StoredFile> files = materials.storedFiles(head.currentRevisionId()).stream()
                 .filter(f -> MaterialKinds.ORIGINAL.equals(f.role()) && (f.fileName().toLowerCase().endsWith(".pdf")
                         || (MaterialKinds.DOCUMENT.equals(head.kind()) && UploadRules.isOcrImage(f.mime()))))
-                .filter(f -> !actor.isConsultant() || "application/pdf".equals(f.mime())).toList();
+                .filter(f -> !actor.isConsultant() || "application/pdf".equals(f.mime())
+                        || (MaterialKinds.DOCUMENT.equals(head.kind()) && UploadRules.isOcrImage(f.mime())))
+                .toList();
         StoredFile file = req.fileId() == null ? files.stream().findFirst().orElse(null)
                 : files.stream().filter(f -> f.id() == req.fileId()).findFirst().orElse(null);
         if (file == null) throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "분석할 수 있는 원본이 없습니다");
         String framework = req.framework() == null ? "" : req.framework().trim();
-        if (UploadRules.isOcrImage(file.mime())) {
-            if (!framework.isEmpty() || (req.indicatorIds() != null && !req.indicatorIds().isEmpty())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "이미지는 글자 읽기로 요청해 주세요");
-            }
+        // 예전 클라이언트의 글자 읽기 요청은 유지한다. 새 화면은 이미지도 공시 기준을 골라 분석한다.
+        if (UploadRules.isOcrImage(file.mime()) && framework.isEmpty() && !actor.isConsultant()) {
+            if (req.indicatorIds() != null && !req.indicatorIds().isEmpty())
+                throw new ApiException(HttpStatus.BAD_REQUEST, "공시 기준을 골라 주세요");
             var current = lockImageMaterial(head.id());
             if (!Objects.equals(head.currentRevisionId(), current.currentRevisionId())) {
                 throw new ApiException(HttpStatus.CONFLICT, "문서가 새 판으로 바뀌었습니다. 지금 판에서 다시 요청해 주세요");
@@ -155,8 +157,9 @@ public class DocAnalysisService {
         String defsJson = json.writeValueAsString(defs);
         String hash = sha256(framework + "\n" + defsJson
                 + (projectId == null ? "" : "\nconsultant:" + actor.userId() + ":" + projectId));
-        long id = repo.sameRun(file.id(), hash, version()).orElseGet(() -> repo.insertRun(head.orgId(), head.siteId(), head.id(),
-                file.id(), file.sha256(), framework, defsJson, hash, version(), actor.userId(), projectId));
+        String analyzerVersion = version() + (UploadRules.isOcrImage(file.mime()) ? ":image-evidence-v2" : "");
+        long id = repo.sameRun(file.id(), hash, analyzerVersion).orElseGet(() -> repo.insertRun(head.orgId(), head.siteId(), head.id(),
+                file.id(), file.sha256(), framework, defsJson, hash, analyzerVersion, actor.userId(), projectId));
         if (actor.isConsultant()) {
             repo.resumeRevoked(id);
             repo.resumeAccessRevokedOcr(id);
@@ -264,9 +267,11 @@ public class DocAnalysisService {
         }
         DocAnalysisViews.Detail detail = DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id),
                 repo.pendingOcr(id), imageBlocks, json);
+        detail = DocAnalysisDisplayRegions.project(detail, page -> repo.ocrBlocks(id, page), screening::ocrDisplayRegions, json);
         // 예전에 맡긴 사후조사 분석에는 지금 저장할 수 없는 항목(기업 공통 · 배출량)이 남아 있을 수 있다.
         // 결과는 바꾸지 않고, 화면이 근거 채우기를 막고 이유를 보이도록 항목에 표시만 붙인다
         if (MaterialKinds.POST_EIA.equals(run.materialKind())) markSaveBlocks(detail.indicators(), run.framework());
+        if (actor.isConsultant()) readable(actor, id);
         return detail;
     }
 
@@ -288,6 +293,13 @@ public class DocAnalysisService {
     public List<DocAnalysisViews.Brief> active(Actor actor) {
         if (!actor.isCorp() || actor.orgId() == null) return List.of();
         return briefs(repo.active(actor.orgId()));
+    }
+
+    /** 완료 알림을 정리해도 문서별 분석 이력과 근거는 유지한다. 기업 범위는 로그인한 계정에서만 얻는다. */
+    public int clearNotifications(Actor actor) {
+        MaterialAccess.requireCorp(actor);
+        if (actor.orgId() == null) throw missingDocument();
+        return repo.clearFinishedNotifications(actor.orgId());
     }
 
     public List<DocAnalysisViews.Brief> ofMaterial(Actor actor, long materialId) {
@@ -319,7 +331,10 @@ public class DocAnalysisService {
         if ("OCR".equals(run.framework())) {
             lockImageMaterial(run.materialId());
             repo.retryImageOcr(id);
-        } else repo.retry(id);
+        } else {
+            repo.retry(id);
+            if (UploadRules.isOcrImage(repo.sourceMime(id))) repo.retryFailedImageOcr(id);
+        }
         return detail(actor, id);
     }
 
@@ -411,7 +426,7 @@ public class DocAnalysisService {
             var allowed = materials.consultantDocumentsAtSite(actor.userId(), siteId);
             if (allowed.isEmpty()) return List.of();
             var revisions = allowed.stream().collect(Collectors.toMap(MaterialRepository.MaterialHead::id, MaterialRepository.MaterialHead::currentRevisionId));
-            sources = repo.sources(allowed.get(0).orgId(), siteId, actor.userId()).stream()
+            sources = repo.sources(allowed.get(0).orgId(), siteId, actor.userId(), includeImages).stream()
                     .filter(s -> Objects.equals(revisions.get(s.materialId()), s.revisionId())).toList();
         } else {
             if (!actor.isCorp() || actor.orgId() == null) return List.of();
@@ -437,7 +452,7 @@ public class DocAnalysisService {
     public PagesInfo pagesInfo(Actor actor, long materialId, Long fileId) {
         var head = requestable(actor, materialId);
         Long consultantId = actor.isConsultant() ? actor.userId() : null;
-        DocAnalysisRepository.Source s = repo.sources(head.orgId(), head.siteId(), consultantId).stream()
+        DocAnalysisRepository.Source s = repo.sources(head.orgId(), head.siteId(), consultantId, true).stream()
                 .filter(x -> x.materialId() == materialId && Objects.equals(head.currentRevisionId(), x.revisionId())
                         && (fileId == null || x.fileId() == fileId)).findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
@@ -445,7 +460,9 @@ public class DocAnalysisService {
         if (cached != null) return cached;
         PagesInfo info;
         try {
-            JsonNode r = screening.inspect(screening.relative(s.storagePath()), s.sha256());
+            JsonNode r = UploadRules.isOcrImage(s.mime())
+                    ? screening.inspect(screening.relative(s.storagePath()), s.sha256(), s.mime())
+                    : screening.inspect(screening.relative(s.storagePath()), s.sha256());
             int scan = 0, text = 0;
             for (JsonNode p : r.path("pages")) {
                 if ("SCAN".equals(p.path("kind").asString())) scan++; else text++;
@@ -471,9 +488,9 @@ public class DocAnalysisService {
         try {
             String rel = screening.relative(run.storagePath());
             byte[] image;
-            if ("OCR".equals(run.framework())) {
-                String mime = materials.storedFile(run.fileId()).map(StoredFile::mime)
-                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "원본 파일이 없습니다"));
+            String mime = materials.storedFile(run.fileId()).map(StoredFile::mime)
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "원본 파일이 없습니다"));
+            if (UploadRules.isOcrImage(mime)) {
                 image = screening.render(rel, run.fileSha256(), page, 1600, mime);
             } else {
                 image = screening.render(rel, run.fileSha256(), page, 1600);

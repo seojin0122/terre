@@ -3,6 +3,7 @@ package kr.terre.renewal.docai;
 import kr.terre.renewal.RenewalProperties;
 import kr.terre.renewal.docai.DocAnalysisRepository.Run;
 import kr.terre.renewal.docai.DocAnalysisRepository.Unit;
+import kr.terre.renewal.material.UploadRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -34,7 +35,7 @@ public class DocAnalysisWorker {
     /** 파일 전체 문제: 다시 해도 같으므로 실행을 끝낸다 */
     static final Set<String> FILE_ERRORS = Set.of("FILE_UNAVAILABLE", "EMPTY_FILE", "UNSUPPORTED_FILE", "INVALID_PDF", "ENCRYPTED_PDF",
             "DOCUMENT_LIMIT", "VISUAL_DOCUMENT_LIMIT", "VISUAL_PAGE_COUNT_MISMATCH", "VISUAL_RENDER_FAILED", "UNAPPLIED_REDACTION",
-            "SOURCE_CHANGED", "PAGE_NOT_FOUND", "INVALID_FILE", "ENCRYPTED", "TOO_LARGE", "TOO_MANY_PAGES", "NOT_FOUND");
+            "SOURCE_CHANGED", "PAGE_NOT_FOUND", "INVALID_FILE", "ENCRYPTED", "TOO_LARGE", "TOO_MANY_PAGES", "NOT_FOUND", "IMAGE_LIMIT", "INVALID_IMAGE");
     /** 설정 · 권한 문제: 단위마다 실패시키지 않고 실행을 멈춘다 */
     static final Set<String> RUN_ERRORS = Set.of("ANALYZER_NOT_CONFIGURED", "UPSTREAM_REJECTED");
 
@@ -111,7 +112,9 @@ public class DocAnalysisWorker {
     private void inspect(Run run, String rel, UUID token) {
         JsonNode r;
         try {
-            r = screening.inspect(rel, run.fileSha256());
+            String mime = repo.sourceMime(run.id());
+            r = UploadRules.isOcrImage(mime) ? screening.inspect(rel, run.fileSha256(), mime)
+                    : screening.inspect(rel, run.fileSha256());
         } catch (DocScreeningClient.ScreeningFailure f) {
             if (FILE_ERRORS.contains(f.code)) {
                 repo.fail(run.id(), token, "INVALID_FILE", f.code);
@@ -136,10 +139,26 @@ public class DocAnalysisWorker {
             units.add(new int[]{seq, first, Math.min(count, first + UNIT_PAGES - 1)});
         }
         if (!repo.saveInspection(run.id(), token, count, text, scan, pages, units)) return;   // 임대를 잃었다
+        if (UploadRules.isOcrImage(repo.sourceMime(run.id()))) repo.enqueueOcr(run.id(), 1);
         repo.release(run.id(), token);
     }
 
     private void process(Run run, String rel, Unit unit, UUID token) {
+        String mime = repo.sourceMime(run.id());
+        boolean image = UploadRules.isOcrImage(mime);
+        var imageOcr = image ? repo.ocrResult(run.id(), 1) : java.util.Optional.<DocAnalysisRepository.OcrResult>empty();
+        if (image && imageOcr.isEmpty()) {
+            var failed = repo.pages(run.id()).stream().filter(p -> p.page() == 1 && "FAILED".equals(p.ocrState())).findFirst();
+            if (failed.isPresent()) {
+                String code = failed.get().errorCode() == null ? "OCR_FAILED" : failed.get().errorCode();
+                if (repo.saveUnit(run.id(), token, unit.seq(), "FAILED", code, null, 0, List.of(), 0, 0, 0, "FAILED", code))
+                    repo.release(run.id(), token);
+            } else {
+                repo.enqueueOcr(run.id(), 1);
+                repo.waitForOcr(run.id(), token);
+            }
+            return;
+        }
         Map<Integer, DocAnalysisRepository.Page> byPage = new HashMap<>();
         repo.pages(run.id()).forEach(p -> byPage.put(p.page(), p));
         List<Map<String, Object>> pages = new ArrayList<>();
@@ -155,6 +174,10 @@ public class DocAnalysisWorker {
         body.put("siteName", run.siteName());
         body.put("documentKind", run.materialKind());
         body.put("framework", run.framework());
+        if (image) {
+            body.put("mime", mime);
+            body.put("ocrBlocks", json.readTree(imageOcr.orElseThrow().blocks()));
+        }
         if (unit.facts() != null) body.put("facts", json.readTree(unit.facts()));
         long t0 = System.currentTimeMillis();
         JsonNode r;
