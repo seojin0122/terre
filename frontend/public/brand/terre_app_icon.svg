@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Terre">
 <title>Terre</title>
-<rect width="1024" height="1024" rx="224" fill="#1E8E5A"/><g transform="translate(172.8 172.8) scale(2.65)"><g fill="#FFFFFF"><path fill-rule="evenodd" d="M128 12C76 12 34 51 34 103C34 146 72 184 128 244C184 184 222 146 222 103C222 51 180 12 128 12ZM84 151C64 127 69 99 91 81C115 63 148 64 174 45C186 83 183 114 162 137C141 159 111 166 84 151Z"/><path transform="rotate(35 128 112)" d="M104 98Q128 88 152 98L150 109Q143 105 135 104V174H121V104Q114 105 106 109Z"/></g></g>
+<rect width="1024" height="1024" rx="224" fill="#1E8E5A"/><g transform="translate(172.8 172.8) scale(2.65)"><g fill="#FFFFFF"><path fill-rule="evenodd" d="M128 12C76 12 34 51 34 103C34 146 72 184 128 244C184 184 222 146 222 103C222 51 180 12 128 12ZM84 151C64 127 69 99 91 81C115 63 148 64 174 45C186 83 183 114 162 137C141 159 111 166 84 151Z"/><path d="M88.95 155.21 L159.68 65.43 A2.2 2.2 0 0 0 156.32 62.57 L79.05 146.79 Z"/></g></g>
 </svg>
