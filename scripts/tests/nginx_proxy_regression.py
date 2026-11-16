@@ -3,7 +3,8 @@
 
 Run on Linux with nginx and Python 3: python3 scripts/tests/nginx_proxy_regression.py [--slow]
 No production API, company file, database or AI call is used. The upstream's
-file limits model the BE contract; these checks do NOT replace BE integration tests.
+file limits and authentication model the BE contract; these checks do NOT
+replace BE integration tests or a real satellite-provider check.
 --slow uses real 303s/935s delays and the unmodified 930s timeout (about 16 minutes).
 """
 import argparse
@@ -40,8 +41,29 @@ def port():
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
+    get_counts = {}
+    get_lock = threading.Lock()
+
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        with self.get_lock:
+            hit = self.get_counts.get(self.path, 0) + 1
+            self.get_counts[self.path] = hit
+        private = self.path.startswith('/api/v1/tiles/basemap/')
+        allowed = not private or self.headers.get('Cookie') == 'session=synthetic'
+        status = 200 if allowed else 401
+        data = json.dumps({'path': self.path, 'upstreamHit': hit}).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'image/jpeg' if allowed else 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'private, max-age=86400' if private and allowed
+                         else 'no-store' if private else 'public, max-age=3600')
+        # An ordinary authenticated tile response does not set a cookie. A
+        # Set-Cookie here would incidentally disable nginx caching and hide the bug.
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         query = parse_qs(urlsplit(self.path).query)
@@ -124,6 +146,101 @@ def request(target, size=0, filename=None, path='/echo'):
     return status, body, elapsed, headers, total
 
 
+def get_request(target, path, authenticated=False):
+    conn = http.client.HTTPConnection('127.0.0.1', target, timeout=10)
+    headers = {'Cookie': 'session=synthetic'} if authenticated else {}
+    conn.request('GET', path, headers=headers)
+    response = conn.getresponse()
+    body = response.read()
+    result = response.status, body, dict(response.getheaders())
+    conn.close()
+    return result
+
+
+def without_basemap_location(web):
+    """Model the old deployment, which lacked the private-tile location."""
+    start = re.search(r'\s*location\s+\^~\s+/api/v1/tiles/basemap/\s*\{', web)
+    if not start:
+        return web
+    opening = web.index('{', start.start())
+    depth = 1
+    for i in range(opening + 1, len(web)):
+        depth += (web[i] == '{') - (web[i] == '}')
+        if depth == 0:
+            return web[:start.start()] + '\n' + web[i + 1:]
+    raise AssertionError('Unclosed basemap location')
+
+
+def start_nginx(config, conf, tmp, target):
+    conf.write_text(config)
+    subprocess.run(['nginx', '-t', '-p', str(tmp), '-c', str(conf)], check=True)
+    process = subprocess.Popen(['nginx', '-p', str(tmp), '-c', str(conf), '-g', 'daemon off;'])
+    for _ in range(100):
+        try:
+            with socket.create_connection(('127.0.0.1', target), timeout=.1):
+                return process
+        except OSError:
+            time.sleep(.05)
+    process.terminate()
+    process.wait(timeout=15)
+    raise AssertionError('nginx did not start')
+
+
+def stop_nginx(process):
+    process.terminate()
+    process.wait(timeout=15)
+
+
+def warm_legacy_basemap(target, cache):
+    path = '/api/v1/tiles/basemap/satellite/6/52/23?regression=legacy-cache'
+    status, body, _ = get_request(target, path, authenticated=True)
+    assert status == 200, ('legacy-authenticated', status)
+    status, anonymous_body, headers = get_request(target, path)
+    assert status == 200 and anonymous_body == body, ('legacy-cache-reproduction', status)
+    assert headers.get('X-Cache-Status') == 'HIT', headers
+    files = sum(p.is_file() for p in cache.rglob('*'))
+    assert files > 0, 'Legacy response must exist on disk before restarting nginx'
+    record({'case': 'legacy-basemap-cache-reproduction', 'anonymousStatus': status,
+            'cacheStatus': headers['X-Cache-Status'], 'cacheFiles': files})
+    return path, files
+
+
+def check_basemap_cache(target, legacy_path, legacy_files, cache):
+    status, _, headers = get_request(target, legacy_path)
+    assert status == 401, ('basemap-legacy-cache-anonymous', status, headers)
+    assert headers.get('Cache-Control') == 'no-store', headers
+    record({'case': 'basemap-legacy-cache-ignored', 'anonymousStatus': status})
+    for layer in ['satellite', 'hybrid']:
+        path = f'/api/v1/tiles/basemap/{layer}/6/52/23?regression=private'
+        status, body, headers = get_request(target, path, authenticated=True)
+        assert status == 200 and headers.get('Cache-Control') == 'private, max-age=86400', headers
+        first_hit = json.loads(body)['upstreamHit']
+        status, _, headers = get_request(target, path)
+        assert status == 401, (layer, 'anonymous-after-login', status, headers)
+        status, body, headers = get_request(target, path, authenticated=True)
+        assert status == 200 and json.loads(body)['upstreamHit'] == first_hit + 2, (layer, body)
+        assert headers.get('X-Cache-Status') not in ['HIT', 'STALE', 'UPDATING'], headers
+        files = sum(p.is_file() for p in cache.rglob('*'))
+        assert files == legacy_files, (layer, 'private-tile-written-to-shared-cache', files)
+        record({'case': f'basemap-{layer}-authentication-and-no-shared-cache',
+                'authenticatedStatus': status, 'anonymousStatus': 401, 'cacheFiles': files})
+        anonymous_first = path + '-anonymous-first'
+        status, _, _ = get_request(target, anonymous_first)
+        assert status == 401, (layer, 'anonymous-first', status)
+        status, body, _ = get_request(target, anonymous_first, authenticated=True)
+        assert status == 200 and json.loads(body)['upstreamHit'] == 2, (layer, 'login-after-401', status)
+        record({'case': f'basemap-{layer}-login-after-anonymous-401',
+                'anonymousStatus': 401, 'authenticatedStatus': status})
+    # The fix must not turn off the public DEM cache used by existing maps.
+    path = '/api/v1/tiles/dem/6/52/23?regression=public-cache'
+    status, first, _ = get_request(target, path)
+    assert status == 200, ('public-dem-first', status)
+    status, second, headers = get_request(target, path)
+    assert status == 200 and first == second and headers.get('X-Cache-Status') == 'HIT', headers
+    record({'case': 'public-dem-cache-preserved', 'status': status,
+            'cacheStatus': headers['X-Cache-Status']})
+
+
 def main():
     global REPORT
     args = argparse.ArgumentParser()
@@ -155,21 +272,18 @@ def main():
         # CI's isolated nginx container runs as root; keep its worker able to
         # access this private temporary directory. Production config is untouched.
         user = 'user root; ' if os.geteuid() == 0 else ''
-        config = (f'{user}worker_processes 1; pid {tmp}/nginx.pid; '
-                  f'error_log {tmp}/error.log; events {{ worker_connections 64; }} '
-                  f'http {{ access_log off; client_body_temp_path {tmp}/body; '
-                  f'proxy_temp_path {tmp}/proxy; {web}\n{host}\n}}')
+        def configuration(web_config):
+            return (f'{user}worker_processes 1; pid {tmp}/nginx.pid; '
+                    f'error_log {tmp}/error.log; events {{ worker_connections 64; }} '
+                    f'http {{ access_log off; client_body_temp_path {tmp}/body; '
+                    f'proxy_temp_path {tmp}/proxy; {web_config}\n{host}\n}}')
         conf = tmp / 'nginx.conf'
-        conf.write_text(config)
-        subprocess.run(['nginx', '-t', '-p', str(tmp), '-c', str(conf)], check=True)
-        process = subprocess.Popen(['nginx', '-p', str(tmp), '-c', str(conf), '-g', 'daemon off;'])
+        process = start_nginx(configuration(without_basemap_location(web)), conf, tmp, edge_port)
         try:
-            for _ in range(100):
-                try:
-                    with socket.create_connection(('127.0.0.1', edge_port), timeout=.1):
-                        break
-                except OSError:
-                    time.sleep(.05)
+            legacy_path, legacy_files = warm_legacy_basemap(edge_port, tmp / 'cache')
+            stop_nginx(process)
+            process = start_nginx(configuration(web), conf, tmp, edge_port)
+            check_basemap_cache(edge_port, legacy_path, legacy_files, tmp / 'cache')
             cases = [('pdf-33MiB', 33*MIB, 'test.pdf', 201),
                      ('pdf-500MiB', 500*MIB, 'test.pdf', 201),
                      ('pdf-over-limit', 500*MIB+1, 'test.pdf', 413),
@@ -204,10 +318,11 @@ def main():
                     futures = [pool.submit(delayed, 303, 200), pool.submit(delayed, 935, 504)]
                     for future in futures:
                         future.result()
-            print('PASS: synthetic proxy boundary checks; not a real PDF/AI integration test', flush=True)
+            print('PASS: synthetic proxy boundary and tile-cache checks; '
+                  'not a real PDF/AI/satellite-provider integration test', flush=True)
         finally:
-            process.terminate()
-            process.wait(timeout=15)
+            if process.poll() is None:
+                stop_nginx(process)
             upstream.shutdown()
 
 
