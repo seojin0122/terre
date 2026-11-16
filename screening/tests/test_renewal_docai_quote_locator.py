@@ -19,8 +19,10 @@ def block(text, x=.10, y=.2, width=.35):
                                   QUOTE.replace("전략", "천략")])
 def test_minor_missing_inserted_or_substituted_character_locates_the_sentence(read):
     boxes = QuoteLocator([block("앞부분 " + read + " 뒷부분")]).locate(QUOTE)
-    assert len(boxes) == 1
-    assert .1 < boxes[0][0] < boxes[0][2] < .45
+    assert len(boxes) == (2 if "X" in read else 1)
+    assert all(.1 < b[0] < b[2] < .45 for b in boxes)
+    if "X" in read:
+        assert boxes[0][2] < boxes[1][0]  # Do not paint the inserted OCR glyph.
 
 
 def test_hanja_to_korean_difference_can_locate_an_english_korean_sentence():
@@ -39,6 +41,46 @@ def test_column_flow_ignores_chart_labels_between_body_lines_and_splits_boxes():
     assert len(boxes) == 2
     assert all(b[2] <= .45 for b in boxes)
     assert boxes[0][3] < boxes[1][1]
+
+
+def test_full_page_fuzzy_alignment_never_highlights_inserted_chart_characters():
+    parts = ["이사회 산하 지속가능경영위원회는 환경 관련 전략과 목표를 승인하고",
+             "주요 활동을 관리 감독하며 다음 해 성과를 매년 위원회에 보고하고 있습니다.",
+             "환경 전담조직은 지역 사업장의 개선 활동을 점검하고 관리 계획의 결과를 검토합니다."]
+    # Different indentation prevents any single column stream containing the
+    # full quotation. The page stream contains a chart glyph between body lines.
+    blocks = [block(parts[0], x=.10, y=.20), block("%", x=.75, y=.22, width=.05),
+              block(parts[1], x=.18, y=.24), block(parts[2], x=.26, y=.28)]
+    boxes = QuoteLocator(blocks).locate(" ".join(parts))
+    assert len(boxes) == 3
+    assert all(b[2] < .7 for b in boxes)
+    assert [b[1] for b in boxes] == [.20, .24, .28]
+
+
+@pytest.mark.parametrize("noise_length", [1, 2])
+@pytest.mark.parametrize("missing_body_glyph", [False, True])
+def test_matching_chart_glyphs_cannot_complete_a_body_quote(noise_length, missing_body_glyph):
+    quote = "위원회는환경관련전략과목표를승인하고주요활동을관리감독하며해마다환경관련성과를검토하고있습니다"
+    split = 24
+    first = quote[:split - noise_length] if missing_body_glyph else quote[:split]
+    chart = quote[split - noise_length:split]
+    blocks = [block(first, x=.1, y=.2), block(chart, x=.6, y=.23, width=.04),
+              block(quote[split:], x=.18, y=.26, width=.27)]
+    # Either return a sound body location or abstain. Never use a matching chart
+    # glyph to replace a body glyph deleted by OCR or by a tied edit alignment.
+    boxes = QuoteLocator(blocks).locate(quote)
+    assert all(b[2] <= .45 for b in boxes)
+
+
+def test_invalid_exact_page_match_does_not_block_valid_fuzzy_column_match():
+    quote = "위원회는환경관련전략과목표를승인하고주요활동을관리감독하며해마다환경관련성과를검토하고있습니다"
+    split = 24
+    blocks = [block(quote[:split - 1], x=.1, y=.2),
+              block(quote[split - 1], x=.6, y=.23, width=.04),
+              block(quote[split:], x=.1, y=.26)]
+    boxes = QuoteLocator(blocks).locate(quote)
+    assert len(boxes) == 2
+    assert all(b[2] <= .45 for b in boxes)
 
 
 @pytest.mark.parametrize("state", ["OCR_MATCHED", "OCR_NUMBERS", "OCR_MISMATCH"])

@@ -5,6 +5,8 @@ of 24+ non-space characters. Exact matches take precedence. This is a location
 threshold, not an OCR accuracy score or permission to approve the quotation.
 Columns are also searched separately, so a chart at the same height cannot
 interrupt a paragraph. Matches produce per-block partial boxes, never a union.
+The supporting OCR blocks must share a horizontal column. A quotation truly
+continuing across separate columns is conservatively left without a location.
 
 Work is bounded: 5,000 blocks / 500,000 source characters / 5,000 quote chars,
 24 anchored windows and 200 boxes per quote, 2,000,000 DP cells per page. When a
@@ -113,13 +115,17 @@ class QuoteLocator:
                                     [(b.id, offset) for b in blocks for offset in b.offsets]))
 
     @staticmethod
-    def _hit(stream: _Stream, start: int, end: int, edits: int) -> _Hit:
+    def _hit(stream: _Stream, start: int, end: int, edits: int,
+             supported: tuple[int, ...] | None = None) -> _Hit:
         parts: list[tuple[int, int, int]] = []
-        for block, offset in stream.positions[start:end]:
-            if parts and parts[-1][0] == block:
+        previous = -2
+        for index in supported if supported is not None else range(start, end):
+            block, offset = stream.positions[index]
+            if parts and parts[-1][0] == block and index == previous + 1:
                 parts[-1] = (block, parts[-1][1], offset + 1)
             else:
                 parts.append((block, offset, offset + 1))
+            previous = index
         return _Hit(edits, tuple(parts))
 
     def _boxes(self, hit: _Hit) -> list[list[float]]:
@@ -134,6 +140,17 @@ class QuoteLocator:
             boxes.append([x0 + (x1 - x0) * sum(weights[:start]) / total, y0,
                           x0 + (x1 - x0) * sum(weights[:end]) / total, y1])
         return boxes
+
+    def _coherent(self, hit: _Hit) -> bool:
+        # A y/x page stream can accidentally complete a quotation using a chart
+        # glyph identical to the omitted body glyph (even with an exact text
+        # match). Do not mix spatially separate columns in a review location.
+        # Apply before collecting hits so an invalid exact page match cannot
+        # prevent a valid fuzzy match in the body column from being considered.
+        if not hit.segments:
+            return False
+        boxes = [self.blocks[part[0]].region for part in hit.segments]
+        return max(box[0] for box in boxes) < min(box[2] for box in boxes)
 
     @staticmethod
     def _same_place(a: _Hit, b: _Hit) -> bool:
@@ -167,37 +184,56 @@ class QuoteLocator:
             self.anchors[key] = tuple(found) if len(found) <= 64 else None
         return self.anchors[key]
 
-    def _align(self, quote: str, source: str, limit: int) -> tuple[int, int, int] | None:
+    def _align(self, quote: str, source: str, limit: int) -> tuple[int, int, int, tuple[int, ...]] | None:
         """Banded semiglobal edit distance; source has at most 2*limit padding."""
         n, m = len(quote), len(source)
-        inf = limit + 1
         prev = {j: (0, j) for j in range(min(m, 2 * limit) + 1)}
+        # One compact row of parent operations per band, discarded after this
+        # anchored window. Traceback excludes unrelated OCR insertions (e.g. a
+        # chart '%' between body lines) while keeping reviewable substitutions.
+        parents: list[dict[int, int]] = []
         for i, ch in enumerate(quote, 1):
             lo, hi = max(0, i - limit), min(m, i + 3 * limit)
             self.cells += hi - lo + 1
             if self.cells > MAX_CELLS:
                 return None
             row = {}
+            parent = {}
             for j in range(lo, hi + 1):
                 options = []
                 if j and j - 1 in prev:
                     d, start = prev[j - 1]
-                    options.append((d + (ch != source[j - 1]), start))
+                    options.append((d + (ch != source[j - 1]), start, 0))
                 if j in prev:
                     d, start = prev[j]
-                    options.append((d + 1, start))
+                    options.append((d + 1, start, 1))
                 if j and j - 1 in row:
                     d, start = row[j - 1]
-                    options.append((d + 1, start))
+                    options.append((d + 1, start, 2))
                 if options:
                     best = min(options)
                     if best[0] <= limit:
-                        row[j] = best
+                        row[j] = best[:2]
+                        parent[j] = best[2]
             if not row:
                 return None
             prev = row
+            parents.append(parent)
         choices = [(d, start, end) for end, (d, start) in prev.items() if d <= limit and start < end]
-        return min(choices) if choices else None
+        if not choices:
+            return None
+        edits, start, end = min(choices)
+        i, j, supported = n, end, []
+        while i:
+            operation = parents[i - 1][j]
+            if operation == 0:
+                supported.append(j - 1)
+                i, j = i - 1, j - 1
+            elif operation == 1:
+                i -= 1
+            else:
+                j -= 1
+        return edits, start, end, tuple(reversed(supported))
 
     def locate(self, quote: str) -> list[list[float]]:
         if not isinstance(quote, str) or len(quote) > MAX_QUOTE_CHARS:
@@ -212,7 +248,7 @@ class QuoteLocator:
             pos = stream.text.find(q)
             while pos >= 0:
                 hit = self._hit(stream, pos, pos + len(q), 0)
-                if not any(h.segments == hit.segments for h in exact):
+                if self._coherent(hit) and not any(h.segments == hit.segments for h in exact):
                     exact.append(hit)
                     if len(exact) > 1:
                         self.cache[q] = []
@@ -255,8 +291,11 @@ class QuoteLocator:
                         self.cache[q] = []
                         return []
                     if aligned:
-                        edits, begin, end = aligned
-                        hits.append(self._hit(stream, left + begin, left + end, edits))
+                        edits, begin, end, supported = aligned
+                        hit = self._hit(stream, left + begin, left + end, edits,
+                                        tuple(left + index for index in supported))
+                        if self._coherent(hit):
+                            hits.append(hit)
                 hit = self._unique(hits)
                 result = self._boxes(hit) if hit else []
         if len(self.cache) < 300:
