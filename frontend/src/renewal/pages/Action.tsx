@@ -114,7 +114,7 @@ function ActionFor({ siteId, siteName, orgId, picker }: { siteId: number; siteNa
   const inquiry = () => {
     if (!canContinueJourney(a)) return;
     ui.openModal(<InquiryModal group={selection?.group?.code} groups={groups} siteId={siteId}
-    initialMessage={selection?.issue ? `검토 중인 사업장: ${a.site.name}\n진단: ${displayDateTime(a.createdAt)} / #${a.id}\n이슈: ${selection.issue.name}${activity ? `\n활동 후보: ${activity.name}` : ''}\n\n이 사업장에 적용할 수 있는지와 필요한 자료를 상담하고 싶습니다.` : undefined} />);
+    initialMessage={selection?.issue ? `검토 중인 사업장: ${a.site.name}\n진단: ${displayDateTime(a.createdAt)}\n이슈: ${selection.issue.name}${activity ? `\n활동 후보: ${activity.name}` : ''}\n\n이 사업장에 적용할 수 있는지와 필요한 자료를 상담하고 싶습니다.` : undefined} />);
   };
   const row = ({ g, x }: { g: ActionGroup; x: ActionGroup['activities'][number] }, showIssue: boolean) => {
     const on = activity?.code === x.code && issue === g.issueCode;

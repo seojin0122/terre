@@ -47,7 +47,7 @@ export function SiteMaterials() {
   );
   return (
     <div className="page material-page">
-      <PageHead title="사업장 문서" desc="사업장에 올린 보고서 · 조사 자료입니다. 문서에서 AI 로 공시 근거 후보를 찾을 수 있고, 올린 자료는 진단 결과와 대응률을 바꾸지 않습니다."
+      <PageHead title="사업장 문서" desc="사업장에 올린 보고서 · 조사 자료입니다. 문서에서 AI로 공시 근거 후보를 찾을 수 있고, 올린 자료는 진단 결과와 대응률을 바꾸지 않습니다."
         right={<SitePicker sites={sites} site={site} onChoose={choose} />} />
       <MaterialsFor key={site.id} site={site} />
     </div>

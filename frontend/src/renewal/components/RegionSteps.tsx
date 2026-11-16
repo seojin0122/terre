@@ -6,14 +6,38 @@ import { api, type RegionHit } from '../lib/api';
 
 const list = (parent?: string) => api.get<RegionHit[]>(`/regions/list${parent ? `?parent=${parent}` : ''}`).catch(() => [] as RegionHit[]);
 
-export function RegionSteps({ onPick }: { onPick: (r: RegionHit) => void }) {
+/**
+ * initial: 이름 검색으로 고른 지역. 주면 세 칸을 그 지역까지 채워 둔다(검색 결과와 단계 선택이 따로 놀지 않게).
+ * 행정구역 코드는 앞자리가 상위 지역 코드다(시도 2자리 · 시군구 5자리 · 읍면동 10자리).
+ */
+export function RegionSteps({ onPick, initial }: { onPick: (r: RegionHit) => void; initial?: RegionHit | null }) {
   const [sido, setSido] = useState<RegionHit[]>([]);
   const [sgg, setSgg] = useState<RegionHit[]>([]);
   const [emd, setEmd] = useState<RegionHit[]>([]);
   const [pick, setPick] = useState({ sido: '', sgg: '', emd: '' });
   // 고를 때마다 번호를 올려, 늦게 도착한 이전 선택의 하위 목록은 버린다(서울 → 부산을 빨리 바꿔도 부산 아래에 서울 구가 끼지 않게)
   const seq = useRef(0);
-  useEffect(() => { list().then(setSido); }, []);
+  // 처음 받은 지역만 쓴다. 이 칸에서 고른 지역이 다시 initial 로 들어와도 목록을 다시 채우지 않는다
+  const first = useRef(initial ?? null);
+  useEffect(() => {
+    let live = true;
+    const n = seq.current;
+    (async () => {
+      const top = await list();
+      if (!live) return;
+      setSido(top);
+      const r = first.current;
+      if (!r) return;
+      const sidoCode = r.code.slice(0, 2);
+      const sggCode = r.level === 'SIDO' ? '' : r.code.slice(0, 5);
+      const [sggRows, emdRows] = await Promise.all([list(sidoCode), sggCode ? list(sggCode) : Promise.resolve([] as RegionHit[])]);
+      // 그사이 사용자가 직접 고르기 시작했으면 덮어쓰지 않는다
+      if (!live || n !== seq.current) return;
+      setSgg(sggRows); setEmd(emdRows);
+      setPick({ sido: sidoCode, sgg: sggCode, emd: r.level === 'EMD' ? r.code : '' });
+    })();
+    return () => { live = false; };
+  }, []);
 
   const chooseSido = async (code: string) => {
     const n = ++seq.current;

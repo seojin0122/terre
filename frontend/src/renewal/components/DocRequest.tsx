@@ -71,7 +71,7 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
     return () => { live = false; };
   }, [materialId, siteId, analyzable, readOnly, historyVersion, consultant]);
   if (!analyzable) {
-    return <section className="card ai-panel off"><Icon name="alert" size={16} /><span>열람용 유료 자료라 AI 로 보내지 않습니다. 추출값은 아래에서 원본과 대조해 확인하세요.</span></section>;
+    return <section className="card ai-panel off"><Icon name="alert" size={16} /><span>열람용 유료 자료라 AI로 보내지 않습니다. 추출값은 아래에서 원본과 대조해 확인하세요.</span></section>;
   }
   const lead = leadFramework(me?.frameworks);
   return (
@@ -81,10 +81,10 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
         {!readOnly && files.length > 1 && <select className="inp sm" aria-label="분석할 파일" value={source?.fileId ?? ''} onChange={e => setFileId(Number(e.target.value))}>
           {files.map(f => <option key={f.fileId} value={f.fileId}>{f.fileName}</option>)}</select>}
         {!readOnly && (source ? <button className={kind === 'POST_EIA' ? 'mini' : 'primary sm ai'} onClick={() => ui.openModal(<RequestModal source={source} framework={lead} />)}>
-          {kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
+          {kind === 'POST_EIA' ? 'AI로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
           : <small className="muted">분석할 수 있는 원본이 없습니다</small>)}
       </div>
-      {kind === 'POST_EIA' && <p className="muted small">요약표 직접 입력이 기본입니다. AI 는 고를 때만 쓰고, 결과를 요약표에 자동으로 옮기지 않습니다.</p>}
+      {kind === 'POST_EIA' && <p className="muted small">요약표 직접 입력이 기본입니다. AI는 고를 때만 쓰고, 결과를 요약표에 자동으로 옮기지 않습니다.</p>}
       {/* 분석 이력: 누르면 그 분석의 진행 화면(끝난 상태)이 열리고, 거기서 후보로 근거를 채운다 */}
       {historyError && <p className="note" role="alert">분석 이력을 불러오지 못했습니다. <button className="linkbtn" onClick={() => setHistoryVersion(v => v + 1)}>다시 불러오기</button></p>}
       {shownRuns.length > 0 && <div className="ai-history"><b>분석 이력</b>
