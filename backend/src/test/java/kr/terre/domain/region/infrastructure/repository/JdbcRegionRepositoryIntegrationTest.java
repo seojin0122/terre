@@ -154,7 +154,7 @@ class JdbcRegionRepositoryIntegrationTest {
     @Test
     void 읍면동_하나는_그룹별로_자른_면적과_그룹끼리_겹친_곳을_한번만_센_합계를_돌려준다() {
         // 실행(When): 지역 A 의 보호지역 요약을 읽는다.
-        ProtectedSummary summary = regions.protectedAreas(List.of(A));
+        ProtectedSummary summary = regions.protectedAreas(List.of(A), false);
         double regionKm2 = km2(REGION_A);
 
         // 검증(Then): 비공개(p5)와 경계만 닿는 도형(p6)은 빠지고, 면적이 큰 순서로 공원 → 습지 → 3km 참고 영역이다.
@@ -174,7 +174,7 @@ class JdbcRegionRepositoryIntegrationTest {
     @Test
     void 시군구는_같은_그룹의_여러_조각을_한_항목으로_합친다() {
         // 실행(When): A 와 B 를 모두 덮는 시군구 S 의 요약을 읽는다.
-        ProtectedSummary summary = regions.protectedAreas(List.of(S));
+        ProtectedSummary summary = regions.protectedAreas(List.of(S), false);
 
         // 검증(Then): 공원 그룹은 p1·p2 두 조각을 합친 한 항목이다.
         assertSameAsWholeDistrict(summary, km2(REGION_S));
@@ -183,7 +183,7 @@ class JdbcRegionRepositoryIntegrationTest {
     @Test
     void 여러_읍면동을_함께_고르면_합친_지역_하나와_같은_결과다() {
         // 실행(When): 읍면동 A·B 를 함께 고른다(합치면 시군구 S 와 같은 영역).
-        ProtectedSummary summary = regions.protectedAreas(List.of(A, B));
+        ProtectedSummary summary = regions.protectedAreas(List.of(A, B), false);
 
         // 검증(Then): 시군구 S 를 고른 것과 목록·합계가 같다.
         assertSameAsWholeDistrict(summary, km2(REGION_A, REGION_B));
@@ -192,7 +192,7 @@ class JdbcRegionRepositoryIntegrationTest {
     @Test
     void 공개_자료는_있지만_겹치는_보호지역이_없으면_실제_0건이다() {
         // 실행(When): 어떤 보호지역과도 겹치지 않는 지역 C 를 읽는다.
-        ProtectedSummary summary = regions.protectedAreas(List.of(C));
+        ProtectedSummary summary = regions.protectedAreas(List.of(C), false);
 
         // 검증(Then): 자료 없음이 아니라, 자료는 있고 겹침이 0 건이다.
         assertThat(summary.available()).isTrue();
@@ -203,7 +203,7 @@ class JdbcRegionRepositoryIntegrationTest {
     @Test
     void 닿는_보호지역이_경계뿐이면_자료는_있고_실제_0건이다() {
         // 실행(When): 공개 보호지역 p6 의 경계에만 닿는 지역 D 를 읽는다(닿는 원본은 있지만 잘린 면적은 0).
-        ProtectedSummary summary = regions.protectedAreas(List.of(D));
+        ProtectedSummary summary = regions.protectedAreas(List.of(D), false);
 
         // 검증(Then): 경계만 닿는 조각은 버려져 목록도 합계도 0 이고, 자료 없음과는 구분된다.
         assertThat(summary.available()).isTrue();
@@ -217,7 +217,7 @@ class JdbcRegionRepositoryIntegrationTest {
         // 준비(Given): 공원·습지를 비공개로 바꿔 공개 자료가 3km 참고 영역뿐인 상태를 만든다(테스트가 끝나면 되돌린다).
         jdbc.update("update protected_kind set is_public = false where code in ('TEST_PARK','TEST_WETLAND')");
         // 실행(When) · 검증(Then): 참고 영역과 겹치더라도 자료 없음이다.
-        ProtectedSummary onlyBuffer = regions.protectedAreas(List.of(A));
+        ProtectedSummary onlyBuffer = regions.protectedAreas(List.of(A), false);
         assertThat(onlyBuffer.available()).isFalse();
         assertThat(onlyBuffer.areas()).isEmpty();
         assertThat(onlyBuffer.total()).isNull();
@@ -225,7 +225,7 @@ class JdbcRegionRepositoryIntegrationTest {
         // 준비(Given): 3km 참고 영역까지 비공개로 바꿔 공개 자료가 하나도 없게 한다.
         jdbc.update("update protected_kind set is_public = false where code = 'NATIONAL_PARK_3KM'");
         // 실행(When) · 검증(Then): 역시 자료 없음이다.
-        ProtectedSummary none = regions.protectedAreas(List.of(A));
+        ProtectedSummary none = regions.protectedAreas(List.of(A), false);
         assertThat(none.available()).isFalse();
         assertThat(none.areas()).isEmpty();
         assertThat(none.total()).isNull();
@@ -237,7 +237,7 @@ class JdbcRegionRepositoryIntegrationTest {
         //            (값이 원래 계산과 같은지는 위의 테스트들이 같은 상태에서 검증한다)
         for (List<String> codes : List.of(List.of(A), List.of(S), List.of(A, B), List.of(C))) {
             SENT_SQL.clear();
-            regions.protectedAreas(codes);
+            regions.protectedAreas(codes, false);
             String sent = String.join("\n", SENT_SQL);
 
             // 검증(Then): 보호지역 원본과의 공간 교차도, 전체 보호지역 대상 표시 그룹 계산도 보내지 않는다.
@@ -258,7 +258,7 @@ class JdbcRegionRepositoryIntegrationTest {
 
         // 실행(When): 시군구 S 를 읽는다.
         SENT_SQL.clear();
-        ProtectedSummary summary = regions.protectedAreas(List.of(S));
+        ProtectedSummary summary = regions.protectedAreas(List.of(S), false);
 
         // 검증(Then): 낡은 값을 쓰지 않고 원래 계산(공간 교차)으로 같은 결과를 낸다.
         assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isEqualTo(1);
@@ -274,13 +274,13 @@ class JdbcRegionRepositoryIntegrationTest {
 
         // 실행(When) · 검증(Then): 자식 값을 더하면 A 를 두 번 세게 되는 S 는 원래 계산으로 구해 값이 그대로다.
         SENT_SQL.clear();
-        ProtectedSummary district = regions.protectedAreas(List.of(S));
+        ProtectedSummary district = regions.protectedAreas(List.of(S), false);
         assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isEqualTo(1);
         assertSameAsWholeDistrict(district, km2(REGION_S));
 
         // 실행(When) · 검증(Then): 읍면동 A 하나는 그대로 미리 계산한 값을 쓴다.
         SENT_SQL.clear();
-        regions.protectedAreas(List.of(A));
+        regions.protectedAreas(List.of(A), false);
         assertThat(count(String.join("\n", SENT_SQL), "st_intersection(")).isZero();
     }
 
@@ -291,7 +291,7 @@ class JdbcRegionRepositoryIntegrationTest {
         makePreparedStale();
         // 실행(When): 기록을 비운 뒤 지역 A 의 요약을 한 번 읽는다.
         SENT_SQL.clear();
-        regions.protectedAreas(List.of(A));
+        regions.protectedAreas(List.of(A), false);
         String sent = String.join("\n", SENT_SQL);
 
         // 검증(Then): 요청 하나에서 보낸 SQL 전체를 통틀어, 무거운 공간 교차와 전체 보호지역 대상 표시 그룹 계산이 한 번씩만 나온다.
@@ -307,7 +307,7 @@ class JdbcRegionRepositoryIntegrationTest {
         // 준비(Given): 미리 계산을 낡게 만든 뒤 지역 A 를 한 번 읽어, 공간 교차를 하는 SQL 문장을 잡아 둔다.
         makePreparedStale();
         SENT_SQL.clear();
-        regions.protectedAreas(List.of(A));
+        regions.protectedAreas(List.of(A), false);
         String clipping = SENT_SQL.stream().filter(sql -> count(sql, "st_intersection(") > 0).findFirst().orElseThrow();
 
         // 실행(When): 같은 문장의 자리표시자에 값 모양의 리터럴을 넣고 실행 계획을 자세히 본다.

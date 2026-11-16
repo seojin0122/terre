@@ -58,7 +58,8 @@ public class RegionService {
         var elevationStatus=ElevationSummary.status(elevationRows,rows.size(),geometry.overlapping());
 
         // 4) 보호지역 목록과 합계를 구한다. 미리 계산(V35)이 최신이면 읍면동 값을 더하고, 아니면 공간 교차로 계산한다.
-        var protectedAreas=repository.protectedAreas(codes);
+        //    고른 지역끼리 겹치면 읍면동 값을 더할 때 겹친 곳을 두 번 세므로 공간 교차로 계산한다.
+        var protectedAreas=repository.protectedAreas(codes,geometry.overlapping());
 
         // 5) 지역 출현 종은 종 도메인의 공개 서비스로 받는다. 요청자의 권한 확인도 그쪽에서 한다.
         return new RegionSummary(rows,geometry,elevation,elevationStatus,protectedAreas,species.get(actor,codes));

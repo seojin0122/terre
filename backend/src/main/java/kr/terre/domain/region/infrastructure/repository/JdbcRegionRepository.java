@@ -192,13 +192,14 @@ public class JdbcRegionRepository implements RegionRepository {
                 List.of(rs.getDouble("lng"),rs.getDouble("lat")),rs.getBoolean("overlapping")), String.join(",",codes));
     }
     /** 선택 지역의 보호지역 목록과 합계. 주석의 [n단계] 는 위 단계 표의 쿼리 상수를, [Java] 는 앱에서 만드는 부분을 뜻한다. */
-    @Override public ProtectedSummary protectedAreas(List<String> codes) {
+    @Override public ProtectedSummary protectedAreas(List<String> codes, boolean overlapping) {
         // 1) [1단계 HAS_PUBLIC_AREAS] 공개 본 자료가 하나도 없으면 교차를 계산하지 않고 "자료 없음"으로 답한다.
         if (!hasPublicAreas()) return new ProtectedSummary(false, List.of(), null);
         String joinedCodes = String.join(",", codes);
 
         // 2) [준비 1단계 IS_PREPARED] 미리 계산이 최신이고 고른 지역을 읍면동 값으로 나눠 더할 수 있으면, 저장된 값만 더해 답한다.
-        if (Boolean.TRUE.equals(db.queryForObject(IS_PREPARED, Boolean.class, joinedCodes))) {
+        //    고른 지역끼리 겹치면 읍면동 값을 더할 때 겹친 곳을 두 번 세므로, 합집합을 자르는 원래 계산으로 간다.
+        if (!overlapping && Boolean.TRUE.equals(db.queryForObject(IS_PREPARED, Boolean.class, joinedCodes))) {
             return preparedSummary(joinedCodes);
         }
 
