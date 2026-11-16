@@ -171,7 +171,8 @@ def stub_cli_steps(loader, monkeypatch, prepared=(True,)):
     return connection, cursor, events
 
 
-@pytest.mark.parametrize("targets", [[], ["all"], ["parks3km"], ["vworld"], ["vworld:NATIONAL_PARK"],
+@pytest.mark.parametrize("targets", [[], ["all"], ["regions"], ["parks3km"], ["vworld"], ["vworld:NATIONAL_PARK"],
+                                    ["regions", "coast", "species"],
                                     ["parks3km", "vworld:NATIONAL_PARK", "vworld:PROVINCIAL_PARK", "species"]])
 def test_main_prepares_protected_display_once_after_all_selected_steps(loader, monkeypatch, tmp_path, targets):
     connection, cursor, events = stub_cli_steps(loader, monkeypatch)
@@ -183,7 +184,7 @@ def test_main_prepares_protected_display_once_after_all_selected_steps(loader, m
     connection.commit.assert_not_called()
 
 
-@pytest.mark.parametrize("targets", [["regions"], ["coast"], ["species"], ["regions", "coast", "species"]])
+@pytest.mark.parametrize("targets", [["coast"], ["species"], ["coast", "species"]])
 def test_main_does_not_prepare_display_for_unrelated_targets(loader, monkeypatch, tmp_path, targets):
     connection, _, events = stub_cli_steps(loader, monkeypatch)
     assert loader.main([*targets, "--env-file", str(tmp_path / "missing.env")]) == 0
