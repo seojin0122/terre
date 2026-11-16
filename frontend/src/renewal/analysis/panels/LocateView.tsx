@@ -15,6 +15,7 @@ import { isSingleSiteRegion } from '../regionSelection';
 import '../styles/species-info.css';
 import { infoHint } from '../../lib/term';
 import { customerId } from '../../lib/customerContext';
+import { DiagnosisEntryButton } from '../../components/DiagnosisEntry';
 
 const m = (v: number | null | undefined) => (v == null ? '데이터 없음' : `${Math.round(v).toLocaleString()} m`);
 const km2 = (v: number) => (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString());
@@ -41,7 +42,7 @@ export function LocateView() {
       <div className="panel-f">{app.site
         ? <div className="cta-row">
             {corp && <Link className="ghost" to={`/materials?site=${app.site.id}&org=${app.site.orgId}`}><Icon name="file" size={16} /> 문서</Link>}
-            <Link className="primary" to={`/diagnosis?site=${app.site.id}&org=${app.site.orgId}`}>{app.site.lastAssessmentId ? '진단 보기' : '진단하기'} <span aria-hidden="true">→</span></Link>
+            <DiagnosisEntryButton key={app.site.id} site={app.site} />
           </div>
         : corp && app.sitesLoad === 'ok' ? <button className="primary" onClick={addSite}><Icon name="plus" size={18} /> 사업장 등록</button> : null}</div>
     </>

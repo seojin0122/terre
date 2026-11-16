@@ -60,7 +60,7 @@ before(async () => {
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: () => null } });
   Object.defineProperty(globalThis, 'innerWidth', { configurable: true, value: 1440 });
   Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 900 });
-  const ids = Object.fromEntries(['react', 'jsx', 'router', 'api', 'auth', 'ui', 'map', 'format', 'modals', 'forms', 'hero', 'icon', 'hint']
+  const ids = Object.fromEntries(['react', 'jsx', 'router', 'api', 'auth', 'ui', 'map', 'format', 'modals', 'forms', 'hero', 'icon', 'hint', 'diagnosisEntry']
     .map(k => [k, `\0renewal-region-${k}`]));
   const ref = "globalThis[Symbol.for('terre.test.journey.renewal-region')]";
   server = await createServer({
@@ -79,6 +79,7 @@ before(async () => {
           '../../lib/api': ids.api, '../../lib/format': ids.format, '../../components/Modals': ids.modals,
           '../../components/SiteForm': ids.forms, '../../components/Hero': ids.hero, '../../components/Icon': ids.icon,
           '../../lib/term': ids.hint,
+          '../../components/DiagnosisEntry': ids.diagnosisEntry,
         })[id];
       },
       load(id) {
@@ -97,6 +98,7 @@ before(async () => {
         if (id === ids.hero) return `export const Hero=()=>null;`;
         if (id === ids.icon) return `export const Icon=()=>null;`;
         if (id === ids.hint) return `export const infoHint=()=>({});`;
+        if (id === ids.diagnosisEntry) return `export const DiagnosisEntryButton=()=>null;`;
       },
     }],
   });
