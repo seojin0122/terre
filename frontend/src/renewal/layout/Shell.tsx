@@ -99,7 +99,7 @@ export function Shell() {
     <div className={`svc ${menuOpen ? 'menu-open' : ''} ${mapMode ? 'map-mode' : ''}`}>
       <aside className={`side rail ${me.role === 'ADMIN' ? 'admin-rail' : ''}`}>
         {/* 서비스 로고: 누르면 역할별 홈(기업 담당자 홈 · 컨설턴트 지도 · 관리자 계정 관리)으로 간다. 그림은 public/brand 의 같은 파일 이름으로 바꿔 넣는다 */}
-        <Link to={homeOf(me.role)} className="brand" aria-label="Terre 홈">
+        <Link to={homeOf(me.role) + (me.role === 'CONSULTANT' ? journeySearch(cur, '/map') : '')} className="brand" aria-label="Terre 홈">
           <img className="mark" src="/brand/terre_app_icon.svg" alt="" width={34} height={34} /><b>Terre</b>
         </Link>
         <WorkspaceMenu role={me.role} params={cur} />
