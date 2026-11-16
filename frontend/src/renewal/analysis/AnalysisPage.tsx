@@ -3,7 +3,7 @@
 // 단계는 왼쪽 메뉴(4행)로만 오간다(같은 메뉴를 두 번 두지 않는다).
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, Outlet, useLocation, useSearchParams } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, type RegionHit } from '../lib/api';
 import { attachMap, detachMap, type MapCtl } from '../lib/map';
 import { siteStatusText } from '../lib/format';
@@ -143,7 +143,7 @@ function StepSync({ step }: { step: number }) {
 
 /**
  * 지도 위치는 화면마다 따로 기억한다(지도 메뉴 · 진단은 같은 지도를 쓰지만 서로 덮어쓰지 않는다).
- * - 지도 메뉴에 들어오면: 지도 메뉴에서 마지막으로 보던 위치, 없으면 전체 지도. 고른 사업장이 있다고 그리로 옮기지 않는다
+ * - 지도 메뉴에 들어오면: 지도 메뉴에서 마지막으로 보던 위치, 없으면 전체 지도. 홈에서 사업장을 명시적으로 고른 경우에는 그 사업장으로 맞춘다
  * - 진단에 들어오면: 진단에서 그 사업장을 보던 위치, 없으면 그 사업장이 잘 보이게
  * - 들어올 때 한 번만 정한다(다시 그리기 · 자료 다시 받기 · 카드 접기에는 되돌리지 않는다)
  * - 진단 중 사업장이 바뀌면 새 사업장으로, 지도 메뉴에서는 사용자가 직접 고른 사업장일 때만 그리로 옮긴다
@@ -152,6 +152,10 @@ function StepSync({ step }: { step: number }) {
 function CameraSync({ step }: { step: number }) {
   const s = useMapView();
   const [sp] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  // 메뉴 이동의 사업장 기억과 홈 사업장 카드의 명시적인 위치 이동을 구분한다.
+  const focusSite = location.state?.focusSite;
   const screen: CameraScreen | null = step === 0 ? 'map' : step === 1 ? 'diagnosis' : null;
   const userId = s.me?.id;
   const scope = s.me?.role === 'ADMIN' ? sp.get('org') : null;
@@ -164,15 +168,23 @@ function CameraSync({ step }: { step: number }) {
     if (!s.map || !screen || userId == null || applied.current === entry) return;
     // 진단은 사업장을 보는 화면이라 사업장이 정해진 뒤에 맞춘다
     if (screen === 'diagnosis' && !s.site) return;
+    if (screen === 'map' && focusSite != null && s.site?.id !== focusSite && s.sitesLoad === 'loading') return;
     applied.current = entry;
     const saved = loadCamera(userId, scope, screen);
     if (screen === 'map') {
-      if (saved) s.map.restoreCamera(saved); else s.map.overview(pad());
+      if (s.site && focusSite === s.site.id) {
+        s.map.flyToSite(s.site, pad());
+        // 홈의 명시 선택은 한 번만 적용한다. 새로고침·뒤로 오기는 이후 사용자가 보던 위치를 기억한다.
+        const state = { ...location.state };
+        delete state.focusSite;
+        navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state });
+      }
+      else if (saved) s.map.restoreCamera(saved); else s.map.overview(pad());
     } else if (s.site) {
       if (saved && saved.siteId === s.site.id) s.map.restoreCamera(saved); else s.map.flyToSite(s.site, pad());
     }
     shownSite.current = siteId;
-  }, [entry, s.map, siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [entry, s.map, siteId, s.sitesLoad, focusSite]); // eslint-disable-line react-hooks/exhaustive-deps
   // 들어온 뒤 사업장이 바뀌면
   useEffect(() => {
     if (!s.map || !s.site || !entry || applied.current !== entry || shownSite.current === s.site.id) return;

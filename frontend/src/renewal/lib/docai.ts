@@ -55,6 +55,7 @@ export const docai = {
   active: () => api.get<Brief[]>('/analyses/active'),
   retry: (id: number, client = api) => client.post<Detail>(`/analyses/${id}/retry`),
   seen: (id: number) => api.post(`/analyses/${id}/seen`),
+  clearNotifications: () => api.post<{ cleared: number }>('/analyses/notifications/clear'),
   dismiss: (id: number, ordinal: number, on: boolean) => api.post(`/analyses/${id}/candidates/${ordinal}/${on ? 'dismiss' : 'restore'}`),
   pageUrl: (id: number, page: number) => `/api/v1/renewal/analyses/${id}/pages/${page}`,
 };
@@ -109,6 +110,7 @@ export function errorText(code: string | null | undefined): string {
     case 'INVALID_IMAGE': return '이미지가 손상됐거나 파일 형식이 달라요. 원본을 확인해 주세요.';
     case 'OCR_BUSY': return '글자 인식 작업자가 다른 파일을 읽는 중이에요. 다시 시도해 주세요.';
     case 'OCR_UNAVAILABLE': case 'OCR_LEASE_EXPIRED': return '글자 인식 작업자와 연결하지 못했어요. 다시 시도해 주세요.';
+    case 'OCR_FAILED': return '원본의 글자를 읽지 못했어요. 파일을 확인한 뒤 다시 시도해 주세요.';
     case 'SOURCE_CHANGED': return '분석한 뒤 원본 파일이 바뀌었어요. 다시 분석해 주세요.';
     case 'DOCUMENT_ACCESS_REVOKED': return '문서 공유 또는 프로젝트 담당이 변경되어 분석을 멈췄어요.';
     case 'INVALID_PDF': case 'EMPTY_FILE': case 'UNSUPPORTED_FILE': return '파일을 읽을 수 없어요. 올바른 PDF 인지 확인해 주세요.';
@@ -126,7 +128,7 @@ export const MEASURE_TEXT: Record<MeasureKind, string> = {
   ACTUAL: '실측', BASELINE: '기준연도 값', TARGET: '목표값', PLANNED: '계획값', NOT_MEASURED: '미측정', UNKNOWN: '불명확',
 };
 export const CHECK_TEXT: Record<CheckState, string> = {
-  TEXT_MATCHED: 'PDF 글자와 대조됨', OCR_MATCHED: '글자 인식과 대조됨', OCR_NUMBERS: '숫자는 글자 인식과 대조됨', IMAGE_ONLY: '그림에서 AI 가 읽음 · 대조 전',
+  TEXT_MATCHED: 'PDF 글자와 대조됨', OCR_MATCHED: '글자 인식과 대조됨', OCR_NUMBERS: '숫자는 글자 인식과 대조됨', IMAGE_ONLY: '원문 글자 대조 전',
   OCR_MISMATCH: 'AI 와 글자 인식이 다르게 읽음', OCR_FAILED: '글자 인식으로 대조하지 못함',
 };
 
@@ -151,7 +153,7 @@ export function draftFor(c: CandidateView, def: IndicatorDef | undefined, fileNa
   const cautions: string[] = [];
   if (c.statementKind !== 'DOCUMENTED') cautions.push(`원문 성격이 '${KIND_TEXT[c.statementKind]}'입니다. 실제 실적인지 확인하고 저장하세요.`);
   if (c.measurements.some(m => m.kind !== 'ACTUAL')) cautions.push('측정값에 실측이 아닌 값(기준 · 목표 · 계획)이 있습니다. 실측값인지 확인하세요.');
-  if (c.checkState === 'IMAGE_ONLY' || c.checkState === 'OCR_MISMATCH' || c.checkState === 'OCR_FAILED') cautions.push('스캔 쪽에서 읽은 글자입니다. 원문 쪽 그림과 맞는지 꼭 확인하세요.');
+  if (c.checkState === 'IMAGE_ONLY' || c.checkState === 'OCR_MISMATCH' || c.checkState === 'OCR_FAILED') cautions.push('이미지에서 읽은 글자입니다. 원본과 맞는지 꼭 확인하세요.');
   if (c.checkState === 'OCR_NUMBERS') cautions.push('숫자는 글자 인식과 대조했지만 기호 · 단위 같은 글자 일부는 대조하지 못했습니다. 원문 쪽과 함께 확인하세요.');
   const caution = cautions.length ? cautions.join(' ') : null;
   if (def?.inputType === 'number') {

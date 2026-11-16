@@ -48,6 +48,8 @@ function useMapState(map: MapCtl | null) {
   }, []);
   const [sp, setSp] = useSearchParams();
   const [layers, setLayersState] = useState<Layers>({ admin: true, relief: true, rings: true, satellite: false, kinds: {} });
+  // 지도 본체는 화면을 나가도 재사용한다. 새 화면의 버튼 상태를 준비된 지도에도 바로 반영한다.
+  useEffect(() => { map?.setLayers(layers); }, [map, layers]);
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
   const registryLoad = useLoad(() => api.get<MapLayers>('/layers'));
   const registry = registryLoad.error ? null : registryLoad.data;
@@ -252,7 +254,7 @@ function useMapState(map: MapCtl | null) {
   useEffect(() => {
     if (map && !registryLoad.loading) map.setRegistry(registry ?? { revision: '', layers: [] });
   }, [map, registry, registryLoad.loading]);
-  const setLayer = (k: 'admin' | 'relief' | 'rings') => setLayersState(l => { const n = { ...l, [k]: !l[k] }; map?.setLayers(n); return n; });
+  const setLayer = (k: 'admin' | 'relief' | 'rings') => setLayersState(l => ({ ...l, [k]: !l[k] }));
   /** 위성지도 켜고 끄기. 처음 켤 때 타일 하나를 받아 보고, 못 받으면 알리고 일반지도에 머문다(인증키가 없거나 제공처가 응답하지 않을 때) */
   const satelliteChecked = useRef(false);
   const [satelliteBusy, setSatelliteBusy] = useState(false);
@@ -260,22 +262,22 @@ function useMapState(map: MapCtl | null) {
     if (on && !satelliteChecked.current) {
       setSatelliteBusy(true);
       const ok = await canLoadSatellite(() => api.get('/me'));
+      if (!mounted.current) return;
       setSatelliteBusy(false);
       if (!ok) { ui.toast(MAP_LAYER_TEXT.satelliteFailed); return; }
       satelliteChecked.current = true;
     }
-    setLayersState(l => { const n = { ...l, satellite: on }; map?.setLayers(n); return n; });
+    if (mounted.current) setLayersState(l => ({ ...l, satellite: on }));
   };
   /** 보호지역 레이어 하나 켜고 끄기(처음 값은 그 레이어의 '처음에 켜기') */
   const kindOn = (code: string) => layers.kinds[code] ?? registry?.layers.find(x => x.code === code)?.defaultOn ?? false;
   const setKind = (code: string) => setLayersState(l => {
-    const n = { ...l, kinds: { ...l.kinds, [code]: !kindOn(code) } }; map?.setLayers(n); return n;
+    return { ...l, kinds: { ...l.kinds, [code]: !kindOn(code) } };
   });
   const setAllKinds = (on: boolean) => {
     if (registryLoad.loading || registryLoad.error || !registry?.layers.length) return;
     const n = setAllProtectedLayers(layers, registry.layers.map(l => l.code), on);
     setLayersState(n);
-    map?.setLayers(n);
   };
   const setMulti = (on: boolean) => { setMultiState(on); map?.setMulti(on); };
 

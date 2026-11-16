@@ -12,6 +12,8 @@ import { Icon } from '../components/Icon';
 import { useJobs } from '../components/JobsDock';
 import { STATUS_TEXT, working } from '../lib/docai';
 import { useReducedMotion } from '../lib/useReducedMotion';
+import { DiagnosisEntryButton } from '../components/DiagnosisEntry';
+import { notificationBusy } from '../lib/jobNotifications';
 
 /** "2026-11-02 17:47:29+09" → "11월 2일" */
 const dayText = (iso: string | null | undefined) => {
@@ -109,14 +111,17 @@ export function Home() {
           </div>}
       </section>
 
-      {jobs.filter(j => working(j.status) || !j.seen).slice(0, 2).map(j => {
-        const run = working(j.status);
+      {jobs.filter(j => notificationBusy(j) || !j.seen).slice(0, 2).map(j => {
+        const run = notificationBusy(j);
+        const ai = working(j.status);
         const pct = j.pageCount ? Math.round((j.pagesDone / j.pageCount) * 100) : 0;
+        const title = run ? ai ? '문서 분석 중' : '원문 대조 중' : j.candidates > 0 ? '문서 분석이 끝났어요 · 확인을 기다려요' : '문서 분석이 끝났어요';
+        const status = run ? ai ? j.pageCount ? `${j.pagesDone}/${j.pageCount}쪽` : '파일 확인 중' : '글자 읽기와 원문 대조를 기다리고 있습니다' : `${STATUS_TEXT[j.status]} · 후보 ${j.candidates}개`;
         return (
           <Link key={j.id} to={`/analyses/${j.id}`} className="home-job">
             <span className="sq"><Icon name="sparkle" size={20} /></span>
-            <span className="t"><b>{run ? '문서 분석 중' : j.candidates > 0 ? '문서 분석이 끝났어요 · 확인을 기다려요' : '문서 분석이 끝났어요'}</b>
-              <small>{j.siteName} · {j.title} · {run ? (j.pageCount ? `${j.pagesDone}/${j.pageCount}쪽` : '파일 확인 중') : `${STATUS_TEXT[j.status]} · 후보 ${j.candidates}개`}</small></span>
+            <span className="t"><b>{title}</b>
+              <small>{j.siteName} · {j.title} · {status}</small></span>
             <span className="bar" aria-hidden="true"><i style={{ width: `${run ? pct : 100}%` }} /></span>
             <span className="go">보기 ›</span>
           </Link>
@@ -126,12 +131,13 @@ export function Home() {
       <section className="home-flow" aria-label="진행 단계">
         {steps.map((s, k) => (
           <div key={s.title} className="home-step-cell">
-            <Link to={s.to} className="home-step" style={{ '--c': s.tint } as CSSProperties}>
-              <div className="home-step-top"><span className="sq"><Icon name={s.icon} size={24} /></span><span className="no">{String(k + 1).padStart(2, '0')}</span></div>
-              <b>{s.title}</b>
-              <p>{s.text}</p>
-              {s.done ? <span className="ok"><Icon name="check" size={14} />완료</span> : <span className="go">{s.cta || '열기'} ›</span>}
-            </Link>
+            {s.title === '진단' && top
+              ? <DiagnosisEntryButton site={top} className="home-step" style={{ '--c': s.tint, textAlign: 'left', border: 0 } as CSSProperties}>
+                  <StepContent step={s} index={k} />
+                </DiagnosisEntryButton>
+              : <Link to={s.to} className="home-step" style={{ '--c': s.tint } as CSSProperties}>
+                  <StepContent step={s} index={k} />
+                </Link>}
             {k < steps.length - 1 && <span className="home-step-arrow" aria-hidden="true" />}
           </div>
         ))}
@@ -142,7 +148,7 @@ export function Home() {
           <div className="home-h"><h2>내 사업장</h2><small>등록 순</small></div>
           <div className="home-site-grid">
             {list.map(s => (
-              <Link key={s.id} to={journeyUrl('/map', { siteId: s.id, orgId: s.orgId })} className="home-site">
+              <Link key={s.id} to={journeyUrl('/map', { siteId: s.id, orgId: s.orgId })} state={{ focusSite: s.id }} className="home-site">
                 <b>{s.name}</b>
                 <small>{s.regionName?.split(' ').slice(-2).join(' ') ?? '행정동 경계 밖'}{siteLocText(s) ? ` · ${siteLocText(s)}` : ''}</small>
                 <span className={`tone t-${siteTone(s)}`}><i />{siteIssueText(s)}</span>
@@ -153,6 +159,14 @@ export function Home() {
       )}
     </div>
   );
+}
+
+function StepContent({ step: s, index }: { step: Step; index: number }) {
+  return <>
+    <div className="home-step-top"><span className="sq"><Icon name={s.icon} size={24} /></span><span className="no">{String(index + 1).padStart(2, '0')}</span></div>
+    <b>{s.title}</b><p>{s.text}</p>
+    {s.done ? <span className="ok"><Icon name="check" size={14} />완료</span> : <span className="go">{s.cta || '열기'} ›</span>}
+  </>;
 }
 
 function Kpi({ label, value, unit, ready, warn = false }: { label: string; value: number; unit: string; ready: boolean; warn?: boolean }) {

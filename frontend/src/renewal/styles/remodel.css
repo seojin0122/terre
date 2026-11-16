@@ -812,10 +812,14 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 .jobs-btn .badge{position:absolute;right:-7px;top:-7px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--crit);color:#fff;font-size:var(--fs-xs);font-weight:700;display:grid;place-items:center;border:2px solid #fff}
 .jobs-btn .badge.ok{background:var(--nature,#1f9d61)}
 .jobs-pop{position:absolute;left:calc(100% + 10px);bottom:0;width:340px;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(17,24,39,.18);padding:14px 16px;z-index:60;text-align:left}
-.jobs-pop>b{display:block;font-size:14px;margin-bottom:6px}
+.jobs-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.jobs-head>b{font-size:14px}
+.jobs-note{margin:8px 0;color:var(--ink-3);font-size:12px;line-height:1.5}
+.jobs-list{max-height:min(55vh,420px);overflow-y:auto;overscroll-behavior:contain}
 .jobs-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
 .jobs-row:first-of-type{border-top:0}
 .jobs-row>div{flex:1;min-width:0}
+.jobs-row>.jobs-actions{flex:none;display:flex;flex-direction:column;gap:4px;align-items:stretch}
 .jobs-row b{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jobs-row small{display:block;color:var(--ink-3);font-size:12px;margin-top:2px}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:var(--ink-3)}

@@ -75,6 +75,11 @@ public class DocAnalysisController {
         return noStore(HttpStatus.OK, service.active(current.actor()));
     }
 
+    @PostMapping("/api/v1/renewal/analyses/notifications/clear")
+    public ResponseEntity<Map<String, Integer>> clearNotifications() {
+        return noStore(HttpStatus.OK, Map.of("cleared", service.clearNotifications(current.actor())));
+    }
+
     @GetMapping("/api/v1/renewal/analyses/{id}")
     public ResponseEntity<DocAnalysisViews.Detail> detail(@PathVariable long id) {
         return noStore(HttpStatus.OK, service.detail(current.actor(), id));

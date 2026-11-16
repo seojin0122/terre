@@ -51,6 +51,7 @@ def checked_path(rel: str, expected_sha: str | None) -> Path:
 class InspectRequest(BaseModel):
     filePath: str = Field(min_length=1, max_length=1000)
     expectedSha256: str | None = Field(default=None, max_length=64)
+    mime: Literal['application/pdf', 'image/jpeg', 'image/png'] = 'application/pdf'
 
 
 CRLF, LF = chr(13) + chr(10), chr(10)
@@ -81,6 +82,8 @@ def inspect(req: InspectRequest):
     from .engine import pdf_screen as E, pdf_vision as V
     try:
         path = checked_path(req.filePath, req.expectedSha256)
+        if req.mime in image.FORMATS:
+            return image.inspect_image(path, req.mime, req.expectedSha256)
         E.resolve_pdf(str(path), path.name, get_settings().upload_dir, max_bytes=E.MAX_BYTES)
         try:
             with path.open("rb") as stream:
@@ -153,6 +156,8 @@ class UnitRequest(BaseModel):
     documentKind: str | None = None
     facts: dict | None = None
     framework: str | None = None
+    mime: Literal['application/pdf', 'image/jpeg', 'image/png'] = 'application/pdf'
+    ocrBlocks: list[dict] | None = Field(default=None, max_length=5000)
 
 
 @router.post("/unit")
@@ -180,10 +185,14 @@ class OcrCheckRequest(BaseModel):
     blocks: list[dict] = Field(max_length=5000)
     indicators: list[dict] = Field(default_factory=list, max_length=100)
     framework: str | None = None
+    displayOnly: bool = False
 
 
 @router.post("/ocr-check")
 def ocr_check(req: OcrCheckRequest):
+    if req.displayOnly:
+        from . import verify
+        return {"results": verify.display_regions(req.candidates, req.blocks)}
     from . import analyze
     return {"results": analyze.ocr_check(req.page, req.candidates, req.blocks, req.indicators, req.framework or "")}
 

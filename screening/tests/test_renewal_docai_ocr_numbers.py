@@ -17,10 +17,11 @@ def test_ocr_numbers_fixes_o_for_zero_and_ignores_unit_subscripts():
     assert verify.ocr_numbers("72㎍/㎥ NO₂ 1,234 m³") == ["72", "1234"]
 
 
-def test_numbers_in_order_passes_with_symbol_misreads_and_gives_line_boxes():
+def test_numbers_in_order_passes_with_symbol_misreads_and_gives_number_boxes():
     q = "○ PM-10: 7 ~ 72㎍/㎥(환경기준 24hr 100㎍/㎥ 만족) ○ NO₂: 0.01~0.03ppm(환경기준 24hr 0.06ppm 만족)"
     r = verify.numbers_in_order(q, PAGE)
-    assert r["ok"] and r["count"] == 9 and len(r["regions"]) == 2
+    assert r["ok"] and r["count"] == 9 and len(r["regions"]) == 9
+    assert all(region[2] - region[0] < 0.2 for region in r["regions"])
 
 
 def test_numbers_in_order_names_the_number_ai_changed():

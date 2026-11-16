@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useUnsavedChanges } from '../lib/unsaved';
 import { useLeaveGuard } from '../components/LeaveGuard';
-import { Link, useOutletContext } from 'react-router';
+import { Link, useLocation, useOutletContext } from 'react-router';
 import { api, PRIVATE_EVIDENCE, siteBody, type Assessment, type AssessmentHistoryRow, type Coverage, type GroupCounts, type IndustryHit, type SiteDetail } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { coreKm, fwShort, GROUP_NAME, LOC_NAME, Src, tableLabels, Term } from '../lib/format';
@@ -28,6 +28,7 @@ import { canContinueJourney, isAssessmentCurrent, journeyUrl, pastViewState } fr
 import { isSpeciesSentence, speciesEvidence } from '../lib/speciesEvidence';
 import { scaleInput, scaleToM2, type ScaleUnit } from '../lib/siteScale';
 import { displayDateTime } from '../lib/dateTime';
+import { readDiagnosisEntry } from '../lib/diagnosisEntry';
 import '../styles/journey.css';
 
 export function Diagnosis() {
@@ -44,6 +45,7 @@ export function Diagnosis() {
 
 function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: React.ReactNode; onChanged: () => void }) {
   const { me } = useAuth();
+  const entry = readDiagnosisEntry(useLocation().state, siteId);
   // 이전 진단 보기는 주소를 바꾸지 않고 사업 활동 입력 카드를 내린다. 저장하지 않은 입력이 있으면 먼저 묻는다
   const leaveGuard = useLeaveGuard();
   const corp = me?.role === 'CORP';
@@ -51,7 +53,8 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
   const latest = useLoad(() => api.get<Assessment | undefined>(`/sites/${siteId}/assessments/latest`), [siteId]);
   const history = useLoad(() => api.get<AssessmentHistoryRow[]>(`/sites/${siteId}/assessments`), [siteId]);
   // 이력에서 고른 이전 진단. 읽기만 하고 다음 단계로 넘기지 않는다
-  const [viewId, setViewId] = useState<number | null>(null);
+  const [viewId, setViewId] = useState<number | null>(entry?.mode === 'past' ? entry.assessmentId ?? null : null);
+  const [startingNew, setStartingNew] = useState(entry?.mode === 'new');
   const past = useLoad(() => (viewId == null ? Promise.resolve(null) : api.get<Assessment>(`/assessments/${viewId}`)), [viewId]);
   // 고른 순간부터 이전 진단 보기다. 조회가 늦거나 실패해도 최신 진단을 대신 보여 주거나 고칠 수 있게 두지 않는다
   const viewingPast = viewId != null;
@@ -71,7 +74,7 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
   const s = detail.data, a = viewingPast ? (pastState === 'ready' ? past.data : null) : latestFailed ? null : latest.data ?? null;
   const orgQ = !corp && s ? `?orgId=${s.orgId}` : '';
   const orgCov = useLoad(() => (s ? api.get<Coverage[]>(`/reports/coverage${orgQ}`) : Promise.resolve([] as Coverage[])), [s?.orgId]);
-  const reloadAll = () => { setViewId(null); detail.reload(); latest.reload(); history.reload(); siteCov.reload(); orgCov.reload(); onChanged(); };
+  const reloadAll = () => { setViewId(null); setStartingNew(false); detail.reload(); latest.reload(); history.reload(); siteCov.reload(); orgCov.reload(); onChanged(); };
   if (!s || (latest.loading && !latest.data)) return <Loading cards={2} error={detail.error} />;
   const hasResult = !!a?.summary.groupCounts;
   const current = !viewingPast && isAssessmentCurrent(a);
@@ -103,7 +106,8 @@ function DiagnosisFor({ siteId, picker, onChanged }: { siteId: number; picker: R
       {!viewingPast && a && <AssessmentFreshnessNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>사업 활동 정보 확인</button> : undefined} />}
       {!viewingPast && a && <ReferenceChangeNote a={a} action={corp ? <button className="ghost sm" onClick={() => jump('diagnosis-input')}>다시 진단하러 가기</button> : undefined} />}
       {!viewingPast && latestFailed && <section className="card" role="alert"><Empty icon="chat" title="진단 결과를 불러오지 못했습니다" desc={latest.error} action={<button className="mini" onClick={latest.reload}>다시 불러오기</button>} /></section>}
-      {!viewingPast && <ActivityCard key={`${JSON.stringify(s)}:${hasResult || latestFailed}:${needsRefresh}`} s={s} editable={corp} hasResult={hasResult || latestFailed} needsRefresh={needsRefresh} busy={diagnosing} setBusy={setDiagnosing} onSaved={onInputSaved} onDone={reloadAll} />}
+      {!viewingPast && startingNew && corp && <p className="note" role="status">새 진단을 준비합니다. 사업 활동 정보를 확인한 뒤 저장하고 다시 진단하세요.</p>}
+      {!viewingPast && <ActivityCard key={`${JSON.stringify(s)}:${hasResult || latestFailed}:${needsRefresh}`} s={s} editable={corp} hasResult={hasResult || latestFailed} needsRefresh={needsRefresh} initiallyExpanded={startingNew} busy={diagnosing} setBusy={setDiagnosing} onSaved={onInputSaved} onDone={reloadAll} />}
       {hasResult && a ?
         <section className="card hero-card" id="diagnosis-summary">
           <DiagHero counts={a.summary.groupCounts!} when={displayDateTime(a.createdAt)} current={current} level={a.summary.locationLevel} r={coreKm(a)} />
@@ -216,8 +220,9 @@ function CoverageBars({ title, rows, error, errorCode }: { title: string; rows: 
 }
 
 /** 사업 활동 정보: 업종(KSIC 11차, 발전업은 발전원), 주요 공정 · 사업장 규모 · 주요 원료 → 저장하고 진단 */
-export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBusy, onSaved, onDone }: {
+export function ActivityCard({ s, editable, hasResult, needsRefresh, initiallyExpanded = false, busy, setBusy, onSaved, onDone }: {
   s: SiteDetail; editable: boolean; hasResult: boolean; needsRefresh: boolean;
+  initiallyExpanded?: boolean;
   /** 진단 요청 중. 이 카드가 새로 그려져도 유지되도록 부모가 가진다 */
   busy: boolean; setBusy: (busy: boolean) => void;
   onSaved: (inputChanged: boolean) => void; onDone: () => void;
@@ -228,7 +233,7 @@ export function ActivityCard({ s, editable, hasResult, needsRefresh, busy, setBu
   const [f, setF] = useState({ processText: s.processText ?? '', materialText: s.materialText ?? '' });
   const [scale, setScale] = useState(scaleInput(s.scaleM2, 'm2'));
   const [scaleUnit, setScaleUnit] = useState<ScaleUnit>('m2');
-  const [expanded, setExpanded] = useState(!hasResult || needsRefresh);
+  const [expanded, setExpanded] = useState(initiallyExpanded || !hasResult || needsRefresh);
   const run = async () => {
     if (busy) return;
     if (!ind) return ui.toast('업종을 선택하세요.');

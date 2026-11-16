@@ -209,7 +209,10 @@ def check_ocr(c: dict, blocks: list[dict]) -> dict:
             r = difflib.SequenceMatcher(None, q, squash(acc)).ratio()
             if r > best_ratio:
                 best, best_ratio, best_lines = acc, r, lines[i:j + 1]
-    regions = [_box([b for ln in best_lines for b in ln["blocks"]])] if best_lines and best_ratio >= 0.6 else []
+    # A similar reading helps a person compare the text, but does not locate the
+    # actual quotation. In particular a row can contain both body and chart text.
+    # Do not paint a bounding rectangle across those unrelated blocks.
+    regions = []
     a_nums, o_nums = numbers(quote), numbers(best)
     diff = [f"{x} / {y}" for x, y in zip(a_nums, o_nums) if x != y]
     if best_ratio >= 0.6:
@@ -233,11 +236,46 @@ _PLAIN_NUM = re.compile(r"(?:(?<![\w.)\]%])-)?\d+(?:\.\d+)?")
 
 
 def ocr_numbers(s: str) -> list[str]:
-    t = nfkc(s).replace("\u2212", "-")         # 수학 빼기 기호(−)도 음수 부호로
-    t = _O_IN_NUM.sub("0", t)
-    t = _SUBSCRIPT.sub("", t)
-    t = _THOUSANDS.sub("", t)
-    return _PLAIN_NUM.findall(t)
+    return [value for value, _, _ in _number_occurrences(s)]
+
+
+def _number_occurrences(s: str) -> list[tuple[str, int, int]]:
+    """Numbers plus their character offsets in the NFKC OCR block.
+
+    Keep the existing numeric comparison rules, while retaining positions through
+    removed chemical subscripts and thousands separators for narrow highlights.
+    """
+    text = _O_IN_NUM.sub("0", nfkc(s).replace("\u2212", "-"))
+    indexes = list(range(len(text)))
+    for pattern in (_SUBSCRIPT, _THOUSANDS):
+        removed = {i for match in pattern.finditer(text) for i in range(*match.span())}
+        indexes = [index for i, index in enumerate(indexes) if i not in removed]
+        text = "".join(ch for i, ch in enumerate(text) if i not in removed)
+    return [(match.group(), indexes[match.start()], indexes[match.end() - 1] + 1)
+            for match in _PLAIN_NUM.finditer(text)]
+
+
+def _partial_box(block: dict, start: int, end: int) -> list[float]:
+    """Clip a line-level OCR box to the matched text span, without merging rows.
+
+    OCR supplies a box per text block rather than per glyph. Character advance
+    weights (wide CJK vs narrow digits/Latin) provide a bounded position inside
+    that block; neighbouring blocks and columns can never enter the rectangle.
+    """
+    text = nfkc(block["text"])
+    weights = [2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1 for ch in text]
+    total = sum(weights) or 1
+    x0, top, x1, bottom = block["region"]
+    width = x1 - x0
+    return [x0 + width * sum(weights[:start]) / total, top,
+            x0 + width * sum(weights[:end]) / total, bottom]
+
+
+def _number_context(text: str, start: int, end: int) -> set[str]:
+    text = nfkc(text)
+    left = "".join(ch for ch in text[max(0, start - 24):start] if ch.isalpha())[-12:]
+    right = "".join(ch for ch in text[end:end + 24] if ch.isalpha())[:12]
+    return {part[i:i + 2] for part in (left, right) for i in range(len(part) - 1)}
 
 
 def _same(want: str, have: str) -> bool:
@@ -267,7 +305,9 @@ def _unmatched(want: list[str], have: list[str]) -> list[str]:
 
 def numbers_in_order(quote: str, blocks: list[dict]) -> dict:
     """인용문 숫자가 그 쪽 글자 인식(읽는 순서)에 같은 순서로 모두 있는지.
-    있으면 가장 좁은 구간의 줄 상자를, 없으면 순서대로 짝짓지 못한 숫자를 돌려준다.
+    있으면 실제 짝지은 숫자의 좁은 상자만, 없으면 순서대로 짝짓지 못한 숫자를 돌려준다.
+    같은 숫자가 차트에도 있으면 인용문의 주변 글자와 맞는 위치를 우선한다.
+    숫자만 같고 주변 글자에서 위치를 뒷받침하지 못하면 강조하지 않는다.
     사진 여러 장 · 칸 여러 개를 ' / ' 로 이어 붙인 인용은 AI 가 조각 순서를 바꿔 적기도 해서(예: 준설 전 / 중 / 후),
     전체 순서가 맞지 않으면 조각마다 따로 순서를 본다"""
     lines = ocr_lines(blocks)
@@ -282,26 +322,47 @@ def numbers_in_order(quote: str, blocks: list[dict]) -> dict:
 
 
 def _in_order(quote: str, lines: list[dict]) -> dict:
-    want = ocr_numbers(quote)
-    seq = [(n, i) for i, ln in enumerate(lines) for n in ocr_numbers(ln["text"])]
+    desired = _number_occurrences(quote)
+    want = [value for value, _, _ in desired]
+    seq = [(value, block, start, end)
+           for line in lines for block in line["blocks"]
+           for value, start, end in _number_occurrences(block["text"])]
     if not want:
         return {"ok": False, "count": 0, "missing": [], "regions": []}
-    best = None
-    for start, (n0, _) in enumerate(seq):
-        if not _same(want[0], n0):
-            continue
-        k, used = 0, []
-        for n, i in seq[start:]:
-            if k < len(want) and _same(want[k], n):
-                used.append(i)
-                k += 1
-        if k == len(want):
-            span = (used[0], used[-1])
-            if best is None or span[1] - span[0] < best[1] - best[0]:
-                best = span
-    if best is None:
-        return {"ok": False, "count": len(want), "missing": _unmatched(want, [n for n, _ in seq]), "regions": []}
-    regions = [_box(ln["blocks"]) for ln in lines[best[0]:best[1] + 1]]
+    # A path keeps all requested numbers in order. Context takes precedence over
+    # proximity so two nearby chart years do not beat the corresponding prose.
+    # Only comparison positions change; unmatched-number rejection is unchanged.
+    paths = {}
+    for step, (value, qstart, qend) in enumerate(desired):
+        qcontext = _number_context(quote, qstart, qend)
+        previous = paths
+        paths = {}
+        prefix = None
+        for index, (have, block, start, end) in enumerate(seq):
+            if step:
+                earlier = previous.get(index - 1)
+                if earlier is not None:
+                    rank = (earlier[0], earlier[1][0])
+                    if prefix is None or rank > (prefix[0], prefix[1][0]):
+                        prefix = earlier
+                    elif rank == (prefix[0], prefix[1][0]) and earlier[1] != prefix[1]:
+                        prefix = (prefix[0], prefix[1], True)
+            if not _same(value, have) or (step and prefix is None):
+                continue
+            quality = len(qcontext & _number_context(block["text"], start, end))
+            paths[index] = ((prefix[0] if prefix else 0) + quality,
+                            (*prefix[1], index) if prefix else (index,),
+                            prefix[2] if prefix else False)
+        if not paths:
+            return {"ok": False, "count": len(want),
+                    "missing": _unmatched(want, [item[0] for item in seq]), "regions": []}
+    ranked = sorted(paths.values(), key=lambda path: (path[0], -(path[1][-1] - path[1][0])), reverse=True)
+    best = ranked[0]
+    rank = (best[0], best[1][-1] - best[1][0])
+    ambiguous = best[2] or any((p[0], p[1][-1] - p[1][0]) == rank and p[1] != best[1] for p in ranked[1:])
+    supported = best[0] > 0 or not any(ch.isalpha() for ch in nfkc(quote))
+    regions = [] if ambiguous or not supported else [
+        _partial_box(seq[index][1], seq[index][2], seq[index][3]) for index in best[1]]
     return {"ok": True, "count": len(want), "missing": [], "regions": regions}
 
 
@@ -311,12 +372,51 @@ def _box(blocks: list[dict]) -> list[float]:
 
 
 def _regions_for(lines: list[dict], start: int, end: int) -> list[list[float]]:
-    """줄 글자 번호 구간에 걸친 블록들의 줄별 박스"""
+    """Exact overlapping spans inside each block, excluding other row content."""
     out, pos = [], 0
     for ln in lines:
         text = nfkc(ln["text"])
         lo, hi = pos, pos + len(text)
         if hi > start and lo < end:
-            out.append(_box(ln["blocks"]))
+            offset = lo
+            for block in ln["blocks"]:
+                limit = offset + len(nfkc(block["text"]))
+                first, last = max(offset, start), min(limit, end)
+                if first < last:
+                    out.append(_partial_box(block, first - offset, last - offset))
+                offset = limit + 1  # ocr_lines joins blocks with one space
         pos = hi + 1
+    return out
+
+
+def regions_for_quote(quote: str, blocks: list[dict]) -> list[list[float]]:
+    """Locate an exact quotation conservatively, without fuzzy inferred areas."""
+    lines = ocr_lines(blocks)
+    source = "\n".join(line["text"] for line in lines)
+    span = find_in_source(source, quote)
+    return _regions_for(lines, *span) if span else []
+
+
+def display_regions(candidates: list[dict], blocks: list[dict]) -> list[dict]:
+    """Re-project stored highlights only; never rejudge or modify past evidence.
+
+    Old results can contain paragraph-wide regions. Their saved check state stays
+    intact: NUMBERS only paints matched digits, and uncertain readings paint no
+    purportedly verified quotation area. This function calls no OCR/LLM service.
+    """
+    out = []
+    for candidate in candidates:
+        regions = []
+        try:
+            if candidate.get("source") == "IMAGE":
+                if candidate.get("checkState") == "OCR_MATCHED":
+                    regions = regions_for_quote(candidate.get("quote") or "", blocks)
+                elif candidate.get("checkState") == "OCR_NUMBERS":
+                    result = numbers_in_order(candidate.get("quote") or "", blocks)
+                    regions = result["regions"] if result["ok"] else []
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+            # A missing or malformed historical position never restores the old
+            # oversized box or changes the evidence's saved verification state.
+            regions = []
+        out.append({"ordinal": candidate["ordinal"], "regions": regions})
     return out

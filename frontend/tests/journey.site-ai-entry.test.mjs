@@ -65,7 +65,7 @@ function harness(name, props = {}, { me = corp, params = '', app = {}, materials
     materialName: m => `합성 문서 ${m.id}`, fileSize: () => '0 KB', STATUS_TEXT: {}, STATE_CLASS: {}, LAST_TEXT: {},
     KINDS: ['DOCUMENT', 'POST_EIA', 'IBAT', 'WWF_BRF'],
     KIND_NAME: { DOCUMENT: '문서', POST_EIA: '사후환경영향조사', IBAT: 'IBAT', WWF_BRF: 'WWF BRF' },
-    ...Object.fromEntries(['SiteForm', 'SiteView', 'RegionView', 'Overview', 'SiteList', 'Link', 'Icon', 'RegisterModal', 'Loading', 'Empty', 'RequestModal', 'Spinner']
+    ...Object.fromEntries(['SiteForm', 'SiteView', 'RegionView', 'Overview', 'SiteList', 'Link', 'DiagnosisEntryButton', 'Icon', 'RegisterModal', 'Loading', 'Empty', 'RequestModal', 'Spinner']
       .map(value => [value, value])),
   });
   const component = runInContext(`${documentsCode}\n${locateCode}\n${materialsCode}\n${name};`, context);
@@ -106,7 +106,8 @@ test('사업장 상세 카드의 문서 링크는 기업 담당자에게만 같�
       assert.equal(url.searchParams.get('org'), '10');
       assert.equal(url.searchParams.has('add'), false, '목록으로 가는 링크라 올리기 창을 대신 열지 않는다');
     }
-    assert.ok(links.some(node => node.props.to === '/diagnosis?site=7&org=10'), '기존 진단 이동도 유지한다');
+    assert.ok(nodes(h.tree).some(node => node.type === 'DiagnosisEntryButton' && node.props.site === site),
+      '같은 사업장을 진단 선택 버튼에 전달한다. 실제 이력 조회·실패·늦은 응답은 journey.navigation-entry에서 검사한다');
     assert.equal(h.requests.length, 0, '입구를 표시하기만 해서는 등록·분석 요청을 하지 않는다');
   }
 });

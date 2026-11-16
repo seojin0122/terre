@@ -42,6 +42,7 @@ class RenewalMaterialIntegrationTest {
     @Autowired DocAnalysisService analyses;
     @Autowired DocAnalysisRepository jobs;
     @Autowired DocOcrService ocrService;
+    @Autowired kr.terre.renewal.report.EvidenceInputService evidenceInputs;
     @Autowired kr.terre.renewal.RenewalProperties properties;
     @Autowired ObjectMapper json;
     @MockitoBean TokenStore tokens;
@@ -155,6 +156,31 @@ class RenewalMaterialIntegrationTest {
                 List.of(upload(filename, bytes)), List.of(), filename)).material();
     }
 
+    @Test void imageEvidenceUsesOriginalNativeUploadAndRetainsDocumentPageAttribution() throws Exception {
+        db.update("INSERT INTO org_framework(org_id,framework_code) VALUES(100,'TNFD') ON CONFLICT DO NOTHING");
+        byte[] original = image("PNG");
+        var d = imageDocument("evidence.png", original);
+        long fileId = d.files().get(0).id();
+        evidenceInputs.saveCorpInput(CORP, 9101,
+                new kr.terre.renewal.report.dto.CorpInputRequest("확인하고 적용한 이미지 근거", null, false, null, null, fileId, "1쪽"),
+                null, 1L);
+        var saved = db.queryForMap("""
+                SELECT e.value_text,e.upload_id,s.material_file_id,s.page_ref,u.mime
+                FROM evidence e JOIN rnw_evidence_source s ON s.indicator_id=e.indicator_id AND s.org_id=e.org_id
+                JOIN upload u ON u.id=e.upload_id WHERE e.indicator_id=9101
+                """);
+        assertThat(saved).containsEntry("value_text", "확인하고 적용한 이미지 근거")
+                .containsEntry("material_file_id", fileId).containsEntry("page_ref", "1쪽").containsEntry("mime", "image/png");
+        var stored = materials.file(CORP, fileId);
+        try (var local = store.open(stored.storagePath()).orElseThrow()) {
+            assertThat(Files.readAllBytes(local.path())).isEqualTo(original);
+        }
+        assertThatThrownBy(() -> evidenceInputs.saveCorpInput(OTHER, 9101,
+                new kr.terre.renewal.report.dto.CorpInputRequest("다른 기업의 요청", null, false, null, null, fileId, "1쪽"), null, 2L))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(db.queryForObject("SELECT value_text FROM evidence WHERE indicator_id=9101", String.class)).isEqualTo("확인하고 적용한 이미지 근거");
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"jpg", "JPEG", "png"})
     void imageUploadKeepsOriginalAndShowsStoredOcrTextAndLocation(String extension) throws Exception {
@@ -175,8 +201,6 @@ class RenewalMaterialIntegrationTest {
         assertThat(queued.brief().ocrPending()).isEqualTo(1);
         assertThat(analyses.request(CORP, materialId, request).brief().id()).isEqualTo(runId);
         assertThat(jobs.claim(UUID.randomUUID(), 600)).isEmpty();
-        assertThatThrownBy(() -> analyses.request(CORP, materialId, new DocAnalysisService.RequestBody("TNFD", null, fileId)))
-                .isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> analyses.request(OTHER, materialId, request)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> analyses.detail(OTHER, runId)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> analyses.page(OTHER, runId, 1)).isInstanceOf(ApiException.class);
@@ -254,6 +278,34 @@ class RenewalMaterialIntegrationTest {
         assertThat(jobs.ocrSource(archived.id(), archived.lease())).isEmpty();
         assertThat(jobs.completeOcr(archived.id(), archived.lease(), true, "[]", null, 10)).isEmpty();
         assertThatThrownBy(() -> analyses.detail(CORP, runId)).isInstanceOf(ApiException.class);
+    }
+
+    @Test void imageEvidenceOcrRejectsExpiredReplacedAndArchivedLeaseCallbacks() throws Exception {
+        var doc = imageDocument("새 이미지 근거.png", image("png"));
+        long materialId = doc.summary().id();
+        var requested = analyses.request(CORP, materialId, new DocAnalysisService.RequestBody("TNFD", List.of(9101L), null));
+        long runId = requested.brief().id();
+        UUID runLease = UUID.randomUUID(); assertThat(jobs.claim(runLease, 900)).contains(runId);
+        assertThat(jobs.saveInspection(runId, runLease, 1, 0, 1,
+                List.of(new DocAnalysisRepository.Page(1,"SCAN",0,1,"WAIT","NONE",null)),List.of(new int[]{0,1,1}))).isTrue();
+        jobs.enqueueOcr(runId, 1); jobs.release(runId, runLease);
+        var expired = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
+        db.update("UPDATE rnw_doc_ocr_job SET lease_until=now()-interval '1 minute' WHERE id=?", expired.id());
+        var before = db.queryForMap("SELECT status,blocks,lease_token FROM rnw_doc_ocr_job WHERE id=?", expired.id());
+        assertThat(jobs.completeOcr(expired.id(), expired.lease(), true, "[]", null, 10)).isEmpty();
+        assertThat(db.queryForMap("SELECT status,blocks,lease_token FROM rnw_doc_ocr_job WHERE id=?", expired.id())).isEqualTo(before);
+        assertThatThrownBy(() -> ocrService.complete(expired.id(), new DocOcrService.Result(expired.lease().toString(), true, json.readTree("[]"), null, 10)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409));
+        var current = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
+        assertThat(current.id()).isEqualTo(expired.id());
+        assertThat(current.lease()).isNotEqualTo(expired.lease());
+        assertThat(jobs.completeOcr(expired.id(), expired.lease(), true, "[]", null, 10)).isEmpty();
+        assertThat(jobs.ocrBlocks(runId, 1)).isEmpty();
+        materials.archive(CORP, materialId);
+        assertThat(jobs.completeOcr(current.id(), current.lease(), true, "[]", null, 10)).isEmpty();
+        assertThat(jobs.ocrBlocks(runId, 1)).isEmpty();
+        assertThat(jobs.run(runId).orElseThrow().errorCode()).isEqualTo("MATERIAL_HIDDEN");
+        assertThat(jobs.claimOcr(UUID.randomUUID(), 600, true)).isEmpty();
     }
 
     @Test void imageUploadRejectsRenamedTruncatedAndOversizedSources() throws Exception {

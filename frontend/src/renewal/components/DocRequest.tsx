@@ -22,7 +22,7 @@ export function DocPickerModal({ siteId, siteName, framework }: { siteId: number
   const nav = useNavigate();
   const [list, setList] = useState<DocSource[] | null>(null);
   const [pick, setPick] = useState<DocSource | null>(null);
-  useEffect(() => { docai.sources(siteId).then(l => { setList(l); setPick(l[0] ?? null); }).catch(e => { ui.fail(e); setList([]); }); }, [siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { docai.sources(siteId, true).then(l => { setList(l); setPick(l[0] ?? null); }).catch(e => { ui.fail(e); setList([]); }); }, [siteId]); // eslint-disable-line react-hooks/exhaustive-deps
   const upload = () => { ui.closeModal(); nav(`/materials?${siteId ? `site=${siteId}&` : ''}add=DOCUMENT`); };
   return (
     <div className="dr">
@@ -31,13 +31,13 @@ export function DocPickerModal({ siteId, siteName, framework }: { siteId: number
       {!list ? <p className="muted"><Spinner /> 문서 목록을 불러오는 중</p> : <div className="dr-list">
         {list.map(s => (
           <button key={s.fileId} className={`dr-pick ${pick?.fileId === s.fileId ? 'sel' : ''}`} onClick={() => setPick(s)} aria-pressed={pick?.fileId === s.fileId}>
-            <span className="fi">PDF</span>
+            <span className="fi">{isOcrImage(s.mime) ? '이미지' : 'PDF'}</span>
             <span className="t"><b>{s.title}</b>
               <small>{!siteId && `${s.siteName} · `}{KIND_NAME[s.kind]} · {fileSize(s.sizeBytes)}{s.lastStatus ? ` · ${STATUS_TEXT[s.lastStatus]}` : ' · 아직 분석 안 함'}</small></span>
           </button>
         ))}
         <button className="dr-pick add" onClick={upload}><span className="fi"><Icon name="plus" size={16} /></span>
-          <span className="t"><b>새 문서 올리기</b><small>PDF · 500MB · 500쪽까지</small></span></button>
+          <span className="t"><b>새 문서 올리기</b><small>PDF · PNG · JPG</small></span></button>
       </div>}
       <div className="btns"><button className="ghost" onClick={ui.closeModal}>닫기</button>
         <button className="primary ai" disabled={!pick} onClick={() => pick && ui.openModal(<RequestModal source={pick} framework={framework} />)}>다음</button></div>
@@ -64,7 +64,7 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
   useEffect(() => {
     if (!analyzable) return;
     let live = true;
-    if (!readOnly) docai.sources(siteId, !consultant).then(l => { if (live) setFiles(l.filter(s => s.materialId === materialId)); }).catch(() => {});
+    if (!readOnly) docai.sources(siteId, true).then(l => { if (live) setFiles(l.filter(s => s.materialId === materialId)); }).catch(() => {});
     api.get<Brief[]>(`/materials/${materialId}/analyses`).then(rows => {
       if (live) { setRuns(rows); setHistoryError(false); }
     }).catch(() => { if (live) setHistoryError(true); });
@@ -74,15 +74,14 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
     return <section className="card ai-panel off"><Icon name="alert" size={16} /><span>열람용 유료 자료라 AI 로 보내지 않습니다. 추출값은 아래에서 원본과 대조해 확인하세요.</span></section>;
   }
   const lead = leadFramework(me?.frameworks);
-  const image = isOcrImage(source?.mime);
   return (
     <section className="card ai-panel">
       <div className="ai-panel-h">
-        <span className="ai-label"><Icon name="sparkle" size={14} />{readOnly ? '문서 분석 이력' : image ? '이미지 글자 읽기' : 'AI 근거 찾기'}</span>
+        <span className="ai-label"><Icon name="sparkle" size={14} />{readOnly ? '문서 분석 이력' : 'AI 근거 찾기'}</span>
         {!readOnly && files.length > 1 && <select className="inp sm" aria-label="분석할 파일" value={source?.fileId ?? ''} onChange={e => setFileId(Number(e.target.value))}>
           {files.map(f => <option key={f.fileId} value={f.fileId}>{f.fileName}</option>)}</select>}
         {!readOnly && (source ? <button className={kind === 'POST_EIA' ? 'mini' : 'primary sm ai'} onClick={() => ui.openModal(<RequestModal source={source} framework={lead} />)}>
-          {image ? '글자 읽기' : kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
+          {kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
           : <small className="muted">분석할 수 있는 원본이 없습니다</small>)}
       </div>
       {kind === 'POST_EIA' && <p className="muted small">요약표 직접 입력이 기본입니다. AI 는 고를 때만 쓰고, 결과를 요약표에 자동으로 옮기지 않습니다.</p>}
@@ -102,38 +101,15 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
 
 /** 한 장 요약: 읽을 쪽 · 찾을 항목 · 남은 시간 안내 · 외부 AI 전송. 단추 하나로 맡긴다 */
 export function RequestModal({ source, framework }: { source: DocSource; framework: string }) {
-  return isOcrImage(source.mime) ? <ImageRequest source={source} /> : <PdfRequest source={source} framework={framework} />;
-}
-
-function ImageRequest({ source }: { source: DocSource }) {
-  const ui = useUI();
-  const nav = useNavigate();
-  const jobs = useJobs();
-  const bound = useBoundApi();
-  const [busy, setBusy] = useState(false);
-  const go = async () => {
-    setBusy(true);
-    try {
-      const result = await docai.request(source.materialId, null, undefined, source.fileId, bound);
-      bound.assertCurrent();
-      ui.closeModal();
-      jobs.refresh();
-      nav(`/analyses/${result.brief.id}`);
-    } catch (e) { ui.fail(e); } finally { setBusy(false); }
-  };
-  return <div className="dr">
-    <h3>이미지의 글자를 읽을까요?</h3>
-    <p className="s">{source.fileName} · {fileSize(source.sizeBytes)}</p>
-    <p>원본 이미지와 판독한 글자 위치를 함께 확인할 수 있습니다.</p>
-    <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
-      <button className="primary ai" disabled={busy} onClick={go}>{busy && <Spinner />}글자 읽기 맡기기</button></div>
-  </div>;
+  return <PdfRequest source={source} framework={framework} />;
 }
 
 function PdfRequest({ source, framework: initial }: { source: DocSource; framework: string }) {
   const ui = useUI();
   const nav = useNavigate();
   const jobs = useJobs();
+  const bound = useBoundApi();
+  const image = isOcrImage(source.mime);
   const { me } = useAuth();
   const consultant = me?.role === 'CONSULTANT';
   const [fws, setFws] = useState<Pick<Framework, 'code'>[]>([]);
@@ -167,7 +143,8 @@ function PdfRequest({ source, framework: initial }: { source: DocSource; framewo
   const go = async () => {
     setBusy(true);
     try {
-      const d = await docai.request(source.materialId, framework, undefined, source.fileId);
+      const d = await docai.request(source.materialId, framework, undefined, source.fileId, bound);
+      bound.assertCurrent();
       ui.closeModal();
       jobs.refresh();
       nav(`/analyses/${d.brief.id}`);
@@ -177,11 +154,11 @@ function PdfRequest({ source, framework: initial }: { source: DocSource; framewo
   return (
     <div className="dr">
       <div className="ai-label"><Icon name="sparkle" size={14} />AI 근거 찾기</div>
-      <h3>{source.title.replace(/\.pdf$/i, '')}에서 근거를 찾을게요</h3>
+      <h3>{source.title.replace(/\.(?:pdf|png|jpe?g)$/i, '')}에서 근거를 찾을게요</h3>
       <p className="s">{consultant ? '찾은 근거 후보와 원문 쪽을 확인할 수 있습니다.' : '찾은 내용은 후보로만 보여 드리고, 확인하신 것만 근거에 넣습니다.'}</p>
       <div className="dr-sum">
         <div><b className="num">{info ? (info.pageCount || '-') : <Spinner />}<em>쪽</em></b><span>읽을 쪽</span>
-          <small>{info && info.scanPages > 0 ? `스캔 쪽 ${info.scanPages}개는 그림으로 읽고, 글자 인식으로 따로 대조합니다` : info ? '모두 글자가 있는 쪽입니다' : ''}</small></div>
+          <small>{image ? '이미지의 글자를 읽은 뒤 공시 항목의 근거를 찾습니다' : info && info.scanPages > 0 ? `스캔 쪽 ${info.scanPages}개는 그림으로 읽고, 글자 인식으로 따로 대조합니다` : info ? '모두 글자가 있는 쪽입니다' : ''}</small></div>
         <div><b className="num">{targets ? targets.length : frameworkError ? '-' : <Spinner />}<em>개</em></b><span>찾을 항목</span>
           <small>{framework ? `${fwShort(framework)} 미충족 항목` : '기업 공시 기준'}{fws.length > 1 && <> · <select className="fw-sel" value={framework} onChange={e => setFramework(e.target.value)} aria-label="공시 기준">
             {fws.map(f => <option key={f.code} value={f.code}>{fwShort(f.code)}</option>)}</select></>}</small></div>
@@ -192,7 +169,7 @@ function PdfRequest({ source, framework: initial }: { source: DocSource; framewo
       {fileProblem && <div className="notebox warn" role="alert">이 파일은 분석할 수 없어요({info?.errorCode}). 파일을 확인해 주세요.</div>}
       {frameworkError && <p className="note" role="alert">분석에 사용할 기업 공시 기준을 확인할 수 없습니다.</p>}
       {source.kind === 'POST_EIA' && <div className="dr-send"><Icon name="alert" size={16} /><span>사후환경영향조사는 요약표 직접 입력이 기본입니다. AI 분석은 요청할 때만 하고, 결과를 요약표에 자동으로 옮기지 않습니다. 주변 농도 값은 배출량 근거로 쓰지 않습니다.</span></div>}
-      <div className="dr-send"><Icon name="alert" size={16} /><span>문서 글자와 일부 쪽 그림이 <b>SSAFY GMS(외부 AI)</b>로 전송됩니다. 저장하지 않도록 요청하지만, 외부로 나가면 안 되는 문서라면 분석하지 마세요.</span></div>
+      <div className="dr-send"><Icon name="alert" size={16} /><span>{image ? '이미지에서 인식한 글자가 ' : '문서 글자와 일부 쪽 그림이 '}<b>SSAFY GMS(외부 AI)</b>로 전송됩니다. 저장하지 않도록 요청하지만, 외부로 나가면 안 되는 문서라면 분석하지 마세요.</span></div>
       <div className="dr-foot"><span className="muted">{consultant ? '다른 메뉴를 사용한 뒤 문서의 분석 이력에서 다시 확인할 수 있습니다.' : '맡겨 두고 다른 메뉴를 써도 됩니다. 끝나면 알려 드려요.'}</span>
         <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
           <button className="primary ai" disabled={busy || !targets?.length || !!fileProblem} onClick={go}>{busy ? <Spinner /> : null}분석 맡기기</button></div></div>

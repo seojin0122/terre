@@ -117,7 +117,7 @@ public class MaterialService {
         List<String> notes = r.extractNotes() == null || r.extractNotes().isBlank() ? List.of() : Arrays.asList(r.extractNotes().split("\n"));
         List<MaterialViews.FileRow> files = repo.files(r.id());
         if (actor.isConsultant()) {
-            files = files.stream().filter(f -> originalPdf(f.role(), f.mime()))
+            files = files.stream().filter(f -> originalAnalysisFile(f.role(), f.mime()))
                     .map(f -> new MaterialViews.FileRow(f.id(), f.role(), f.fileName(), f.mime(), f.sizeBytes(), f.sha256(), null)).toList();
             return new MaterialDetail(summary, false, r.id(), r.revisionNo(), r.reportYear(), null, null, null,
                     r.status(), null, null, List.of(), files, List.of(), List.of(), List.of(), List.of());
@@ -550,7 +550,7 @@ public class MaterialService {
         if (actor.isConsultant()) {
             StoredFile file = repo.storedFile(fileId).orElseThrow(MaterialService::notFound);
             MaterialHead head = readable(actor, file.materialId());
-            if (head.currentRevisionId() != file.revisionId() || !originalPdf(file.role(), file.mime())) throw notFound();
+            if (head.currentRevisionId() != file.revisionId() || !originalAnalysisFile(file.role(), file.mime())) throw notFound();
             return file;
         }
         StoredFile f = repo.storedFile(fileId).filter(x -> MaterialAccess.canRead(actor, x.orgId(), x.kind())).orElseThrow(MaterialService::notFound);
@@ -558,8 +558,8 @@ public class MaterialService {
         return f;
     }
 
-    private static boolean originalPdf(String role, String mime) {
-        return MaterialKinds.ORIGINAL.equals(role) && "application/pdf".equals(mime);
+    private static boolean originalAnalysisFile(String role, String mime) {
+        return MaterialKinds.ORIGINAL.equals(role) && ("application/pdf".equals(mime) || UploadRules.isOcrImage(mime));
     }
 
     /** 저장한 원본 Excel 의 그 칸을 다시 읽어, 추출한 값과 같은지 보여 준다 */
@@ -600,7 +600,7 @@ public class MaterialService {
         MaterialHead head = repo.lockConsultantDocument(actor.userId(), f.materialId(), projectId)
                 .orElseThrow(MaterialService::notFound);
         if (head.currentRevisionId() != revisionId || f.revisionId() != revisionId
-                || !originalPdf(f.role(), f.mime()) || !f.sha256().equals(sha256)) throw notFound();
+                || !originalAnalysisFile(f.role(), f.mime()) || !f.sha256().equals(sha256)) throw notFound();
         long uploadId = legacy.ensureNativeUpload(f, actor.userId());
         return new EvidenceFile(f.id(), uploadId, head.orgId(), head.siteId(), f.kind(), f.fileName());
     }

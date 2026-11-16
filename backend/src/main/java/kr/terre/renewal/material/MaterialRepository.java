@@ -122,7 +122,7 @@ public class MaterialRepository {
                     JOIN rnw_doc_analysis_candidate approved ON approved.analysis_id = a.id
                         AND approved.indicator_id = e.indicator_id AND approved.approved_by = a.requested_by
                         AND approved.approved_at = e.updated_at
-                    WHERE f.revision_id = r.id AND f.role = 'ORIGINAL' AND f.mime = 'application/pdf'
+                    WHERE f.revision_id = r.id AND f.role = 'ORIGINAL' AND f.mime IN ('application/pdf','image/png','image/jpeg')
                         AND src.org_id = m.org_id AND src.site_key = m.site_id AND src.indicator_id = ?
                         AND src.upload_id = ? AND e.updated_at = ?
                 ))

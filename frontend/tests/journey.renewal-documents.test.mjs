@@ -269,7 +269,7 @@ test('등록한 사업장을 확인할 수 없으면 다른 사업장의 첨부�
 
 test('보고서의 새 문서 올리기는 기존 사업장 문서 첨부를 연다', async () => {
   const picker = harness(components.DocPickerModal, { siteId: site.id, framework: 'TNFD' });
-  picker.reply('/doc-sources?siteId=7', []); await picker.settle();
+  picker.reply('/doc-sources?siteId=7&includeImages=true', []); await picker.settle();
   picker.find(n => n.type === 'button' && text(n).includes('새 문서 올리기')).props.onClick();
   const [destination] = picker.navigations;
   assert.equal(destination, '/materials?site=7&add=DOCUMENT');
@@ -434,7 +434,7 @@ test('새 첨부 화면은 기업 역할에만 열리고 기존 관리자 첨부
   assert.equal(legacy.type(legacy.props).props.children.type, components.EvidenceFilePage);
 });
 
-test('이미지 판독은 공시 기준을 요청하지 않고 기존 분석 결과로 이동한다', async () => {
+test('이미지도 PDF와 같은 공시 항목 분석으로 맡기고 OCR은 내부 단계로 안내한다', async () => {
   const h = harness(components.MaterialPage, {}, { id: '21' });
   const png = file({ fileName: '현장.png', mime: 'image/png', uploadId: null });
   h.reply('/site-materials/21', detail({ files: [png] }));
@@ -442,15 +442,47 @@ test('이미지 판독은 공시 기준을 요청하지 않고 기존 분석 결
   h.reply('/doc-sources?siteId=7&includeImages=true', [source({ fileName: png.fileName, mime: png.mime })]);
   h.reply('/materials/21/analyses', []);
   await h.settle();
-  h.button('글자 읽기').props.onClick();
+  assert.ok(!text(h.tree).includes('글자 읽기 맡기기'));
+  h.button('이 문서에서 근거 찾기').props.onClick();
   const form = harness(h.modal.type, h.modal.props);
-  const submitted = form.button('글자 읽기 맡기기').props.onClick();
-  assert.equal(form.requests.length, 1);
-  assert.deepEqual(form.requests[0].body, { framework: null, indicatorIds: null, fileId: 31 });
+  form.reply('/frameworks', [{ code: 'TNFD' }]);
+  form.reply('/materials/21/pages-info?fileId=31', { pageCount: 1, textPages: 0, scanPages: 1 });
+  form.reply('/materials/21/analysis-targets?framework=TNFD', [{ id: 10, code: 'A', name: '합성 지표' }]);
+  await form.settle();
+  assert.ok(text(form.tree).includes('이미지의 글자를 읽은 뒤 공시 항목의 근거를 찾습니다'));
+  assert.ok(text(form.tree).includes('SSAFY GMS(외부 AI)'));
+  const submitted = form.button('분석 맡기기').props.onClick();
+  assert.deepEqual(form.requests.find(r => r.method === 'post').body, { framework: 'TNFD', indicatorIds: null, fileId: 31 });
   form.reply('/materials/21/analyses', { brief: { id: 501 } });
   await submitted;
   assert.deepEqual(form.navigations, ['/analyses/501']);
 });
+
+test('컨설턴트의 공유 이미지도 고객사의 공시 기준으로 분석하고 외부 전송을 안내한다', async () => {
+  const h = harness(components.RequestModal, {
+    source: source({ fileName: '현장.jpg', mime: 'image/jpeg' }), framework: 'TNFD',
+  }, { me: { ...corp, role: 'CONSULTANT', org: {}, frameworks: [] } });
+  h.reply('/materials/21/analysis-frameworks', [{ code: 'GRI101' }]);
+  h.reply('/materials/21/pages-info?fileId=31', { pageCount: 1, textPages: 0, scanPages: 1 });
+  await h.settle();
+  h.reply('/materials/21/analysis-targets?framework=GRI101', [{ id: 10, code: 'A', name: '합성 지표' }]);
+  await h.settle();
+  assert.ok(text(h.tree).includes('이미지에서 인식한 글자가'));
+  const pending = h.button('분석 맡기기').props.onClick();
+  assert.deepEqual(h.requests.find(r => r.method === 'post').body, { framework: 'GRI101', indicatorIds: null, fileId: 31 });
+  h.reply('/materials/21/analyses', { brief: { id: 502 } });
+  await pending;
+  assert.deepEqual(h.navigations, ['/analyses/502']);
+});
+
+for (const [ocrPending, imageOnly, expected] of [[1, 0, false], [0, 1, false], [0, 0, true]]) {
+  test(`OCR 대기 ${ocrPending}·대조 전 ${imageOnly}개인 분석의 완료 알림은 처리 상태에 맞춘다`, async () => {
+    const h = harness(components.DocAnalysis, {}, { id: '501' });
+    h.reply('/analyses/501', { brief: run({ id: 501, framework: 'OCR', status: 'SUCCEEDED', seen: false, ocrPending, imageOnly }), imageBlocks: [] });
+    await h.settle();
+    assert.equal(h.requests.some(r => r.path === '/analyses/501/seen'), expected);
+  });
+}
 
 for (const [status, expected] of [
   ['SUCCEEDED', '글자 읽기 완료'], ['NO_EVIDENCE', '읽을 수 있는 글자가 없어요'], ['FAILED', '이미지의 글자를 읽지 못했어요'],
@@ -506,10 +538,10 @@ test('담당 프로젝트의 문서만 링크하고 컨설턴트가 첨부를 �
   assert.ok(!text(p.tree).includes('사업장 원본 보고서'));
   const h = harness(components.MaterialPage, {}, { id: '21', params: 'project=12', me: consultant });
   h.reply('/site-materials/21', detail({ editable: false, revisions: [], files: [file({ uploadId: null })] })); await h.settle();
-  h.reply('/doc-sources?siteId=7', [source()]);
+  h.reply('/doc-sources?siteId=7&includeImages=true', [source()]);
   h.reply('/materials/21/analyses', [run()]); await h.settle();
   assert.ok(h.button('이 문서에서 근거 찾기'));
-  assert.ok(!h.requests.some(r => r.path.includes('includeImages')), '컨설턴트는 공유 PDF 경로만 사용한다');
+  assert.ok(h.requests.some(r => r.path.includes('includeImages=true')), '컨설턴트도 서버가 허용한 공유 이미지와 PDF를 분석한다');
   assert.ok(!text(h.tree).includes('문서 삭제'));
   assert.ok(!text(h.tree).includes('컨설턴트 공유'));
   assert.ok(h.find(n => n.type === 'a' && n.props.href === '/projects/12'));

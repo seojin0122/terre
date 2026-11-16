@@ -48,15 +48,15 @@ function DocAnalysisRun({ runId }: { runId: number }) {
   };
   useEffect(() => { load(); }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
   // 진행 중이거나 글자 대조가 남았으면 짧게 다시 읽는다(늦게 온 응답은 순번으로 버린다)
-  const busy = !!d && (working(d.brief.status) || d.brief.ocrPending > 0);
+  const busy = !!d && (working(d.brief.status) || d.brief.ocrPending > 0 || d.brief.imageOnly > 0);
   useEffect(() => {
     if (!busy && (!consultant || !d)) return;
     const t = setInterval(load, busy ? 3000 : 15000);
     return () => clearInterval(t);
   }, [busy, consultant, !!d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (d && working(d.brief.status)) seenSent.current = false;
-    if (!consultant && d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
+    if (d && (working(d.brief.status) || d.brief.ocrPending > 0 || d.brief.imageOnly > 0)) seenSent.current = false;
+    if (!consultant && d && !working(d.brief.status) && d.brief.ocrPending === 0 && d.brief.imageOnly === 0 && !d.brief.seen && !seenSent.current) {
       seenSent.current = true;
       docai.seen(runId).then(() => jobs.refresh()).catch(() => {});
     }
