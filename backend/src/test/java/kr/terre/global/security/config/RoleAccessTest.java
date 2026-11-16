@@ -87,6 +87,14 @@ class RoleAccessTest {
 	}
 
 	@Test
+	void 위성지도_타일은_공개_지도_타일과_달리_로그인해야_받는다() throws Exception {
+		// 서버의 브이월드 인증키로 받아 넘기는 경로라서, 공개하면 누구나 우리 키로 받아 가는 중계가 된다
+		mvc.perform(get("/api/v1/tiles/basemap/satellite/10/872/405")).andExpect(status().isUnauthorized());
+		// 비교: 보호지역 벡터 타일은 공개 경로라 인증 단계에서 막지 않는다(이 시험에는 그 컨트롤러가 없어 404)
+		mvc.perform(get("/api/v1/tiles/protected/10/872/405.mvt")).andExpect(status().isNotFound());
+	}
+
+	@Test
 	void 인증_API의_성공과_401과_403은_저장하거나_타일_ETag로_재사용하지_않는다() throws Exception {
 		for (var request : java.util.List.of(
 				get("/api/v1/ping").with(as("CORP")),

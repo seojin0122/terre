@@ -82,5 +82,8 @@ terre:
   # 고도 타일(scripts/build_dem_tiles.py 결과). 파일이 없는 칸은 평평한 타일을 준다
   dem-dir: ${DEM_DIR:./data/tiles/dem}
   screening-url: ${SCREENING_URL:http://localhost:8000}
+  # 지도의 위성지도 배경(브이월드 WMTS). 키가 비어 있으면 위성지도를 쓰지 않는다. 받은 타일은 저장하지 않는다
+  vworld-api-key: ${VWORLD_API_KEY:}
+  vworld-domain: ${VWORLD_DOMAIN:}
   screening-connect-timeout: ${SCREENING_CONNECT_TIMEOUT:2s}
   screening-read-timeout: ${SCREENING_READ_TIMEOUT:2s}

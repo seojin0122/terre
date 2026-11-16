@@ -108,6 +108,8 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       VWORLD_API_KEY: ${VWORLD_API_KEY}
+      # 위성지도 타일 요청에 쓸 인증키 등록 서비스 주소(비어 있으면 보내지 않는다)
+      VWORLD_DOMAIN: ${VWORLD_DOMAIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       UPLOAD_DIR: /data/uploads
       # 첨부 파일은 rustfs 에 둔다. 내려받은 사본은 screening 과 같은 볼륨(/data)에 캐시한다

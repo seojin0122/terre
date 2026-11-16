@@ -10,6 +10,8 @@ import { type Layers, type MapCtl, setRadiiKm } from '../lib/map';
 import { clearJourney } from '../lib/journey';
 import { useLoad } from '../lib/useLoad';
 import { setAllProtectedLayers } from './mapLayerState';
+import { canLoadSatellite } from './satellite';
+import { MAP_LAYER_TEXT } from '../copy/map';
 import { isSingleSiteRegion, nextRegionPick, REGION_SELECT_LIMIT } from './regionSelection';
 import { isPanelFolded } from './panelFold';
 import { customerSites } from '../lib/customerContext';
@@ -45,7 +47,7 @@ function useMapState(map: MapCtl | null) {
     return () => { mounted.current = false; };
   }, []);
   const [sp, setSp] = useSearchParams();
-  const [layers, setLayersState] = useState<Layers>({ admin: true, relief: true, rings: true, kinds: {} });
+  const [layers, setLayersState] = useState<Layers>({ admin: true, relief: true, rings: true, satellite: false, kinds: {} });
   // 보호지역 레이어 목록은 관리자 레이어 설정(공개 레이어, 등록 순서)에서 받는다
   const registryLoad = useLoad(() => api.get<MapLayers>('/layers'));
   const registry = registryLoad.error ? null : registryLoad.data;
@@ -236,12 +238,34 @@ function useMapState(map: MapCtl | null) {
     if (select) doChooseSite(saved.id, [saved]);
   };
 
-  useEffect(() => { map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id) }); }, [map, selectRegion, chooseSite]);
+  // 위성 타일이 로그인 만료로 거절되면 세션을 한 번 갱신하고 다시 받는다(짧은 시간에 여러 장이 실패해도 한 번만)
+  const basemapAuthAt = useRef(0);
+  useEffect(() => {
+    map?.setHandlers({ onRegionClick: (c, add) => selectRegion(c, add), onSiteClick: id => chooseSite(id),
+      onBasemapAuth: () => {
+        if (Date.now() - basemapAuthAt.current < 10_000) return;
+        basemapAuthAt.current = Date.now();
+        api.get('/me').then(() => map.reloadSatellite(), () => undefined);
+      } });
+  }, [map, selectRegion, chooseSite]);
 
   useEffect(() => {
     if (map && !registryLoad.loading) map.setRegistry(registry ?? { revision: '', layers: [] });
   }, [map, registry, registryLoad.loading]);
   const setLayer = (k: 'admin' | 'relief' | 'rings') => setLayersState(l => { const n = { ...l, [k]: !l[k] }; map?.setLayers(n); return n; });
+  /** 위성지도 켜고 끄기. 처음 켤 때 타일 하나를 받아 보고, 못 받으면 알리고 일반지도에 머문다(인증키가 없거나 제공처가 응답하지 않을 때) */
+  const satelliteChecked = useRef(false);
+  const [satelliteBusy, setSatelliteBusy] = useState(false);
+  const setSatellite = async (on: boolean) => {
+    if (on && !satelliteChecked.current) {
+      setSatelliteBusy(true);
+      const ok = await canLoadSatellite(() => api.get('/me'));
+      setSatelliteBusy(false);
+      if (!ok) { ui.toast(MAP_LAYER_TEXT.satelliteFailed); return; }
+      satelliteChecked.current = true;
+    }
+    setLayersState(l => { const n = { ...l, satellite: on }; map?.setLayers(n); return n; });
+  };
   /** 보호지역 레이어 하나 켜고 끄기(처음 값은 그 레이어의 '처음에 켜기') */
   const kindOn = (code: string) => layers.kinds[code] ?? registry?.layers.find(x => x.code === code)?.defaultOn ?? false;
   const setKind = (code: string) => setLayersState(l => {
@@ -255,7 +279,7 @@ function useMapState(map: MapCtl | null) {
   };
   const setMulti = (on: boolean) => { setMultiState(on); map?.setMulti(on); };
 
-  return { me, ui, map, layers, setLayer, mapLayers: registry?.layers ?? [], kindOn, setKind, setAllKinds,
+  return { me, ui, map, layers, setLayer, setSatellite, satelliteBusy, mapLayers: registry?.layers ?? [], kindOn, setKind, setAllKinds,
     mapLayersLoading: registryLoad.loading, mapLayersError: registryLoad.error, retryMapLayers: registryLoad.reload,
     sites, sitesLoad, site, regionFocus, focusSite, takeExplicitPick, detail: detail?.id === site?.id ? detail : null, nearby: nearby?.siteId === site?.id ? nearby : null,
     nearbyFailed: nearbyFailedFor != null && nearbyFailedFor === site?.id, retryNearby: () => { setNearbyFailedFor(null); setNearbyTry(n => n + 1); }, chooseSite, selectRegisteredSite, reloadSites, region, species, speciesFailed, regionBusy,
