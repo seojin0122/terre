@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { api, type Project, type ProjectDetail, type Site } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { homeOf, useAuth } from '../lib/auth';
 import { ROLE_NAME } from '../lib/format';
 import { AppFooter } from '../components/Common';
 import { Icon } from '../components/Icon';
@@ -98,7 +98,10 @@ export function Shell() {
     <JobsProvider enabled={me.role === 'CORP'}>
     <div className={`svc ${menuOpen ? 'menu-open' : ''} ${mapMode ? 'map-mode' : ''}`}>
       <aside className={`side rail ${me.role === 'ADMIN' ? 'admin-rail' : ''}`}>
-        <div className="brand"><span className="mark">T</span><b>Terre</b></div>
+        {/* 서비스 로고: 누르면 역할별 홈(기업 담당자 홈 · 컨설턴트 지도 · 관리자 계정 관리)으로 간다. 그림은 public/brand 의 같은 파일 이름으로 바꿔 넣는다 */}
+        <Link to={homeOf(me.role)} className="brand" aria-label="Terre 홈">
+          <img className="mark" src="/brand/terre_app_icon.svg" alt="" width={34} height={34} /><b>Terre</b>
+        </Link>
         <WorkspaceMenu role={me.role} params={cur} />
         <div className="side-f">
           {me.role === 'CORP' && <JobsButton />}

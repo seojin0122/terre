@@ -55,9 +55,11 @@ a.ghost,a.mini,a.primary,a.ghost:hover,a.mini:hover,a.primary:hover{text-decorat
 .side.rail{width:var(--rail);padding:14px 0 12px;align-items:center;gap:4px;border-right:1px solid var(--line)}
 .side.rail .brand{padding:0 0 14px;justify-content:center}
 .side.rail .brand b{display:none}
-.mark{width:34px;height:34px;border-radius:8px;background:var(--ink);color:#fff;display:grid;place-items:center;font-weight:800;font-size:17px;letter-spacing:-.04em}
-/* .brand span(회색 12px) 규칙이 로고 글자까지 덮어 'T'가 어두운 네모 위 회색으로 보이던 것을 바로잡는다 */
-.brand .mark{color:#fff;font-size:17px}
+/* 서비스 로고(초록 둥근 네모 안 지도 핀 + 잎). 링크라서 밑줄 없이, 키보드 초점은 로고 둘레에 보인다 */
+.mark{width:34px;height:34px;display:block;border-radius:8px}
+.side .brand{text-decoration:none}
+.side .brand:focus-visible{outline:none}
+.side .brand:focus-visible .mark{outline:2px solid var(--ink);outline-offset:2px}
 .side.rail nav{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}
 .side.rail nav a{position:relative;width:70px;padding:9px 2px 8px;display:flex;flex-direction:column;align-items:center;gap:4px;border-radius:8px;color:var(--ink-3);font-size:var(--fs-xs);font-weight:600;text-align:center;line-height:1.25;word-break:keep-all}
 .side.rail nav a:hover{background:var(--hover);color:var(--ink-2)}
