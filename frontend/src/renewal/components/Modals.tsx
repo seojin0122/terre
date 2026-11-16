@@ -80,7 +80,7 @@ export function InquiryModal({ group, groups = [], siteId, kind = 'PROJECT', onS
           {options.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
           <option value="">아직 정하지 않았습니다</option>
         </select></div>}
-      <div className="row2">
+      <div className="row2 contact">
         <div className="field"><label htmlFor="qName">담당자</label><input className="inp" id="qName" value={f.contactName} onChange={e => set('contactName', e.target.value)} /></div>
         <div className="field"><label htmlFor="qMail">이메일</label><input className="inp" id="qMail" type="email" value={f.email} onChange={e => set('email', e.target.value)} /></div>
       </div>
@@ -255,7 +255,7 @@ export function InputModal({ row, framework, orgQ = '', site, onSaved, draft, do
         {applied && doc && !file && keptFile && <small className="hint">지금 첨부된 {mine?.fileName}은(는) 저장하면 떨어지고, 위 문서가 출처로 남습니다.</small>}
         {(file || (keptFile && !(applied && doc))) && <button className="linkbtn" onClick={() => { setFile(null); if (mine?.fileName) setDropFile(true); }}>첨부 해제</button>}
         {dropFile && !file && <small className="hint">저장하면 이 근거에서 파일 첨부를 해제합니다.</small>}
-        <small className="hint">여기 첨부한 파일은 AI 로 분석하지 않습니다. AI 근거 찾기는 사업장 문서에 올린 문서에서 합니다. 파일 첨부만으로 Verified(검증 완료)가 되지는 않습니다.</small></div>
+        <small className="hint">여기 첨부한 파일은 AI로 분석하지 않습니다. AI 근거 찾기는 사업장 문서에 올린 문서에서 합니다. 파일 첨부만으로 Verified(검증 완료)가 되지는 않습니다.</small></div>
       <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
         <button className="primary" disabled={saving || (kind === 'file' && !!text.trim() && !hasFile) || (!text.trim() && !hasFile && !mine)} onClick={save}>근거 저장</button></div>
     </>

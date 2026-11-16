@@ -56,7 +56,7 @@ export function SiteForm({ initial, submitLabel, onSubmit }: {
       <div className="sf-map">
         <RegionSearch id="sfRegion" label="지역 찾기" value={region} placeholder="시군구 · 읍면동 이름 (예: 화순군 동면)"
           onPick={h => { goTo(h); setStepsKey(k => k + 1); }} />
-        <RegionSteps key={stepsKey} onPick={goTo} />
+        <RegionSteps key={stepsKey} initial={region} onPick={goTo} />
         <Suspense fallback={<div className="pick-map" />}>
           <SiteMapPicker point={point} area={area} focus={focus}
             onPoint={(lng, lat) => setPoint([lng, lat])}

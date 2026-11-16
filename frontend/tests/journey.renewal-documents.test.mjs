@@ -417,7 +417,7 @@ for (const kind of ['IBAT', 'WWF_BRF']) test(`${kind} 유료 자료는 PDF가 �
   const d = detail({ summary: summary({ kind }), referenceDate: '2026-11-10' });
   h.reply('/site-materials/21', d); await h.settle();
   h.reply('/site-materials/21', d); await h.settle();
-  assert.ok(text(h.tree).includes('열람용 유료 자료라 AI 로 보내지 않습니다'));
+  assert.ok(text(h.tree).includes('열람용 유료 자료라 AI로 보내지 않습니다'));
   assert.ok(!nodes(h.tree).some(n => n.props.className === 'credit file-analysis-history'));
   assert.ok(!h.requests.some(r => r.path.includes('/analyses') || r.path.includes('/doc-sources')));
   assert.ok(h.requests.every(r => r.method === 'get'));

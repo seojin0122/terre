@@ -66,7 +66,9 @@ LINK_INSTRUCTIONS = MAPPING_INSTRUCTIONS + (
     "실적만 있는 사실은 실적 지표에 연결한다.\n"
     "거버넌스 지표: 실무 협의체 · 팀 활동만으로는 이사회 감독을 뒷받침하지 않는다. 이사회(산하 위원회 포함)가 보고받거나 감독 · 승인한다는 내용이 있어야 한다.\n"
     "기후 · 환경 전반의 내용이 자연(생물다양성 · 생태계 · 물 등)까지 포함하는지 불명확하면 reviewNotes에 적는다.\n"
-    "reason · reviewNotes에 factIndex 같은 내부 번호를 쓰지 않는다.\n")
+    "reason · reviewNotes에 factIndex 같은 내부 번호를 쓰지 않는다.\n"
+    # 화면의 다른 안내문과 말투를 맞춘다(후보 메모만 '~다'로 끝나 보이지 않게)
+    "reason · reviewNotes 문장은 '~습니다'로 끝낸다(예: '기준연도가 적혀 있지 않습니다.').\n")
 
 LINK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["links"],
                "properties": {"links": {"type": "array", "maxItems": 300, "items": {
@@ -432,7 +434,7 @@ def run_unit(req: dict) -> dict:
             notes.append("이미지에서 인식한 글자로 찾은 후보입니다. 원본 이미지와 글자 인식 대조 상태를 확인해 주세요.")
             candidates.append(candidate_json(enriched, "IMAGE", "IMAGE_ONLY", [], ln.get("reason"), notes))
         elif scan:
-            notes.append("스캔 쪽 그림에서 AI 가 읽은 글자입니다. 글자 인식 대조가 끝나기 전까지 원문 쪽을 보고 확인해 주세요.")
+            notes.append("스캔 쪽 그림에서 AI가 읽은 글자입니다. 글자 인식 대조가 끝나기 전까지 원문 쪽을 보고 확인해 주세요.")
             candidates.append(candidate_json(enriched, "IMAGE", "IMAGE_ONLY", [], ln.get("reason"), notes))
         else:
             regions = rpdf.locate(path, page, enriched.quote) or []

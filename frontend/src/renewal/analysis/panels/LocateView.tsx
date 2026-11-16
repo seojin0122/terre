@@ -113,7 +113,7 @@ function SiteView() {
   const app = useMapView();
   const s = app.site!, d = app.detail, n = app.nearby;
   const corp = app.me?.role === 'CORP';
-  const remove = () => app.ui.openModal(<ConfirmModal title="사업장 삭제" body={`${s.name} 사업장을 삭제할까요? 목록과 새 보고서에서 제외되며, 기존에 내보낸 보고서는 유지됩니다. 등록된 문서가 있으면 삭제할 수 없습니다.`} ok="삭제"
+  const remove = () => app.ui.openModal(<ConfirmModal title={`${s.name} 삭제`} body={`이 사업장을 삭제할까요? 목록과 새 보고서에서 제외되며, 기존에 내보낸 보고서는 유지됩니다. 등록된 문서가 있으면 삭제할 수 없습니다.`} ok="삭제"
     onOk={async () => { try { await api.del(`/sites/${s.id}`); app.ui.toast('사업장을 삭제했습니다.'); app.chooseSite(null); await app.reloadSites(); } catch (e) { app.ui.fail(e); } }} />);
   const r = app.region && isSingleSiteRegion(app.region.codes, s.regionCode) ? app.region : null;
   return (

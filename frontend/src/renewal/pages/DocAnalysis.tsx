@@ -160,7 +160,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
       <section className="card da-main">
         <ol className="da-steps">
           <li className={b.phase === 'INSPECT' ? 'now' : 'done'}><i />파일 확인</li>
-          <li className={b.phase === 'AI' && run ? 'now' : b.phase === 'INSPECT' ? '' : 'done'}><i />AI 가 항목 찾기 · 원문 대조</li>
+          <li className={b.phase === 'AI' && run ? 'now' : b.phase === 'INSPECT' ? '' : 'done'}><i />AI가 항목 찾기 · 원문 대조</li>
           <li className={ocrStep}><i />스캔 쪽 글자 대조{scan === 0 && b.pageCount ? ' · 해당 없음' : ''}</li>
         </ol>
         <div className="da-big">
@@ -187,7 +187,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
           {d.pages.length === 0 && <span className="muted">파일을 확인하는 중입니다</span>}
         </div>
         <div className="da-legend">
-          <span><i className="wait" />아직</span><span><i className="scan" />스캔 쪽</span><span><i className="ai" />AI 가 보는 중</span>
+          <span><i className="wait" />아직</span><span><i className="scan" />스캔 쪽</span><span><i className="ai" />AI가 보는 중</span>
           <span><i className="done" />끝남</span><span><i className="hit" />후보 있음</span><span><i className="fail" />읽지 못함</span>
           {d.pages.some(p => p.ai === 'FAILED' && hits.has(p.page)) && <span><i className="fail hit" />읽지 못했지만 후보 있음</span>}
         </div>
@@ -327,7 +327,7 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
       {(rest.length > 0 || c.reason || c.ocrReading) && <details className="da-more"><summary>메모 더 보기</summary>
         {c.ocrReading && <p><b>글자 인식은 이렇게 읽었어요</b> {c.ocrReading}</p>}
         {rest.map((n, i) => <p key={i}>{n}</p>)}
-        {c.reason && <p><b>AI 가 고른 이유</b> {c.reason}</p>}
+        {c.reason && <p><b>AI가 고른 이유</b> {c.reason}</p>}
       </details>}
       {c.approvedAt && <p className="note" role="status">공시 근거로 승인됨</p>}
       {consultant && !c.approvedAt && (def?.siteScoped === false

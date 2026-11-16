@@ -201,6 +201,8 @@ a.ghost,a.mini,a.primary,a.ghost:hover,a.mini:hover,a.primary:hover{text-decorat
 /* 보호종 사진 카드(기능명세 11행): 옆으로 넘겨 본다 */
 .sp-row{display:flex;gap:10px;overflow-x:auto;margin:0 -22px;padding:2px 22px 8px;scroll-snap-type:x mandatory;scroll-padding:0 22px;scrollbar-width:thin}
 .sp-card{flex:none;width:150px;margin:0;scroll-snap-align:start}
+/* 세 장 이하면 넘기지 않고 패널 폭에 나눠 담는다(세 번째 카드가 오른쪽에서 잘려 보이지 않게) */
+.sp-row:not(:has(> .sp-card:nth-child(4))) > .sp-card{flex:1 1 0;width:auto;min-width:0}
 .sp-card .ph{display:block;position:relative;height:160px;border-radius:8px;background:var(--soft-2) center/cover no-repeat;transition:transform .4s var(--ease)}
 .sp-card:hover .ph{transform:scale(1.02)}
 .sp-card .gr{position:absolute;left:8px;top:8px;font-size:var(--fs-xs);font-weight:700;padding:3px 7px;border-radius:4px;background:rgba(31,35,41,.78);color:#fff}

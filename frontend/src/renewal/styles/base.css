@@ -11,6 +11,8 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--f-ui);overflow:hidden;font-size:14px;letter-spacing:-.01em}
+/* 한국어 낱말이 줄 끝에서 '않|습니다'처럼 갈라지지 않게 띄어쓰기에서만 줄을 바꾼다. 칸보다 긴 한 낱말(주소 · 파일 이름)은 넘치지 않게 끊는다 */
+body{word-break:keep-all;overflow-wrap:break-word}
 button,select,input,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer}
 button:disabled{cursor:not-allowed;opacity:.45}
@@ -358,10 +360,12 @@ body.work .site-mk .ring{animation:none;opacity:0}
 .rec{font-size:var(--fs-xs);font-weight:700;padding:2px 7px;border-radius:999px;background:var(--blue);color:#fff;margin-left:6px;vertical-align:2px}
 #modal{background:rgba(17,24,39,.38);z-index:25}
 .mdl{width:min(480px,92vw);background:#fff;border-radius:18px;box-shadow:0 20px 60px rgba(17,24,39,.25);padding:26px 28px;display:grid;gap:14px;max-height:90vh;overflow:auto;position:relative}
-.mdl h3{margin:0;font-size:20px;font-weight:800;letter-spacing:-.02em}
+.mdl h3{margin:0;font-size:20px;font-weight:800;letter-spacing:-.02em;padding-right:36px}
 .mdl .s{margin:-6px 0 0;color:var(--ink-2);font-size:13px;line-height:1.55}
 .mdl .x{position:absolute;right:16px;top:16px;border:0;background:var(--soft);width:32px;height:32px;border-radius:50%;font-size:14px;color:var(--ink-2)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* 담당자 · 이메일: 이메일 주소가 칸 끝에서 잘리지 않게 이메일 칸을 넓게 */
+.row2.contact{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
 /* 두 칸이 나란할 때 '선택' 표시가 칸 오른쪽 끝으로 밀려 옆 칸 이름과 붙어 읽히지 않게 이름 바로 뒤에 둔다 */
 .row2 > .field > label{justify-content:flex-start}
 .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:2px}
@@ -399,6 +403,6 @@ body.work .site-mk .ring{animation:none;opacity:0}
   .toast{bottom:calc(54vh + 60px)}
   .auth-wrap{grid-template-columns:1fr}.auth-side{display:none}
   .onb-card,.mdl{padding:22px 20px}
-  .row2{grid-template-columns:1fr}
+  .row2,.row2.contact{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

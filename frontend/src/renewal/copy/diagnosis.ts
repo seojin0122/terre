@@ -25,7 +25,8 @@ export const CIRCLE_HINT = '원의 중심을 선택한 뒤 둘레에 해당하�
 export const POINT_OVER_AREA = '점으로 지정하면 그린 영역은 지워집니다.';
 
 /** 업종 고르기 */
-export const IND_SEARCH_HINT = '업종명, 영문 키워드 또는 5자리 KSIC 코드로 검색하세요. 예: 시멘트, warehouse, 10110';
+// 입력칸 안내문이라 칸 폭(등록 창 오른쪽 열)에 한 줄로 들어가는 길이로 둔다. 영문 · ISIC 검색 안내는 결과 없음 문구에 있다
+export const IND_SEARCH_HINT = '업종명이나 KSIC 코드로 검색 (예: 시멘트, 10110)';
 export const IND_NONE = '검색 결과가 없습니다. 다른 업종명이나 5자리 KSIC 코드로 다시 검색하세요. 영문 검색은 ISIC와 ENCORE 활동명을 기준으로 합니다.';
 export const ENERGY_SELECT_HINT = '발전원을 고르면 그 발전원의 압력 수준으로 진단합니다.';
 export const ENERGY_AUTO_NOTE = '이 업종은 발전원이 정해져 있어 그 발전원의 압력 수준으로 진단합니다.';

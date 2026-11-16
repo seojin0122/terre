@@ -587,7 +587,8 @@ i.mx.inc{border:1px dashed var(--line-2);box-shadow:none}
 .mdl:has(.site-form){width:min(1180px,96vw)}
 .site-form{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);gap:22px;align-items:start}
 .sf-map,.sf-fields{display:grid;gap:12px;min-width:0}
-.sf-map .pick-map{height:min(520px,58vh)}
+/* 창(최대 90vh) 안에 지역 찾기 · 단계 선택 · 지도 · 위치 안내가 스크롤 없이 들어가도록, 지도 높이를 창 높이에서 나머지 몫을 뺀 만큼으로 */
+.sf-map .pick-map{height:clamp(240px,calc(90vh - 370px),520px)}
 .region-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:-4px}
 @media (max-width:860px){.site-form{grid-template-columns:1fr}.sf-map .pick-map{height:300px}}
 .ind-sel{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;background:var(--soft);border-radius:10px;padding:10px 12px}
