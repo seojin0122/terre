@@ -204,6 +204,32 @@ class RegionApiIntegrationTest {
     }
 
     @Test
+    void 미리_계산을_채운_뒤에도_서로_겹치는_읍면동을_함께_고르면_겹친_곳을_한번만_센다() throws Exception {
+        // 준비(Given): 적재기가 적재 끝에 하듯 읍면동별 보호지역 겹침을 미리 계산해 둔다. C 는 A 와 절반이 겹치는 읍면동이다.
+        assertThat(jdbc.queryForObject("select refresh_protected_area_display()", Boolean.class)).isTrue();
+        double areaA = number(body(CORP, "/api/v1/regions/" + A), "$.areaKm2");
+
+        // 실행(When): 서로 겹치는 A · C 를 함께 고른다.
+        String merged = body(CORP, "/api/v1/regions/summary?codes=" + A + "," + C);
+        double mergedArea = number(merged, "$.areaKm2");
+
+        // 검증(Then): 공개 보호지역 두 곳은 A 를 덮으므로 A ∪ C 안에서는 A 만큼, 공원 버퍼는 A ∪ C 전체만큼이다.
+        //            읍면동 값을 그대로 더해 겹친 곳을 두 번 세지 않는다.
+        List<Map<String, Object>> areas = JsonPath.read(merged, "$.protectedAreas");
+        assertThat(areas).hasSize(3);
+        for (Map<String, Object> area : areas) {
+            double expected = "NATIONAL_PARK_3KM".equals(area.get("kind")) ? mergedArea : areaA;
+            assertThat(((Number) area.get("overlapKm2")).doubleValue()).as("%s 면적", area.get("name"))
+                    .isCloseTo(expected, within(0.00001));
+            assertThat(((Number) area.get("shareOfRegion")).doubleValue()).as("%s 비율", area.get("name"))
+                    .isCloseTo(expected / mergedArea, within(0.0001));
+        }
+        // 검증(Then): 합계(버퍼 제외)도 A 만큼이고, 비율은 합친 지역 면적 기준이다.
+        assertThat(number(merged, "$.protectedTotal.overlapKm2")).isCloseTo(areaA, within(0.00001));
+        assertThat(number(merged, "$.protectedTotal.shareOfRegion")).isCloseTo(areaA / mergedArea, within(0.0001));
+    }
+
+    @Test
     void 같은_표시그룹은_한건과_합집합면적이며_지역밖_대표id와_최신자료일을_유지한다() throws Exception {
         jdbc.update("delete from protected_area");
         long representative = area("TEST_PUBLIC", "가상 합친 보호지역", "가상 출처", "2026-04-01", 128, 128.01);
