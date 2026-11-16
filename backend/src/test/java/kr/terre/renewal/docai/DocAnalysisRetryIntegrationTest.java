@@ -309,7 +309,7 @@ class DocAnalysisRetryIntegrationTest {
         share(document, null).andExpect(status().isOk());
         assertThat(repo.ocrSource(leased.id(), leased.lease())).isEmpty();
         assertThatThrownBy(() -> ocr.complete(leased.id(), new DocOcrService.Result(
-                leased.lease().toString(), true, json.readTree("[{\"text\":\"late OCR\"}]"), null, 2)))
+                leased.lease().toString(), true, json.readTree("[{\"text\":\"late OCR\",\"region\":[0,0,1,1]}]"), null, 2)))
                 .isInstanceOfSatisfying(kr.terre.renewal.common.ApiException.class,
                         e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
         assertThat(repo.ocrBlocks(id, 1)).isEmpty();

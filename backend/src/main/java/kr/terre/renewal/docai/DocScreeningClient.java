@@ -131,10 +131,15 @@ public class DocScreeningClient {
         String code = "SCREENING_ERROR";
         try {
             JsonNode n = json.readTree(body);
-            if (n.path("code").isString()) code = n.path("code").asString();
+            JsonNode reason = n.hasNonNull("code") ? n.path("code") : n.path("detail");
+            if (reason.isString()) code = errorCode(reason.asString(), code);
         } catch (RuntimeException ignored) {
             // 본문이 JSON 이 아니면 기본 코드
         }
         return new ScreeningFailure(status, code);
+    }
+
+    static String errorCode(String value, String fallback) {
+        return value != null && value.matches("[A-Z][A-Z0-9_]{0,59}") ? value : fallback;
     }
 }

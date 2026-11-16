@@ -117,9 +117,10 @@ public class DocAnalysisController {
     // ── OCR 작업자(로그인 대신 작업자 토큰) ─────────────────────
 
     @PostMapping("/api/v1/renewal/internal/ocr/claim")
-    public ResponseEntity<DocOcrService.Claimed> claim(@RequestHeader(value = "X-OCR-Worker-Token", required = false) String token) {
+    public ResponseEntity<DocOcrService.Claimed> claim(@RequestHeader(value = "X-OCR-Worker-Token", required = false) String token,
+            @RequestHeader(value = "X-OCR-Images", defaultValue = "false") boolean imagesSupported) {
         ocr.checkWorker(token);
-        return ocr.claim().map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
+        return ocr.claim(imagesSupported).map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PutMapping("/api/v1/renewal/internal/ocr/{jobId}")

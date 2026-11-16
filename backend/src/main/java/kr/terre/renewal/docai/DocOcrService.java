@@ -68,14 +68,14 @@ public class DocOcrService {
         repo.expireOcrLeases();
         // A configured pull worker owns OCR; do not consume its queue on a CPU-only screening container.
         if(props.ocrWorkerToken()!=null && !props.ocrWorkerToken().isBlank()) return;
-        var job = repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS);
+        var job = repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS, true);
         if (job.isEmpty()) return;
         var j = job.get();
         try {
             JsonNode result = UploadRules.isOcrImage(j.mime()) ? screening.ocr(j.storagePath(), j.sha256(), j.page(), j.mime())
                     : screening.ocr(j.storagePath(), j.sha256(), j.page());
             JsonNode blocks = result.path("blocks");
-            if (!blocks.isArray()) throw new DocScreeningClient.ScreeningFailure(502, "OCR_FAILED");
+            if (!validBlocks(blocks)) throw new DocScreeningClient.ScreeningFailure(502, "OCR_FAILED");
             var saved = repo.completeOcr(j.id(), j.lease(), true, json.writeValueAsString(blocks), null, null);
             saved.ifPresent(x -> apply(x[0], (int)x[1]));
         } catch (DocScreeningClient.ScreeningFailure e) {
@@ -84,9 +84,9 @@ public class DocOcrService {
         }
     }
 
-    public Optional<Claimed> claim() {
+    public Optional<Claimed> claim(boolean imagesSupported) {
         repo.expireOcrLeases();
-        return repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS)
+        return repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS, imagesSupported)
                 .map(j -> new Claimed(j.id(), j.lease().toString(), screening.relative(j.storagePath()), j.sha256(), j.page(), sourceMime(j.mime())));
     }
 
@@ -116,13 +116,31 @@ public class DocOcrService {
         } catch (RuntimeException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "임대 값이 올바르지 않습니다");
         }
-        if (r.ok() && (r.blocks() == null || !r.blocks().isArray())) {
+        if (r.ok() && !validBlocks(r.blocks())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "글자 인식 결과 형식이 올바르지 않습니다");
         }
         String blocks = r.ok() ? json.writeValueAsString(r.blocks()) : null;
-        Optional<long[]> saved = repo.completeOcr(jobId, lease, r.ok(), blocks, r.ok() ? null : r.errorCode(), r.ms());
+        Optional<long[]> saved = repo.completeOcr(jobId, lease, r.ok(), blocks, r.ok() ? null : DocScreeningClient.errorCode(r.errorCode(), "OCR_FAILED"), r.ms());
         if (saved.isEmpty()) throw new ApiException(HttpStatus.CONFLICT, "임대가 끝났거나 이미 처리한 작업입니다");
         apply(saved.get()[0], (int) saved.get()[1]);
+    }
+
+    private static boolean validBlocks(JsonNode blocks) {
+        if (blocks == null || !blocks.isArray() || blocks.size() > 5000) return false;
+        for (JsonNode block : blocks) {
+            JsonNode text = block.path("text");
+            JsonNode region = block.path("region");
+            JsonNode confidence = block.path("confidence");
+            if (!text.isString() || text.asString().isBlank() || !region.isArray() || region.size() != 4) return false;
+            for (JsonNode coordinate : region) if (!unitFraction(coordinate)) return false;
+            if (region.get(0).asDouble() > region.get(2).asDouble() || region.get(1).asDouble() > region.get(3).asDouble()) return false;
+            if (!confidence.isNull() && !confidence.isMissingNode() && !unitFraction(confidence)) return false;
+        }
+        return true;
+    }
+
+    private static boolean unitFraction(JsonNode value) {
+        return value.isNumber() && value.asDouble() >= 0 && value.asDouble() <= 1;
     }
 
     /** 단위가 그림 후보를 만든 뒤: 그 쪽의 OCR 이 이미 끝났으면 바로 대조하고, 아니면 작업을 줄에 세운다 */

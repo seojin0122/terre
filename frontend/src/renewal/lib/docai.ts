@@ -49,11 +49,11 @@ export const docai = {
   },
   // 파일이 여러 개인 자료(사후조사 여러 권)는 고른 파일 번호를 함께 보낸다(빠지면 서버가 첫 파일을 고른다)
   pagesInfo: (materialId: number, fileId?: number) => api.get<PagesInfo>(`/materials/${materialId}/pages-info${fileId ? `?fileId=${fileId}` : ''}`),
-  request: (materialId: number, framework: string | null, indicatorIds?: number[], fileId?: number) =>
-    api.post<Detail>(`/materials/${materialId}/analyses`, { framework, indicatorIds: indicatorIds ?? null, fileId: fileId ?? null }),
+  request: (materialId: number, framework: string | null, indicatorIds?: number[], fileId?: number, client = api) =>
+    client.post<Detail>(`/materials/${materialId}/analyses`, { framework, indicatorIds: indicatorIds ?? null, fileId: fileId ?? null }),
   detail: (id: number) => api.get<Detail>(`/analyses/${id}`),
   active: () => api.get<Brief[]>('/analyses/active'),
-  retry: (id: number) => api.post<Detail>(`/analyses/${id}/retry`),
+  retry: (id: number, client = api) => client.post<Detail>(`/analyses/${id}/retry`),
   seen: (id: number) => api.post(`/analyses/${id}/seen`),
   dismiss: (id: number, ordinal: number, on: boolean) => api.post(`/analyses/${id}/candidates/${ordinal}/${on ? 'dismiss' : 'restore'}`),
   pageUrl: (id: number, page: number) => `/api/v1/renewal/analyses/${id}/pages/${page}`,

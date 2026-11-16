@@ -510,7 +510,12 @@ public class DocAnalysisRepository {
         });
     }
 
+    /** 기존 PDF 작업자·호출부의 기본값은 이미지 미지원이다. */
     public Optional<OcrJob> claimOcr(UUID lease, int leaseSeconds) {
+        return claimOcr(lease, leaseSeconds, false);
+    }
+
+    public Optional<OcrJob> claimOcr(UUID lease, int leaseSeconds, boolean imagesSupported) {
         return db.query("""
                 WITH claimed AS (
                 UPDATE rnw_doc_ocr_job j SET status = 'RUNNING', lease_token = ?, lease_until = now() + make_interval(secs => ?),
@@ -518,7 +523,7 @@ public class DocAnalysisRepository {
                  WHERE j.id = (SELECT q.id FROM rnw_doc_ocr_job q
                                  JOIN rnw_doc_analysis a ON a.id = q.analysis_id JOIN rnw_material m ON m.id = a.material_id
                                 WHERE (q.status = 'QUEUED' OR (q.status = 'RUNNING' AND q.lease_until < now())) AND q.attempts < ?
-                                  AND m.archived_at IS NULL
+                                  AND m.archived_at IS NULL AND (? OR a.framework <> 'OCR')
                                 ORDER BY q.created_at LIMIT 1 FOR UPDATE OF a, q SKIP LOCKED)
                 RETURNING j.id, j.analysis_id, j.page
                 ), started AS (
@@ -528,7 +533,7 @@ public class DocAnalysisRepository {
                 SELECT j.id, j.analysis_id, j.page, f.storage_path, a.file_sha256, f.mime
                   FROM claimed j JOIN rnw_doc_analysis a ON a.id = j.analysis_id JOIN rnw_material_file f ON f.id = a.file_id
                 """, (rs, i) -> new OcrJob(rs.getLong(1), rs.getLong(2), rs.getInt(3), lease, rs.getString(4), rs.getString(5), rs.getString(6)),
-                lease, leaseSeconds, OCR_MAX_ATTEMPTS).stream().findFirst()
+                lease, leaseSeconds, OCR_MAX_ATTEMPTS, imagesSupported).stream().findFirst()
                 .flatMap(job -> {
                     var allowed = run(job.analysisId()).filter(this::stillAuthorized);
                     if (allowed.isEmpty()) completeOcr(job.id(), lease, false, null, "DOCUMENT_ACCESS_REVOKED", null);

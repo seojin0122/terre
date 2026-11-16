@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 import { api, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useUI } from '../lib/ui';
+import { useBoundApi } from '../lib/useBoundApi';
 import { docai, IMAGE_STATUS_TEXT, isOcrImage, leadFramework, STATUS_TEXT, type Brief, type DocSource, type PagesInfo } from '../lib/docai';
 import { fileSize } from '../lib/materials';
 import { fwShort } from '../lib/format';
@@ -108,11 +109,13 @@ function ImageRequest({ source }: { source: DocSource }) {
   const ui = useUI();
   const nav = useNavigate();
   const jobs = useJobs();
+  const bound = useBoundApi();
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
-      const result = await docai.request(source.materialId, null, undefined, source.fileId);
+      const result = await docai.request(source.materialId, null, undefined, source.fileId, bound);
+      bound.assertCurrent();
       ui.closeModal();
       jobs.refresh();
       nav(`/analyses/${result.brief.id}`);

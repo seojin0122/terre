@@ -81,6 +81,7 @@ def test_pull_worker_runs_image_ocr_and_preserves_native_and_scanned_pdf(monkeyp
 
         def route(request):
             if request.url.path.endswith("/claim"):
+                assert request.headers["X-OCR-Images"] == "true"
                 return httpx.Response(200, json=job)
             if request.url.path.endswith("/source"):
                 assert request.headers["X-OCR-Lease"] == job["lease"]

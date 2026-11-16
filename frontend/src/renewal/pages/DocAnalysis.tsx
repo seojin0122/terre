@@ -73,15 +73,20 @@ function DocAnalysisRun({ runId }: { runId: number }) {
         <h1>{b.title}</h1>
         <p className="sub">{image ? b.fileName : `${fwShort(b.framework)} 미충족 ${d.indicators.length}개 항목`} · {b.createdAt.slice(0, 10)} 분석</p>
       </div>
-      {image ? <ImageOcrBoard key={runId} d={d} reload={load} />
+      {image ? <ImageOcrBoard key={runId} d={d} onRetried={result => {
+        gate.current++;
+        setD(result);
+        setError(null);
+      }} />
         : <Board key={runId} d={d} reload={load} onLeave={() => (window.history.length > 1 ? nav(-1) : nav('/home'))} />}
     </div>
   );
 }
 
-function ImageOcrBoard({ d, reload }: { d: Detail; reload: () => void }) {
+function ImageOcrBoard({ d, onRetried }: { d: Detail; onRetried: (result: Detail) => void }) {
   const ui = useUI();
   const jobs = useJobs();
+  const bound = useBoundApi();
   const [selected, setSelected] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const { brief, imageBlocks } = d;
@@ -90,8 +95,10 @@ function ImageOcrBoard({ d, reload }: { d: Detail; reload: () => void }) {
   const retry = async () => {
     setRetrying(true);
     try {
-      await docai.retry(brief.id);
-      reload();
+      const result = await docai.retry(brief.id, bound);
+      bound.assertCurrent();
+      setSelected(0);
+      onRetried(result);
       jobs.refresh();
     } catch (e) { ui.fail(e); } finally { setRetrying(false); }
   };

@@ -1,7 +1,7 @@
 """Pull renewal OCR jobs on the existing GPU runtime. No model/LLM requests.
 
 Set RENEWAL_OCR_BASE_URL=https://<backend-origin> and OCR_WORKER_TOKEN on the
-approved GPU environment with requirements-ocr.txt installed. Source PDFs are
+approved GPU environment with requirements-ocr.txt installed. Source files are
 downloaded only under a live lease, hash checked, and deleted after each job.
 """
 from hashlib import sha256
@@ -51,7 +51,7 @@ def download(client: httpx.Client, origin: str, job: dict, target: Path):
 
 
 def process_one(client: httpx.Client, origin: str, recognizer=extract_pdf_region) -> bool:
-    claim = client.post(f"{origin}{PREFIX}/claim")
+    claim = client.post(f"{origin}{PREFIX}/claim", headers={"X-OCR-Images": "true"})
     if claim.status_code == 204:
         return False
     claim.raise_for_status()

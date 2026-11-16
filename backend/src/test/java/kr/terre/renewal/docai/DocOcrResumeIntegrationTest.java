@@ -144,7 +144,7 @@ class DocOcrResumeIntegrationTest {
         share(d,null).andExpect(status().isOk());
         var storage=mock(AttachmentStore.class);
         var source=new DocOcrService(repo,screening,properties,json,storage);
-        assertThatThrownBy(()->source.source(old.id(),old.lease().toString())).isInstanceOfSatisfying(ApiException.class,
+        assertThatThrownBy(()->source.source(source.sourceRef(old.id(),old.lease().toString()))).isInstanceOfSatisfying(ApiException.class,
                 e->assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
         verifyNoInteractions(storage);
         assertThatThrownBy(()->complete(old)).isInstanceOf(ApiException.class);

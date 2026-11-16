@@ -476,7 +476,18 @@ for (const [status, expected] of [
     assert.equal(h.button(lines[1].text).props['aria-pressed'], true);
     assert.equal(h.find(n => n.type === 'span' && n.props.className.startsWith('box')).props.style.top, '40%');
   }
-  if (status === 'FAILED') h.button('다시 읽기');
+  if (status === 'FAILED') {
+    const retried = h.button('다시 읽기').props.onClick();
+    h.reply('/analyses/501/retry', {
+      brief: run({ id: 501, materialId: 21, siteName: site.name, title: '현장.png', fileName: '현장.png',
+        framework: 'OCR', status: 'QUEUED', seen: false, ocrPending: 1, errorCode: null }),
+      attempts: 2, imageBlocks: [],
+    });
+    await retried;
+    await h.settle();
+    assert.ok(text(h.tree).includes('글자 읽기 대기 중'));
+    assert.equal(h.requests.filter(r => r.path === '/analyses/501').length, 1);
+  }
 });
 
 test('판 번호는 양의 안전 정수만 허용한다', () => {

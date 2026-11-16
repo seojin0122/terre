@@ -170,7 +170,7 @@ class DocOcrLeaseIntegrationTest {
     @Test void externalClaimRecoversAbandonedLeaseAndReturnsTheNextJob() {
         long a = run("claim-abandoned"), b = run("claim-next"); page(a, 1); page(b, 1);
         long abandoned = job(a, 1, "RUNNING", 3, true), waiting = job(b, 1, "QUEUED", 0, false);
-        var claimed = pullOcr().claim().orElseThrow();
+        var claimed = pullOcr().claim(false).orElseThrow();
         assertThat(claimed.id()).isEqualTo(waiting);
         assertThat(job(abandoned)).containsEntry("status", "FAILED");
         assertThat(repo.pendingOcr(a)).isZero();
@@ -196,7 +196,7 @@ class DocOcrLeaseIntegrationTest {
         long a = run("reclaimed"); page(a, 1); candidate(a, 0, 1, "IMAGE", "IMAGE_ONLY");
         long id = job(a, 1, "RUNNING", 2, true); UUID old = lease(id);
         assertThat(repo.expireOcrLeases()).isZero();
-        UUID current = UUID.randomUUID(); assertThat(repo.claimOcr(current, 600).orElseThrow().id()).isEqualTo(id);
+        UUID current = UUID.randomUUID(); assertThat(repo.claimOcr(current, 600, false).orElseThrow().id()).isEqualTo(id);
         assertThat(repo.expireOcrLeases()).isZero();
         assertThat(repo.ocrSource(id, old)).isEmpty();
         assertThat(repo.completeOcr(id, old, true, "[]", null, 1)).isEmpty();
@@ -276,7 +276,7 @@ class DocOcrLeaseIntegrationTest {
                 lock.setLong(1, abandoned);
                 try (var rows = lock.executeQuery()) { assertThat(rows.next()).isTrue(); }
                 assertThat(repo.expireOcrLeases()).isZero();
-                assertThat(pullOcr().claim().orElseThrow().id()).isEqualTo(waiting);
+                assertThat(pullOcr().claim(false).orElseThrow().id()).isEqualTo(waiting);
             } finally { connection.rollback(); }
         }
         assertThat(repo.expireOcrLeases()).isEqualTo(1);

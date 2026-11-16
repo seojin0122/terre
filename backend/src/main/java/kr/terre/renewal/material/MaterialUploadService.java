@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -122,13 +123,16 @@ public class MaterialUploadService {
     }
 
     /** 조각 하나를 제자리에 쓴다. 응답을 못 받아 같은 조각을 다시 보내도 결과가 같다 */
+    @Transactional
     public UploadProgress chunk(Actor actor, UUID token, int index, InputStream body) throws IOException {
         MaterialAccess.rejectConsultant(actor);
         MaterialAccess.requireCorp(actor);
-        Session s = session(actor, token);
+        Session s = session(actor, token, true);
         if (!"RECEIVING".equals(s.status())) throw new ApiException(HttpStatus.CONFLICT, "이미 끝난 업로드입니다");
         if (index < 0 || index >= s.totalChunks()) throw new ApiException(HttpStatus.BAD_REQUEST, "조각 번호가 맞지 않습니다");
         if (index > s.nextChunk()) throw new ApiException(HttpStatus.CONFLICT, "MATERIAL_CHUNK_ORDER", "앞 조각부터 보내 주세요");
+        // Once accepted, a chunk must stay identical through validation, hashing and storage.
+        if (index < s.nextChunk()) return new UploadProgress(s.nextChunk(), s.totalChunks());
         long offset = (long) index * s.chunkBytes();
         long expected = Math.min(s.chunkBytes(), s.size() - offset);
         Path temp = Paths.get(s.tempPath());
@@ -273,9 +277,13 @@ public class MaterialUploadService {
     }
 
     private Session session(Actor actor, UUID token) {
+        return session(actor, token, false);
+    }
+
+    private Session session(Actor actor, UUID token, boolean lock) {
         List<Session> found = db.query("""
                 SELECT token, org_id, file_name, extension, size_bytes, chunk_bytes, next_chunk, temp_path, storage_path, sha256, status
-                FROM rnw_material_upload WHERE token = ? AND org_id = ?""",
+                FROM rnw_material_upload WHERE token = ? AND org_id = ?""" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> new Session(rs.getObject("token", UUID.class), rs.getLong("org_id"), rs.getString("file_name"), rs.getString("extension"),
                         rs.getLong("size_bytes"), rs.getInt("chunk_bytes"), rs.getInt("next_chunk"), rs.getString("temp_path"),
                         rs.getString("storage_path"), rs.getString("sha256"), rs.getString("status")), token, actor.orgId());

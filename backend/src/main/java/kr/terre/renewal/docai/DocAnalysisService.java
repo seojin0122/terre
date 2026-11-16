@@ -256,9 +256,12 @@ public class DocAnalysisService {
 
     public DocAnalysisViews.Detail detail(Actor actor, long id) {
         Run run = readable(actor, id);
-        JsonNode imageBlocks = "OCR".equals(run.framework())
-                ? repo.ocrBlocks(id, 1).map(json::readTree).orElseGet(json::createArrayNode)
-                : null;
+        JsonNode imageBlocks = null;
+        if ("OCR".equals(run.framework())) {
+            imageBlocks = "SUCCEEDED".equals(run.status())
+                    ? repo.ocrBlocks(id, 1).map(json::readTree).orElseGet(json::createArrayNode)
+                    : json.createArrayNode();
+        }
         DocAnalysisViews.Detail detail = DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id),
                 repo.pendingOcr(id), imageBlocks, json);
         // 예전에 맡긴 사후조사 분석에는 지금 저장할 수 없는 항목(기업 공통 · 배출량)이 남아 있을 수 있다.

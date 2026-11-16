@@ -27,12 +27,13 @@ def upright_image(path: Path, mime: str, expected_sha: str | None, max_side: int
             with Image.open(stream, formats=[FORMATS[mime]]) as original:
                 if original.width * original.height > MAX_PIXELS:
                     raise DocError(413, "IMAGE_LIMIT", "이미지 해상도가 2,500만 픽셀을 넘어요.")
-                with ImageOps.exif_transpose(original) as upright:
-                    upright.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-                    with upright.convert("RGBA") as rgba, rgba.getchannel("A") as alpha:
-                        with Image.new("RGB", rgba.size, "white") as rgb:
-                            rgb.paste(rgba, mask=alpha)
-                            yield rgb, sha
+                # Resize before applying EXIF so large source pixels are not duplicated.
+                original.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                ImageOps.exif_transpose(original, in_place=True)
+                with original.convert("RGBA") as rgba, rgba.getchannel("A") as alpha:
+                    with Image.new("RGB", rgba.size, "white") as rgb:
+                        rgb.paste(rgba, mask=alpha)
+                        yield rgb, sha
     except (OSError, ValueError, Image.DecompressionBombError):
         raise DocError(422, "INVALID_IMAGE", "손상됐거나 형식이 다른 이미지예요.") from None
 

@@ -133,13 +133,13 @@ class RenewalMaterialIntegrationTest {
         assertThat(run.fileId()).isEqualTo(second);assertThat(analyses.request(CORP,d.summary().id(),request).brief().id()).isEqualTo(run.id());
         UUID lease=UUID.randomUUID();assertThat(jobs.claim(lease,900)).contains(run.id());
         assertThat(jobs.saveInspection(run.id(),lease,1,0,1,List.of(new DocAnalysisRepository.Page(1,"SCAN",0,1,"WAIT","NONE",null)),List.of(new int[]{0,1,1}))).isTrue();
-        jobs.enqueueOcr(run.id(),1);var ocr=jobs.claimOcr(UUID.randomUUID(),600).orElseThrow();
+        jobs.enqueueOcr(run.id(),1);var ocr=jobs.claimOcr(UUID.randomUUID(),600,false).orElseThrow();
         assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).contains(new kr.terre.renewal.docai.DocAnalysisRepository.OcrSource(f.storagePath(), f.mime()));
         assertThat(jobs.ocrSource(ocr.id(),UUID.randomUUID())).isEmpty();
         materials.archive(CORP,d.summary().id());
         assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).isEmpty();
         assertThat(jobs.completeOcr(ocr.id(),ocr.lease(),true,"[]",null,1)).isEmpty();
-        assertThat(jobs.claimOcr(UUID.randomUUID(),600)).isEmpty();
+        assertThat(jobs.claimOcr(UUID.randomUUID(),600,false)).isEmpty();
         verify(screening).inspect(f.storagePath(),f.sha256());verify(screening,never()).unit(anyMap());
     }
     private byte[] image(String format) throws IOException {
@@ -182,7 +182,8 @@ class RenewalMaterialIntegrationTest {
         assertThatThrownBy(() -> analyses.page(OTHER, runId, 1)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> materials.file(OTHER, fileId)).isInstanceOf(ApiException.class);
 
-        var job = ocrService.claim().orElseThrow();
+        assertThat(ocrService.claim(false)).isEmpty();
+        var job = ocrService.claim(true).orElseThrow();
         assertThat(job.mime()).isEqualTo(mime);
         assertThat(analyses.detail(CORP, runId).brief().status()).isEqualTo("RUNNING");
         var source = ocrService.sourceRef(job.id(), job.lease());
@@ -193,6 +194,11 @@ class RenewalMaterialIntegrationTest {
         var blocks = json.readTree("""
                 [{"text":"방류수 8.1 mg/L","region":[0.1,0.2,0.8,0.3],"confidence":0.98}]
                 """);
+        var malformed = json.readTree("[null]");
+        assertThatThrownBy(() -> ocrService.complete(job.id(),
+                new DocOcrService.Result(job.lease(), true, malformed, null, 10)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
+        assertThat(analyses.detail(CORP, runId).brief().status()).isEqualTo("RUNNING");
         ocrService.complete(job.id(), new DocOcrService.Result(job.lease(), true, blocks, null, 10));
         var result = analyses.detail(CORP, runId);
         assertThat(result.brief().status()).isEqualTo("SUCCEEDED");
@@ -235,7 +241,7 @@ class RenewalMaterialIntegrationTest {
         long materialId = doc.summary().id();
         var request = new DocAnalysisService.RequestBody(null, null, null);
         long runId = analyses.request(CORP, materialId, request).brief().id();
-        var expired = jobs.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        var expired = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
         db.update("UPDATE rnw_doc_ocr_job SET attempts=3, lease_until=now()-interval '1 minute' WHERE id=?", expired.id());
         assertThat(jobs.ocrSource(expired.id(), expired.lease())).isEmpty();
         assertThat(jobs.completeOcr(expired.id(), expired.lease(), true, "[]", null, 10)).isEmpty();
@@ -243,7 +249,7 @@ class RenewalMaterialIntegrationTest {
         assertThat(analyses.detail(CORP, runId).brief().errorCode()).isEqualTo("OCR_LEASE_EXPIRED");
 
         analyses.retry(CORP, runId);
-        var archived = jobs.claimOcr(UUID.randomUUID(), 600).orElseThrow();
+        var archived = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
         materials.archive(CORP, materialId);
         assertThat(jobs.ocrSource(archived.id(), archived.lease())).isEmpty();
         assertThat(jobs.completeOcr(archived.id(), archived.lease(), true, "[]", null, 10)).isEmpty();
@@ -258,9 +264,60 @@ class RenewalMaterialIntegrationTest {
         assertThatThrownBy(() -> upload("different.png", jpeg)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> upload("broken.jpg", Arrays.copyOf(jpeg, jpeg.length - 2))).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> upload("broken.png", corruptPng)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> upload("truncated-idat.png", editPng(png, true)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_MISMATCH"));
+        assertThatThrownBy(() -> upload("invalid-profile.png", editPng(png, false)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_MISMATCH"));
         assertThatThrownBy(() -> uploads.start(CORP, "large.png", 30L * 1024 * 1024 + 1))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_TOO_LARGE"));
         assertThat(db.queryForObject("SELECT count(*) FROM rnw_material_upload", Integer.class)).isZero();
+    }
+
+    private byte[] editPng(byte[] png, boolean shortenIdat) throws IOException {
+        var buffer = java.nio.ByteBuffer.wrap(png);
+        var bytes = new ByteArrayOutputStream();
+        bytes.write(png, 0, 8);
+        buffer.position(8);
+        try (var out = new DataOutputStream(bytes)) {
+            while (buffer.hasRemaining()) {
+                byte[] data = new byte[buffer.getInt()];
+                byte[] type = new byte[4];
+                buffer.get(type).get(data).getInt();
+                String name = new String(type, java.nio.charset.StandardCharsets.US_ASCII);
+                if (shortenIdat && name.equals("IDAT")) data = Arrays.copyOf(data, data.length - 4);
+                writePngChunk(out, name, data);
+                if (!shortenIdat && name.equals("IHDR")) {
+                    writePngChunk(out, "iCCP", new byte[]{'p', 0, 1, 1});
+                }
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private void writePngChunk(DataOutputStream out, String name, byte[] data) throws IOException {
+        byte[] type = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var crc = new java.util.zip.CRC32();
+        crc.update(type);
+        crc.update(data);
+        out.writeInt(data.length);
+        out.write(type);
+        out.write(data);
+        out.writeInt((int) crc.getValue());
+    }
+
+    @Test void acceptedImageChunkCannotBeOverwrittenByAReplay() throws Exception {
+        byte[] png = image("png");
+        var upload = uploads.start(CORP, "original.png", png.length);
+        UUID token = UUID.fromString(upload.token());
+        var progress = uploads.chunk(CORP, token, 0, new ByteArrayInputStream(png));
+        assertThat(uploads.chunk(CORP, token, 0, new ByteArrayInputStream(new byte[png.length]))).isEqualTo(progress);
+        uploads.complete(CORP, token);
+        var material = materials.create(CORP, 1, new MaterialViews.MaterialRequest("DOCUMENT", null, null, null, null,
+                List.of(new MaterialViews.FileRef(upload.token(), "ORIGINAL")), List.of(), "검증 이미지")).material();
+        var file = materials.file(CORP, material.files().get(0).id());
+        try (var copy = store.open(file.storagePath()).orElseThrow()) {
+            assertThat(Files.readAllBytes(copy.path())).isEqualTo(png);
+        }
     }
 
     @Test void existingNativeMaterialAndManualRowsImportOnceWithoutChangingNativeRows()throws Exception{
