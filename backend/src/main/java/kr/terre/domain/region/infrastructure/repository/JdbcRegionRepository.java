@@ -22,6 +22,20 @@ public class JdbcRegionRepository implements RegionRepository {
     private static final String COLUMNS = "code,name,full_name,level,parent_code,source,"
             + "ST_XMin(Box3D(geom)) west,ST_YMin(Box3D(geom)) south,"
             + "ST_XMax(Box3D(geom)) east,ST_YMax(Box3D(geom)) north";
+    /**
+     * 고른 지역의 경계를 하나로 합친 모양을 {@code region} 이라는 이름으로 만드는 SQL 앞부분(WITH, CTE).
+     * 혼자서는 실행하지 않고 {@code SELECTED + "SELECT ... FROM region r"} 처럼 뒤 쿼리 앞에 붙인다.
+     * {@code selected} · {@code region} 은 테이블이 아니라 이 SQL 이 도는 동안만 있는 임시 결과다.
+     * <pre>
+     * ? = '1276040000,1276042000'                쉼표로 이은 코드 (동복면, 동면)
+     * string_to_array(?, ',')                    → {1276040000, 1276042000}
+     * selected : admin_region 에서 그 코드의 geom → 2줄 (동복면 MULTIPOLYGON, 동면 MULTIPOLYGON)
+     * ST_Collect(geom)                           → 2줄을 값 하나로 묶음 (GEOMETRYCOLLECTION, 경계선은 그대로)
+     * ST_UnaryUnion(...)                         → 하나의 모양으로 합침 (맞닿은 경계는 없어지고 겹친 곳은 한 번만)
+     * region   : 1줄, 열 geom                   → POLYGON (130.19 km² = 62.80 + 67.39)
+     * </pre>
+     * 한 곳만 고르면 {@code region.geom} 은 그 지역 경계와 같은 모양이라, 뒤 쿼리는 개수와 상관없이 {@code region} 하나만 본다.
+     */
     private static final String SELECTED = """
             WITH selected AS (SELECT geom FROM admin_region WHERE code = ANY(string_to_array(?, ','))),
             region AS (SELECT ST_UnaryUnion(ST_Collect(geom)) geom FROM selected)
@@ -38,7 +52,13 @@ public class JdbcRegionRepository implements RegionRepository {
     /** 합계에서 빼는 3km 참고 영역 종류 */
     private static final String BUFFER_KIND = "NATIONAL_PARK_3KM";
 
-    /** 1단계. 공개 본 자료(3km 참고 영역 제외)가 하나라도 있는가. */
+    /**
+     * 1단계. 공개 본 자료(3km 참고 영역 제외)가 하나라도 있는가.
+     *
+     * <p>{@code active_protected_area} 는 테이블이 아니라 V9 마이그레이션이 만든 뷰다.
+     * 원본 테이블 {@code protected_area} 에서 {@code protected_kind.is_public} 이 참인 종류만 골라 보여 주므로,
+     * 관리자가 비공개로 돌린 종류는 여기서 이미 빠져 있다. 그 위에서 3km 참고 영역({@code NATIONAL_PARK_3KM})만 한 번 더 뺀다.
+     */
     private static final String HAS_PUBLIC_AREAS = "SELECT EXISTS(SELECT 1 FROM active_protected_area WHERE kind<>?)";
 
     /** 2단계. 선택 지역과 닿는 공개 보호지역의 <b>원본 번호만</b> 고른다. 공간 인덱스로 후보를 좁히고 실제로 닿는지만 본다. */
@@ -180,6 +200,29 @@ public class JdbcRegionRepository implements RegionRepository {
         return db.query("SELECT " + COLUMNS + " FROM admin_region WHERE code=ANY(string_to_array(?,',')) ORDER BY code",
                 this::region, String.join(",",codes));
     }
+    /**
+     * 고른 지역을 합친 모양({@code region})에서 면적 · 감싸는 상자 · 대표점 · 겹침 여부를 한 번에 구한다.
+     * {@link #SELECTED} 뒤에 SELECT 를 붙인 SQL 한 번으로, 결과는 항상 1줄이다.
+     * <pre>
+     * codes = ["1276040000", "1276042000"]       → ? = '1276040000,1276042000' (쉼표로 이어 넘김)
+     * area        ST_Area(geom::geography)/1e6   → 130.19                       실제 땅 넓이(km²). ::geography 가 없으면 도² 라 못 쓴다
+     * west·south  ST_XMin·ST_YMin(Box3D(geom))   → 126.99378, 34.98564          모양을 감싸는 상자의 서쪽 경도 · 남쪽 위도
+     * east·north  ST_XMax·ST_YMax(Box3D(geom))   → 127.19301, 35.13228          같은 상자의 동쪽 경도 · 북쪽 위도 (지도를 이 지역으로 옮길 때)
+     * lng·lat     ST_PointOnSurface(geom)        → 127.09848, 35.05908          모양 안쪽의 점(중심점과 달리 ㄷ자 모양이어도 안쪽에 찍힌다)
+     * overlapping 따로 잰 넓이의 합 − 합친 넓이  → false                        고른 지역끼리 겹치면 그만큼 차이가 나 true
+     *               (동복면 + 동면: 8.7e-18 도², 남영동 + 한강로동: 7.2e-8 도² ≈ 708 m² → true)
+     * </pre>
+     * {@code Box3D(geom)} 은 도형을 감싸는 가장 작은 직사각형 상자({@code box3d} 값) 하나를 돌려준다.
+     * <pre>
+     * Box3D(geom) → BOX3D(126.99378 34.98564 0, 127.19301 35.13228 0)
+     *                     └ 서쪽 · 남쪽 · z      └ 동쪽 · 북쪽 · z      왼쪽 아래 모서리와 오른쪽 위 모서리 (z 는 경계 자료에 없어 0)
+     * </pre>
+     * 상자는 값 하나라 숫자를 하나씩 꺼내려고 {@code ST_XMin · ST_YMin · ST_XMax · ST_YMax} 를 쓴다.
+     * 2차원만 쓰니 {@code Box2D} 와 숫자는 같다. {@code ST_Envelope} 는 같은 상자를 숫자가 아니라 POLYGON 도형으로 만든다.
+     * 맞닿기만 한 지역은 계산 오차 수준(1e-18)이라 겹침이 아니다. 문턱 1e-12 도² 는 한국 위도에서 약 0.01 m² 이다.
+     * 여기서만 {@code ::geography} 없이 도² 로 비교한다. 차이가 있는지만 보면 되고 더 가볍기 때문이다.
+     * {@code overlapping} 은 서비스가 받아 고도 합산(겹치면 합친 값을 비움)과 보호지역 계산(겹치면 미리 계산을 쓰지 않음)에 넘긴다.
+     */
     @Override public RegionGeometry geometry(List<String> codes) {
         return db.queryForObject(SELECTED + """
                 SELECT ST_Area(r.geom::geography)/1000000 area,

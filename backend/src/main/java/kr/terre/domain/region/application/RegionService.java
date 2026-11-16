@@ -51,8 +51,11 @@ public class RegionService {
         // 2) 고른 지역을 합친 모양의 면적 · 범위 · 중심점과, 고른 지역끼리 겹치는지를 구한다.
         var geometry=repository.geometry(codes);
 
-        // 3) 지역별로 미리 계산해 둔 고도 행을 읽어 하나로 합친다. 빠진 지역이 있거나 고른 지역끼리 겹치면
+        // 3) 지역별로 미리 계산해 둔 고도 행(region_elevation)을 읽어 하나로 합친다. 빠진 지역이 있거나 고른 지역끼리 겹치면
         //    셀 수 가중 평균이 틀어지므로 합친 값은 null 로 두고 상태(일부 누락 · 자료 없음)만 알려 준다.
+        //    이 표는 요청 때 계산하지 않는다. 적재 스크립트 scripts/build_region_elevation.py 가 Copernicus GLO-30 고도 원본과
+        //    admin_region 경계로 읍면동마다 최저 · 최고 · 평균 · 칸 수를 구해 넣고(시군구 · 시도는 자식의 칸 수 가중 평균),
+        //    사람이 직접 실행할 때만 갱신된다(배포나 보호지역 적재 때는 갱신되지 않는다). 경계나 원본이 바뀌면 다시 돌려야 한다.
         var elevationRows=elevations.findByRegionCodes(codes);
         var elevation=ElevationSummary.combine(elevationRows,rows.size(),geometry.overlapping());
         var elevationStatus=ElevationSummary.status(elevationRows,rows.size(),geometry.overlapping());
