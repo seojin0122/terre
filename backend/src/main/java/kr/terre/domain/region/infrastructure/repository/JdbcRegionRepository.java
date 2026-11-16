@@ -49,9 +49,6 @@ public class JdbcRegionRepository implements RegionRepository {
     //   4단계 READ_CLIPPED_GROUPS   "그룹별로 얼마나 겹치나"    → 대표 ID → 겹친 면적 · 잘린 도형 (공간 교차는 여기서만)
     //   5단계 UNION_AREA            "그룹들을 합치면 얼마인가"  → 합계 면적 (4단계 도형만 합침, 원본과 다시 교차하지 않음)
 
-    /** 합계에서 빼는 3km 참고 영역 종류 */
-    private static final String BUFFER_KIND = "NATIONAL_PARK_3KM";
-
     /**
      * 1단계. 공개 본 자료(3km 참고 영역 제외)가 하나라도 있는가.
      *
@@ -59,7 +56,7 @@ public class JdbcRegionRepository implements RegionRepository {
      * 원본 테이블 {@code protected_area} 에서 {@code protected_kind.is_public} 이 참인 종류만 골라 보여 주므로,
      * 관리자가 비공개로 돌린 종류는 여기서 이미 빠져 있다. 그 위에서 3km 참고 영역({@code NATIONAL_PARK_3KM})만 한 번 더 뺀다.
      */
-    private static final String HAS_PUBLIC_AREAS = "SELECT EXISTS(SELECT 1 FROM active_protected_area WHERE kind<>?)";
+    private static final String HAS_PUBLIC_AREAS = "SELECT EXISTS(SELECT 1 FROM active_protected_area WHERE kind<>'NATIONAL_PARK_3KM')";
 
     /** 2단계. 선택 지역과 닿는 공개 보호지역의 <b>원본 번호만</b> 고른다. 공간 인덱스로 후보를 좁히고 실제로 닿는지만 본다. */
     private static final String FIND_OVERLAPPING_IDS = SELECTED + """
@@ -96,7 +93,7 @@ public class JdbcRegionRepository implements RegionRepository {
                 JOIN active_protected_area p ON p.id = m.raw_id
                 CROSS JOIN region r
             ), grouped AS (
-                SELECT display_id, bool_and(kind <> ?) counted,
+                SELECT display_id, bool_and(kind <> 'NATIONAL_PARK_3KM') counted,
                        ST_UnaryUnion(ST_Collect(geom ORDER BY raw_id)) geom
                 FROM clipped WHERE ST_Area(geom) > 0
                 GROUP BY display_id
@@ -256,11 +253,10 @@ public class JdbcRegionRepository implements RegionRepository {
         displayGroups.forEach(group -> groupInfo.putIfAbsent(group.displayId(), group));
 
         // 5) [4단계 READ_CLIPPED_GROUPS] 원본을 선택 지역 안으로 잘라 대표 ID 끼리 합친다. 무거운 공간 교차는 이 한 번뿐이다.
-        //    원본 번호와 대표 ID 를 같은 순서의 두 배열로 넘겨 SQL 에서 짝지어 쓰고, 합계에서 뺄 종류도 넘긴다.
+        //    원본 번호와 대표 ID 를 같은 순서의 두 배열로 넘겨 SQL 에서 짝지어 쓴다.
         List<ClippedGroup> clipped = db.query(READ_CLIPPED_GROUPS, this::clippedGroup, joinedCodes,
                 toSqlArray(displayGroups.stream().map(DisplayGroup::rawId).toList()),
-                toSqlArray(displayGroups.stream().map(DisplayGroup::displayId).toList()),
-                BUFFER_KIND);
+                toSqlArray(displayGroups.stream().map(DisplayGroup::displayId).toList()));
 
         // 6) [Java] 지역 면적은 4단계가 모든 행에 같은 값으로 실어 준다. 행이 없으면 비율을 쓰지 않으므로 0 이다.
         double regionKm2 = clipped.isEmpty() ? 0 : clipped.get(0).regionKm2();
@@ -299,7 +295,7 @@ public class JdbcRegionRepository implements RegionRepository {
                 .toList();
 
         // 5) [Java] 합계 — 개수는 3km 참고 영역을 뺀 그룹 수, 면적은 읍면동별로 합친 면적의 합이다.
-        long designations = groups.stream().filter(group -> !BUFFER_KIND.equals(group.kind())).count();
+        long designations = groups.stream().filter(group -> !"NATIONAL_PARK_3KM".equals(group.kind())).count();
         return new ProtectedSummary(true, areas, new ProtectedSummary.Total(designations, total.protectedKm2(),
                 share(total.protectedKm2(), total.regionKm2())));
     }
@@ -310,7 +306,7 @@ public class JdbcRegionRepository implements RegionRepository {
     }
 
     private boolean hasPublicAreas() {
-        return Boolean.TRUE.equals(db.queryForObject(HAS_PUBLIC_AREAS, Boolean.class, BUFFER_KIND));
+        return Boolean.TRUE.equals(db.queryForObject(HAS_PUBLIC_AREAS, Boolean.class));
     }
 
     /** 3km 참고 영역을 뺀 그룹들의 개수 · 합친 면적 · 지역 대비 비율. 그룹이 없으면 DB 를 부르지 않고 0 이다. */
