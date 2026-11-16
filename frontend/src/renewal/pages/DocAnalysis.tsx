@@ -11,10 +11,11 @@ import { useBoundApi } from '../lib/useBoundApi';
 import { validEvidenceNumber } from '../lib/evidenceInput';
 import { useUI } from '../lib/ui';
 import {
-  byIndicator, candidateLabel, CHECK_TEXT, docai, draftFor, errorText, etaText, KIND_TEXT, MEASURE_TEXT, oneLine, STATUS_TEXT, working,
-  type CandidateView, type Detail,
+  byIndicator, candidateLabel, CHECK_TEXT, docai, draftFor, errorText, etaText, IMAGE_STATUS_TEXT, KIND_TEXT, MEASURE_TEXT, oneLine, STATUS_TEXT, working,
+  type Box, type CandidateView, type Detail,
 } from '../lib/docai';
 import { fwShort } from '../lib/format';
+import { fileUrl } from '../lib/materials';
 import { InputModal } from '../components/Modals';
 import { useJobs } from '../components/JobsDock';
 import { Loading, Spinner } from '../components/Common';
@@ -54,6 +55,7 @@ function DocAnalysisRun({ runId }: { runId: number }) {
     return () => clearInterval(t);
   }, [busy, consultant, !!d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    if (d && working(d.brief.status)) seenSent.current = false;
     if (!consultant && d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
       seenSent.current = true;
       docai.seen(runId).then(() => jobs.refresh()).catch(() => {});
@@ -63,16 +65,55 @@ function DocAnalysisRun({ runId }: { runId: number }) {
   if (error && !d) return <div className="page"><Loading error={error} /></div>;
   if (!d) return <div className="page"><Loading cards={2} /></div>;
   const b = d.brief;
+  const image = b.framework === 'OCR';
   return (
     <div className="page da">
       <div className="da-h">
-        <div className="crumb"><Link to={`/materials/${b.materialId}`}>{b.siteName} · {b.title}</Link> › AI 근거 찾기</div>
+        <div className="crumb"><Link to={`/materials/${b.materialId}`}>{b.siteName} · {b.title}</Link> › {image ? '이미지 글자 읽기' : 'AI 근거 찾기'}</div>
         <h1>{b.title}</h1>
-        <p className="sub">{fwShort(b.framework)} 미충족 {d.indicators.length}개 항목 · {b.createdAt.slice(0, 10)} 분석</p>
+        <p className="sub">{image ? b.fileName : `${fwShort(b.framework)} 미충족 ${d.indicators.length}개 항목`} · {b.createdAt.slice(0, 10)} 분석</p>
       </div>
-      <Board key={runId} d={d} reload={load} onLeave={() => (window.history.length > 1 ? nav(-1) : nav('/home'))} />
+      {image ? <ImageOcrBoard key={runId} d={d} reload={load} />
+        : <Board key={runId} d={d} reload={load} onLeave={() => (window.history.length > 1 ? nav(-1) : nav('/home'))} />}
     </div>
   );
+}
+
+function ImageOcrBoard({ d, reload }: { d: Detail; reload: () => void }) {
+  const ui = useUI();
+  const jobs = useJobs();
+  const [selected, setSelected] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const { brief, imageBlocks } = d;
+  const blocks = imageBlocks ?? [];
+  const block = blocks[selected];
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await docai.retry(brief.id);
+      reload();
+      jobs.refresh();
+    } catch (e) { ui.fail(e); } finally { setRetrying(false); }
+  };
+  return <div className="da-board">
+    <section className="card da-main">
+      <div className="da-page-h"><b>원본 이미지</b>
+        <a className="linkbtn" href={fileUrl(brief.fileId)} target="_blank" rel="noreferrer">원본 열기</a></div>
+      <SourcePreview key={d.attempts} src={docai.pageUrl(brief.id, 1)} alt={`판독한 원본 이미지 ${brief.fileName}`} regions={block ? [block.region] : []} />
+    </section>
+    <section className="card da-main">
+      <h2>읽은 글자</h2>
+      <p role="status">{working(brief.status) && <Spinner />} {IMAGE_STATUS_TEXT[brief.status]}</p>
+      {brief.errorCode && <p className="doc-problem" role="alert">{errorText(brief.errorCode)}</p>}
+      {brief.status === 'FAILED' && <button className="mini" disabled={retrying} onClick={retry}>다시 읽기</button>}
+      {blocks.length > 0 && <>
+        <p className="muted">글자를 선택하면 원본 위치를 표시합니다.</p>
+        <ol className="da-ocr-lines">{blocks.map((line, i) => <li key={i}>
+          <button className="mini" aria-pressed={selected === i} onClick={() => setSelected(i)}>{line.text}</button>
+        </li>)}</ol>
+      </>}
+    </section>
+  </div>;
 }
 
 function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave: () => void }) {
@@ -184,20 +225,23 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
 const dotOf = (c: CandidateView) => (c.checkState === 'OCR_MISMATCH' || c.checkState === 'OCR_FAILED' ? 'warn' : c.checkState === 'IMAGE_ONLY' ? 'wait' : 'ok');
 
 function PageView({ runId, c }: { runId: number; c: CandidateView }) {
-  const [broken, setBroken] = useState(false);
-  const boxes = c.regions.filter(r => r.length === 4 && r[0] < r[2] && r[1] < r[3] && r.every(v => v >= 0 && v <= 1));
   return (
     <section className="da-page">
       <div className="da-page-h"><b>{c.page}쪽 원문</b><small>{CHECK_TEXT[c.checkState]}</small></div>
-      {broken ? <div className="da-page-err">분석한 뒤 원본이 바뀌었거나 없어 쪽 그림을 보여 줄 수 없어요.</div> : (
-        <div className="da-page-img">
-          <img src={docai.pageUrl(runId, c.page)} alt={`원문 ${c.page}쪽`} onError={() => setBroken(true)} />
-          {boxes.map((r, i) => <span key={i} className={`box ${c.checkState === 'OCR_MISMATCH' ? 'warn' : ''}`}
-            style={{ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` }} />)}
-        </div>
-      )}
+      <SourcePreview src={docai.pageUrl(runId, c.page)} alt={`원문 ${c.page}쪽`} regions={c.regions} warn={c.checkState === 'OCR_MISMATCH'} />
     </section>
   );
+}
+
+function SourcePreview({ src, alt, regions, warn }: { src: string; alt: string; regions: Box[]; warn?: boolean }) {
+  const [broken, setBroken] = useState(false);
+  const boxes = regions.filter(r => Array.isArray(r) && r.length === 4 && r[0] < r[2] && r[1] < r[3] && r.every(v => v >= 0 && v <= 1));
+  if (broken) return <div className="da-page-err">원본 미리보기를 불러오지 못했어요.</div>;
+  return <div className="da-page-img">
+    <img src={src} alt={alt} onError={() => setBroken(true)} />
+    {boxes.map((r, i) => <span key={i} className={`box ${warn ? 'warn' : ''}`}
+      style={{ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` }} />)}
+  </div>;
 }
 
 /** 근거로 넣기 전에 볼 판단 정보: 기간 · 대상, 측정값(값 · 단위 · 실측/목표 등), 범위 값. 없는 것은 줄을 만들지 않는다 */

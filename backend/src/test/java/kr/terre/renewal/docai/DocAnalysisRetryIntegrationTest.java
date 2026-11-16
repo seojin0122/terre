@@ -304,7 +304,7 @@ class DocAnalysisRetryIntegrationTest {
         long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, document.material());
         repo.enqueueOcr(id, 1);
         var leased = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
-        assertThat(repo.ocrSource(leased.id(), leased.lease())).contains("ocr-shared.pdf");
+        assertThat(repo.ocrSource(leased.id(), leased.lease()).map(DocAnalysisRepository.OcrSource::storagePath)).contains("ocr-shared.pdf");
         repo.enqueueOcr(id, 2);
         share(document, null).andExpect(status().isOk());
         assertThat(repo.ocrSource(leased.id(), leased.lease())).isEmpty();

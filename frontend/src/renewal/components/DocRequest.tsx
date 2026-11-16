@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router';
 import { api, type Framework } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useUI } from '../lib/ui';
-import { docai, leadFramework, STATUS_TEXT, type Brief, type DocSource, type PagesInfo } from '../lib/docai';
+import { docai, IMAGE_STATUS_TEXT, isOcrImage, leadFramework, STATUS_TEXT, type Brief, type DocSource, type PagesInfo } from '../lib/docai';
 import { fileSize } from '../lib/materials';
 import { fwShort } from '../lib/format';
 import { useJobs } from './JobsDock';
@@ -51,6 +51,7 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
   const ui = useUI();
   const nav = useNavigate();
   const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
   const [files, setFiles] = useState<DocSource[]>([]);
   const [fileId, setFileId] = useState<number | null>(null);
   const source = files.find(s => s.fileId === fileId) ?? files[0] ?? null;
@@ -62,25 +63,26 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
   useEffect(() => {
     if (!analyzable) return;
     let live = true;
-    if (!readOnly) docai.sources(siteId).then(l => { if (live) setFiles(l.filter(s => s.materialId === materialId)); }).catch(() => {});
+    if (!readOnly) docai.sources(siteId, !consultant).then(l => { if (live) setFiles(l.filter(s => s.materialId === materialId)); }).catch(() => {});
     api.get<Brief[]>(`/materials/${materialId}/analyses`).then(rows => {
       if (live) { setRuns(rows); setHistoryError(false); }
     }).catch(() => { if (live) setHistoryError(true); });
     return () => { live = false; };
-  }, [materialId, siteId, analyzable, readOnly, historyVersion]);
+  }, [materialId, siteId, analyzable, readOnly, historyVersion, consultant]);
   if (!analyzable) {
     return <section className="card ai-panel off"><Icon name="alert" size={16} /><span>열람용 유료 자료라 AI 로 보내지 않습니다. 추출값은 아래에서 원본과 대조해 확인하세요.</span></section>;
   }
   const lead = leadFramework(me?.frameworks);
+  const image = isOcrImage(source?.mime);
   return (
     <section className="card ai-panel">
       <div className="ai-panel-h">
-        <span className="ai-label"><Icon name="sparkle" size={14} />{readOnly ? '문서 분석 이력' : 'AI 근거 찾기'}</span>
+        <span className="ai-label"><Icon name="sparkle" size={14} />{readOnly ? '문서 분석 이력' : image ? '이미지 글자 읽기' : 'AI 근거 찾기'}</span>
         {!readOnly && files.length > 1 && <select className="inp sm" aria-label="분석할 파일" value={source?.fileId ?? ''} onChange={e => setFileId(Number(e.target.value))}>
           {files.map(f => <option key={f.fileId} value={f.fileId}>{f.fileName}</option>)}</select>}
         {!readOnly && (source ? <button className={kind === 'POST_EIA' ? 'mini' : 'primary sm ai'} onClick={() => ui.openModal(<RequestModal source={source} framework={lead} />)}>
-          {kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
-          : <small className="muted">PDF 원본이 있어야 분석할 수 있습니다</small>)}
+          {image ? '글자 읽기' : kind === 'POST_EIA' ? 'AI 로 근거 후보 찾기(선택)' : '이 문서에서 근거 찾기'}</button>
+          : <small className="muted">분석할 수 있는 원본이 없습니다</small>)}
       </div>
       {kind === 'POST_EIA' && <p className="muted small">요약표 직접 입력이 기본입니다. AI 는 고를 때만 쓰고, 결과를 요약표에 자동으로 옮기지 않습니다.</p>}
       {/* 분석 이력: 누르면 그 분석의 진행 화면(끝난 상태)이 열리고, 거기서 후보로 근거를 채운다 */}
@@ -89,7 +91,7 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
         <ul className="ai-runs">{shownRuns.map(r => (
           <li key={r.id}><button className="ai-run" onClick={() => nav(`/analyses/${r.id}`)}>
             <span className="d">{r.createdAt.slice(0, 16)}</span>
-            <span className="t">{fwShort(r.framework)} · {STATUS_TEXT[r.status]} · {r.fileName}</span>
+            <span className="t">{r.framework === 'OCR' ? IMAGE_STATUS_TEXT[r.status] : `${fwShort(r.framework)} · ${STATUS_TEXT[r.status]}`} · {r.fileName}</span>
             <span className="n">{r.candidates ? `후보 ${r.candidates}개` : ''}{r.pageCount ? `${r.candidates ? ' · ' : ''}${r.pageCount}쪽` : ''}</span>
             <span className="go" aria-hidden="true">›</span></button></li>
         ))}</ul></div>}
@@ -98,7 +100,34 @@ export function MaterialAiPanel({ materialId, kind, siteId, readOnly = false, fi
 }
 
 /** 한 장 요약: 읽을 쪽 · 찾을 항목 · 남은 시간 안내 · 외부 AI 전송. 단추 하나로 맡긴다 */
-export function RequestModal({ source, framework: initial }: { source: DocSource; framework: string }) {
+export function RequestModal({ source, framework }: { source: DocSource; framework: string }) {
+  return isOcrImage(source.mime) ? <ImageRequest source={source} /> : <PdfRequest source={source} framework={framework} />;
+}
+
+function ImageRequest({ source }: { source: DocSource }) {
+  const ui = useUI();
+  const nav = useNavigate();
+  const jobs = useJobs();
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const result = await docai.request(source.materialId, null, undefined, source.fileId);
+      ui.closeModal();
+      jobs.refresh();
+      nav(`/analyses/${result.brief.id}`);
+    } catch (e) { ui.fail(e); } finally { setBusy(false); }
+  };
+  return <div className="dr">
+    <h3>이미지의 글자를 읽을까요?</h3>
+    <p className="s">{source.fileName} · {fileSize(source.sizeBytes)}</p>
+    <p>원본 이미지와 판독한 글자 위치를 함께 확인할 수 있습니다.</p>
+    <div className="btns"><button className="ghost" onClick={ui.closeModal}>취소</button>
+      <button className="primary ai" disabled={busy} onClick={go}>{busy && <Spinner />}글자 읽기 맡기기</button></div>
+  </div>;
+}
+
+function PdfRequest({ source, framework: initial }: { source: DocSource; framework: string }) {
   const ui = useUI();
   const nav = useNavigate();
   const jobs = useJobs();

@@ -153,7 +153,7 @@ public class MaterialController {
     public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> content(@PathVariable long fileId, @RequestParam(defaultValue = "false") boolean download) {
         var actor = current.actor();
         StoredFile f = materials.file(actor, fileId);
-        boolean inline = !download && MediaType.APPLICATION_PDF_VALUE.equals(f.mime());
+        boolean inline = !download && (MediaType.APPLICATION_PDF_VALUE.equals(f.mime()) || UploadRules.isOcrImage(f.mime()));
         ContentDisposition.Builder disposition = inline ? ContentDisposition.inline() : ContentDisposition.attachment();
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.filename(f.fileName(), StandardCharsets.UTF_8).build().toString())

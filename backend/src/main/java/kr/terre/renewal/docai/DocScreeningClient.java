@@ -2,6 +2,7 @@ package kr.terre.renewal.docai;
 
 import kr.terre.renewal.RenewalProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -67,12 +68,20 @@ public class DocScreeningClient {
     }
 
     public JsonNode ocr(String key, String sha, int page) {
-        return post("/renewal-doc/ocr", Map.of("filePath", key, "expectedSha256", sha, "page", page), UNIT_TIMEOUT);
+        return ocr(key, sha, page, MediaType.APPLICATION_PDF_VALUE);
+    }
+
+    public JsonNode ocr(String key, String sha, int page, String mime) {
+        return post("/renewal-doc/ocr", Map.of("filePath", key, "expectedSha256", sha, "page", page, "mime", mime), UNIT_TIMEOUT);
     }
 
     public byte[] render(String rel, String sha, int page, int px) {
+        return render(rel, sha, page, px, MediaType.APPLICATION_PDF_VALUE);
+    }
+
+    public byte[] render(String rel, String sha, int page, int px, String mime) {
         try (var copy = files.open(rel).orElseThrow(() -> new ScreeningFailure(404, "FILE_UNAVAILABLE"))) {
-        HttpRequest req = request("/renewal-doc/render", Map.of("filePath", copy.path().toAbsolutePath().toString(), "expectedSha256", sha, "page", page, "maxPx", px), SHORT_TIMEOUT);
+        HttpRequest req = request("/renewal-doc/render", Map.of("filePath", copy.path().toAbsolutePath().toString(), "expectedSha256", sha, "page", page, "maxPx", px, "mime", mime), SHORT_TIMEOUT);
         try {
             HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
             if (res.statusCode() != 200) throw failure(res.statusCode(), new String(res.body(), java.nio.charset.StandardCharsets.UTF_8));

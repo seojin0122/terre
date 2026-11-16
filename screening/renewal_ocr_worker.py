@@ -16,6 +16,7 @@ from uuid import UUID
 import httpx
 
 from app.renewal_docai.engine.pdf_ocr import OcrRequest, extract_pdf_region
+from app.renewal_docai.image import FORMATS, MAX_BYTES as MAX_IMAGE_BYTES, recognize_image
 
 MAX_BYTES = 500 * 1024 * 1024
 PREFIX = "/api/v1/renewal/internal/ocr"
@@ -34,13 +35,14 @@ def download(client: httpx.Client, origin: str, job: dict, target: Path):
     lease = str(UUID(job["lease"]))
     if job_id < 1:
         raise ValueError("invalid job ID")
+    limit = MAX_IMAGE_BYTES if job.get('mime') in FORMATS else MAX_BYTES
     digest, size = sha256(), 0
     with client.stream("GET", f"{origin}{PREFIX}/{job_id}/source", headers={"X-OCR-Lease": lease}) as response:
         response.raise_for_status()
         with target.open("xb") as out:
             for block in response.iter_bytes():
                 size += len(block)
-                if size > MAX_BYTES:
+                if size > limit:
                     raise ValueError("source too large")
                 digest.update(block)
                 out.write(block)
@@ -57,17 +59,23 @@ def process_one(client: httpx.Client, origin: str, recognizer=extract_pdf_region
     result = {"lease": str(UUID(job["lease"])), "ok": False, "errorCode": "OCR_FAILED"}
     try:
         with TemporaryDirectory(prefix="terre-renewal-ocr-") as temp:
-            path = Path(temp) / "source.pdf"
+            mime = job.get("mime", "application/pdf")
+            if mime not in FORMATS and mime != "application/pdf":
+                raise ValueError("unsupported MIME")
+            path = Path(temp) / ("source.pdf" if mime == "application/pdf" else "source.img")
             download(client, origin, job, path)
-            read = recognizer(OcrRequest(filePath=str(path), fileName="source.pdf", page=int(job["page"]),
-                                         expectedSha256=job["sha256"]), Path(temp))
+            if mime in FORMATS:
+                read = recognize_image(path, mime, job["sha256"])
+            else:
+                read = recognizer(OcrRequest(filePath=str(path), fileName="source.pdf", page=int(job["page"]),
+                                             expectedSha256=job["sha256"]), Path(temp))
             result = {"lease": job["lease"], "ok": True, "blocks": read.model_dump(mode="json")["blocks"]}
     except (OSError, ValueError, RuntimeError):
         pass
     except Exception as error:
         # Only the structured engine error code is retained; no document/path/key logging.
         code = getattr(error, "code", None) or getattr(error, "detail", None)
-        if code in ("OCR_BUSY", "OCR_UNAVAILABLE", "OCR_FAILED", "FILE_UNAVAILABLE"):
+        if code in ("OCR_BUSY", "OCR_UNAVAILABLE", "OCR_FAILED", "FILE_UNAVAILABLE", "INVALID_IMAGE", "IMAGE_LIMIT", "SOURCE_CHANGED"):
             result["errorCode"] = code
     done = client.put(f"{origin}{PREFIX}/{int(job['id'])}", json=result)
     # Archive/cancel/reclaim may invalidate a lease while OCR runs. Never overwrite it.

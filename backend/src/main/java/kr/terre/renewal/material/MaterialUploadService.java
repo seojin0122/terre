@@ -37,7 +37,7 @@ public class MaterialUploadService {
 
     private static final Logger log = LoggerFactory.getLogger(MaterialUploadService.class);
     public static final int CHUNK_BYTES = 16 * 1024 * 1024;
-    private static final Set<String> EXTENSIONS = Set.of("pdf", "xlsx", "docx", "doc");
+    private static final Set<String> EXTENSIONS = Set.of("pdf", "xlsx", "docx", "doc", "jpg", "jpeg", "png");
     /** 저장 뒤에도 남겨 둘 디스크 여유 */
     private static final long DISK_MARGIN_BYTES = 1L << 30;
     /** 등록에 쓰지 않은 조각과 파일을 지우기까지의 시간 */
@@ -88,11 +88,12 @@ public class MaterialUploadService {
         String name = UploadRules.fileName(rawName);
         String ext = UploadRules.extension(name);
         if (name.length() > 300) throw new ApiException(HttpStatus.BAD_REQUEST, "파일 이름이 너무 깁니다");
-        if (!EXTENSIONS.contains(ext)) throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "PDF · XLSX · DOC · DOCX 파일만 올릴 수 있습니다");
+        if (!EXTENSIONS.contains(ext)) throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "PDF · XLSX · DOC · DOCX · JPG · JPEG · PNG 파일만 올릴 수 있습니다");
         if (size <= 0) throw new ApiException(HttpStatus.BAD_REQUEST, "빈 파일은 올릴 수 없습니다");
-        if (size > maxFileBytes) {
+        long limit = UploadRules.isOcrImage(UploadRules.TYPES.get(ext)) ? Math.min(maxFileBytes, UploadRules.MAX_BYTES) : maxFileBytes;
+        if (size > limit) {
             throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "MATERIAL_FILE_TOO_LARGE",
-                    "파일 하나는 " + maxFileBytes / 1024 / 1024 + "MB 이하여야 합니다. 나눠진 파일이면 하나씩 올려 주세요");
+                    "파일 하나는 " + limit / 1024 / 1024 + "MiB 이하여야 합니다. 나눠진 파일이면 하나씩 올려 주세요");
         }
         removeExpired(actor.orgId());
         Long used = db.queryForObject("SELECT coalesce(sum(size_bytes), 0) FROM rnw_material_upload WHERE org_id = ?", Long.class, actor.orgId());
@@ -110,7 +111,7 @@ public class MaterialUploadService {
                 INSERT INTO rnw_material_upload(token, org_id, created_by, file_name, extension, size_bytes, chunk_bytes, temp_path)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", token, actor.orgId(), actor.userId(), name, ext, size, CHUNK_BYTES, temp.toString());
         int chunks = (int) ((size + CHUNK_BYTES - 1) / CHUNK_BYTES);
-        return new UploadStart(token.toString(), CHUNK_BYTES, chunks, maxFileBytes);
+        return new UploadStart(token.toString(), CHUNK_BYTES, chunks, limit);
     }
 
     public UploadStatus status(Actor actor, UUID token) {
@@ -164,9 +165,16 @@ public class MaterialUploadService {
             }
             byte[] head;
             try (InputStream in = Files.newInputStream(temp)) { head = in.readNBytes(8); }
-            if (!UploadRules.contentMatches(s.extension(), head, head.length)) {
+            String mime = UploadRules.TYPES.get(s.extension());
+            boolean image = UploadRules.isOcrImage(mime);
+            boolean valid = image ? UploadRules.validImage(temp, mime)
+                    : UploadRules.contentMatches(s.extension(), head, head.length);
+            if (!valid) {
+                Session current = session(actor, token);
+                if (completed(current)) return done(current);
                 discard(s);
-                throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "MATERIAL_FILE_MISMATCH", "파일 내용이 확장자와 맞지 않습니다");
+                throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "MATERIAL_FILE_MISMATCH", image
+                        ? "이미지가 손상됐거나 형식 또는 해상도 한도가 맞지 않습니다" : "파일 내용이 확장자와 맞지 않습니다");
             }
             String sha = UploadRules.sha256(temp);
             kr.terre.global.storage.AttachmentStore.Stored saved = null;

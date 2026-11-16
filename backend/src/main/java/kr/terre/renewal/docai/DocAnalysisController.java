@@ -48,8 +48,9 @@ public class DocAnalysisController {
     }
 
     @GetMapping("/api/v1/renewal/doc-sources")
-    public ResponseEntity<List<DocAnalysisService.SourceView>> sources(@org.springframework.web.bind.annotation.RequestParam(required = false) Long siteId) {
-        return noStore(HttpStatus.OK, service.sources(current.actor(), siteId));
+    public ResponseEntity<List<DocAnalysisService.SourceView>> sources(@org.springframework.web.bind.annotation.RequestParam(required = false) Long siteId,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeImages) {
+        return noStore(HttpStatus.OK, service.sources(current.actor(), siteId, includeImages));
     }
 
     @GetMapping("/api/v1/renewal/materials/{materialId}/pages-info")
@@ -129,17 +130,18 @@ public class DocAnalysisController {
         return ResponseEntity.ok(Map.of("ok", true));
     }
 
-    @GetMapping(value="/api/v1/renewal/internal/ocr/{jobId}/source",produces=MediaType.APPLICATION_PDF_VALUE)
+    @GetMapping("/api/v1/renewal/internal/ocr/{jobId}/source")
     public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> ocrSource(
             @RequestHeader(value="X-OCR-Worker-Token",required=false) String token,
             @RequestHeader("X-OCR-Lease") String lease,@PathVariable long jobId){
-        ocr.checkWorker(token);ocr.sourceKey(jobId,lease);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
-            .body(out -> {
-                try (var local = ocr.source(jobId, lease); var in = java.nio.file.Files.newInputStream(local.path())) {
-                    ocr.sourceKey(jobId, lease);
-                    in.transferTo(out);
-                }
-            });
+        ocr.checkWorker(token);
+        var source = ocr.sourceRef(jobId, lease);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(ocr.sourceType(source))
+                .body(out -> {
+                    try (var local = ocr.source(source); var in = java.nio.file.Files.newInputStream(local.path())) {
+                        ocr.sourceRef(jobId, lease);
+                        in.transferTo(out);
+                    }
+                });
     }
 }

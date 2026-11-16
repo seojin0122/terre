@@ -12,7 +12,7 @@ import { Empty, Loading, Spinner } from '../components/Common';
 import { Icon } from '../components/Icon';
 import { SitePicker, useSites } from '../components/SitePicker';
 import { MaterialAiPanel, RequestModal } from '../components/DocRequest';
-import { docai, leadFramework, type RunStatus } from '../lib/docai';
+import { docai, IMAGE_STATUS_TEXT, isOcrImage, leadFramework, type RunStatus } from '../lib/docai';
 import { useAuth } from '../lib/auth';
 import { useBoundApi } from '../lib/useBoundApi';
 import { FileAnalysisHistory } from '../components/FileAnalysisHistory';
@@ -68,7 +68,7 @@ function MaterialsFor({ site }: { site: Site }) {
   const kind: MaterialKind = addParam && KINDS.includes(addParam) ? addParam : kindParam && KINDS.includes(kindParam) ? kindParam : 'DOCUMENT';
   const list = useLoad(() => api.get<MaterialSummary[]>(`/sites/${site.id}/materials`), [site.id]);
   // 문서는 연도보다 파일 이름이 알아보기 쉽다
-  const docs = useLoad(() => docai.sources(site.id), [site.id, list.data]);
+  const docs = useLoad(() => docai.sources(site.id, true), [site.id, list.data]);
   const src = (id: number) => docs.data?.find(s => s.materialId === id);
   const { me } = useAuth();
   const nav = useNavigate();
@@ -106,13 +106,13 @@ function MaterialsFor({ site }: { site: Site }) {
             : <ul className="doc-list">{rows.map(m => (
               <li key={m.id} className="doc-li"><Link to={`/materials/${m.id}`} className="doc-row">
                 <span className="material-row"><b>{materialName(m)}</b>
-                  <small className="muted">{m.fileCount}개 파일 · {fileSize(m.sizeBytes)}{src(m.id)?.lastStatus ? ` · AI ${LAST_TEXT[src(m.id)!.lastStatus!]}` : ''}</small>
+                  <small className="muted">{m.fileCount}개 파일 · {fileSize(m.sizeBytes)}{src(m.id)?.lastStatus ? ` · ${isOcrImage(src(m.id)?.mime) ? IMAGE_STATUS_TEXT[src(m.id)!.lastStatus!] : `AI ${LAST_TEXT[src(m.id)!.lastStatus!]}`}` : ''}</small>
                   <span className={`doc-state ${STATE_CLASS[m.status]}`}><i />{STATUS_TEXT[m.status]}</span></span>
                 <span className="go" aria-hidden="true">›</span>
               </Link>
                 {/* 일반 문서는 목록에서 바로 맡긴다(사후조사는 요약표 입력이 기본이라 문서 화면에서 고를 때만) */}
                 {m.kind === 'DOCUMENT' && src(m.id) && <button className="mini ai-btn doc-ai" onClick={() => ui.openModal(<RequestModal source={src(m.id)!} framework={lead} />)}>
-                  <Icon name="sparkle" size={13} />근거 찾기</button>}
+                  <Icon name="sparkle" size={13} />{isOcrImage(src(m.id)?.mime) ? '글자 읽기' : '근거 찾기'}</button>}
               </li>))}</ul>}
         </section>
       )}
@@ -316,7 +316,7 @@ export function FileList({ files, siteId, siteName, allowHistory = true }: { fil
   return (
     <ul className="material-files">{files.map(f => (
       <li key={f.id} id={`file-${f.id}`}><span><b>{f.fileName}</b><small className="muted">{ROLE_TEXT[f.role]} · {fileSize(f.sizeBytes)}</small></span>
-        <a className="linkbtn" href={fileUrl(f.id, f.id === sourceFile && f.mime === 'application/pdf' ? sourcePage : null)} target="_blank" rel="noreferrer">{f.mime === 'application/pdf' ? '열기' : '내려받기'}</a>
+        <a className="linkbtn" href={fileUrl(f.id, f.id === sourceFile && f.mime === 'application/pdf' ? sourcePage : null)} target="_blank" rel="noreferrer">{f.mime === 'application/pdf' || isOcrImage(f.mime) ? '열기' : '내려받기'}</a>
         {allowHistory && f.uploadId != null && <FileAnalysisHistory uploadId={f.uploadId} fileName={f.fileName} mime={f.mime} siteId={siteId} siteName={siteName} />}
       </li>))}</ul>
   );
@@ -656,7 +656,7 @@ function RegisterModal({ kind, site, material, materialId, onDone }: { kind: Mat
       {material && material.files.length > 0 && <div className="field"><label>지금 파일에서 남길 것</label>
         <ul className="material-keep">{material.files.map(f => <li key={f.id}><label className="doc-confirm"><input type="checkbox" checked={keep.has(f.id)} onChange={e => setKeep(prev => { const n = new Set(prev); if (e.target.checked) n.add(f.id); else n.delete(f.id); return n; })} /><span>{f.fileName} <small className="muted">{ROLE_TEXT[f.role]}</small></span></label></li>)}</ul></div>}
 
-      {doc ? pickerFor('ORIGINAL', <FilePick id="mOriginal" label="PDF 문서" hint="지속가능경영보고서 등. 500MB · 500쪽까지 분석" types="PDF 1개" accept=".pdf" disabled={busy} onPick={f => add('ORIGINAL', f.slice(0, 1))} />)
+      {doc ? pickerFor('ORIGINAL', <FilePick id="mOriginal" label="PDF 또는 이미지" hint="PDF 500MiB · 500쪽 / 이미지 30MiB · 2,500만 픽셀" types="PDF · JPG · JPEG · PNG 중 1개" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} onPick={f => add('ORIGINAL', f.slice(0, 1))} />)
         : survey
         ? pickerFor('ORIGINAL', <FilePick id="mOriginal" label="원본 파일" hint="나눠진 파일은 함께 고르세요" types="PDF · DOCX · XLSX" accept=".pdf,.docx,.doc,.xlsx" multiple disabled={busy} onPick={f => add('ORIGINAL', f)} />)
         : <>

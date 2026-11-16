@@ -1,6 +1,9 @@
 package kr.terre.renewal.material;
 
+import javax.imageio.ImageIO;
+import javax.imageio.stream.FileImageInputStream;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +22,7 @@ public final class UploadRules {
             "csv", "text/csv",
             "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "pdf", "application/pdf",
+            "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png",
             "doc", "application/msword",
             "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     static final long MAX_BYTES = 30L * 1024 * 1024;
@@ -51,6 +55,60 @@ public final class UploadRules {
             case "xlsx", "docx" -> read >= 2 && head[0] == 'P' && head[1] == 'K';
             default -> true;
         };
+    }
+
+    public static boolean isOcrImage(String mime) {
+        return "image/jpeg".equals(mime) || "image/png".equals(mime);
+    }
+
+    static boolean validImage(Path path, String mime) throws IOException {
+        boolean png = "image/png".equals(mime);
+        try (var input = new FileImageInputStream(path.toFile())) {
+            if (png) {
+                if (!completePng(input)) return false;
+                input.seek(0);
+            }
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) return false;
+            var reader = readers.next();
+            try {
+                if (!(png ? "png" : "jpeg").equalsIgnoreCase(reader.getFormatName())) return false;
+                reader.setInput(input, false, true);
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > 25_000_000L) return false;
+                var warning = new AtomicBoolean();
+                reader.addIIOReadWarningListener((source, message) -> warning.set(true));
+                reader.read(0).flush();
+                return !warning.get();
+            } catch (IOException | IllegalArgumentException e) {
+                return false;
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    // ImageIO can decode pixels from a PNG with damaged or missing chunk checksums.
+    private static boolean completePng(FileImageInputStream input) throws IOException {
+        input.seek(8);
+        byte[] buffer = new byte[8192];
+        while (input.length() - input.getStreamPosition() >= 12) {
+            long remaining = input.readUnsignedInt();
+            if (remaining > input.length() - input.getStreamPosition() - 8) return false;
+            input.readFully(buffer, 0, 4);
+            boolean end = buffer[0] == 'I' && buffer[1] == 'E' && buffer[2] == 'N' && buffer[3] == 'D';
+            boolean empty = remaining == 0;
+            var crc = new java.util.zip.CRC32();
+            crc.update(buffer, 0, 4);
+            while (remaining > 0) {
+                int size = (int) Math.min(buffer.length, remaining);
+                input.readFully(buffer, 0, size);
+                crc.update(buffer, 0, size);
+                remaining -= size;
+            }
+            if (input.readUnsignedInt() != crc.getValue()) return false;
+            if (end) return empty && input.getStreamPosition() == input.length();
+        }
+        return false;
     }
 
     /** 파일 내용의 SHA-256 (같은 파일을 다시 올렸는지 알아보는 데 쓴다) */

@@ -223,7 +223,7 @@ test('사업장 문서는 등록된 자료만 조회하고 기존 공시 첨부�
   const h = harness(components.SiteMaterials);
   await h.settle();
   h.reply('/sites/7/materials', [summary()]);
-  h.reply('/doc-sources?siteId=7', []); await h.settle();
+  h.reply('/doc-sources?siteId=7&includeImages=true', []); await h.settle();
   // 목록 변경으로 다시 읽은 출처 응답까지 반영한다.
   for (const request of h.requests.filter(r => !r.done)) { request.done = true; request.resolve([]); }
   await h.settle();
@@ -374,13 +374,13 @@ test('숫자 쪽수는 선택한 원본 파일에만 적용하고 다른 파일�
 test('문서 파일을 다시 올린 뒤에는 새 판의 출처를 다시 읽어 새 원본으로 분석을 요청한다', async () => {
   const h = harness(components.MaterialPage, {}, { id: '21' });
   h.reply('/site-materials/21', detail()); await h.settle();
-  h.reply('/doc-sources?siteId=7', [source()]);
+  h.reply('/doc-sources?siteId=7&includeImages=true', [source()]);
   h.reply('/materials/21/analyses', [run()]); await h.settle();
   h.button('파일 다시 올리기').props.onClick();
   h.modal.props.onDone(); h.render();
   h.reply('/site-materials/21', detail({ revisionId: 103, revisionNo: 3, files: [file({ id: 32, uploadId: 502, fileName: '새 원본.pdf' })] })); await h.settle();
-  assert.equal(h.requests.filter(r => r.path === '/doc-sources?siteId=7').length, 2);
-  h.reply('/doc-sources?siteId=7', [source({ fileId: 32, fileName: '새 원본.pdf' })]);
+  assert.equal(h.requests.filter(r => r.path === '/doc-sources?siteId=7&includeImages=true').length, 2);
+  h.reply('/doc-sources?siteId=7&includeImages=true', [source({ fileId: 32, fileName: '새 원본.pdf' })]);
   h.reply('/materials/21/analyses', [run(), run({ id: 402, fileId: 32, fileName: '새 판 분석.pdf' })]); await h.settle();
   assert.ok(!text(h.tree).includes('과거 판 분석.pdf'));
   assert.ok(text(h.tree).includes('새 판 분석.pdf'));
@@ -434,6 +434,51 @@ test('새 첨부 화면은 기업 역할에만 열리고 기존 관리자 첨부
   assert.equal(legacy.type(legacy.props).props.children.type, components.EvidenceFilePage);
 });
 
+test('이미지 판독은 공시 기준을 요청하지 않고 기존 분석 결과로 이동한다', async () => {
+  const h = harness(components.MaterialPage, {}, { id: '21' });
+  const png = file({ fileName: '현장.png', mime: 'image/png', uploadId: null });
+  h.reply('/site-materials/21', detail({ files: [png] }));
+  await h.settle();
+  h.reply('/doc-sources?siteId=7&includeImages=true', [source({ fileName: png.fileName, mime: png.mime })]);
+  h.reply('/materials/21/analyses', []);
+  await h.settle();
+  h.button('글자 읽기').props.onClick();
+  const form = harness(h.modal.type, h.modal.props);
+  const submitted = form.button('글자 읽기 맡기기').props.onClick();
+  assert.equal(form.requests.length, 1);
+  assert.deepEqual(form.requests[0].body, { framework: null, indicatorIds: null, fileId: 31 });
+  form.reply('/materials/21/analyses', { brief: { id: 501 } });
+  await submitted;
+  assert.deepEqual(form.navigations, ['/analyses/501']);
+});
+
+for (const [status, expected] of [
+  ['SUCCEEDED', '글자 읽기 완료'], ['NO_EVIDENCE', '읽을 수 있는 글자가 없어요'], ['FAILED', '이미지의 글자를 읽지 못했어요'],
+]) test(`이미지 판독 결과 화면이 ${status} 상태를 구분한다`, async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '501' });
+  const lines = [
+    { text: '방류수 8.1 mg/L', region: [0.1, 0.2, 0.6, 0.3], confidence: 0.92 },
+    { text: '소음 32.2 dB', region: [0.1, 0.4, 0.6, 0.5], confidence: 0.97 },
+  ];
+  h.reply('/analyses/501', {
+    brief: run({ id: 501, materialId: 21, siteName: site.name, title: '현장.png', fileName: '현장.png', framework: 'OCR',
+      status, seen: true, ocrPending: 0, errorCode: status === 'FAILED' ? 'OCR_UNAVAILABLE' : null }),
+    imageBlocks: status === 'SUCCEEDED' ? lines : [],
+  });
+  await h.settle();
+  assert.ok(text(h.tree).includes(expected));
+  h.find(n => n.type === 'img' && n.props.src === '/api/v1/renewal/analyses/501/pages/1');
+  h.find(n => n.type === 'a' && /files\/31\/content$/.test(n.props.href));
+  if (status === 'SUCCEEDED') {
+    assert.equal(h.button(lines[0].text).props['aria-pressed'], true);
+    h.button(lines[1].text).props.onClick();
+    h.render();
+    assert.equal(h.button(lines[1].text).props['aria-pressed'], true);
+    assert.equal(h.find(n => n.type === 'span' && n.props.className.startsWith('box')).props.style.top, '40%');
+  }
+  if (status === 'FAILED') h.button('다시 읽기');
+});
+
 test('판 번호는 양의 안전 정수만 허용한다', () => {
   assert.equal(components.documentRevision('2'), 2);
   for (const value of [null, '', '0', '-1', '1.5', '01', '2e1', '9007199254740992']) assert.equal(components.documentRevision(value), null);
@@ -453,6 +498,7 @@ test('담당 프로젝트의 문서만 링크하고 컨설턴트가 첨부를 �
   h.reply('/doc-sources?siteId=7', [source()]);
   h.reply('/materials/21/analyses', [run()]); await h.settle();
   assert.ok(h.button('이 문서에서 근거 찾기'));
+  assert.ok(!h.requests.some(r => r.path.includes('includeImages')), '컨설턴트는 공유 PDF 경로만 사용한다');
   assert.ok(!text(h.tree).includes('문서 삭제'));
   assert.ok(!text(h.tree).includes('컨설턴트 공유'));
   assert.ok(h.find(n => n.type === 'a' && n.props.href === '/projects/12'));

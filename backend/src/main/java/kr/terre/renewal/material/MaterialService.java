@@ -389,12 +389,13 @@ public class MaterialService {
     /** 자료 종류별로 받을 수 있는 파일 역할 · 확장자 */
     private static void checkRole(String kind, String role, String ext) {
         boolean ok;
-        if (MaterialKinds.POST_EIA.equals(kind)) ok = MaterialKinds.ORIGINAL.equals(role);
-        else if (MaterialKinds.DOCUMENT.equals(kind)) ok = MaterialKinds.ORIGINAL.equals(role) && "pdf".equals(ext);
+        boolean image = UploadRules.isOcrImage(UploadRules.TYPES.get(ext));
+        if (MaterialKinds.POST_EIA.equals(kind)) ok = MaterialKinds.ORIGINAL.equals(role) && !image;
+        else if (MaterialKinds.DOCUMENT.equals(kind)) ok = MaterialKinds.ORIGINAL.equals(role) && ("pdf".equals(ext) || image);
         else ok = (MaterialKinds.SOURCE_XLSX.equals(role) && "xlsx".equals(ext)) || (MaterialKinds.VIEW_PDF.equals(role) && "pdf".equals(ext));
         if (!ok) {
             throw new ApiException(HttpStatus.BAD_REQUEST, MaterialKinds.POST_EIA.equals(kind) ? "사후환경영향조사는 원본 파일만 올립니다"
-                    : MaterialKinds.DOCUMENT.equals(kind) ? "문서는 PDF 원본만 올립니다"
+                    : MaterialKinds.DOCUMENT.equals(kind) ? "문서는 PDF·JPG·JPEG·PNG 원본만 올립니다"
                     : "IBAT · WWF BRF 는 값을 읽을 Excel(.xlsx)과 열람용 PDF 만 올립니다");
         }
     }
