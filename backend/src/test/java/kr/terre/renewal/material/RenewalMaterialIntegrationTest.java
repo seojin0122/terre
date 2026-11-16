@@ -11,6 +11,7 @@ import kr.terre.domain.member.model.TokenStore;
 import kr.terre.global.security.actor.ActorAuthenticationToken;
 import kr.terre.global.storage.AttachmentStore;
 import kr.terre.renewal.docai.*;
+import kr.terre.renewal.common.ApiException;
 import kr.terre.renewal.security.Actor;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -132,15 +133,193 @@ class RenewalMaterialIntegrationTest {
         assertThat(run.fileId()).isEqualTo(second);assertThat(analyses.request(CORP,d.summary().id(),request).brief().id()).isEqualTo(run.id());
         UUID lease=UUID.randomUUID();assertThat(jobs.claim(lease,900)).contains(run.id());
         assertThat(jobs.saveInspection(run.id(),lease,1,0,1,List.of(new DocAnalysisRepository.Page(1,"SCAN",0,1,"WAIT","NONE",null)),List.of(new int[]{0,1,1}))).isTrue();
-        jobs.enqueueOcr(run.id(),1);var ocr=jobs.claimOcr(UUID.randomUUID(),600).orElseThrow();
-        assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).contains(f.storagePath());
+        jobs.enqueueOcr(run.id(),1);var ocr=jobs.claimOcr(UUID.randomUUID(),600,false).orElseThrow();
+        assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).contains(new kr.terre.renewal.docai.DocAnalysisRepository.OcrSource(f.storagePath(), f.mime()));
         assertThat(jobs.ocrSource(ocr.id(),UUID.randomUUID())).isEmpty();
         materials.archive(CORP,d.summary().id());
         assertThat(jobs.ocrSource(ocr.id(),ocr.lease())).isEmpty();
         assertThat(jobs.completeOcr(ocr.id(),ocr.lease(),true,"[]",null,1)).isEmpty();
-        assertThat(jobs.claimOcr(UUID.randomUUID(),600)).isEmpty();
+        assertThat(jobs.claimOcr(UUID.randomUUID(),600,false)).isEmpty();
         verify(screening).inspect(f.storagePath(),f.sha256());verify(screening,never()).unit(anyMap());
     }
+    private byte[] image(String format) throws IOException {
+        var pixels = new java.awt.image.BufferedImage(120, 80, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        try (var out = new ByteArrayOutputStream()) {
+            assertThat(javax.imageio.ImageIO.write(pixels, format, out)).isTrue();
+            return out.toByteArray();
+        }
+    }
+
+    private MaterialViews.MaterialDetail imageDocument(String filename, byte[] bytes) throws Exception {
+        return materials.create(CORP, 1, new MaterialViews.MaterialRequest("DOCUMENT", null, null, null, null,
+                List.of(upload(filename, bytes)), List.of(), filename)).material();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"jpg", "JPEG", "png"})
+    void imageUploadKeepsOriginalAndShowsStoredOcrTextAndLocation(String extension) throws Exception {
+        boolean png = extension.equals("png");
+        String mime = png ? "image/png" : "image/jpeg";
+        byte[] pixels = image(png ? "png" : "jpeg");
+        var document = imageDocument("현장 보고." + extension, pixels);
+        long materialId = document.summary().id();
+        long fileId = document.files().get(0).id();
+        var file = materials.file(CORP, fileId);
+        assertThat(file.mime()).isEqualTo(mime);
+        assertThat(analyses.sources(CORP, 1L, false)).isEmpty();
+        assertThat(analyses.sources(CORP, 1L, true)).extracting(DocAnalysisService.SourceView::mime).containsExactly(mime);
+        var request = new DocAnalysisService.RequestBody(null, null, fileId);
+        var queued = analyses.request(CORP, materialId, request);
+        long runId = queued.brief().id();
+        assertThat(queued.brief().status()).isEqualTo("QUEUED");
+        assertThat(queued.brief().ocrPending()).isEqualTo(1);
+        assertThat(analyses.request(CORP, materialId, request).brief().id()).isEqualTo(runId);
+        assertThat(jobs.claim(UUID.randomUUID(), 600)).isEmpty();
+        assertThatThrownBy(() -> analyses.request(CORP, materialId, new DocAnalysisService.RequestBody("TNFD", null, fileId)))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> analyses.request(OTHER, materialId, request)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> analyses.detail(OTHER, runId)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> analyses.page(OTHER, runId, 1)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> materials.file(OTHER, fileId)).isInstanceOf(ApiException.class);
+
+        assertThat(ocrService.claim(false)).isEmpty();
+        var job = ocrService.claim(true).orElseThrow();
+        assertThat(job.mime()).isEqualTo(mime);
+        assertThat(analyses.detail(CORP, runId).brief().status()).isEqualTo("RUNNING");
+        var source = ocrService.sourceRef(job.id(), job.lease());
+        assertThat(ocrService.sourceType(source).toString()).isEqualTo(mime);
+        try (var local = ocrService.source(source)) {
+            assertThat(Files.readAllBytes(local.path())).isEqualTo(pixels);
+        }
+        var blocks = json.readTree("""
+                [{"text":"방류수 8.1 mg/L","region":[0.1,0.2,0.8,0.3],"confidence":0.98}]
+                """);
+        var malformed = json.readTree("[null]");
+        assertThatThrownBy(() -> ocrService.complete(job.id(),
+                new DocOcrService.Result(job.lease(), true, malformed, null, 10)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
+        assertThat(analyses.detail(CORP, runId).brief().status()).isEqualTo("RUNNING");
+        ocrService.complete(job.id(), new DocOcrService.Result(job.lease(), true, blocks, null, 10));
+        var result = analyses.detail(CORP, runId);
+        assertThat(result.brief().status()).isEqualTo("SUCCEEDED");
+        assertThat(result.brief().fileId()).isEqualTo(fileId);
+        assertThat(result.imageBlocks()).isEqualTo(blocks);
+        assertThat(result.candidates()).isEmpty();
+        assertThat(db.queryForObject("SELECT count(*) FROM evidence", Integer.class)).isZero();
+
+        when(screening.render(file.storagePath(), file.sha256(), 1, 1600, mime)).thenReturn(pixels);
+        assertThat(analyses.page(CORP, runId, 1)).isEqualTo(pixels);
+        assertThatThrownBy(() -> analyses.page(CORP, runId, 2)).isInstanceOf(ApiException.class);
+        verify(screening, never()).inspect(anyString(), anyString());
+        verify(screening, never()).unit(anyMap());
+    }
+
+    @Test void emptyImageOcrCanBeDistinguishedFromFailureAndRetried() throws Exception {
+        var doc = imageDocument("빈 이미지.png", image("png"));
+        long materialId = doc.summary().id();
+        var request = new DocAnalysisService.RequestBody(null, null, null);
+        long runId = analyses.request(CORP, materialId, request).brief().id();
+        when(screening.ocr(anyString(), anyString(), eq(1), eq("image/png")))
+                .thenThrow(new DocScreeningClient.ScreeningFailure(503, "OCR_UNAVAILABLE"))
+                .thenReturn(json.readTree("{\"blocks\":[]}"));
+        ocrService.runNext();
+        var failed = analyses.detail(CORP, runId);
+        assertThat(failed.brief().status()).isEqualTo("FAILED");
+        assertThat(failed.brief().errorCode()).isEqualTo("OCR_UNAVAILABLE");
+        assertThat(failed.brief().ocrPending()).isZero();
+        assertThat(analyses.retry(CORP, runId).brief().status()).isEqualTo("QUEUED");
+        ocrService.runNext();
+        var empty = analyses.detail(CORP, runId);
+        assertThat(empty.brief().status()).isEqualTo("NO_EVIDENCE");
+        assertThat(empty.brief().errorCode()).isNull();
+        assertThat(empty.imageBlocks().isEmpty()).isTrue();
+        assertThat(empty.attempts()).isEqualTo(2);
+    }
+
+    @Test void expiredAndArchivedImageJobsCannotPublishText() throws Exception {
+        var doc = imageDocument("임대 검증.png", image("png"));
+        long materialId = doc.summary().id();
+        var request = new DocAnalysisService.RequestBody(null, null, null);
+        long runId = analyses.request(CORP, materialId, request).brief().id();
+        var expired = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
+        db.update("UPDATE rnw_doc_ocr_job SET attempts=3, lease_until=now()-interval '1 minute' WHERE id=?", expired.id());
+        assertThat(jobs.ocrSource(expired.id(), expired.lease())).isEmpty();
+        assertThat(jobs.completeOcr(expired.id(), expired.lease(), true, "[]", null, 10)).isEmpty();
+        assertThat(jobs.expireOcrLeases()).isEqualTo(1);
+        assertThat(analyses.detail(CORP, runId).brief().errorCode()).isEqualTo("OCR_LEASE_EXPIRED");
+
+        analyses.retry(CORP, runId);
+        var archived = jobs.claimOcr(UUID.randomUUID(), 600, true).orElseThrow();
+        materials.archive(CORP, materialId);
+        assertThat(jobs.ocrSource(archived.id(), archived.lease())).isEmpty();
+        assertThat(jobs.completeOcr(archived.id(), archived.lease(), true, "[]", null, 10)).isEmpty();
+        assertThatThrownBy(() -> analyses.detail(CORP, runId)).isInstanceOf(ApiException.class);
+    }
+
+    @Test void imageUploadRejectsRenamedTruncatedAndOversizedSources() throws Exception {
+        byte[] jpeg = image("jpeg");
+        byte[] png = image("png");
+        byte[] corruptPng = png.clone();
+        corruptPng[corruptPng.length - 1] ^= 1;
+        assertThatThrownBy(() -> upload("different.png", jpeg)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> upload("broken.jpg", Arrays.copyOf(jpeg, jpeg.length - 2))).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> upload("broken.png", corruptPng)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> upload("truncated-idat.png", editPng(png, true)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_MISMATCH"));
+        assertThatThrownBy(() -> upload("invalid-profile.png", editPng(png, false)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_MISMATCH"));
+        assertThatThrownBy(() -> uploads.start(CORP, "large.png", 30L * 1024 * 1024 + 1))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo("MATERIAL_FILE_TOO_LARGE"));
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_material_upload", Integer.class)).isZero();
+    }
+
+    private byte[] editPng(byte[] png, boolean shortenIdat) throws IOException {
+        var buffer = java.nio.ByteBuffer.wrap(png);
+        var bytes = new ByteArrayOutputStream();
+        bytes.write(png, 0, 8);
+        buffer.position(8);
+        try (var out = new DataOutputStream(bytes)) {
+            while (buffer.hasRemaining()) {
+                byte[] data = new byte[buffer.getInt()];
+                byte[] type = new byte[4];
+                buffer.get(type).get(data).getInt();
+                String name = new String(type, java.nio.charset.StandardCharsets.US_ASCII);
+                if (shortenIdat && name.equals("IDAT")) data = Arrays.copyOf(data, data.length - 4);
+                writePngChunk(out, name, data);
+                if (!shortenIdat && name.equals("IHDR")) {
+                    writePngChunk(out, "iCCP", new byte[]{'p', 0, 1, 1});
+                }
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private void writePngChunk(DataOutputStream out, String name, byte[] data) throws IOException {
+        byte[] type = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var crc = new java.util.zip.CRC32();
+        crc.update(type);
+        crc.update(data);
+        out.writeInt(data.length);
+        out.write(type);
+        out.write(data);
+        out.writeInt((int) crc.getValue());
+    }
+
+    @Test void acceptedImageChunkCannotBeOverwrittenByAReplay() throws Exception {
+        byte[] png = image("png");
+        var upload = uploads.start(CORP, "original.png", png.length);
+        UUID token = UUID.fromString(upload.token());
+        var progress = uploads.chunk(CORP, token, 0, new ByteArrayInputStream(png));
+        assertThat(uploads.chunk(CORP, token, 0, new ByteArrayInputStream(new byte[png.length]))).isEqualTo(progress);
+        uploads.complete(CORP, token);
+        var material = materials.create(CORP, 1, new MaterialViews.MaterialRequest("DOCUMENT", null, null, null, null,
+                List.of(new MaterialViews.FileRef(upload.token(), "ORIGINAL")), List.of(), "검증 이미지")).material();
+        var file = materials.file(CORP, material.files().get(0).id());
+        try (var copy = store.open(file.storagePath()).orElseThrow()) {
+            assertThat(Files.readAllBytes(copy.path())).isEqualTo(png);
+        }
+    }
+
     @Test void existingNativeMaterialAndManualRowsImportOnceWithoutChangingNativeRows()throws Exception{
         byte[] bytes=pdf("legacy real path");AttachmentStore.Stored stored=store.save(100,"pdf",new ByteArrayInputStream(bytes));
         String sha;try(var local=store.open(stored.storagePath()).orElseThrow()){sha=store.fingerprint(local.path());}

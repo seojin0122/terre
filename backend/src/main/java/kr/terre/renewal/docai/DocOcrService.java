@@ -2,6 +2,8 @@ package kr.terre.renewal.docai;
 
 import kr.terre.renewal.RenewalProperties;
 import kr.terre.renewal.common.ApiException;
+import kr.terre.renewal.material.UploadRules;
+import org.springframework.http.MediaType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -45,7 +47,7 @@ public class DocOcrService {
         this.files = files;
     }
 
-    public record Claimed(long id, String lease, String path, String sha256, int page) {
+    public record Claimed(long id, String lease, String path, String sha256, int page, String mime) {
     }
 
     public record Result(String lease, boolean ok, JsonNode blocks, String errorCode, Integer ms) {
@@ -66,12 +68,15 @@ public class DocOcrService {
         repo.expireOcrLeases();
         // A configured pull worker owns OCR; do not consume its queue on a CPU-only screening container.
         if(props.ocrWorkerToken()!=null && !props.ocrWorkerToken().isBlank()) return;
-        var job = repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS);
+        var job = repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS, true);
         if (job.isEmpty()) return;
         var j = job.get();
         try {
-            JsonNode result = screening.ocr(j.storagePath(), j.sha256(), j.page());
-            var saved = repo.completeOcr(j.id(), j.lease(), true, json.writeValueAsString(result.path("blocks")), null, null);
+            JsonNode result = UploadRules.isOcrImage(j.mime()) ? screening.ocr(j.storagePath(), j.sha256(), j.page(), j.mime())
+                    : screening.ocr(j.storagePath(), j.sha256(), j.page());
+            JsonNode blocks = result.path("blocks");
+            if (!validBlocks(blocks)) throw new DocScreeningClient.ScreeningFailure(502, "OCR_FAILED");
+            var saved = repo.completeOcr(j.id(), j.lease(), true, json.writeValueAsString(blocks), null, null);
             saved.ifPresent(x -> apply(x[0], (int)x[1]));
         } catch (DocScreeningClient.ScreeningFailure e) {
             var saved = repo.completeOcr(j.id(), j.lease(), false, null, e.code, null);
@@ -79,21 +84,29 @@ public class DocOcrService {
         }
     }
 
-    public Optional<Claimed> claim() {
+    public Optional<Claimed> claim(boolean imagesSupported) {
         repo.expireOcrLeases();
-        return repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS)
-                .map(j -> new Claimed(j.id(), j.lease().toString(), screening.relative(j.storagePath()), j.sha256(), j.page()));
+        return repo.claimOcr(UUID.randomUUID(), LEASE_SECONDS, imagesSupported)
+                .map(j -> new Claimed(j.id(), j.lease().toString(), screening.relative(j.storagePath()), j.sha256(), j.page(), sourceMime(j.mime())));
     }
 
-    public String sourceKey(long jobId, String leaseText) {
+    private static String sourceMime(String mime) {
+        return UploadRules.isOcrImage(mime) ? mime : MediaType.APPLICATION_PDF_VALUE;
+    }
+
+    public DocAnalysisRepository.OcrSource sourceRef(long jobId, String leaseText) {
         UUID lease;
         try { lease=UUID.fromString(leaseText); }
         catch(RuntimeException e){throw new ApiException(HttpStatus.BAD_REQUEST,"임대 값이 올바르지 않습니다");}
         return repo.ocrSource(jobId,lease).orElseThrow(()->new ApiException(HttpStatus.CONFLICT,"임대가 끝났거나 중단한 작업입니다"));
     }
 
-    public kr.terre.global.storage.AttachmentStore.LocalCopy source(long jobId,String lease) {
-        return files.open(sourceKey(jobId,lease)).orElseThrow(()->new ApiException(HttpStatus.NOT_FOUND,"원본 파일이 없습니다"));
+    public MediaType sourceType(DocAnalysisRepository.OcrSource source) {
+        return MediaType.parseMediaType(sourceMime(source.mime()));
+    }
+
+    public kr.terre.global.storage.AttachmentStore.LocalCopy source(DocAnalysisRepository.OcrSource source) {
+        return files.open(source.storagePath()).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "원본 파일이 없습니다"));
     }
 
     public void complete(long jobId, Result r) {
@@ -103,10 +116,31 @@ public class DocOcrService {
         } catch (RuntimeException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "임대 값이 올바르지 않습니다");
         }
-        String blocks = r.ok() && r.blocks() != null ? json.writeValueAsString(r.blocks()) : null;
-        Optional<long[]> saved = repo.completeOcr(jobId, lease, r.ok(), blocks, r.ok() ? null : r.errorCode(), r.ms());
+        if (r.ok() && !validBlocks(r.blocks())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "글자 인식 결과 형식이 올바르지 않습니다");
+        }
+        String blocks = r.ok() ? json.writeValueAsString(r.blocks()) : null;
+        Optional<long[]> saved = repo.completeOcr(jobId, lease, r.ok(), blocks, r.ok() ? null : DocScreeningClient.errorCode(r.errorCode(), "OCR_FAILED"), r.ms());
         if (saved.isEmpty()) throw new ApiException(HttpStatus.CONFLICT, "임대가 끝났거나 이미 처리한 작업입니다");
         apply(saved.get()[0], (int) saved.get()[1]);
+    }
+
+    private static boolean validBlocks(JsonNode blocks) {
+        if (blocks == null || !blocks.isArray() || blocks.size() > 5000) return false;
+        for (JsonNode block : blocks) {
+            JsonNode text = block.path("text");
+            JsonNode region = block.path("region");
+            JsonNode confidence = block.path("confidence");
+            if (!text.isString() || text.asString().isBlank() || !region.isArray() || region.size() != 4) return false;
+            for (JsonNode coordinate : region) if (!unitFraction(coordinate)) return false;
+            if (region.get(0).asDouble() > region.get(2).asDouble() || region.get(1).asDouble() > region.get(3).asDouble()) return false;
+            if (!confidence.isNull() && !confidence.isMissingNode() && !unitFraction(confidence)) return false;
+        }
+        return true;
+    }
+
+    private static boolean unitFraction(JsonNode value) {
+        return value.isNumber() && value.asDouble() >= 0 && value.asDouble() <= 1;
     }
 
     /** 단위가 그림 후보를 만든 뒤: 그 쪽의 OCR 이 이미 끝났으면 바로 대조하고, 아니면 작업을 줄에 세운다 */

@@ -44,7 +44,7 @@ public final class DocAnalysisViews {
     }
 
     public record Detail(Brief brief, JsonNode indicators, List<PageView> pages, List<UnitView> units,
-                         List<CandidateView> candidates, Usage usage, int attempts, String analyzerVersion) {
+                         List<CandidateView> candidates, Usage usage, int attempts, String analyzerVersion, JsonNode imageBlocks) {
     }
 
     /** 목록용: 미리 센 개수로(후보 원문을 읽지 않는다) */
@@ -75,13 +75,13 @@ public final class DocAnalysisViews {
         return "OCR_MISMATCH".equals(c.checkState()) || "OCR_FAILED".equals(c.checkState());
     }
 
-    static Detail detail(Run r, List<Page> pages, List<Unit> units, List<Candidate> cands, int ocrPending, ObjectMapper json) {
+    static Detail detail(Run r, List<Page> pages, List<Unit> units, List<Candidate> cands, int ocrPending, JsonNode imageBlocks, ObjectMapper json) {
         return new Detail(brief(r, pages, cands, ocrPending), json.readTree(r.indicatorDefs()),
                 pages.stream().map(p -> new PageView(p.page(), p.kind(), p.aiState(), p.ocrState(), p.errorCode())).toList(),
                 units.stream().map(u -> new UnitView(u.seq(), u.firstPage(), u.lastPage(), u.status(), u.errorCode(), u.attempts(), u.ms(), u.finishedAt())).toList(),
                 cands.stream().map(c -> new CandidateView(c.ordinal(), c.indicatorId(), c.page(), c.quote(), c.reason(), c.valueText(),
                         c.statementKind(), c.period(), c.scope(), json.readTree(c.measurements()), json.readTree(c.ranges()), c.source(),
                         c.checkState(), json.readTree(c.regions()), c.ocrReading(), json.readTree(c.reviewNotes()), c.dismissedAt() != null, c.approvedAt())).toList(),
-                new Usage(r.calls(), r.inputTokens(), r.outputTokens()), r.attempts(), r.analyzerVersion());
+                new Usage(r.calls(), r.inputTokens(), r.outputTokens()), r.attempts(), r.analyzerVersion(), imageBlocks);
     }
 }

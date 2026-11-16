@@ -9,6 +9,7 @@ export type CheckState = 'TEXT_MATCHED' | 'IMAGE_ONLY' | 'OCR_MATCHED' | 'OCR_NU
 export type StatementKind = 'DOCUMENTED' | 'NEGATIVE' | 'PLANNED' | 'NOT_MEASURED' | 'UNCLEAR';
 export type MeasureKind = 'ACTUAL' | 'BASELINE' | 'TARGET' | 'PLANNED' | 'NOT_MEASURED' | 'UNKNOWN';
 export type Box = [number, number, number, number];
+export interface ImageBlock { text: string; region: Box; confidence: number | null }
 
 export interface Brief {
   id: number; materialId: number; fileId: number; siteId: number; siteName: string; fileName: string; framework: string; status: RunStatus;
@@ -34,24 +35,31 @@ export interface IndicatorDef {
 }
 export interface Detail {
   brief: Brief; indicators: IndicatorDef[]; pages: PageView[]; units: UnitView[]; candidates: CandidateView[];
-  usage: { calls: number; inputTokens: number; outputTokens: number }; attempts: number; analyzerVersion: string;
+  usage: { calls: number; inputTokens: number; outputTokens: number }; attempts: number; analyzerVersion: string; imageBlocks?: ImageBlock[] | null;
 }
-export interface DocSource { materialId: number; siteId: number; siteName: string; kind: 'DOCUMENT' | 'POST_EIA'; reportYear: number | null; fileId: number; fileName: string; sizeBytes: number; createdAt: string; lastAnalysisId: number | null; lastStatus: RunStatus | null; title: string }
+export interface DocSource { materialId: number; siteId: number; siteName: string; kind: 'DOCUMENT' | 'POST_EIA'; reportYear: number | null; fileId: number; fileName: string; sizeBytes: number; createdAt: string; lastAnalysisId: number | null; lastStatus: RunStatus | null; title: string; mime?: string }
 export interface PagesInfo { pageCount: number; textPages: number; scanPages: number; errorCode: string | null }
 
 export const docai = {
-  sources: (siteId?: number | null) => api.get<DocSource[]>(`/doc-sources${siteId ? `?siteId=${siteId}` : ''}`),
+  sources: (siteId?: number | null, includeImages = false) => {
+    const params = new URLSearchParams();
+    if (siteId) params.set('siteId', String(siteId));
+    if (includeImages) params.set('includeImages', 'true');
+    return api.get<DocSource[]>(`/doc-sources${params.size ? `?${params}` : ''}`);
+  },
   // 파일이 여러 개인 자료(사후조사 여러 권)는 고른 파일 번호를 함께 보낸다(빠지면 서버가 첫 파일을 고른다)
   pagesInfo: (materialId: number, fileId?: number) => api.get<PagesInfo>(`/materials/${materialId}/pages-info${fileId ? `?fileId=${fileId}` : ''}`),
-  request: (materialId: number, framework: string, indicatorIds?: number[], fileId?: number) =>
-    api.post<Detail>(`/materials/${materialId}/analyses`, { framework, indicatorIds: indicatorIds ?? null, fileId: fileId ?? null }),
+  request: (materialId: number, framework: string | null, indicatorIds?: number[], fileId?: number, client = api) =>
+    client.post<Detail>(`/materials/${materialId}/analyses`, { framework, indicatorIds: indicatorIds ?? null, fileId: fileId ?? null }),
   detail: (id: number) => api.get<Detail>(`/analyses/${id}`),
   active: () => api.get<Brief[]>('/analyses/active'),
-  retry: (id: number) => api.post<Detail>(`/analyses/${id}/retry`),
+  retry: (id: number, client = api) => client.post<Detail>(`/analyses/${id}/retry`),
   seen: (id: number) => api.post(`/analyses/${id}/seen`),
   dismiss: (id: number, ordinal: number, on: boolean) => api.post(`/analyses/${id}/candidates/${ordinal}/${on ? 'dismiss' : 'restore'}`),
   pageUrl: (id: number, page: number) => `/api/v1/renewal/analyses/${id}/pages/${page}`,
 };
+
+export const isOcrImage = (mime?: string) => mime === 'image/jpeg' || mime === 'image/png';
 
 export const working = (s: RunStatus) => s === 'QUEUED' || s === 'RUNNING';
 
@@ -85,12 +93,22 @@ export const STATUS_TEXT: Record<RunStatus, string> = {
   PARTIAL: '끝났지만 일부 쪽을 읽지 못했어요', FAILED: '분석하지 못했어요', INVALID_FILE: '이 파일은 분석할 수 없어요',
 };
 
+export const IMAGE_STATUS_TEXT: Record<RunStatus, string> = {
+  QUEUED: '글자 읽기 대기 중', RUNNING: '이미지의 글자를 읽는 중', SUCCEEDED: '글자 읽기 완료',
+  NO_EVIDENCE: '읽을 수 있는 글자가 없어요', FAILED: '이미지의 글자를 읽지 못했어요',
+  INVALID_FILE: '이 이미지를 읽을 수 없어요', PARTIAL: STATUS_TEXT.PARTIAL,
+};
+
 /** 서버 오류 코드 → 다음에 할 일 위주의 안내 */
 export function errorText(code: string | null | undefined): string {
   switch (code) {
     case 'UNAPPLIED_REDACTION': return '가림 처리가 적용되지 않은 부분이 있어요. PDF 편집기에서 가림을 적용한 뒤 다시 올려 주세요.';
     case 'ENCRYPTED_PDF': return '암호가 걸린 PDF 예요. 암호를 푼 파일을 올려 주세요.';
     case 'DOCUMENT_LIMIT': return '문서가 분석 한도(500MB · 500쪽)를 넘어요. 필요한 쪽만 나눈 파일을 올려 주세요.';
+    case 'IMAGE_LIMIT': return '이미지는 30MiB · 2,500만 픽셀까지 읽을 수 있어요.';
+    case 'INVALID_IMAGE': return '이미지가 손상됐거나 파일 형식이 달라요. 원본을 확인해 주세요.';
+    case 'OCR_BUSY': return '글자 인식 작업자가 다른 파일을 읽는 중이에요. 다시 시도해 주세요.';
+    case 'OCR_UNAVAILABLE': case 'OCR_LEASE_EXPIRED': return '글자 인식 작업자와 연결하지 못했어요. 다시 시도해 주세요.';
     case 'SOURCE_CHANGED': return '분석한 뒤 원본 파일이 바뀌었어요. 다시 분석해 주세요.';
     case 'DOCUMENT_ACCESS_REVOKED': return '문서 공유 또는 프로젝트 담당이 변경되어 분석을 멈췄어요.';
     case 'INVALID_PDF': case 'EMPTY_FILE': case 'UNSUPPORTED_FILE': return '파일을 읽을 수 없어요. 올바른 PDF 인지 확인해 주세요.';

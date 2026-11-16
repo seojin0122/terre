@@ -231,6 +231,36 @@ class DocAnalysisRetryIntegrationTest {
         verify(screening, times(1)).render(anyString(), anyString(), anyInt(), anyInt());
     }
 
+    @Test void consultantCannotListOrAnalyzeSharedImagesEvenWhenIncludingImages() throws Exception {
+        assignments();
+        var image = document(100, 1, "DOCUMENT", "shared-image");
+        var pdf = document(100, 1, "DOCUMENT", "shared-pdf");
+        // 현재 일반 문서 판에 이미지가 실제로 등록된 상태를 합성 메타데이터로 준비한다.
+        db.update("UPDATE rnw_material_file SET file_name='shared-image.png',mime='image/png',storage_path='shared-image.png' WHERE id=?", image.file());
+        share(image, 10L).andExpect(status().isOk());
+        share(pdf, 10L).andExpect(status().isOk());
+
+        mvc.perform(get(API + "/doc-sources").param("siteId", "1").param("includeImages", "true")
+                        .with(user(1000, "CORP")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.fileId == " + image.file() + ")].mime")
+                        .value(org.hamcrest.Matchers.hasItem("image/png")));
+        // 같은 옵션을 직접 보내도 컨설턴트의 기존 공유 PDF 범위를 넓히지 않는다.
+        mvc.perform(get(API + "/doc-sources").param("siteId", "1").param("includeImages", "true")
+                        .with(user(1001, "CONSULTANT")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].fileId").value(pdf.file()))
+                .andExpect(jsonPath("$[0].mime").value("application/pdf"));
+        mvc.perform(post(analysis(image) + "/analyses").with(user(1001, "CONSULTANT"))
+                        .contentType("application/json").content("{\"fileId\":" + image.file() + "}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("UNSUPPORTED"));
+        assertThat(db.queryForObject("SELECT count(*) FROM rnw_doc_analysis WHERE file_id=?", Integer.class, image.file())).isZero();
+        verify(screening, never()).inspect(anyString(), anyString());
+        verify(screening, never()).unit(anyMap());
+        verify(screening, never()).ocr(anyString(), anyString(), anyInt());
+        verify(screening, never()).ocr(anyString(), anyString(), anyInt(), anyString());
+    }
+
     @Test void restrictedKindAndWrongProjectCannotOpenDocumentsAndRevokedQueueStopsBeforeScreening() throws Exception {
         assignments();
         var allowed = document(100, 1, "DOCUMENT", "allowed");
@@ -304,12 +334,12 @@ class DocAnalysisRetryIntegrationTest {
         long id = db.queryForObject("SELECT id FROM rnw_doc_analysis WHERE material_id=?", Long.class, document.material());
         repo.enqueueOcr(id, 1);
         var leased = repo.claimOcr(UUID.randomUUID(), 600).orElseThrow();
-        assertThat(repo.ocrSource(leased.id(), leased.lease())).contains("ocr-shared.pdf");
+        assertThat(repo.ocrSource(leased.id(), leased.lease()).map(DocAnalysisRepository.OcrSource::storagePath)).contains("ocr-shared.pdf");
         repo.enqueueOcr(id, 2);
         share(document, null).andExpect(status().isOk());
         assertThat(repo.ocrSource(leased.id(), leased.lease())).isEmpty();
         assertThatThrownBy(() -> ocr.complete(leased.id(), new DocOcrService.Result(
-                leased.lease().toString(), true, json.readTree("[{\"text\":\"late OCR\"}]"), null, 2)))
+                leased.lease().toString(), true, json.readTree("[{\"text\":\"late OCR\",\"region\":[0,0,1,1]}]"), null, 2)))
                 .isInstanceOfSatisfying(kr.terre.renewal.common.ApiException.class,
                         e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
         assertThat(repo.ocrBlocks(id, 1)).isEmpty();

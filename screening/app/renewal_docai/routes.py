@@ -5,6 +5,7 @@ import logging
 import os
 import threading
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from .settings import get_settings
 from .security import ScreenError, resolve_upload_path
-from . import pdf
+from . import image, pdf
 
 log = logging.getLogger("screening.docai")
 router = APIRouter(prefix="/renewal-doc")
@@ -124,13 +125,18 @@ class RenderRequest(BaseModel):
     expectedSha256: str | None = Field(default=None, max_length=64)
     page: int = Field(ge=1, le=10000)
     maxPx: int = Field(default=1600, ge=200, le=3200)
+    mime: Literal['application/pdf', 'image/jpeg', 'image/png'] = 'application/pdf'
 
 
 @router.post("/render")
 def render(req: RenderRequest):
     try:
-        path = checked_path(req.filePath, req.expectedSha256)
-        jpeg = pdf.render_jpeg(path, req.page, req.maxPx)
+        if req.mime in image.FORMATS:
+            path = image_path(req)
+            jpeg = image.render_jpeg(path, req.mime, req.expectedSha256, req.maxPx)
+        else:
+            path = checked_path(req.filePath, req.expectedSha256)
+            jpeg = pdf.render_jpeg(path, req.page, req.maxPx)
     except pdf.DocError as e:
         return error(e.status, e.code, e.message)
     except ScreenError as e:
@@ -182,15 +188,29 @@ def ocr_check(req: OcrCheckRequest):
     return {"results": analyze.ocr_check(req.page, req.candidates, req.blocks, req.indicators, req.framework or "")}
 
 
+def image_path(req: RenderRequest) -> Path:
+    if req.page != 1:
+        raise pdf.DocError(404, "PAGE_NOT_FOUND", "이미지는 첫 쪽만 있어요.")
+    return resolve_upload_path(req.filePath, get_settings().upload_dir)
+
+
 @router.post("/ocr")
 def ocr_page(req: RenderRequest):
-    from .engine.pdf_ocr import OcrRequest, extract_pdf_region
+    from .engine.pdf_ocr import AnalysisError, OcrRequest, extract_pdf_region
     from fastapi import HTTPException
     try:
+        if req.mime in image.FORMATS:
+            return image.recognize_image(image_path(req), req.mime, req.expectedSha256)
         path = checked_path(req.filePath, req.expectedSha256)
         return extract_pdf_region(OcrRequest(filePath=str(path), fileName=path.name,
             page=req.page, expectedSha256=req.expectedSha256), get_settings().upload_dir)
     except HTTPException:
         raise
+    except pdf.DocError as e:
+        return error(e.status, e.code, e.message)
+    except ScreenError as e:
+        return error(e.status, "FILE_UNAVAILABLE", e.message)
+    except AnalysisError as e:
+        return error(503, e.code, "글자 인식을 완료하지 못했어요.")
     except (ImportError, RuntimeError):
         return error(503, "OCR_UNAVAILABLE", "글자 인식 작업자가 준비되지 않았습니다.")

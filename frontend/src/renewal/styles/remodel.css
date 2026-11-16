@@ -952,6 +952,9 @@ details.more .in{padding:0 0 16px;display:grid;gap:10px}
 /* ── AI 분석 화면(11/10): 진행 화면 하나로 — 왼쪽 쪽 띠 · 원문 쪽, 오른쪽 찾은 후보 · 근거 채우기 ── */
 .da-board{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;margin-top:16px;align-items:start}
 .da-main .da-page{position:static;margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
+.da-ocr-lines{list-style:none;padding:0}
+.da-ocr-lines .mini{width:100%;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:6px}
+.da-ocr-lines .mini[aria-pressed=true]{border-color:var(--ai);color:var(--ai)}
 .da-main .da-err{color:#b26b00;font-size:13px;margin:4px 0 0}
 .da-eta .mini{margin-left:8px}
 .da-strip button.pg{border:0;font-family:inherit;cursor:pointer;padding:0}   /* font 전체를 물려받으면 숫자 크기 · 굵기가 다른 쪽과 달라진다 */

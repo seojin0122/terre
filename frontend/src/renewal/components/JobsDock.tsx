@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useUI } from '../lib/ui';
-import { docai, parseTs, STATUS_TEXT, working, type Brief } from '../lib/docai';
+import { docai, parseTs, IMAGE_STATUS_TEXT, STATUS_TEXT, working, type Brief } from '../lib/docai';
 import { Icon } from './Icon';
 
 interface Jobs { jobs: Brief[]; refresh: () => void; watched: Set<number> }
@@ -85,8 +85,8 @@ export function JobsButton() {
           <div key={j.id} className="jobs-row">
             <i className={`dot ${working(j.status) ? 'run' : j.status === 'SUCCEEDED' || j.status === 'NO_EVIDENCE' ? 'ok' : 'warn'}`} />
             <div><b>{j.title}</b>
-              <small>{j.siteName} · {working(j.status) ? `${j.pageCount ? `${j.pagesDone}/${j.pageCount}쪽` : '파일 확인 중'}` : STATUS_TEXT[j.status]}
-                {j.candidates > 0 && ` · 후보 ${j.candidates}개`}{j.ocrPending > 0 && ` · 글자 대조 ${j.ocrPending}쪽 남음`}</small></div>
+              <small>{j.siteName} · {j.framework === 'OCR' ? IMAGE_STATUS_TEXT[j.status] : working(j.status) ? `${j.pageCount ? `${j.pagesDone}/${j.pageCount}쪽` : '파일 확인 중'}` : STATUS_TEXT[j.status]}
+                {j.candidates > 0 && ` · 후보 ${j.candidates}개`}{j.framework !== 'OCR' && j.ocrPending > 0 && ` · 글자 대조 ${j.ocrPending}쪽 남음`}</small></div>
             <button className="mini" onClick={() => { setOpen(false); nav(`/analyses/${j.id}`); }}>보기</button>
           </div>
         ))}
@@ -115,9 +115,9 @@ export function JobsToast() {
     <div className="jobs-toast" role="status">
       <span className={`ic ${good ? '' : 'warn'}`}><Icon name={good ? 'check' : 'alert'} size={18} /></span>
       <div>
-        <b>{good ? '문서 분석이 끝났어요' : STATUS_TEXT[done.status]}</b>
+        <b>{done.framework === 'OCR' ? IMAGE_STATUS_TEXT[done.status] : good ? '문서 분석이 끝났어요' : STATUS_TEXT[done.status]}</b>
         <small>{done.siteName} · {done.title}<br />
-          후보 {done.candidates}개{done.needCheck > 0 && ` · 확인 필요 ${done.needCheck}건`}{done.pagesFailed > 0 && ` · 읽지 못한 쪽 ${done.pagesFailed}개`}</small>
+          {done.framework !== 'OCR' && <>후보 {done.candidates}개{done.needCheck > 0 && ` · 확인 필요 ${done.needCheck}건`}{done.pagesFailed > 0 && ` · 읽지 못한 쪽 ${done.pagesFailed}개`}</>}</small>
         <div className="go">
           <button onClick={async () => { await docai.seen(done.id).catch(() => {}); nav(`/analyses/${done.id}`); refresh(); }}>결과 보기</button>
           <button className="x" onClick={() => { hide(done.id); force(n => n + 1); }}>나중에</button>

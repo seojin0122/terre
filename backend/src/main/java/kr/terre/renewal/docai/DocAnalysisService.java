@@ -16,6 +16,7 @@ import kr.terre.renewal.material.MaterialEvidencePolicy;
 import kr.terre.renewal.material.MaterialRepository;
 import kr.terre.renewal.material.MaterialService;
 import kr.terre.renewal.material.MaterialRepository.StoredFile;
+import kr.terre.renewal.material.UploadRules;
 import kr.terre.renewal.report.CoverageService;
 import kr.terre.renewal.report.EvidenceInputService;
 import kr.terre.renewal.report.dto.IndicatorRow;
@@ -112,12 +113,24 @@ public class DocAnalysisService {
         }
         if (head.currentRevisionId() == null) throw new ApiException(HttpStatus.NOT_FOUND, "문서 파일이 없습니다");
         List<StoredFile> files = materials.storedFiles(head.currentRevisionId()).stream()
-                .filter(f -> MaterialKinds.ORIGINAL.equals(f.role()) && f.fileName().toLowerCase().endsWith(".pdf"))
+                .filter(f -> MaterialKinds.ORIGINAL.equals(f.role()) && (f.fileName().toLowerCase().endsWith(".pdf")
+                        || (MaterialKinds.DOCUMENT.equals(head.kind()) && UploadRules.isOcrImage(f.mime()))))
                 .filter(f -> !actor.isConsultant() || "application/pdf".equals(f.mime())).toList();
         StoredFile file = req.fileId() == null ? files.stream().findFirst().orElse(null)
                 : files.stream().filter(f -> f.id() == req.fileId()).findFirst().orElse(null);
-        if (file == null) throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "PDF 원본만 분석할 수 있습니다");
+        if (file == null) throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "분석할 수 있는 원본이 없습니다");
         String framework = req.framework() == null ? "" : req.framework().trim();
+        if (UploadRules.isOcrImage(file.mime())) {
+            if (!framework.isEmpty() || (req.indicatorIds() != null && !req.indicatorIds().isEmpty())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "이미지는 글자 읽기로 요청해 주세요");
+            }
+            var current = lockImageMaterial(head.id());
+            if (!Objects.equals(head.currentRevisionId(), current.currentRevisionId())) {
+                throw new ApiException(HttpStatus.CONFLICT, "문서가 새 판으로 바뀌었습니다. 지금 판에서 다시 요청해 주세요");
+            }
+            long id = repo.requestImageOcr(head.orgId(), head.siteId(), head.id(), file.id(), file.sha256(), actor.userId());
+            return detail(actor, id);
+        }
         if (framework.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "공시 기준을 골라 주세요");
 
         List<AnalysisTarget> targets = analysisTargets(actor, head, framework, req.indicatorIds());
@@ -243,7 +256,14 @@ public class DocAnalysisService {
 
     public DocAnalysisViews.Detail detail(Actor actor, long id) {
         Run run = readable(actor, id);
-        DocAnalysisViews.Detail detail = DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id), repo.pendingOcr(id), json);
+        JsonNode imageBlocks = null;
+        if ("OCR".equals(run.framework())) {
+            imageBlocks = "SUCCEEDED".equals(run.status())
+                    ? repo.ocrBlocks(id, 1).map(json::readTree).orElseGet(json::createArrayNode)
+                    : json.createArrayNode();
+        }
+        DocAnalysisViews.Detail detail = DocAnalysisViews.detail(run, repo.pages(id), repo.units(id), repo.candidates(id),
+                repo.pendingOcr(id), imageBlocks, json);
         // 예전에 맡긴 사후조사 분석에는 지금 저장할 수 없는 항목(기업 공통 · 배출량)이 남아 있을 수 있다.
         // 결과는 바꾸지 않고, 화면이 근거 채우기를 막고 이유를 보이도록 항목에 표시만 붙인다
         if (MaterialKinds.POST_EIA.equals(run.materialKind())) markSaveBlocks(detail.indicators(), run.framework());
@@ -296,7 +316,10 @@ public class DocAnalysisService {
         if (!Set.of("PARTIAL", "FAILED").contains(run.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "다시 분석할 실패한 부분이 없습니다");
         }
-        repo.retry(id);
+        if ("OCR".equals(run.framework())) {
+            lockImageMaterial(run.materialId());
+            repo.retryImageOcr(id);
+        } else repo.retry(id);
         return detail(actor, id);
     }
 
@@ -374,10 +397,14 @@ public class DocAnalysisService {
 
     /** 문서 고르기 목록(보고서 항목의 '문서에서 근거 찾기' · 사업장 문서) */
     public record SourceView(long materialId, long siteId, String siteName, String kind, Integer reportYear, long fileId,
-                             String fileName, long sizeBytes, String createdAt, Long lastAnalysisId, String lastStatus, String title) {
+                             String fileName, long sizeBytes, String createdAt, Long lastAnalysisId, String lastStatus, String title, String mime) {
     }
 
     public List<SourceView> sources(Actor actor, Long siteId) {
+        return sources(actor, siteId, false);
+    }
+
+    public List<SourceView> sources(Actor actor, Long siteId, boolean includeImages) {
         List<DocAnalysisRepository.Source> sources;
         if (actor.isConsultant()) {
             if (siteId == null) return List.of();
@@ -388,11 +415,11 @@ public class DocAnalysisService {
                     .filter(s -> Objects.equals(revisions.get(s.materialId()), s.revisionId())).toList();
         } else {
             if (!actor.isCorp() || actor.orgId() == null) return List.of();
-            sources = repo.sources(actor.orgId(), siteId);
+            sources = repo.sources(actor.orgId(), siteId, includeImages);
         }
         return sources.stream().map(s -> new SourceView(s.materialId(), s.siteId(), s.siteName(), s.kind(),
                 s.reportYear(), s.fileId(), s.fileName(), s.sizeBytes(), s.createdAt(), s.lastAnalysisId(), s.lastStatus(),
-                s.title() == null || s.title().isBlank() ? s.fileName() : s.title())).toList();
+                s.title() == null || s.title().isBlank() ? s.fileName() : s.title(), s.mime())).toList();
     }
 
     /** 요청 전 안내용 쪽 정보(쪽 수 · 스캔 쪽 수). 같은 파일은 다시 읽지 않는다 */
@@ -442,7 +469,15 @@ public class DocAnalysisService {
         Run run = readable(actor, id);
         if (run.pageCount() != null && (page < 1 || page > run.pageCount())) throw new ApiException(HttpStatus.NOT_FOUND, "없는 쪽입니다");
         try {
-            byte[] image = screening.render(screening.relative(run.storagePath()), run.fileSha256(), page, 1600);
+            String rel = screening.relative(run.storagePath());
+            byte[] image;
+            if ("OCR".equals(run.framework())) {
+                String mime = materials.storedFile(run.fileId()).map(StoredFile::mime)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "원본 파일이 없습니다"));
+                image = screening.render(rel, run.fileSha256(), page, 1600, mime);
+            } else {
+                image = screening.render(rel, run.fileSha256(), page, 1600);
+            }
             if (actor.isConsultant() && !repo.stillAuthorized(run)) throw missingDocument();
             return image;
         } catch (DocScreeningClient.ScreeningFailure f) {
@@ -462,6 +497,11 @@ public class DocAnalysisService {
 
     private static boolean ownConsultantRun(Actor actor, Run run) {
         return run.consultantRequested() && run.consultantProjectId() != null && Objects.equals(run.requestedBy(), actor.userId());
+    }
+
+    private MaterialRepository.MaterialHead lockImageMaterial(long materialId) {
+        return materials.lockHead(materialId).filter(h -> !h.archived())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
     }
 
     private Run writable(Actor actor, long id) {
