@@ -8,6 +8,7 @@ import { gradeLabel } from '../lib/format';
 import { attachObsMap, detachObsMap, type ObsMapCtl } from '../lib/map';
 import { useLoad } from '../lib/useLoad';
 import { useUI } from '../lib/ui';
+import type { MaterialSummary } from '../lib/materials';
 import { PageHead } from '../layout/Shell';
 import { Empty, Loading, Spinner } from '../components/Common';
 import { RegionSearch } from '../components/RegionSearch';
@@ -176,6 +177,7 @@ export function ProjectDetailPage() {
     <div className="page">
       <PageHead title={`${p.orgName} · ${p.regionName}`} desc={`프로젝트 #${p.id} · 시작월 ${p.startMonth} · 가장 최근 관측 ${p.lastRecordMonth ?? '기록 없음'}`}
         right={<><Link className="ghost" to={`/monitoring?project=${p.id}${orgQ ? `&${orgQ}` : ''}`}>모니터링</Link><Link className="ghost" to={`/projects${orgQ ? `?${orgQ}` : ''}`}>목록으로</Link></>} />
+      <ProjectAnalysisDocuments projectId={p.id} />
       <section className="card project-stats" aria-label="관측 기록 요약">
         <div><span>종 관측 기록</span><b className="num">{d.data.records.toLocaleString()}<small>건</small></b></div>
         <div><span>좌표 있는 기록</span><b className="num">{d.data.withCoordinates.toLocaleString()}<small>건</small></b><p>좌표가 없는 기록은 지도에 표시하지 않습니다.</p></div>
@@ -225,6 +227,23 @@ export function ProjectDetailPage() {
 }
 
 /** 관측 지점 지도(기능명세 27행 "지도 점 표시"). 좌표는 컨설턴트 화면에서만 보인다. records 가 바뀌면(새로 올림) 다시 불러온다 */
+export function ProjectAnalysisDocuments({ projectId }: { projectId: number }) {
+  const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
+  const list = useLoad(() => consultant ? api.get<MaterialSummary[]>(`/projects/${projectId}/analysis-documents`)
+    : Promise.resolve([]), [projectId, consultant]);
+  if (!consultant) return null;
+  return <section className="card">
+    <div className="card-h"><h2>AI 분석 문서</h2></div>
+    {list.loading || list.error ? <Loading error={list.error} /> : list.data?.length ?
+      <ul className="doc-list">{list.data.map(m => <li className="doc-li" key={m.id}>
+        <Link className="doc-row" to={`/materials/${m.id}?project=${projectId}`}>
+          <span className="material-row"><b>{m.title || '사업장 문서'}</b><small className="muted">{m.siteName}</small></span>
+        </Link>
+      </li>)}</ul> : <p className="note">기업에서 이 프로젝트에 공유한 문서가 없습니다.</p>}
+  </section>;
+}
+
 function ObsMap({ projectId, records }: { projectId: number; records: number }) {
   const host = useRef<HTMLDivElement>(null);
   const ctl = useRef<ObsMapCtl | null>(null);

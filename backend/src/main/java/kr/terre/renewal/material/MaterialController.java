@@ -63,6 +63,21 @@ public class MaterialController {
         return materials.listSite(current.actor(), siteId);
     }
 
+    @GetMapping("/projects/{projectId}/analysis-documents")
+    public ResponseEntity<List<MaterialSummary>> consultantDocuments(@PathVariable long projectId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(materials.consultantDocuments(current.actor(), projectId));
+    }
+
+    @GetMapping("/site-materials/{id}/consultant-share")
+    public ResponseEntity<MaterialViews.ConsultantShare> consultantShare(@PathVariable long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(materials.consultantShare(current.actor(), id));
+    }
+
+    @PutMapping("/site-materials/{id}/consultant-share")
+    public MaterialViews.ConsultantShare shareWithConsultant(@PathVariable long id, @RequestBody MaterialViews.ConsultantShareRequest request) {
+        return materials.shareWithConsultant(current.actor(), id, request);
+    }
+
     @PostMapping("/sites/{siteId}/materials")
     public ResponseEntity<RegisterResult> create(@PathVariable long siteId, @RequestBody MaterialRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(materials.create(current.actor(), siteId, req));
@@ -136,7 +151,8 @@ public class MaterialController {
     /** 원본 열기. PDF 는 브라우저에서 열어 쪽으로 바로 갈 수 있게 하고(#page=), download=true 면 내려받는다 */
     @GetMapping("/site-materials/files/{fileId}/content")
     public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> content(@PathVariable long fileId, @RequestParam(defaultValue = "false") boolean download) {
-        StoredFile f = materials.file(current.actor(), fileId);
+        var actor = current.actor();
+        StoredFile f = materials.file(actor, fileId);
         boolean inline = !download && MediaType.APPLICATION_PDF_VALUE.equals(f.mime());
         ContentDisposition.Builder disposition = inline ? ContentDisposition.inline() : ContentDisposition.attachment();
         return ResponseEntity.ok()
@@ -144,7 +160,14 @@ public class MaterialController {
                 .header("X-Content-Type-Options", "nosniff")
                 .cacheControl(CacheControl.noStore())
                 .contentType(MediaType.parseMediaType(f.mime()))
-                .body(output -> { try (var local = materials.openStored(f.storagePath()); var input = java.nio.file.Files.newInputStream(local.path())) { input.transferTo(output); } });
+                .body(output -> {
+                    StoredFile source = actor.isConsultant() ? materials.file(actor, fileId) : f;
+                    try (var local = materials.openStored(source.storagePath());
+                         var input = java.nio.file.Files.newInputStream(local.path())) {
+                        if (actor.isConsultant()) materials.file(actor, fileId);
+                        input.transferTo(output);
+                    }
+                });
     }
 
     @PostMapping("/site-materials/uploads")

@@ -64,6 +64,11 @@ public class DocAnalysisController {
         return noStore(HttpStatus.OK, service.targets(current.actor(), materialId, framework));
     }
 
+    @GetMapping("/api/v1/renewal/materials/{materialId}/analysis-frameworks")
+    public ResponseEntity<List<kr.terre.domain.disclosure.application.OrgFrameworkSelection>> frameworks(@PathVariable long materialId) {
+        return noStore(HttpStatus.OK, service.frameworks(current.actor(), materialId));
+    }
+
     @GetMapping("/api/v1/renewal/analyses/active")
     public ResponseEntity<List<DocAnalysisViews.Brief>> active() {
         return noStore(HttpStatus.OK, service.active(current.actor()));
@@ -97,6 +102,12 @@ public class DocAnalysisController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/api/v1/renewal/analyses/{id}/candidates/{ordinal}/approve")
+    public ResponseEntity<Void> approve(@PathVariable long id, @PathVariable int ordinal) {
+        service.approve(current.actor(), id, ordinal);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping(value = "/api/v1/renewal/analyses/{id}/pages/{page}", produces = MediaType.IMAGE_JPEG_VALUE)
     public ResponseEntity<byte[]> page(@PathVariable long id, @PathVariable int page) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG).body(service.page(current.actor(), id, page));
@@ -124,6 +135,11 @@ public class DocAnalysisController {
             @RequestHeader("X-OCR-Lease") String lease,@PathVariable long jobId){
         ocr.checkWorker(token);ocr.sourceKey(jobId,lease);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
-            .body(out->{try(var local=ocr.source(jobId,lease);var in=java.nio.file.Files.newInputStream(local.path())){in.transferTo(out);}});
+            .body(out -> {
+                try (var local = ocr.source(jobId, lease); var in = java.nio.file.Files.newInputStream(local.path())) {
+                    ocr.sourceKey(jobId, lease);
+                    in.transferTo(out);
+                }
+            });
     }
 }

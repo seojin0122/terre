@@ -8,6 +8,7 @@ public record Actor(long userId, String role, Long orgId, String plan, String em
         this(userId, role, orgId, plan, email, name, true);
     }
     public boolean isCorp() { return "CORP".equals(role); }
+    public boolean isConsultant() { return "CONSULTANT".equals(role); }
     public boolean isStaff() { return "CONSULTANT".equals(role) || "ADMIN".equals(role); }
     public boolean locked() { return paywall && isCorp() && !"PRO".equals(plan); }
     public kr.terre.global.security.actor.Actor toNative() {

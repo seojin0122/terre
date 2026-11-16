@@ -1,6 +1,6 @@
 // 사업장 자료: 고객사가 올린 사후환경영향조사 · IBAT · WWF BRF 보고서를 사업장에 연결하고, 원본과 이어진 값을 확인한다.
 // 원본 등록 · 추출 결과 · 사용자가 확인한 결과를 나눠 보여 준다. 올린 자료는 진단 결과와 대응률을 바꾸지 않는다.
-// 기업 담당자만 등록한다. 컨설턴트 권한은 정해지기 전까지 막아 두었다.
+// 기업 담당자가 등록하고, 컨설턴트는 담당 프로젝트에 공유된 문서를 읽는다.
 
 import { useEffect, useState, type DragEvent, type SetStateAction } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -129,6 +129,8 @@ export function MaterialPage() {
   const materialId = Number(id);
   const ui = useUI();
   const nav = useNavigate();
+  const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
   const { list } = useSites();
   const [sp, setSp] = useSearchParams();
   const revision = documentRevision(sp.get('revision'));
@@ -137,7 +139,9 @@ export function MaterialPage() {
   const summary = d?.summary;
   const site = list.data?.find(s => s.id === summary?.siteId);
   if (!d || !summary) return <div className="page"><Loading cards={2} error={load.loading ? null : load.error} /></div>;
-  const back = `/materials?site=${summary.siteId}&kind=${summary.kind}`;
+  const project = Number(sp.get('project'));
+  const back = consultant ? (Number.isSafeInteger(project) && project > 0 ? `/projects/${project}` : '/projects')
+    : `/materials?site=${summary.siteId}&kind=${summary.kind}`;
   const doc = summary.kind === 'DOCUMENT';
   const original = d.files.find(f => f.role === 'ORIGINAL');
   const past = d.revisions.some(r => r.id === d.revisionId && !r.current);
@@ -156,6 +160,7 @@ export function MaterialPage() {
       {doc && d.editable && <div className="doc-actions">
         <button className="mini" onClick={reupload}>파일 다시 올리기</button>
         <button className="mini danger" onClick={remove}>문서 삭제</button>
+        <button className="mini" onClick={() => ui.openModal(<ConsultantShareModal materialId={materialId} />)}>컨설턴트 공유</button>
       </div>}
       {past && <div className="notebox" role="status"><span><b>{d.revisionNo}번째 판입니다.</b> 근거로 사용한 원본과 이력을 확인할 수 있습니다.</span>
         <button className="ghost sm" onClick={() => chooseRevision(null)}>지금 판으로</button></div>}
@@ -172,6 +177,48 @@ export function MaterialPage() {
       {!doc && <MaterialDetailLoader id={materialId} site={site} selectedRevision={revision} onRevisionChange={chooseRevision} onChanged={() => { load.reload(); }} />}
     </div>
   );
+}
+
+interface ConsultantShare {
+  revisionId: number;
+  projectId: number | null;
+  projects: { id: number; regionName: string; startMonth: string; consultantName: string }[];
+}
+
+function ConsultantShareModal({ materialId }: { materialId: number }) {
+  const ui = useUI();
+  const api = useBoundApi();
+  const path = `/site-materials/${materialId}/consultant-share`;
+  const share = useLoad(() => api.get<ConsultantShare>(path), [materialId]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const value = selected ?? String(share.data?.projectId ?? '');
+  const save = async () => {
+    if (!share.data) return;
+    setBusy(true);
+    try {
+      await api.put(path, { revisionId: share.data.revisionId, projectId: value ? Number(value) : null });
+      api.assertCurrent();
+      ui.closeModal();
+      ui.toast(value ? '담당 컨설턴트에게 문서를 공유했습니다.' : '문서 공유를 해제했습니다.');
+    } catch (e) { ui.fail(e); } finally { setBusy(false); }
+  };
+  return <>
+    <h3>컨설턴트 문서 공유</h3>
+    <p className="s">선택한 프로젝트의 담당자가 이 판의 PDF를 열고 SSAFY GMS로 분석을 요청할 수 있습니다.</p>
+    {share.loading || share.error ? <Loading error={share.error} /> : <div className="field">
+      <label htmlFor="consultant-project">공유할 프로젝트</label>
+      <select className="inp" id="consultant-project" value={value} disabled={busy} onChange={e => setSelected(e.target.value)}>
+        <option value="">공유하지 않음</option>
+        {share.data?.projectId != null && !share.data.projects.some(p => p.id === share.data?.projectId) &&
+          <option value={share.data.projectId} disabled>담당 범위가 바뀐 프로젝트</option>}
+        {share.data?.projects.map(p => <option key={p.id} value={p.id}>{p.regionName} · {p.startMonth} · {p.consultantName} (#{p.id})</option>)}
+      </select>
+      {share.data?.projects.length === 0 && <p className="note">이 사업장과 같은 읍면동의 담당 프로젝트가 없습니다.</p>}
+    </div>}
+    <div className="btns"><button className="ghost" onClick={ui.closeModal}>닫기</button>
+      <button className="primary" disabled={busy || share.loading || !!share.error || selected === null} onClick={() => void save()}>저장</button></div>
+  </>;
 }
 
 /** 일반 문서 완전 삭제 확인. 보고서 근거로 쓰는 문서면 서버가 막고 그 이유를 보여 준다 */

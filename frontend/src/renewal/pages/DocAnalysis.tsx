@@ -5,8 +5,10 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, type IndicatorRow, type ReportSummary } from '../lib/api';
+import { api, ApiError, type IndicatorRow, type ReportSummary } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useBoundApi } from '../lib/useBoundApi';
+import { validEvidenceNumber } from '../lib/evidenceInput';
 import { useUI } from '../lib/ui';
 import {
   byIndicator, candidateLabel, CHECK_TEXT, docai, draftFor, errorText, etaText, KIND_TEXT, MEASURE_TEXT, oneLine, STATUS_TEXT, working,
@@ -26,6 +28,8 @@ export function DocAnalysis() {
 function DocAnalysisRun({ runId }: { runId: number }) {
   const nav = useNavigate();
   const jobs = useJobs();
+  const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const gate = useRef(0);
@@ -35,22 +39,26 @@ function DocAnalysisRun({ runId }: { runId: number }) {
     const n = ++gate.current;
     return docai.detail(runId).then(x => {
       if (n === gate.current) { setD(x); setError(null); }
-    }).catch(e => { if (n === gate.current) setError(e instanceof Error ? e.message : '분석을 불러오지 못했습니다'); });
+    }).catch(e => {
+      if (n !== gate.current) return;
+      if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setD(null);
+      setError(e instanceof Error ? e.message : '분석을 불러오지 못했습니다');
+    });
   };
   useEffect(() => { load(); }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
   // 진행 중이거나 글자 대조가 남았으면 짧게 다시 읽는다(늦게 온 응답은 순번으로 버린다)
   const busy = !!d && (working(d.brief.status) || d.brief.ocrPending > 0);
   useEffect(() => {
-    if (!busy) return;
-    const t = setInterval(load, 3000);
+    if (!busy && (!consultant || !d)) return;
+    const t = setInterval(load, busy ? 3000 : 15000);
     return () => clearInterval(t);
-  }, [busy, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, consultant, !!d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
+    if (!consultant && d && !working(d.brief.status) && !d.brief.seen && !seenSent.current) {
       seenSent.current = true;
       docai.seen(runId).then(() => jobs.refresh()).catch(() => {});
     }
-  }, [d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [consultant, d, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error && !d) return <div className="page"><Loading error={error} /></div>;
   if (!d) return <div className="page"><Loading cards={2} /></div>;
@@ -71,6 +79,7 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
   const ui = useUI();
   const { me } = useAuth();
   const corp = me?.role === 'CORP';
+  const consultant = me?.role === 'CONSULTANT';
   const b = d.brief;
   const run = working(b.status);
   const [now, setNow] = useState(() => Date.now());
@@ -134,7 +143,10 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
           <span><i className="done" />끝남</span><span><i className="hit" />후보 있음</span><span><i className="fail" />읽지 못함</span>
           {d.pages.some(p => p.ai === 'FAILED' && hits.has(p.page)) && <span><i className="fail hit" />읽지 못했지만 후보 있음</span>}
         </div>
-        {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. 왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</span>
+        {run && <div className="da-leave"><span>이 화면을 떠나도 분석은 계속됩니다. {corp
+          ? <>왼쪽 <b>작업</b>에서 언제든 다시 볼 수 있어요.</>
+          : consultant ? <>문서 상세의 <b>분석 이력</b>에서 다시 볼 수 있어요.</>
+            : <>이 분석 화면에서 진행 상황을 확인할 수 있어요.</>}</span>
           <button className="mini" onClick={onLeave}>다른 일 하기</button></div>}
         {current && <PageView key={`${b.id}:${current.page}`} runId={b.id} c={current} />}
       </section>
@@ -207,6 +219,8 @@ function CandidateFacts({ c }: { c: CandidateView }) {
 /** 고른 후보: 인용(3줄까지) · 믿을 수 있는지 한 줄 · 근거 채우기. 이유 · 나머지 메모는 접어 둔다 */
 function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; corp: boolean; reload: () => void }) {
   const ui = useUI();
+  const { me } = useAuth();
+  const consultant = me?.role === 'CONSULTANT';
   const def = d.indicators.find(i => i.id === c.indicatorId);
   const draft = draftFor(c, def, d.brief.title);
   const [opening, setOpening] = useState(false);
@@ -227,6 +241,11 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
   // 문장 후보는 이름이 곧 인용 첫머리라, 펼쳤을 때는 이름 대신 쪽만 적어 같은 문장을 두 번 보이지 않는다
   const label = candidateLabel(c);
   const heading = quote.replace(/^[\s○●□■▣◦·\-–]+/, '').startsWith(label.slice(0, 24)) ? `${c.page}쪽 인용` : label;
+  const canApprove = ['SUCCEEDED', 'PARTIAL'].includes(d.brief.status) && c.statementKind === 'DOCUMENTED' && !!quote && c.quote.length <= 5000
+    && d.pages.some(p => p.page === c.page && p.ai === 'DONE') && !!def?.siteScoped
+    && ['TEXT_MATCHED', 'OCR_MATCHED'].includes(c.checkState)
+    && (def.inputType !== 'number' || (validEvidenceNumber(draft?.number ?? '') && c.measurements.length === 1
+      && c.measurements[0].kind === 'ACTUAL' && (c.measurements[0].unit?.length ?? 0) <= 30));
   const importDraft = async () => {
     setOpening(true);
     try {
@@ -252,6 +271,10 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
         {rest.map((n, i) => <p key={i}>{n}</p>)}
         {c.reason && <p><b>AI 가 고른 이유</b> {c.reason}</p>}
       </details>}
+      {c.approvedAt && <p className="note" role="status">공시 근거로 승인됨</p>}
+      {consultant && !c.approvedAt && (canApprove
+        ? <button className="primary sm" onClick={() => ui.openModal(<CandidateApproval d={d} c={c} reload={reload} />)}>공시 근거 승인</button>
+        : <p className="note">분석이 끝나고 원문과 대조된 실적 후보를 승인할 수 있습니다. 숫자 항목은 단일 실측값이 필요합니다.</p>)}
       {corp && def?.saveBlocked && <p className="note" role="note">{def.saveBlocked}</p>}
       {corp && <div className="btns left">
         <button className="primary sm" disabled={!draft || opening || !!def?.saveBlocked} onClick={importDraft}>{opening ? <Spinner /> : null}근거 채우기</button>
@@ -259,4 +282,31 @@ function CandidateOpen({ d, c, corp, reload }: { d: Detail; c: CandidateView; co
       </div>}
     </div>
   );
+}
+
+function CandidateApproval({ d, c, reload }: { d: Detail; c: CandidateView; reload: () => void }) {
+  const ui = useUI();
+  const api = useBoundApi();
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.post(`/analyses/${d.brief.id}/candidates/${c.ordinal}/approve`);
+      api.assertCurrent();
+      ui.closeModal();
+      ui.toast('공시 근거로 승인했습니다');
+      reload();
+    } catch (e) { ui.fail(e); } finally { setSaving(false); }
+  };
+  const def = d.indicators.find(i => i.id === c.indicatorId);
+  return <>
+    <h3>공시 근거 승인</h3>
+    <p className="s">{d.brief.siteName} · {def?.name} · {d.brief.fileName} {c.page}쪽</p>
+    <p>{def?.inputType === 'number' ? `${c.measurements[0].value} ${c.measurements[0].unit ?? ''}` : c.quote}</p>
+    <p className="note">이 후보를 해당 사업장의 공시 근거로 등록합니다. 이미 입력된 근거는 그대로 둡니다.</p>
+    <div className="btns">
+      <button className="ghost" disabled={saving} onClick={ui.closeModal}>취소</button>
+      <button className="primary" disabled={saving} onClick={save}>{saving && <Spinner />}근거 승인</button>
+    </div>
+  </>;
 }

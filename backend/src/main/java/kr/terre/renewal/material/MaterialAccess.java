@@ -8,7 +8,7 @@ import org.springframework.http.HttpStatus;
  * 사업장 자료를 누가 볼 수 있는가. 고객사가 올린 보고서라 공통 지역 관측 자료와 규칙이 다르다.
  * - 기업 담당자: 자기 기업 자료만. 등록 · 확인도 여기서만 한다.
  * - 관리자: 사후환경영향조사 · 일반 문서만 읽기(회사 회신: 해당 고객사와 관리자). IBAT · WWF BRF 는 약관 · 이용 범위를 확인하기 전이라 열지 않는다.
- * - 컨설턴트: 등록 · 검토 권한이 정해지기 전까지 막아 둔다.
+ * - 컨설턴트의 프로젝트 문서 조회는 MaterialRepository에서 현재 공유와 담당 관계를 확인한다.
  */
 public final class MaterialAccess {
 
@@ -21,10 +21,10 @@ public final class MaterialAccess {
         return "ADMIN".equals(actor.role()) && (MaterialKinds.POST_EIA.equals(kind) || MaterialKinds.DOCUMENT.equals(kind));
     }
 
-    /** 컨설턴트는 어느 경로로도 들어오지 못한다 */
+    /** 자료 편집·근거 입력 등 기존 제한 경로에서 사용한다 */
     public static void rejectConsultant(Actor actor) {
         if ("CONSULTANT".equals(actor.role())) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "MATERIAL_ROLE_UNDECIDED", "사업장 자료의 컨설턴트 권한은 아직 정해지지 않았습니다");
+            throw new ApiException(HttpStatus.FORBIDDEN, "MATERIAL_ROLE_UNDECIDED", "이 사업장 자료 작업은 컨설턴트에게 허용되지 않습니다");
         }
     }
 

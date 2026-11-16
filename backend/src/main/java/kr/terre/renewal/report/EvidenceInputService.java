@@ -2,17 +2,21 @@ package kr.terre.renewal.report;
 
 import java.util.Set;
 import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.evidence.model.CorpEvidence;
 import kr.terre.domain.evidence.model.EvidenceInputRepository;
 import kr.terre.domain.site.application.SiteAccess;
 import kr.terre.global.exception.CustomException;
 import kr.terre.global.exception.ErrorCode;
+import kr.terre.renewal.common.ApiException;
 import kr.terre.renewal.material.MaterialService;
 import kr.terre.renewal.report.dto.CorpInputRequest;
 import kr.terre.renewal.report.dto.Coverage;
 import kr.terre.renewal.report.dto.ExplanationRequest;
 import kr.terre.renewal.security.Actor;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Renewal contract adapter. Native evidence, verification, and upload ownership remain authoritative. */
@@ -58,9 +62,9 @@ public class EvidenceInputService {
         if(material!=null) {
             String page=blank(req.pageRef());
             if(page!=null && page.length()>200) throw invalid("원문 위치는 200자 이내로 적어 주세요.");
-            jdbc.update("INSERT INTO rnw_evidence_source(org_id,indicator_id,site_key,material_file_id,upload_id,page_ref) VALUES(?,?,coalesce(?::bigint,0),?,?,?)",target,id,scope,material.fileId(),upload,page);
+            linkDocument(target, id, scope, material, page);
             jdbc.update("UPDATE evidence SET source_label=? WHERE org_id=? AND indicator_id=? AND coalesce(site_id,0)=coalesce(?::bigint,0) AND origin_key='manual'",
-                    label("문서 근거 ("+material.fileName()+(page==null?"":" · "+page)+", "+actor.name()+" 확인)"),target,id,scope);
+                    documentLabel(material, page, actor.name()),target,id,scope);
         } else if(!req.removing() && req.uploadId()==null) {
             // Editing text must retain the original document/page attribution along with its upload.
             var saved=jdbc.query("""
@@ -70,6 +74,29 @@ public class EvidenceInputService {
             if(!saved.isEmpty()) jdbc.update("UPDATE evidence SET source_label=? WHERE org_id=? AND indicator_id=? AND coalesce(site_id,0)=coalesce(?::bigint,0) AND origin_key='manual'",label(saved.get(0)),target,id,scope);
         }
         return coverage.coverage(actor,target,def.frameworkCode(),null);
+    }
+
+    /** 분석 서비스에서 권한을 잠근 문서와 승인 후보의 저장을 한 트랜잭션으로 묶는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void insertApprovedCandidate(Actor actor, long indicatorId, CorpEvidence evidence,
+                                        MaterialService.EvidenceFile file, int sourcePage) {
+        String page = sourcePage + "쪽";
+        if (!inputs.insertManualIfAbsent(file.orgId(), file.siteId(), indicatorId, evidence,
+                documentLabel(file, page, actor.name()))) {
+            throw new ApiException(HttpStatus.CONFLICT, "EVIDENCE_ALREADY_EXISTS", "이미 입력된 공시 근거가 있습니다.");
+        }
+        linkDocument(file.orgId(), indicatorId, file.siteId(), file, page);
+    }
+
+    private void linkDocument(long orgId, long indicatorId, Long siteId, MaterialService.EvidenceFile file, String page) {
+        jdbc.update("""
+                INSERT INTO rnw_evidence_source(org_id,indicator_id,site_key,material_file_id,upload_id,page_ref)
+                VALUES(?,?,coalesce(?::bigint,0),?,?,?)
+                """, orgId, indicatorId, siteId, file.fileId(), file.uploadId(), page);
+    }
+
+    private static String documentLabel(MaterialService.EvidenceFile file, String page, String confirmedBy) {
+        return label("문서 근거 (" + file.fileName() + (page == null ? "" : " · " + page) + ", " + confirmedBy + " 확인)");
     }
 
     @Transactional

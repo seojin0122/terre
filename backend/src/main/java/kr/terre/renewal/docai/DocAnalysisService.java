@@ -1,6 +1,12 @@
 package kr.terre.renewal.docai;
 
 import kr.terre.domain.evidence.model.CompanyReviewRules;
+import kr.terre.domain.disclosure.application.OrgFrameworkSelection;
+import kr.terre.domain.disclosure.application.OrgFrameworkSelectionService;
+import kr.terre.domain.disclosure.application.IndicatorInputService;
+import kr.terre.domain.evidence.model.CorpEvidence;
+import kr.terre.domain.report.application.ReportItemQueryService;
+import kr.terre.domain.report.application.ReportItemQueryService.AnalysisTarget;
 import kr.terre.renewal.RenewalProperties;
 import kr.terre.renewal.common.ApiException;
 import kr.terre.renewal.docai.DocAnalysisRepository.Run;
@@ -8,8 +14,10 @@ import kr.terre.renewal.material.MaterialAccess;
 import kr.terre.renewal.material.MaterialKinds;
 import kr.terre.renewal.material.MaterialEvidencePolicy;
 import kr.terre.renewal.material.MaterialRepository;
+import kr.terre.renewal.material.MaterialService;
 import kr.terre.renewal.material.MaterialRepository.StoredFile;
 import kr.terre.renewal.report.CoverageService;
+import kr.terre.renewal.report.EvidenceInputService;
 import kr.terre.renewal.report.dto.IndicatorRow;
 import kr.terre.renewal.security.Actor;
 import org.springframework.http.HttpStatus;
@@ -18,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -35,8 +44,8 @@ import java.util.stream.Collectors;
  * AI 문서 분석의 사용자 쪽 일: 분석 맡기기 · 진행과 결과 보기 · 다시 · 후보 빼기 · 쪽 그림.
  * - 대상: 사업장 자료의 일반 문서(DOCUMENT)와 사후환경영향조사 원본 PDF(사용자가 직접 요청할 때만).
  *   IBAT · WWF BRF 파일은 유료 자료 약관이 확인되지 않아 외부 AI 로 보내지 않는다.
- * - 기업 담당자는 자기 기업 문서만 맡기고 본다. 관리자는 보기만 한다. 컨설턴트는 사업장 자료 정책대로 막는다.
- * - 분석은 후보만 만든다. 근거 저장 · 대응률 · 진단은 바꾸지 않는다.
+ * - 컨설턴트는 자신이 담당하는 프로젝트에 고객사가 공유한 문서의 현재 판만 분석하고 본다.
+ * - 분석은 후보를 만든다. 담당자가 원문을 확인하고 승인해야 공시 근거가 된다.
  */
 @Service("renewalDocAnalysisService")
 public class DocAnalysisService {
@@ -51,15 +60,27 @@ public class DocAnalysisService {
     private final DocScreeningClient screening;
     private final RenewalProperties props;
     private final ObjectMapper json;
+    private final OrgFrameworkSelectionService selections;
+    private final ReportItemQueryService reports;
+    private final IndicatorInputService indicators;
+    private final MaterialService materialService;
+    private final EvidenceInputService evidenceInput;
 
     public DocAnalysisService(DocAnalysisRepository repo, MaterialRepository materials, CoverageService coverage,
-                              DocScreeningClient screening, RenewalProperties props, ObjectMapper json) {
+                              DocScreeningClient screening, RenewalProperties props, ObjectMapper json,
+                              OrgFrameworkSelectionService selections, ReportItemQueryService reports,
+                              IndicatorInputService indicators, MaterialService materialService, EvidenceInputService evidenceInput) {
         this.repo = repo;
         this.materials = materials;
         this.coverage = coverage;
         this.screening = screening;
         this.props = props;
         this.json = json;
+        this.selections = selections;
+        this.reports = reports;
+        this.indicators = indicators;
+        this.materialService = materialService;
+        this.evidenceInput = evidenceInput;
     }
 
     public record RequestBody(String framework, List<Long> indicatorIds, Long fileId) {
@@ -79,46 +100,35 @@ public class DocAnalysisService {
     /** 분석 맡기기. 같은 파일 · 같은 항목 정의 · 같은 분석 버전이면 기존 실행을 돌려준다 */
     @Transactional
     public DocAnalysisViews.Detail request(Actor actor, long materialId, RequestBody req) {
+        var head = actor.isConsultant()
+                ? materials.lockConsultantDocument(actor.userId(), materialId, null).orElseThrow(DocAnalysisService::missingDocument)
+                : requestable(actor, materialId);
+        Long projectId = actor.isConsultant() ? materials.consultantProject(head.currentRevisionId()) : null;
+        if (actor.isConsultant() && projectId == null) throw missingDocument();
         enabled();
-        MaterialAccess.rejectConsultant(actor);
-        MaterialAccess.requireCorp(actor);
-        MaterialRepository.MaterialHead head = materials.head(materialId)
-                .filter(h -> !h.archived() && MaterialAccess.canRead(actor, h.orgId(), h.kind()))
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
         if (MaterialKinds.IBAT.equals(head.kind()) || MaterialKinds.WWF_BRF.equals(head.kind())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MATERIAL_ANALYSIS_NOT_ALLOWED",
                     "IBAT · WWF BRF 는 유료 자료라 AI 분석으로 보내지 않습니다");
         }
         if (head.currentRevisionId() == null) throw new ApiException(HttpStatus.NOT_FOUND, "문서 파일이 없습니다");
         List<StoredFile> files = materials.storedFiles(head.currentRevisionId()).stream()
-                .filter(f -> MaterialKinds.ORIGINAL.equals(f.role()) && f.fileName().toLowerCase().endsWith(".pdf")).toList();
+                .filter(f -> MaterialKinds.ORIGINAL.equals(f.role()) && f.fileName().toLowerCase().endsWith(".pdf"))
+                .filter(f -> !actor.isConsultant() || "application/pdf".equals(f.mime())).toList();
         StoredFile file = req.fileId() == null ? files.stream().findFirst().orElse(null)
                 : files.stream().filter(f -> f.id() == req.fileId()).findFirst().orElse(null);
         if (file == null) throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED", "PDF 원본만 분석할 수 있습니다");
         String framework = req.framework() == null ? "" : req.framework().trim();
         if (framework.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "공시 기준을 골라 주세요");
 
-        List<IndicatorRow> rows = coverage.indicators(head.orgId(), framework, head.siteId());
-        List<IndicatorRow> targets;
-        if (req.indicatorIds() == null || req.indicatorIds().isEmpty()) {
-            targets = forKind(unmet(rows), head.kind(), framework);
-        } else {
-            Set<Long> want = Set.copyOf(req.indicatorIds());
-            targets = rows.stream().filter(r -> want.contains(r.indicatorId()) && "corp".equals(r.rule())).toList();
-            if (targets.size() != want.size()) throw new ApiException(HttpStatus.BAD_REQUEST, "고른 항목 중 기업 입력 항목이 아닌 것이 있습니다");
-            if (forKind(targets, head.kind(), framework).size() != targets.size()) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "MATERIAL_EVIDENCE_NOT_ALLOWED",
-                        "사후환경영향조사는 등록 사업장의 사업장별 항목에만, 배출량이 아닌 항목에만 근거로 저장할 수 있습니다");
-            }
-        }
+        List<AnalysisTarget> targets = analysisTargets(actor, head, framework, req.indicatorIds());
         if (targets.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "NO_TARGET", "찾을 미충족 항목이 없습니다");
         if (targets.size() > MAX_INDICATORS) targets = targets.subList(0, MAX_INDICATORS);
 
-        Map<Long, String[]> texts = repo.indicatorTexts(targets.stream().map(IndicatorRow::indicatorId).toList());
-        List<Map<String, Object>> defs = targets.stream().sorted(Comparator.comparingLong(IndicatorRow::indicatorId)).map(r -> {
-            String[] t = texts.getOrDefault(r.indicatorId(), new String[]{framework, null, null});
+        Map<Long, String[]> texts = repo.indicatorTexts(targets.stream().map(AnalysisTarget::id).toList());
+        List<Map<String, Object>> defs = targets.stream().sorted(Comparator.comparingLong(AnalysisTarget::id)).map(r -> {
+            String[] t = texts.getOrDefault(r.id(), new String[]{framework, null, null});
             Map<String, Object> d = new LinkedHashMap<>();
-            d.put("id", r.indicatorId());
+            d.put("id", r.id());
             d.put("framework", t[0] == null ? framework : t[0]);
             d.put("code", r.code());
             d.put("name", r.name());
@@ -130,10 +140,63 @@ public class DocAnalysisService {
             return d;
         }).toList();
         String defsJson = json.writeValueAsString(defs);
-        String hash = sha256(framework + "\n" + defsJson);
+        String hash = sha256(framework + "\n" + defsJson
+                + (projectId == null ? "" : "\nconsultant:" + actor.userId() + ":" + projectId));
         long id = repo.sameRun(file.id(), hash, version()).orElseGet(() -> repo.insertRun(head.orgId(), head.siteId(), head.id(),
-                file.id(), file.sha256(), framework, defsJson, hash, version(), actor.userId()));
+                file.id(), file.sha256(), framework, defsJson, hash, version(), actor.userId(), projectId));
+        if (actor.isConsultant()) {
+            repo.resumeRevoked(id);
+            repo.resumeAccessRevokedOcr(id);
+        }
         return detail(actor, id);
+    }
+
+    private MaterialRepository.MaterialHead requestable(Actor actor, long materialId) {
+        if (!actor.isConsultant()) MaterialAccess.requireCorp(actor);
+        return material(actor, materialId, false);
+    }
+
+    private MaterialRepository.MaterialHead material(Actor actor, long materialId, boolean allowArchived) {
+        var head = actor.isConsultant() ? materials.consultantDocument(actor.userId(), materialId)
+                : materials.head(materialId).filter(h -> (allowArchived || !h.archived()) && MaterialAccess.canRead(actor, h.orgId(), h.kind()));
+        return head.orElseThrow(DocAnalysisService::missingDocument);
+    }
+
+    private static ApiException missingDocument() {
+        return new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다");
+    }
+
+    public List<OrgFrameworkSelection> frameworks(Actor actor, long materialId) {
+        var head = requestable(actor, materialId);
+        return selections.frameworks(actor.toNative(), head.orgId());
+    }
+
+    private List<AnalysisTarget> analysisTargets(Actor actor, MaterialRepository.MaterialHead head, String framework, List<Long> requested) {
+        Set<Long> want = requested == null ? Set.of() : Set.copyOf(requested);
+        if (actor.isConsultant()) {
+            if (selections.frameworks(actor.toNative(), head.orgId()).stream().noneMatch(f -> f.code().equals(framework))) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "이 기업에서 선택한 공시 기준을 골라 주세요");
+            }
+            var available = reports.openSiteInputTargets(actor.toNative(), head.orgId(), framework, head.siteId());
+            if (want.isEmpty()) return available;
+            var selected = available.stream().filter(r -> want.contains(r.id())).toList();
+            if (selected.size() != want.size()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "고른 항목 중 분석할 수 없는 항목이 있습니다");
+            }
+            return selected;
+        }
+        var rows = coverage.indicators(actor, head.orgId(), framework, head.siteId());
+        var selected = want.isEmpty() ? unmet(rows)
+                : rows.stream().filter(r -> want.contains(r.indicatorId()) && "corp".equals(r.rule())).toList();
+        if (!want.isEmpty() && selected.size() != want.size()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "고른 항목 중 기업 입력 항목이 아닌 것이 있습니다");
+        }
+        var allowed = forKind(selected, head.kind(), framework);
+        if (!want.isEmpty() && allowed.size() != selected.size()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MATERIAL_EVIDENCE_NOT_ALLOWED",
+                    "사후환경영향조사는 등록 사업장의 사업장별 항목에만, 배출량이 아닌 항목에만 근거로 저장할 수 있습니다");
+        }
+        return allowed.stream().map(r -> new AnalysisTarget(r.indicatorId(), r.code(), r.name(), r.disclosureName(), r.inputType(), r.siteScoped())).toList();
     }
 
     /** 기본 대상: 이 사업장 기준 미충족 · 기업 입력 항목 */
@@ -172,14 +235,10 @@ public class DocAnalysisService {
 
     /** 요청 전 안내: 이 문서로 찾을 항목(미충족 기업 입력 항목) */
     public List<Target> targets(Actor actor, long materialId, String framework) {
-        MaterialAccess.rejectConsultant(actor);
-        MaterialAccess.requireCorp(actor);
-        MaterialRepository.MaterialHead head = materials.head(materialId)
-                .filter(h -> !h.archived() && MaterialAccess.canRead(actor, h.orgId(), h.kind()))
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
+        var head = requestable(actor, materialId);
         if (framework == null || framework.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "공시 기준을 골라 주세요");
-        return forKind(unmet(coverage.indicators(head.orgId(), framework.trim(), head.siteId())), head.kind(), framework.trim()).stream()
-                .map(r -> new Target(r.indicatorId(), r.code(), r.name(), r.inputType())).toList();
+        return analysisTargets(actor, head, framework.trim(), null).stream()
+                .map(r -> new Target(r.id(), r.code(), r.name(), r.inputType())).toList();
     }
 
     public DocAnalysisViews.Detail detail(Actor actor, long id) {
@@ -207,17 +266,19 @@ public class DocAnalysisService {
     }
 
     public List<DocAnalysisViews.Brief> active(Actor actor) {
-        MaterialAccess.rejectConsultant(actor);
         if (!actor.isCorp() || actor.orgId() == null) return List.of();
         return briefs(repo.active(actor.orgId()));
     }
 
     public List<DocAnalysisViews.Brief> ofMaterial(Actor actor, long materialId) {
-        MaterialAccess.rejectConsultant(actor);
-        MaterialRepository.MaterialHead head = materials.head(materialId)
-                .filter(h -> MaterialAccess.canRead(actor, h.orgId(), h.kind()))
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
-        return briefs(repo.ofMaterial(head.id()));
+        var head = material(actor, materialId, true);
+        var runs = repo.ofMaterial(head.id());
+        if (actor.isConsultant()) {
+            Long projectId = materials.consultantProject(head.currentRevisionId());
+            runs = runs.stream().filter(r -> ownConsultantRun(actor, r) && r.revisionId() == head.currentRevisionId()
+                    && Objects.equals(r.consultantProjectId(), projectId)).toList();
+        }
+        return briefs(runs);
     }
 
     /** 실행 목록 → 요약(개수는 한 번에 센다) */
@@ -247,15 +308,89 @@ public class DocAnalysisService {
         }
     }
 
+    @Transactional
+    public void approve(Actor actor, long id, int ordinal) {
+        if (!actor.isConsultant()) throw new ApiException(HttpStatus.FORBIDDEN, "담당 컨설턴트만 이 경로에서 승인할 수 있습니다");
+        Run requested = readable(actor, id);
+        var file = materialService.consultantEvidenceFile(actor, requested.fileId(), requested.consultantProjectId(),
+                requested.revisionId(), requested.fileSha256());
+        Run run = repo.lockRun(id).orElseThrow(DocAnalysisService::missingDocument);
+        var candidate = repo.lockCandidate(id, ordinal)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "후보를 찾을 수 없습니다"));
+        if (candidate.approvedAt() != null) return;
+        if (!Set.of("SUCCEEDED", "PARTIAL").contains(run.status()) || candidate.dismissedAt() != null
+                || candidate.page() < 1 || run.pageCount() == null || candidate.page() > run.pageCount()
+                || repo.pages(id).stream().noneMatch(p -> p.page() == candidate.page() && "DONE".equals(p.aiState()))
+                || !Set.of("TEXT_MATCHED", "OCR_MATCHED").contains(candidate.checkState())
+                || !"DOCUMENTED".equals(candidate.statementKind()) || candidate.quote().isBlank()
+                || candidate.quote().length() > 5000) {
+            throw approvalBlocked("원문 대조가 끝난 실적 후보만 승인할 수 있습니다");
+        }
+        // 현재 의미를 잠근 뒤 대조한다. 정의 갱신이 먼저 끝났으면 거절하고, 승인이 먼저면 저장이 끝난 뒤 갱신된다.
+        var definition = indicators.lockActiveApprovalDefinition(candidate.indicatorId())
+                .filter(d -> d.siteScoped() && "corp".equals(d.evidenceRule()) && run.framework().equals(d.frameworkCode()))
+                .orElseThrow(() -> approvalBlocked("이 후보의 공시 항목은 승인할 수 없습니다"));
+        boolean matchesRun = json.readTree(run.indicatorDefs()).valueStream().anyMatch(d -> matchesDefinition(d, definition));
+        if (!matchesRun) throw approvalBlocked("분석한 뒤 공시 항목의 정의가 바뀌었습니다. 문서를 다시 분석해 주세요");
+        if (selections.frameworks(actor.toNative(), file.orgId()).stream().noneMatch(f -> f.code().equals(run.framework()))) {
+            throw approvalBlocked("현재 기업 공시 기준이나 항목과 일치하지 않습니다");
+        }
+        CorpEvidence evidence = approvalEvidence(candidate, definition.inputType(), file.uploadId());
+        evidenceInput.insertApprovedCandidate(actor, definition.id(), evidence, file, candidate.page());
+        repo.markApproved(id, ordinal, actor.userId());
+    }
+
+    private static boolean matchesDefinition(JsonNode frozen, IndicatorInputService.ApprovalDefinition current) {
+        return frozen.path("id").asLong() == current.id()
+                && Objects.equals(text(frozen.get("framework")), current.frameworkCode())
+                && Objects.equals(text(frozen.get("code")), current.code())
+                && Objects.equals(text(frozen.get("name")), current.name())
+                && Objects.equals(text(frozen.get("requirements")), current.requirements())
+                && Objects.equals(text(frozen.get("disclosure")), current.disclosureName())
+                && Objects.equals(text(frozen.get("inputType")), current.inputType())
+                && frozen.hasNonNull("siteScoped") && frozen.get("siteScoped").asBoolean() == current.siteScoped();
+    }
+
+    private CorpEvidence approvalEvidence(DocAnalysisRepository.Candidate candidate, String type, long uploadId) {
+        if (!"number".equals(type)) {
+            return CorpEvidence.of(type, candidate.quote(), null, null, uploadId, false, null);
+        }
+        var measurements = json.readTree(candidate.measurements());
+        JsonNode m = measurements.path(0);
+        String value = m.path("value").asString("").trim();
+        String unit = text(m.get("unit"));
+        if (measurements.size() != 1 || !json.readTree(candidate.ranges()).isEmpty()
+                || !"ACTUAL".equals(m.path("kind").asString()) || (unit != null && unit.length() > 30)
+                || !value.matches("[-+]?(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,4})?")
+                || !value.replace(",", "").matches("[-+]?\\d{1,14}(?:\\.\\d{1,4})?")) {
+            throw approvalBlocked("숫자 항목은 원문에서 확인된 단일 실측값만 승인할 수 있습니다");
+        }
+        return CorpEvidence.of(type, null, new BigDecimal(value.replace(",", "")), unit, uploadId, false, null);
+    }
+
+    private static ApiException approvalBlocked(String message) {
+        return new ApiException(HttpStatus.CONFLICT, "CANDIDATE_APPROVAL_BLOCKED", message);
+    }
+
     /** 문서 고르기 목록(보고서 항목의 '문서에서 근거 찾기' · 사업장 문서) */
     public record SourceView(long materialId, long siteId, String siteName, String kind, Integer reportYear, long fileId,
                              String fileName, long sizeBytes, String createdAt, Long lastAnalysisId, String lastStatus, String title) {
     }
 
     public List<SourceView> sources(Actor actor, Long siteId) {
-        MaterialAccess.rejectConsultant(actor);
-        if (!actor.isCorp() || actor.orgId() == null) return List.of();
-        return repo.sources(actor.orgId(), siteId).stream().map(s -> new SourceView(s.materialId(), s.siteId(), s.siteName(), s.kind(),
+        List<DocAnalysisRepository.Source> sources;
+        if (actor.isConsultant()) {
+            if (siteId == null) return List.of();
+            var allowed = materials.consultantDocumentsAtSite(actor.userId(), siteId);
+            if (allowed.isEmpty()) return List.of();
+            var revisions = allowed.stream().collect(Collectors.toMap(MaterialRepository.MaterialHead::id, MaterialRepository.MaterialHead::currentRevisionId));
+            sources = repo.sources(allowed.get(0).orgId(), siteId, actor.userId()).stream()
+                    .filter(s -> Objects.equals(revisions.get(s.materialId()), s.revisionId())).toList();
+        } else {
+            if (!actor.isCorp() || actor.orgId() == null) return List.of();
+            sources = repo.sources(actor.orgId(), siteId);
+        }
+        return sources.stream().map(s -> new SourceView(s.materialId(), s.siteId(), s.siteName(), s.kind(),
                 s.reportYear(), s.fileId(), s.fileName(), s.sizeBytes(), s.createdAt(), s.lastAnalysisId(), s.lastStatus(),
                 s.title() == null || s.title().isBlank() ? s.fileName() : s.title())).toList();
     }
@@ -273,10 +408,11 @@ public class DocAnalysisService {
 
     /** 요청 전 안내용 쪽 정보. 파일이 여러 개인 자료(사후조사 여러 권)는 고른 파일 기준이다 */
     public PagesInfo pagesInfo(Actor actor, long materialId, Long fileId) {
-        MaterialAccess.rejectConsultant(actor);
-        MaterialAccess.requireCorp(actor);
-        DocAnalysisRepository.Source s = repo.sources(actor.orgId(), null).stream()
-                .filter(x -> x.materialId() == materialId && (fileId == null || x.fileId() == fileId)).findFirst()
+        var head = requestable(actor, materialId);
+        Long consultantId = actor.isConsultant() ? actor.userId() : null;
+        DocAnalysisRepository.Source s = repo.sources(head.orgId(), head.siteId(), consultantId).stream()
+                .filter(x -> x.materialId() == materialId && Objects.equals(head.currentRevisionId(), x.revisionId())
+                        && (fileId == null || x.fileId() == fileId)).findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "문서를 찾을 수 없습니다"));
         PagesInfo cached = pagesCache.get(s.sha256());
         if (cached != null) return cached;
@@ -297,6 +433,7 @@ public class DocAnalysisService {
 
     public void seen(Actor actor, long id) {
         readable(actor, id);
+        if (actor.isConsultant()) return; // 기업의 완료 알림을 대신 읽음 처리하지 않는다.
         repo.seen(id);
     }
 
@@ -305,7 +442,9 @@ public class DocAnalysisService {
         Run run = readable(actor, id);
         if (run.pageCount() != null && (page < 1 || page > run.pageCount())) throw new ApiException(HttpStatus.NOT_FOUND, "없는 쪽입니다");
         try {
-            return screening.render(screening.relative(run.storagePath()), run.fileSha256(), page, 1600);
+            byte[] image = screening.render(screening.relative(run.storagePath()), run.fileSha256(), page, 1600);
+            if (actor.isConsultant() && !repo.stillAuthorized(run)) throw missingDocument();
+            return image;
         } catch (DocScreeningClient.ScreeningFailure f) {
             if ("SOURCE_CHANGED".equals(f.code)) throw new ApiException(HttpStatus.NOT_FOUND, "SOURCE_CHANGED", "분석한 뒤 원본이 바뀌었거나 없어졌습니다");
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "쪽 그림을 만들지 못했습니다");
@@ -313,11 +452,16 @@ public class DocAnalysisService {
     }
 
     private Run readable(Actor actor, long id) {
-        MaterialAccess.rejectConsultant(actor);
-        Run run = repo.run(id).filter(r -> MaterialAccess.canRead(actor, r.orgId(), r.materialKind()))
+        Run run = repo.run(id).filter(r -> actor.isConsultant()
+                ? ownConsultantRun(actor, r) && repo.stillAuthorized(r)
+                : MaterialAccess.canRead(actor, r.orgId(), r.materialKind()))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "분석을 찾을 수 없습니다"));
         if (run.archived()) throw new ApiException(HttpStatus.NOT_FOUND, "MATERIAL_HIDDEN", "숨긴 문서의 분석이라 볼 수 없습니다");
         return run;
+    }
+
+    private static boolean ownConsultantRun(Actor actor, Run run) {
+        return run.consultantRequested() && run.consultantProjectId() != null && Objects.equals(run.requestedBy(), actor.userId());
     }
 
     private Run writable(Actor actor, long id) {

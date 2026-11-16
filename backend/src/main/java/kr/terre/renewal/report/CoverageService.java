@@ -74,9 +74,10 @@ public class CoverageService {
         var items = reports.items(teamActor, framework, target, siteId, null);
         var stored = evidence.evidenceOf(target, framework).stream()
                 .filter(e -> e.current() && (siteId == null || e.siteId() == null || siteId.equals(e.siteId())))
-                .filter(e -> e.uploadId() == null || materialAccess.canReadUpload(teamActor, e.uploadId())).toList();
+                .filter(e -> e.uploadId() == null
+                        || materialAccess.canReadReportEvidence(teamActor, target, e.siteId(), e.indicatorId(), e.uploadId(), e.updatedAt())).toList();
         var names = sites.sitesOf(target).stream().collect(java.util.stream.Collectors.toMap(SiteAccess.SiteRef::id, SiteAccess.SiteRef::name));
-        var sources = materialEvidence.sources(actor, target, framework).stream()
+        var sources = materialEvidence.sources(actor, target, framework, stored).stream()
                 .collect(java.util.stream.Collectors.toMap(Source::key, s -> s));
         return items.stream().map(item -> row(item, stored, names, sources)).toList();
     }

@@ -63,7 +63,7 @@ before(async () => {
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { title: '' } });
   const ref = "globalThis[Symbol.for('terre.test.journey.renewal-documents')]";
   const modules = {
-    react: `const h=${ref}; export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useMemo=(...a)=>h.useMemo(...a),useCallback=(...a)=>h.useCallback(...a),useEffect=(...a)=>h.useEffect(...a),useId=()=>h.useRef('synthetic-id').current; export const lazy=()=>props=>({type:'analysis-panel',props}),Suspense='suspense';`,
+    react: `const h=${ref}; export const useState=(...a)=>h.useState(...a),useRef=(...a)=>h.useRef(...a),useMemo=(...a)=>h.useMemo(...a),useCallback=(...a)=>h.useCallback(...a),useEffect=(...a)=>h.useEffect(...a),useLayoutEffect=useEffect,useId=()=>h.useRef('synthetic-id').current; export const lazy=()=>props=>({type:'analysis-panel',props}),Suspense='suspense';`,
     jsx: `export const Fragment=Symbol.for('react.fragment'); export const jsxDEV=(type,props,key)=>({type,props,key}),jsx=jsxDEV,jsxs=jsxDEV;`,
     router: `const h=${ref}; export const Link=({to,...props})=>({type:'a',props:{...props,href:to}}),useSearchParams=()=>h.useSearchParams(),useParams=()=>h.params,useNavigate=()=>to=>h.navigate(to),useLocation=()=>({pathname:'/materials'}),matchPath=()=>false,Routes='routes',Route='route',Outlet='outlet',Navigate='navigate';`,
     api: `const h=${ref}; export class ApiError extends Error { constructor(message,status=403){super(message);this.status=status;} } export const api=Object.fromEntries(['get','post','put','patch','del','download','putBytes','assertCurrent'].map(k=>[k,(...a)=>h.api[k](...a)]));`,
@@ -73,7 +73,8 @@ before(async () => {
     shell: `export const Shell='shell',PageHead=({title,desc,crumb,right})=>({type:'header',props:{children:[crumb,title,desc,right]}});`,
     common: `export const Loading=({error})=>({type:'loading',props:{children:error??'불러오는 중'}}),Empty=({title,desc,action})=>({type:'empty',props:{children:[title,desc,action]}}),Spinner=()=>null,LockNote=()=>null;`,
     format: `export const byFw=()=>[],fwShort=x=>x,siteStatusText=()=>'',Src=({source})=>({type:'source',props:{children:source}}),DownloadIcon=()=>null,LockIcon=()=>null,Term=()=>null,EV_CSS={},EV_NAME={},EV_SOURCE={},EXPLAIN_NAME={},STATUS_CSS={},STATUS_NAME={};`,
-    misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({}),infoHint=()=>({});`,
+    misc: `export const Icon=()=>null,Hero=()=>null,AssessmentFreshnessNote=()=>null,DocumentEntry=()=>null,ExplainModal=()=>null,FrameworksModal=()=>null,InputModal=()=>null,PlanModal=()=>null,useJobs=()=>({refresh(){}}),infoHint=()=>({});`,
+    projectDeps: `export const gradeLabel=x=>x,attachObsMap=()=>null,detachObsMap=()=>{},RegionSearch=()=>null;`,
   };
   const appPages = {
     './pages/Login': 'Login', './pages/Welcome': 'PendingApproval,Welcome', './pages/Diagnosis': 'Diagnosis',
@@ -103,6 +104,7 @@ before(async () => {
         if (target.endsWith('/renewal/lib/useBoundApi')) return moduleId('bound');
         if (target.endsWith('/renewal/layout/Shell')) return moduleId('shell');
         if (target.endsWith('/renewal/components/Common')) return moduleId('common');
+        if (from.endsWith('/renewal/pages/Projects.tsx') && ['/lib/format', '/lib/map', '/components/RegionSearch'].some(s => target.endsWith(s))) return moduleId('projectDeps');
         if (target.endsWith('/renewal/lib/format')) return moduleId('format');
         if (['/components/Modals', '/components/Diagnosis', '/components/DocumentEntry', '/components/Hero', '/components/Icon', '/components/JobsDock', '/lib/term'].some(s => target.endsWith(s))) return moduleId('misc');
       },
@@ -112,13 +114,14 @@ before(async () => {
       },
     }],
   });
-  const [materials, evidence, report, connections, urls, app, api, docRequest] = await Promise.all([
+  const [materials, evidence, report, connections, urls, app, api, docRequest, projects, analysis] = await Promise.all([
     server.ssrLoadModule('/src/renewal/pages/SiteMaterials.tsx'), server.ssrLoadModule('/src/renewal/pages/EvidenceFile.tsx'),
     server.ssrLoadModule('/src/renewal/pages/Report.tsx'), server.ssrLoadModule('/src/renewal/components/DocumentConnections.tsx'),
     server.ssrLoadModule('/src/renewal/lib/evidenceDocuments.ts'), server.ssrLoadModule('/src/renewal/App.tsx'), server.ssrLoadModule(moduleId('api')),
-    server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'),
+    server.ssrLoadModule('/src/renewal/components/DocRequest.tsx'), server.ssrLoadModule('/src/renewal/pages/Projects.tsx'),
+    server.ssrLoadModule('/src/renewal/pages/DocAnalysis.tsx'),
   ]);
-  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest };
+  components = { ...materials, ...evidence, ...report, ...connections, ...urls, ...app, ...docRequest, ...projects, ...analysis };
   ApiError = api.ApiError;
 });
 
@@ -434,4 +437,96 @@ test('새 첨부 화면은 기업 역할에만 열리고 기존 관리자 첨부
 test('판 번호는 양의 안전 정수만 허용한다', () => {
   assert.equal(components.documentRevision('2'), 2);
   for (const value of [null, '', '0', '-1', '1.5', '01', '2e1', '9007199254740992']) assert.equal(components.documentRevision(value), null);
+});
+
+const consultant = { ...corp, role: 'CONSULTANT', org: {}, frameworks: [] };
+
+test('담당 프로젝트의 문서만 링크하고 컨설턴트가 첨부를 수정하지 못한다', async () => {
+  const p = harness(components.ProjectAnalysisDocuments, { projectId: 12 }, { me: consultant });
+  p.reply('/projects/12/analysis-documents', [summary()]); await p.settle();
+  const link = p.find(n => n.type === 'a' && n.props.href === '/materials/21?project=12');
+  assert.ok(text(link).includes('사업장 원본 보고서'));
+  p.update({ projectId: 13 }); p.reply('/projects/13/analysis-documents', []); await p.settle();
+  assert.ok(!text(p.tree).includes('사업장 원본 보고서'));
+  const h = harness(components.MaterialPage, {}, { id: '21', params: 'project=12', me: consultant });
+  h.reply('/site-materials/21', detail({ editable: false, revisions: [], files: [file({ uploadId: null })] })); await h.settle();
+  h.reply('/doc-sources?siteId=7', [source()]);
+  h.reply('/materials/21/analyses', [run()]); await h.settle();
+  assert.ok(h.button('이 문서에서 근거 찾기'));
+  assert.ok(!text(h.tree).includes('문서 삭제'));
+  assert.ok(!text(h.tree).includes('컨설턴트 공유'));
+  assert.ok(h.find(n => n.type === 'a' && n.props.href === '/projects/12'));
+  const denied = harness(components.MaterialPage, {}, { id: '99', me: consultant });
+  denied.fail('/site-materials/99', '자료를 찾을 수 없습니다'); await denied.settle();
+  assert.ok(text(denied.tree).includes('자료를 찾을 수 없습니다'));
+  assert.ok(!denied.requests.some(r => r.path.endsWith('/analyses')));
+});
+
+test('컨설턴트는 문서 기업의 공시 기준으로 기존 분석을 요청하고 결과로 이동한다', async () => {
+  const h = harness(components.RequestModal, { source: source(), framework: 'TNFD' }, { me: consultant });
+  assert.ok(!h.requests.some(r => r.path.includes('analysis-targets')));
+  h.reply('/materials/21/analysis-frameworks', [{ code: 'GRI101' }]);
+  h.reply('/materials/21/pages-info?fileId=31', { pageCount: 2, textPages: 2, scanPages: 0, errorCode: null });
+  await h.settle();
+  h.reply('/materials/21/analysis-targets?framework=GRI101', [{ id: 10, code: 'X', name: '합성 지표' }]);
+  await h.settle();
+  const ask = h.button('분석 맡기기');
+  assert.equal(ask.props.disabled, false);
+  const pending = ask.props.onClick();
+  const write = h.requests.find(r => r.method === 'post');
+  assert.deepEqual(write.body, { framework: 'GRI101', indicatorIds: null, fileId: 31 });
+  h.reply('/materials/21/analyses', { brief: run({ status: 'QUEUED' }) }); await pending; await h.settle();
+  assert.deepEqual(h.navigations, ['/analyses/401']);
+});
+
+test('컨설턴트는 보고서의 승인 출처를 공유 문서에서 열고 일반 첨부 경로는 사용하지 않는다', () => {
+  const e = evidence({ materialId: 21, materialFileId: 31, materialRevisionNo: 1, pageRef: '12쪽',
+    valueText: null, valueNum: 12, unit: 'm²' });
+  const h = harness(components.EvidenceLine, { e, siteView: true, indicatorId: 81, framework: 'TNFD' }, { me: consultant });
+  assert.match(text(h.tree), /12 m²/);
+  const links = nodes(h.tree).map(n => n.props?.to ?? n.props?.href).filter(Boolean);
+  assert.ok(links.includes('/materials/21?revision=1&file=31&page=12#file-31'));
+  assert.ok(!links.some(link => link.includes('/uploads/')));
+  assert.ok(!text(h.tree).includes('분석 이력'));
+});
+
+test('숫자만 OCR과 일치한 후보는 컨설턴트가 승인할 수 없다', async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+  h.reply('/analyses/401', {
+    brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 2, pagesFailed: 0 }),
+    candidates: [{ ordinal: 0, indicatorId: 10, page: 1, quote: '복원 면적 12 ha', statementKind: 'DOCUMENTED',
+      source: 'IMAGE', checkState: 'OCR_NUMBERS', reviewNotes: [], ranges: [], regions: [], dismissed: false,
+      measurements: [{ kind: 'ACTUAL', metric: '복원 면적', value: '12', unit: 'ha' }] }],
+    indicators: [{ id: 10, name: '복원 면적', inputType: 'number', siteScoped: true }],
+    pages: [{ page: 1, kind: 'SCAN', ai: 'DONE', ocr: 'DONE' }], units: [],
+  });
+  await h.settle();
+  assert.match(text(h.tree), /숫자는 글자 인식과 대조됨/);
+  assert.ok(!nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'));
+  assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+});
+
+test('컨설턴트는 원문 후보를 확인한 뒤 승인하고 서버의 승인 상태를 다시 읽는다', async () => {
+  const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+  const c = { ordinal: 0, indicatorId: 10, page: 1, quote: '복원 조치를 실시했다', statementKind: 'DOCUMENTED',
+    source: 'TEXT', checkState: 'TEXT_MATCHED', reviewNotes: [], measurements: [], ranges: [], regions: [], dismissed: false };
+  const response = candidate => ({
+    brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 2, pagesFailed: 0 }),
+    candidates: [candidate], indicators: [{ id: 10, name: '합성 지표', inputType: 'text', siteScoped: true }],
+    pages: [{ page: 1, kind: 'TEXT', ai: 'DONE', ocr: 'NONE' }], units: [],
+  });
+  h.reply('/analyses/401', response(c)); await h.settle();
+  assert.ok(!text(h.tree).includes('근거 채우기'));
+  h.button('공시 근거 승인').props.onClick();
+  assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+  const modal = harness(h.modal.type, h.modal.props, { me: consultant });
+  assert.match(text(modal.tree), /과거 판 분석\.pdf\s+1\s*쪽/);
+  const saving = modal.button('근거 승인').props.onClick();
+  const path = '/analyses/401/candidates/0/approve';
+  assert.deepEqual(modal.requests.map(r => [r.method, r.path, r.body]), [['post', path, undefined]]);
+  h.render();
+  modal.reply(path, undefined); await saving;
+  h.reply('/analyses/401', response({ ...c, approvedAt: '2026-11-13T01:00:00Z' })); await h.settle();
+  assert.ok(text(h.tree).includes('공시 근거로 승인됨'));
+  assert.ok(!nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'));
 });

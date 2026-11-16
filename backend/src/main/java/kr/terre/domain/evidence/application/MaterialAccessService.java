@@ -1,5 +1,6 @@
 package kr.terre.domain.evidence.application;
 
+import java.time.OffsetDateTime;
 import kr.terre.domain.evidence.model.CompanyEvidenceReview;
 import kr.terre.domain.evidence.model.SiteMaterialRepository;
 import kr.terre.domain.evidence.model.SiteMaterial;
@@ -28,6 +29,15 @@ public class MaterialAccessService {
     public boolean canReadUpload(Actor actor, long uploadId) {
         try { checkUploadRead(actor,uploadId); return true; }
         catch(CustomException inaccessible) { return false; }
+    }
+
+    public boolean canReadReportEvidence(Actor actor, long orgId, Long siteId, long indicatorId, long uploadId,
+                                         OffsetDateTime evidenceUpdatedAt) {
+        if (canReadUpload(actor, uploadId)) return true;
+        var policy = renewal();
+        return actor.role() == MemberRole.CONSULTANT && siteId != null && evidenceUpdatedAt != null
+                && policy != null && materials.findByUpload(uploadId).isEmpty()
+                && policy.canReadApprovedEvidence(actor, orgId, siteId, indicatorId, uploadId, evidenceUpdatedAt);
     }
 
     public void checkEvidenceLink(Actor actor,long uploadId,Long siteId,long indicatorId) {

@@ -1,5 +1,5 @@
 // AI 문서 분석(사업장 문서에서 공시 근거 후보 찾기) 화면 공통: 응답 모양 · 부르기 · 쉬운 말 · 초안 만들기.
-// 후보는 언제나 확인 전 제안이다. 근거 저장은 기존 근거 입력으로만 하고, 저장해도 Verified 가 되지 않는다.
+// 후보는 확인 전 제안이다. 사람이 저장·승인한 뒤에도 근거의 신뢰도는 별도로 관리한다.
 // 원문 · 측정값은 화면 상태에만 두고 주소 · 브라우저 저장소에 남기지 않는다.
 
 import { api } from './api';
@@ -25,7 +25,7 @@ export interface RangeView { metric: string; lowerBound: string | number; upperB
 export interface CandidateView {
   ordinal: number; indicatorId: number; page: number; quote: string; reason: string | null; valueText: string | null;
   statementKind: StatementKind; period: string | null; scope: string | null; measurements: Measurement[]; ranges: RangeView[];
-  source: 'TEXT' | 'IMAGE'; checkState: CheckState; regions: Box[]; ocrReading: string | null; reviewNotes: string[]; dismissed: boolean;
+  source: 'TEXT' | 'IMAGE'; checkState: CheckState; regions: Box[]; ocrReading: string | null; reviewNotes: string[]; dismissed: boolean; approvedAt?: string | null;
 }
 export interface IndicatorDef {
   id: number; framework: string; code: string; name: string; requirements: string; disclosure: string | null; inputType: string | null; siteScoped: boolean;
@@ -92,6 +92,7 @@ export function errorText(code: string | null | undefined): string {
     case 'ENCRYPTED_PDF': return '암호가 걸린 PDF 예요. 암호를 푼 파일을 올려 주세요.';
     case 'DOCUMENT_LIMIT': return '문서가 분석 한도(500MB · 500쪽)를 넘어요. 필요한 쪽만 나눈 파일을 올려 주세요.';
     case 'SOURCE_CHANGED': return '분석한 뒤 원본 파일이 바뀌었어요. 다시 분석해 주세요.';
+    case 'DOCUMENT_ACCESS_REVOKED': return '문서 공유 또는 프로젝트 담당이 변경되어 분석을 멈췄어요.';
     case 'INVALID_PDF': case 'EMPTY_FILE': case 'UNSUPPORTED_FILE': return '파일을 읽을 수 없어요. 올바른 PDF 인지 확인해 주세요.';
     case 'ANALYZER_NOT_CONFIGURED': case 'UPSTREAM_REJECTED': return 'AI 분석 연결이 준비되지 않았어요. 관리자에게 알려 주세요.';
     case 'ANALYSIS_TIMEOUT': case 'ANALYZER_UNAVAILABLE': case 'UPSTREAM_BUSY': return 'AI 응답이 늦거나 끊겼어요. 그 쪽만 다시 분석할 수 있어요.';

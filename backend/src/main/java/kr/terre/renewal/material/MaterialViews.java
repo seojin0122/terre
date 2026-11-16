@@ -25,6 +25,12 @@ public final class MaterialViews {
     public record ReferenceRequest(Integer reportYear, Integer surveyRound, String surveyScope, String referenceDate) {
     }
 
+    public record ConsultantProject(long id, String regionName, String startMonth, String consultantName) {}
+
+    public record ConsultantShare(long revisionId, Long projectId, List<ConsultantProject> projects) {}
+
+    public record ConsultantShareRequest(long revisionId, Long projectId) {}
+
     public record SurveyRowRequest(String item, String period, String baselinePeriod, String baselineValue, String currentValue, String unit, String criterion,
                                    String criterionMet, String issueCause, String actionTaken, String method, Long sourceFileId, Integer sourcePage) {
     }

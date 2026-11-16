@@ -1,5 +1,6 @@
 package kr.terre.renewal.docai;
 
+import kr.terre.renewal.material.MaterialRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -20,14 +21,22 @@ public class DocAnalysisRepository {
 
     private final JdbcTemplate db;
     private final org.springframework.transaction.support.TransactionTemplate tx;
+    private final MaterialRepository materials;
 
-    public DocAnalysisRepository(JdbcTemplate db, org.springframework.transaction.support.TransactionTemplate tx) {
+    public DocAnalysisRepository(JdbcTemplate db, org.springframework.transaction.support.TransactionTemplate tx, MaterialRepository materials) {
         this.db = db;
         this.tx = tx;
+        this.materials = materials;
     }
 
     /** 이 작업자가 아직 실행을 맡고 있으면 실행 행을 잠근다(같은 트랜잭션 안에서만 쓴다) */
     private boolean lockHeld(long id, UUID token) {
+        var run = run(id).orElse(null);
+        if (run == null) return false;
+        if (!authorized(run, true)) {
+            fail(id, token, "FAILED", "DOCUMENT_ACCESS_REVOKED");
+            return false;
+        }
         return !db.query("SELECT id FROM rnw_doc_analysis WHERE id = ? AND lease_token = ? AND lease_until > now() FOR UPDATE",
                 (rs, i) -> rs.getLong(1), id, token).isEmpty();
     }
@@ -37,7 +46,8 @@ public class DocAnalysisRepository {
                       String indicatorDefs, String analyzerVersion, String status, String phase, Integer pageCount,
                       Integer pagesText, Integer pagesScan, String errorCode, int attempts, int calls, long inputTokens,
                       long outputTokens, String createdAt, String startedAt, String finishedAt, String seenAt,
-                      String fileName, String siteName, String materialKind, String storagePath, String title, boolean archived) {
+                      String fileName, String siteName, String materialKind, String storagePath, String title, boolean archived,
+                      long revisionId, Long requestedBy, boolean consultantRequested, Long consultantProjectId) {
     }
 
     public record Page(int page, String kind, int chars, int images, String aiState, String ocrState, String errorCode) {
@@ -49,7 +59,8 @@ public class DocAnalysisRepository {
 
     public record Candidate(int ordinal, int unitSeq, long indicatorId, int page, String quote, String reason, String valueText,
                             String statementKind, String period, String scope, String measurements, String ranges, String source,
-                            String checkState, String regions, String ocrReading, String reviewNotes, String dismissedAt) {
+                            String checkState, String regions, String ocrReading, String reviewNotes, String dismissedAt,
+                            String approvedAt) {
     }
 
     /** 새로 저장할 후보(순번은 저장할 때 붙인다) */
@@ -61,15 +72,20 @@ public class DocAnalysisRepository {
     public record OcrJob(long id, long analysisId, int page, UUID lease, String storagePath, String sha256) {
     }
 
+    public record OcrResult(UUID lease, String blocks) {
+    }
+
     private static final String RUN_SELECT = """
             SELECT a.id, a.org_id, a.site_id, a.material_id, a.file_id, a.file_sha256, a.framework, a.indicator_defs::text AS defs,
                    a.analyzer_version, a.status, a.phase, a.page_count, a.pages_text, a.pages_scan, a.error_code, a.attempts,
                    a.calls, a.input_tokens, a.output_tokens, a.created_at::text AS created_at, a.started_at::text AS started_at,
                    a.finished_at::text AS finished_at, a.seen_at::text AS seen_at, f.file_name, s.name AS site_name,
-                   m.kind AS material_kind, f.storage_path, m.title, m.archived_at IS NOT NULL AS archived
+                   m.kind AS material_kind, f.storage_path, m.title, m.archived_at IS NOT NULL AS archived,
+                   f.revision_id, a.requested_by, a.consultant_requested, a.consultant_project_id
               FROM rnw_doc_analysis a
               JOIN rnw_material_file f ON f.id = a.file_id
-              JOIN rnw_material m ON m.id = a.material_id
+              JOIN rnw_material_revision r ON r.id = f.revision_id AND r.material_id = a.material_id
+              JOIN rnw_material m ON m.id = a.material_id AND m.site_id = a.site_id AND m.org_id = a.org_id
               JOIN site s ON s.id = a.site_id
             """;
 
@@ -81,11 +97,30 @@ public class DocAnalysisRepository {
                 rs.getString("error_code"), rs.getInt("attempts"), rs.getInt("calls"), rs.getLong("input_tokens"),
                 rs.getLong("output_tokens"), rs.getString("created_at"), rs.getString("started_at"), rs.getString("finished_at"),
                 rs.getString("seen_at"), rs.getString("file_name"), rs.getString("site_name"), rs.getString("material_kind"),
-                rs.getString("storage_path"), rs.getString("title"), rs.getBoolean("archived"));
+                rs.getString("storage_path"), rs.getString("title"), rs.getBoolean("archived"),
+                rs.getLong("revision_id"), rs.getObject("requested_by", Long.class), rs.getBoolean("consultant_requested"),
+                rs.getObject("consultant_project_id", Long.class));
     }
 
     public Optional<Run> run(long id) {
         return db.query(RUN_SELECT + " WHERE a.id = ?", DocAnalysisRepository::run, id).stream().findFirst();
+    }
+
+    Optional<Run> lockRun(long id) {
+        return db.query(RUN_SELECT + " WHERE a.id = ? FOR UPDATE OF a", DocAnalysisRepository::run, id).stream().findFirst();
+    }
+
+    boolean stillAuthorized(Run run) {
+        return authorized(run, false);
+    }
+
+    private boolean authorized(Run run, boolean lock) {
+        if (!run.consultantRequested()) return true;
+        if (run.requestedBy() == null || run.consultantProjectId() == null) return false;
+        var document = lock
+                ? materials.lockConsultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId())
+                : materials.consultantDocument(run.requestedBy(), run.materialId(), run.consultantProjectId());
+        return document.filter(m -> m.currentRevisionId() == run.revisionId()).isPresent();
     }
 
     public Optional<Long> sameRun(long fileId, String defsHash, String version) {
@@ -95,11 +130,20 @@ public class DocAnalysisRepository {
 
     public long insertRun(long orgId, long siteId, long materialId, long fileId, String sha, String framework, String defsJson,
                           String defsHash, String version, long userId) {
-        return db.queryForObject("""
+        return insertRun(orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId, null);
+    }
+
+    public long insertRun(long orgId, long siteId, long materialId, long fileId, String sha, String framework, String defsJson,
+                          String defsHash, String version, long userId, Long consultantProjectId) {
+        return db.query("""
                 INSERT INTO rnw_doc_analysis (org_id, site_id, material_id, file_id, file_sha256, framework, indicator_defs, defs_hash,
-                                          analyzer_version, requested_by, attempts)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, 1) RETURNING id""", Long.class,
-                orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId);
+                                          analyzer_version, requested_by, consultant_requested, consultant_project_id, attempts)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT (file_id, defs_hash, analyzer_version) DO NOTHING RETURNING id""",
+                (rs, i) -> rs.getLong(1),
+                orgId, siteId, materialId, fileId, sha, framework, defsJson, defsHash, version, userId,
+                consultantProjectId != null, consultantProjectId)
+                .stream().findFirst().orElseGet(() -> sameRun(fileId, defsHash, version).orElseThrow());
     }
 
     /** 기업의 진행 중 작업과, 끝났지만 알림을 아직 보지 않은 최근 작업 */
@@ -118,26 +162,37 @@ public class DocAnalysisRepository {
     /** 분석할 수 있는 사업장 문서(일반 문서 · 사후조사 원본 PDF)와 그 파일의 가장 최근 분석 */
     public record Source(long materialId, long siteId, String siteName, String kind, Integer reportYear, long fileId, String fileName,
                          long sizeBytes, String sha256, String storagePath, String createdAt, Long lastAnalysisId, String lastStatus,
-                         String title) {
+                         String title, long revisionId) {
     }
 
     public List<Source> sources(long orgId, Long siteId) {
+        return sources(orgId, siteId, null);
+    }
+
+    List<Source> sources(long orgId, Long siteId, Long consultantId) {
         return db.query("""
                 SELECT m.id, m.site_id, s.name, m.kind, r.report_year, f.id AS file_id, f.file_name, f.size_bytes, f.sha256,
                        f.storage_path, m.created_at::text AS created_at,
-                       (SELECT a.id FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_id,
-                       (SELECT a.status FROM rnw_doc_analysis a WHERE a.file_id = f.id ORDER BY a.created_at DESC LIMIT 1) AS last_status,
-                       m.title
+                       last.id AS last_id, last.status AS last_status,
+                       m.title, r.id
                   FROM rnw_material m
                   JOIN site s ON s.id = m.site_id
                   JOIN rnw_material_revision r ON r.id = m.current_revision_id
                   JOIN rnw_material_file f ON f.revision_id = r.id AND f.role = 'ORIGINAL' AND lower(f.file_name) LIKE '%.pdf'
+                  LEFT JOIN LATERAL (
+                    SELECT a.id, a.status FROM rnw_doc_analysis a
+                     WHERE a.file_id = f.id AND (?::bigint IS NULL OR (
+                        a.consultant_requested AND a.requested_by = ? AND a.consultant_project_id = r.consultant_project_id))
+                     ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+                  ) last ON true
                  WHERE m.org_id = ? AND m.archived_at IS NULL AND m.kind IN ('DOCUMENT', 'POST_EIA')
                    AND (?::bigint IS NULL OR m.site_id = ?)
+                   AND (?::bigint IS NULL OR f.mime = 'application/pdf')
                  ORDER BY m.created_at DESC""",
                 (rs, i) -> new Source(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), (Integer) rs.getObject(5),
                         rs.getLong(6), rs.getString(7), rs.getLong(8), rs.getString(9), rs.getString(10), rs.getString(11),
-                        (Long) rs.getObject(12), rs.getString(13), rs.getString(14)), orgId, siteId, siteId);
+                        (Long) rs.getObject(12), rs.getString(13), rs.getString(14), rs.getLong(15)),
+                consultantId, consultantId, orgId, siteId, siteId, consultantId);
     }
 
     // ── 작업자 ─────────────────────────────────────────────
@@ -316,6 +371,14 @@ public class DocAnalysisRepository {
                 (rs, i) -> new Page(rs.getInt(1), rs.getString(2), rs.getInt(3), rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7)), id);
     }
 
+    void resumeRevoked(long id) {
+        var revoked = db.queryForList("""
+                SELECT id FROM rnw_doc_analysis
+                WHERE id = ? AND status = 'FAILED' AND error_code = 'DOCUMENT_ACCESS_REVOKED' FOR UPDATE
+                """, Long.class, id);
+        if (!revoked.isEmpty()) retry(id);
+    }
+
     public List<Unit> units(long id) {
         return db.query("""
                 SELECT seq, first_page, last_page, status, error_code, attempts, NULL::text AS facts, ms, finished_at::text AS finished_at
@@ -323,13 +386,28 @@ public class DocAnalysisRepository {
     }
 
     public List<Candidate> candidates(long id) {
-        return db.query("""
+        return db.query(CANDIDATE_SELECT + " WHERE analysis_id = ? ORDER BY ordinal", DocAnalysisRepository::candidate, id);
+    }
+
+    Optional<Candidate> lockCandidate(long id, int ordinal) {
+        return db.query(CANDIDATE_SELECT + " WHERE analysis_id = ? AND ordinal = ? FOR UPDATE",
+                DocAnalysisRepository::candidate, id, ordinal).stream().findFirst();
+    }
+
+    private static final String CANDIDATE_SELECT = """
                 SELECT ordinal, unit_seq, indicator_id, page, quote, reason, value_text, statement_kind, period, scope,
                        measurements::text, ranges::text, source, check_state, regions::text, ocr_reading, review_notes::text,
-                       dismissed_at::text FROM rnw_doc_analysis_candidate WHERE analysis_id = ? ORDER BY ordinal""",
-                (rs, i) -> new Candidate(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
-                        rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
-                        rs.getString(13), rs.getString(14), rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18)), id);
+                       dismissed_at::text, approved_at::text FROM rnw_doc_analysis_candidate""";
+
+    private static Candidate candidate(ResultSet rs, int i) throws SQLException {
+        return new Candidate(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getInt(4), rs.getString(5), rs.getString(6),
+                rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
+                rs.getString(13), rs.getString(14), rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18), rs.getString(19));
+    }
+
+    void markApproved(long id, int ordinal, long userId) {
+        db.update("UPDATE rnw_doc_analysis_candidate SET approved_by = ?, approved_at = now() WHERE analysis_id = ? AND ordinal = ?",
+                userId, id, ordinal);
     }
 
     /** 후보 빼기(userId) · 되살리기(null) */
@@ -349,6 +427,34 @@ public class DocAnalysisRepository {
     public void enqueueOcr(long id, int page) {
         int n = db.update("INSERT INTO rnw_doc_ocr_job (analysis_id, page) VALUES (?, ?) ON CONFLICT DO NOTHING", id, page);
         if (n > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED' WHERE analysis_id = ? AND page = ?", id, page);
+    }
+
+    /** 재공유 뒤 같은 분석을 명시적으로 요청했을 때만, 권한 회수로 끝난 OCR의 미승인 후보를 다시 대조한다. */
+    public void resumeAccessRevokedOcr(long id) {
+        tx.executeWithoutResult(st -> {
+            var run = run(id).orElse(null);
+            // 공유 해제·판 교체·담당 변경과 같은 잠금 순서로 현재 권한을 확인한다.
+            if (run == null || !run.consultantRequested() || !authorized(run, true)) return;
+            List<Integer> pages = db.query("""
+                    UPDATE rnw_doc_ocr_job j
+                       SET status = 'QUEUED', attempts = 0, lease_token = NULL, lease_until = NULL,
+                           blocks = NULL, error_code = NULL, ms = NULL, finished_at = NULL
+                     WHERE j.analysis_id = ? AND j.status = 'FAILED' AND j.error_code = 'DOCUMENT_ACCESS_REVOKED'
+                       AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
+                                    WHERE c.analysis_id = j.analysis_id AND c.page = j.page
+                                      AND c.source = 'IMAGE' AND c.check_state = 'OCR_FAILED'
+                                      AND c.approved_at IS NULL AND c.dismissed_at IS NULL)
+                    RETURNING j.page""", (rs, i) -> rs.getInt(1), id);
+            for (int page : pages) {
+                db.update("""
+                        UPDATE rnw_doc_analysis_page SET ocr_state = 'QUEUED'
+                         WHERE analysis_id = ? AND page = ? AND ocr_state = 'FAILED'""", id, page);
+                db.update("""
+                        UPDATE rnw_doc_analysis_candidate SET check_state = 'IMAGE_ONLY'
+                         WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'OCR_FAILED'
+                           AND approved_at IS NULL AND dismissed_at IS NULL""", id, page);
+            }
+        });
     }
 
     /** 마지막 임대까지 응답이 없으면 대기를 끝낸다. 작업 행 잠금을 쪽·후보 정리까지 유지해 늦은 완료와 엇갈리지 않게 한다. */
@@ -390,30 +496,100 @@ public class DocAnalysisRepository {
                                 ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED)
                 RETURNING j.id, j.analysis_id, j.page""", (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getInt(3)},
                 lease, leaseSeconds, OCR_MAX_ATTEMPTS).stream().findFirst()
-                .flatMap(r -> db.query("""
-                        SELECT f.storage_path, a.file_sha256 FROM rnw_doc_analysis a JOIN rnw_material_file f ON f.id = a.file_id WHERE a.id = ?""",
-                        (rs, i) -> new OcrJob(r[0], r[1], (int) r[2], lease, rs.getString(1), rs.getString(2)), r[1]).stream().findFirst());
+                .flatMap(r -> {
+                    var run = run(r[1]).filter(this::stillAuthorized);
+                    if (run.isEmpty()) completeOcr(r[0], lease, false, null, "DOCUMENT_ACCESS_REVOKED", null);
+                    return run.map(a -> new OcrJob(r[0], r[1], (int) r[2], lease, a.storagePath(), a.fileSha256()));
+                });
     }
 
     /** A GPU worker receives source bytes only for its current, unexpired job lease. */
     public Optional<String> ocrSource(long jobId, UUID lease) {
         return db.query("""
-                SELECT f.storage_path FROM rnw_doc_ocr_job j
+                SELECT a.id FROM rnw_doc_ocr_job j
                 JOIN rnw_doc_analysis a ON a.id=j.analysis_id JOIN rnw_material m ON m.id=a.material_id
-                JOIN rnw_material_file f ON f.id=a.file_id
                 WHERE j.id=? AND j.lease_token=? AND j.status='RUNNING' AND j.lease_until>now()
                   AND m.archived_at IS NULL
-                """, (rs,n)->rs.getString(1), jobId, lease).stream().findFirst();
+                """, (rs,n)->rs.getLong(1), jobId, lease).stream().findFirst()
+                .flatMap(this::run).filter(this::stillAuthorized).map(Run::storagePath);
     }
 
     /** OCR 결과 저장. 임대가 맞을 때만(늦게 온 결과는 버린다). @return 저장한 작업의 실행 번호 · 쪽 */
     public Optional<long[]> completeOcr(long jobId, UUID lease, boolean ok, String blocksJson, String errorCode, Integer ms) {
-        List<long[]> r = db.query("""
-                UPDATE rnw_doc_ocr_job SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?, finished_at = now(), lease_until = now()
-                 WHERE id = ? AND lease_token = ? AND status = 'RUNNING' RETURNING analysis_id, page""",
-                (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, ok ? "DONE" : "FAILED", ok ? blocksJson : null, errorCode, ms, jobId, lease);
-        r.forEach(x -> db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", ok ? "DONE" : "FAILED", x[0], (int) x[1]));
-        return r.stream().findFirst();
+        return tx.execute(st -> {
+            var run = db.query("SELECT analysis_id FROM rnw_doc_ocr_job WHERE id = ? AND lease_token = ? AND status = 'RUNNING'",
+                    (rs, i) -> rs.getLong(1), jobId, lease).stream().findFirst().flatMap(this::run);
+            if (run.isEmpty()) return Optional.empty();
+            boolean allowed = authorized(run.get(), true);
+            boolean accepted = ok && allowed;
+            String state = accepted ? "DONE" : "FAILED";
+            var saved = db.query("""
+                    UPDATE rnw_doc_ocr_job SET status = ?, blocks = ?::jsonb, error_code = ?, ms = ?, finished_at = now(), lease_until = now()
+                     WHERE id = ? AND lease_token = ? AND status = 'RUNNING' RETURNING analysis_id, page""",
+                    (rs, i) -> new long[]{rs.getLong(1), rs.getInt(2)}, state, accepted ? blocksJson : null,
+                    allowed ? errorCode : "DOCUMENT_ACCESS_REVOKED", ms, jobId, lease).stream().findFirst();
+            saved.ifPresent(x -> {
+                db.update("UPDATE rnw_doc_analysis_page SET ocr_state = ? WHERE analysis_id = ? AND page = ?", state, x[0], (int) x[1]);
+                if (!allowed) failPendingOcrChecksInTransaction(x[0], (int) x[1]);
+            });
+            return allowed ? saved : Optional.empty();
+        });
+    }
+
+    void saveOcrChecks(Run run, int page, OcrResult expected, Runnable save) {
+        tx.executeWithoutResult(st -> {
+            boolean allowed = authorized(run, true);
+            // 재큐잉·새 임대의 결과로 바뀌었으면 이전 원문으로 대조한 콜백은 저장하지 않는다.
+            var done = db.queryForList("""
+                    SELECT id FROM rnw_doc_ocr_job
+                     WHERE analysis_id = ? AND page = ? AND status = 'DONE'
+                       AND lease_token IS NOT DISTINCT FROM ? AND blocks = ?::jsonb FOR UPDATE
+                    """, Long.class, run.id(), page, expected.lease(), expected.blocks());
+            if (done.isEmpty()) return;
+            if (allowed) save.run();
+            else failPendingOcrChecksInTransaction(run.id(), page);
+        });
+    }
+
+    /** 실패한 OCR의 대기 후보만 실패로 바꾼다. 옛 콜백이 재큐잉·실행 중인 새 작업을 덮지 않게 작업 행을 잠근다. */
+    void failTerminalOcrChecks(long id, int page) {
+        tx.executeWithoutResult(st -> {
+            var failed = db.queryForList("SELECT id FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'FAILED' FOR UPDATE",
+                    Long.class, id, page);
+            if (failed.isEmpty()) return;
+            db.update("""
+                    UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                     WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'
+                       AND approved_at IS NULL AND dismissed_at IS NULL""", id, page);
+        });
+    }
+
+    void failPendingOcrChecks(long id, int page) {
+        tx.executeWithoutResult(st -> failPendingOcrChecksInTransaction(id, page));
+    }
+
+    /** completeOcr/saveOcrChecks가 이미 잠근 행은 같은 트랜잭션에서 정리한다. */
+    private void failPendingOcrChecksInTransaction(long id, int page) {
+        // 글자 인식 저장 뒤 원문 대조 전에 권한을 잃어도, 명시 재요청이 같은 OCR을 복구할 수 있게 남긴다.
+        int revoked = db.update("""
+                UPDATE rnw_doc_ocr_job j
+                   SET status = 'FAILED', error_code = 'DOCUMENT_ACCESS_REVOKED', blocks = NULL,
+                       lease_token = NULL, lease_until = NULL, finished_at = now()
+                 WHERE j.analysis_id = ? AND j.page = ? AND j.status = 'DONE'
+                   AND EXISTS (SELECT 1 FROM rnw_doc_analysis_candidate c
+                                WHERE c.analysis_id = j.analysis_id AND c.page = j.page
+                                  AND c.source = 'IMAGE' AND c.check_state = 'IMAGE_ONLY'
+                                  AND c.approved_at IS NULL AND c.dismissed_at IS NULL)
+                """, id, page);
+        if (revoked > 0) db.update("UPDATE rnw_doc_analysis_page SET ocr_state = 'FAILED' WHERE analysis_id = ? AND page = ?", id, page);
+        db.update("""
+                UPDATE rnw_doc_analysis_candidate SET check_state = 'OCR_FAILED'
+                 WHERE analysis_id = ? AND page = ? AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY'
+                   AND approved_at IS NULL AND dismissed_at IS NULL
+                   AND EXISTS (SELECT 1 FROM rnw_doc_ocr_job j
+                                WHERE j.analysis_id = rnw_doc_analysis_candidate.analysis_id
+                                  AND j.page = rnw_doc_analysis_candidate.page
+                                  AND j.status = 'FAILED' AND j.error_code = 'DOCUMENT_ACCESS_REVOKED')""", id, page);
     }
 
     /** 글자 인식은 끝났는데 그 쪽 그림 후보가 아직 '대조 전'인 쪽(대조할 때 분석 서비스가 잠시 꺼져 있었던 경우) */
@@ -429,14 +605,19 @@ public class DocAnalysisRepository {
     }
 
     public Optional<String> ocrBlocks(long id, int page) {
-        return db.query("SELECT blocks::text FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'DONE'",
-                (rs, i) -> rs.getString(1), id, page).stream().findFirst();
+        return ocrResult(id, page).map(OcrResult::blocks);
     }
 
-    public void updateCheck(long id, int ordinal, String checkState, String regions, String ocrReading, String reviewNotes) {
-        db.update("""
+    public Optional<OcrResult> ocrResult(long id, int page) {
+        return db.query("SELECT lease_token, blocks::text FROM rnw_doc_ocr_job WHERE analysis_id = ? AND page = ? AND status = 'DONE' AND blocks IS NOT NULL",
+                (rs, i) -> new OcrResult(rs.getObject(1, UUID.class), rs.getString(2)), id, page).stream().findFirst();
+    }
+
+    public int updateCheck(long id, int ordinal, String checkState, String regions, String ocrReading, String reviewNotes) {
+        return db.update("""
                 UPDATE rnw_doc_analysis_candidate SET check_state = ?, regions = coalesce(?::jsonb, regions), ocr_reading = ?,
-                       review_notes = coalesce(?::jsonb, review_notes) WHERE analysis_id = ? AND ordinal = ?""",
+                       review_notes = coalesce(?::jsonb, review_notes) WHERE analysis_id = ? AND ordinal = ?
+                       AND source = 'IMAGE' AND check_state = 'IMAGE_ONLY' AND approved_at IS NULL AND dismissed_at IS NULL""",
                 checkState, regions, ocrReading, reviewNotes, id, ordinal);
     }
 
@@ -446,7 +627,8 @@ public class DocAnalysisRepository {
         db.update("""
                 UPDATE rnw_doc_analysis_candidate SET quote = coalesce(?, quote), measurements = coalesce(?::jsonb, measurements),
                        ranges = coalesce(?::jsonb, ranges), period = ?, scope = ?, statement_kind = coalesce(?, statement_kind)
-                 WHERE analysis_id = ? AND ordinal = ?""", quote, measurements, ranges, period, scope, statementKind, id, ordinal);
+                 WHERE analysis_id = ? AND ordinal = ? AND check_state = 'OCR_MATCHED'
+                   AND approved_at IS NULL AND dismissed_at IS NULL""", quote, measurements, ranges, period, scope, statementKind, id, ordinal);
     }
 
     /** 항목 정의 원문(팀과 같이 요구자료 + 요약을 묶는다) */

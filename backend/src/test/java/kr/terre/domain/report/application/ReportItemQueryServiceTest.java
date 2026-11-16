@@ -2,6 +2,10 @@ package kr.terre.domain.report.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -56,7 +60,8 @@ class ReportItemQueryServiceTest {
 
 	@BeforeEach
 	void 시험에_쓰는_공시_기준은_있다() {
-        lenient().when(materialAccess.canReadUpload(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
+        lenient().when(materialAccess.canReadReportEvidence(any(), anyLong(), nullable(Long.class), anyLong(), anyLong(), any()))
+                .thenReturn(true);
 		// 대부분의 시험은 있는 기준(TNFD)을 조회한다. 없는 기준을 보는 시험만 따로 false 로 바꾼다(그 시험에 쓰지 않을 수도 있어 lenient)
 		lenient().when(frameworkService.exists("TNFD")).thenReturn(true);
 		lenient().when(frameworkService.find("TNFD"))
@@ -96,7 +101,7 @@ class ReportItemQueryServiceTest {
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장"), new SiteRef(20L, "B공장")));
 		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
-		lenient().when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+		lenient().when(materialAccess.canReadReportEvidence(eq(consultant), anyLong(), nullable(Long.class), anyLong(), eq(71L), any())).thenReturn(false);
 
 		var result = service.items(consultant, "TNFD", 3L, 20L, null);
 		assertThat(result).singleElement().satisfies(item -> {
@@ -118,7 +123,7 @@ class ReportItemQueryServiceTest {
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(10L, "A공장")));
 		if (!wholeOrg) when(siteAccess.belongsToOrg(10L, 3L)).thenReturn(true);
-		when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+		when(materialAccess.canReadReportEvidence(eq(consultant), anyLong(), nullable(Long.class), anyLong(), eq(71L), any())).thenReturn(false);
 		Long selected = wholeOrg ? null : 10L;
 
 		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, selected, null))
@@ -137,7 +142,7 @@ class ReportItemQueryServiceTest {
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(20L, "B공장")));
 		when(siteAccess.belongsToOrg(20L, 3L)).thenReturn(true);
-		when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+		when(materialAccess.canReadReportEvidence(eq(consultant), anyLong(), nullable(Long.class), anyLong(), eq(71L), any())).thenReturn(false);
 
 		assertThatThrownBy(() -> service.items(consultant, "TNFD", 3L, 20L, null))
 				.hasFieldOrPropertyWithValue("errorCode", ErrorCode.REPORT_PRIVATE_EVIDENCE);
@@ -154,7 +159,7 @@ class ReportItemQueryServiceTest {
 		when(evidenceReportQueryService.evidenceOf(3L, "TNFD")).thenReturn(List.of(deletedA, legacyB));
 		when(evidenceReportQueryService.explanationsOf(3L, "TNFD")).thenReturn(Map.of());
 		when(siteAccess.sitesOf(3L)).thenReturn(List.of(new SiteRef(20L, "B공장")));
-		lenient().when(materialAccess.canReadUpload(consultant, 71L)).thenReturn(false);
+		lenient().when(materialAccess.canReadReportEvidence(eq(consultant), anyLong(), nullable(Long.class), anyLong(), eq(71L), any())).thenReturn(false);
 
 		assertThat(service.items(consultant, "TNFD", 3L, null, null)).singleElement()
 				.satisfies(item -> assertThat(item.sites()).extracting(ReportItemQueryService.SiteView::siteId).containsExactly(20L));
