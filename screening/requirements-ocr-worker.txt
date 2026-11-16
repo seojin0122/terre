@@ -1,0 +1,3 @@
+# CPU worker only; the API image stays small and does not install Paddle.
+-r requirements-ocr.txt
+paddlepaddle==3.2.2

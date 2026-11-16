@@ -1,0 +1,43 @@
+# Kept in a separate project so normal app deployments (--remove-orphans) cannot remove it.
+# docker compose -f docker-compose.ocr.yml --env-file /home/ubuntu/app/.env --profile ocr up -d --build
+name: terre-ocr
+
+services:
+  ocr-worker:
+    profiles: ["ocr"]
+    image: ${OCR_WORKER_IMAGE:-terre/ocr-worker:local}
+    build:
+      context: ./screening
+      dockerfile: Dockerfile.ocr-worker
+    environment:
+      RENEWAL_OCR_BASE_URL: ${RENEWAL_OCR_BASE_URL:-https://k15c107.p.ssafy.io}
+      OCR_WORKER_TOKEN: ${OCR_WORKER_TOKEN:-}
+      OCR_DEVICE: cpu
+      OCR_CPU_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+      TZ: Asia/Seoul
+    # No app/DB/storage network or customer-file volume. The current lease authorizes each download.
+    volumes:
+      - ocr-models:/home/ocr/.paddlex
+    tmpfs:
+      - /tmp:size=768m,mode=1777
+    read_only: true
+    cpus: 1.5
+    mem_limit: 4g
+    shm_size: 256m
+    pids_limit: 256
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
+volumes:
+  ocr-models:

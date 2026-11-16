@@ -1,0 +1,37 @@
+# Separate pull worker. It receives only currently leased source files over HTTPS.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OCR_DEVICE=cpu \
+    OCR_CPU_THREADS=2 \
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True \
+    HOME=/home/ocr
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements-ocr.txt requirements-ocr-worker.txt ./
+RUN grep -v '^pytest' requirements.txt > /tmp/requirements.runtime.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.runtime.txt -r requirements-ocr-worker.txt \
+    && rm /tmp/requirements.runtime.txt
+
+COPY app ./app
+COPY renewal_ocr_worker.py ./
+
+RUN useradd --create-home --uid 10002 ocr \
+    && mkdir -p /home/ocr/.paddlex \
+    && chmod -R a+rX /app \
+    && chown -R ocr:ocr /home/ocr
+USER ocr
+
+# Prepare only public model weights, with no job token or customer file in the build.
+# Docker copies this initial cache into the separate named volume on its first start.
+RUN python -c "from app.renewal_docai.engine.pdf_ocr import paddle_engine; paddle_engine()"
+
+CMD ["python", "renewal_ocr_worker.py"]
