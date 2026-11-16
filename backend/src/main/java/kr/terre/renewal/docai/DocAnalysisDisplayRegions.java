@@ -29,7 +29,8 @@ final class DocAnalysisDisplayRegions {
         Map<Integer, List<DocAnalysisViews.CandidateView>> pages = new LinkedHashMap<>();
         for (var candidate : detail.candidates()) {
             if ("IMAGE".equals(candidate.source()) && ("OCR_MATCHED".equals(candidate.checkState())
-                    || "OCR_NUMBERS".equals(candidate.checkState()))) {
+                    || "OCR_NUMBERS".equals(candidate.checkState())
+                    || "OCR_MISMATCH".equals(candidate.checkState()))) {
                 pages.computeIfAbsent(candidate.page(), ignored -> new ArrayList<>()).add(candidate);
             }
         }

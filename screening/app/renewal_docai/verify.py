@@ -400,20 +400,21 @@ def regions_for_quote(quote: str, blocks: list[dict]) -> list[list[float]]:
 def display_regions(candidates: list[dict], blocks: list[dict]) -> list[dict]:
     """Re-project stored highlights only; never rejudge or modify past evidence.
 
-    Old results can contain paragraph-wide regions. Their saved check state stays
-    intact: NUMBERS only paints matched digits, and uncertain readings paint no
-    purportedly verified quotation area. This function calls no OCR/LLM service.
+    A review location may tolerate minor OCR edits independently of verification.
+    Saved check states/quotes/values/approvals are never changed. Columns and
+    duplicate matches are handled by the bounded page locator, reused here for
+    all candidates. This function calls no OCR/LLM service.
     """
+    from .quote_locator import QuoteLocator
+
+    locator = QuoteLocator(blocks)
     out = []
     for candidate in candidates:
         regions = []
         try:
             if candidate.get("source") == "IMAGE":
-                if candidate.get("checkState") == "OCR_MATCHED":
-                    regions = regions_for_quote(candidate.get("quote") or "", blocks)
-                elif candidate.get("checkState") == "OCR_NUMBERS":
-                    result = numbers_in_order(candidate.get("quote") or "", blocks)
-                    regions = result["regions"] if result["ok"] else []
+                if candidate.get("checkState") in {"OCR_MATCHED", "OCR_NUMBERS", "OCR_MISMATCH"}:
+                    regions = locator.locate(candidate.get("quote") or "")
         except (TypeError, ValueError, KeyError, AttributeError, IndexError):
             # A missing or malformed historical position never restores the old
             # oversized box or changes the evidence's saved verification state.

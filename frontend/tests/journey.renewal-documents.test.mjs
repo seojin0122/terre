@@ -627,6 +627,55 @@ test('숫자만 OCR과 일치한 후보는 컨설턴트가 승인할 수 없다'
   assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
 });
 
+for (const checkState of ['OCR_NUMBERS', 'OCR_MISMATCH']) {
+  test(`${checkState}의 문장 위치는 표시하되 완전 대조나 승인 가능으로 바꾸지 않는다`, async () => {
+    const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+    const regions = [[0.1, 0.2, 0.4, 0.23], [0.1, 0.24, 0.38, 0.27]];
+    h.reply('/analyses/401', {
+      brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 1, pagesFailed: 0 }),
+      candidates: [{ ordinal: 0, indicatorId: 10, page: 1, quote: '환경 관련 전략을 승인하고 주요 활동을 관리했습니다', statementKind: 'DOCUMENTED',
+        source: 'IMAGE', checkState, reviewNotes: [], measurements: [], ranges: [], regions, dismissed: false }],
+      indicators: [{ id: 10, name: '합성 지표', inputType: 'text', siteScoped: true }],
+      pages: [{ page: 1, kind: 'SCAN', ai: 'DONE', ocr: 'DONE' }], units: [],
+    });
+    await h.settle();
+    assert.match(text(h.tree), /비슷한 원문 위치를 표시했습니다\. 다른 글자가 있는지 확인하세요\./);
+    assert.match(text(h.tree), checkState === 'OCR_NUMBERS' ? /숫자는 글자 인식과 대조됨/ : /AI 와 글자 인식이 다르게 읽음/);
+    const boxes = nodes(h.tree).filter(n => n.type === 'span' && /^box(?: |$)/.test(n.props.className ?? ''));
+    assert.equal(boxes.length, 2);
+    assert.deepEqual(boxes.map(n => n.props.style), regions.map(r => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` })));
+    assert.ok(boxes.every(n => n.props['aria-hidden'] === 'true'));
+    assert.ok(!nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'));
+    assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+  });
+}
+
+for (const [checkState, sourceType, regions, boxesExpected] of [
+  ['OCR_MATCHED', 'IMAGE', [[0.1, 0.2, 0.4, 0.23]], 1],
+  ['TEXT_MATCHED', 'TEXT', [[0.1, 0.2, 0.4, 0.23]], 1],
+  ['OCR_NUMBERS', 'IMAGE', [], 0],
+  ['OCR_MISMATCH', 'IMAGE', [[0.4, 0.2, 0.1, 0.23], [0.1, 0.2, 1.1, 0.23]], 0],
+  ['OCR_FAILED', 'IMAGE', [[0.1, 0.2, 0.4, 0.23]], 0],
+  ['IMAGE_ONLY', 'IMAGE', [[0.1, 0.2, 0.4, 0.23]], 0],
+]) {
+  test(`${checkState}의 ${boxesExpected ? '완전 대조' : '없는·무효'} 위치에는 유사 위치 안내를 만들지 않는다`, async () => {
+    const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
+    h.reply('/analyses/401', {
+      brief: run({ materialId: 21, siteId: 7, siteName: site.name, title: '합성 문서', pagesDone: 1, pagesFailed: 0 }),
+      candidates: [{ ordinal: 0, indicatorId: 10, page: 1, quote: '환경 관련 전략을 승인했습니다', statementKind: 'DOCUMENTED',
+        source: sourceType, checkState, reviewNotes: [], measurements: [], ranges: [], regions, dismissed: false }],
+      indicators: [{ id: 10, name: '합성 지표', inputType: 'text', siteScoped: true }],
+      pages: [{ page: 1, kind: sourceType === 'IMAGE' ? 'SCAN' : 'TEXT', ai: 'DONE', ocr: 'DONE' }], units: [],
+    });
+    await h.settle();
+    assert.ok(!text(h.tree).includes('비슷한 원문 위치를 표시했습니다'));
+    const boxes = nodes(h.tree).filter(n => n.type === 'span' && /^box(?: |$)/.test(n.props.className ?? ''));
+    assert.equal(boxes.length, boxesExpected);
+    assert.equal(nodes(h.tree).some(n => n.type === 'button' && text(n) === '공시 근거 승인'), ['OCR_MATCHED', 'TEXT_MATCHED'].includes(checkState));
+    assert.equal(h.requests.filter(r => r.method === 'post').length, 0);
+  });
+}
+
 test('컨설턴트는 원문 후보를 확인한 뒤 승인하고 서버의 승인 상태를 다시 읽는다', async () => {
   const h = harness(components.DocAnalysis, {}, { id: '401', me: consultant });
   const c = { ordinal: 0, indicatorId: 10, page: 1, quote: '복원 조치를 실시했다', statementKind: 'DOCUMENTED',
