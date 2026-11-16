@@ -94,13 +94,16 @@ def test_historical_numeric_display_does_not_upgrade_or_mutate_evidence():
     assert candidate == original
     assert set(result) == {"ordinal", "regions"} and result["ordinal"] == 7
     assert len(result["regions"]) == 2
-    assert all(r[2] - r[0] < 0.12 for r in result["regions"])
+    # Display locates the quoted sentences, while the stored numeric-only
+    # verification status/approval remain exactly as they were.
+    assert all(abs(r[0] - .10) < 1e-9 and abs(r[2] - .45) < 1e-9 for r in result["regions"])
 
 
-def test_historical_mismatch_does_not_receive_a_verified_rectangle():
+def test_historical_mismatch_can_show_its_location_without_upgrading_verification():
     blocks = [block("정확하게 같은 원문 문장", 0.1, 0.2, 0.4, 0.22)]
     candidate = {"ordinal": 8, "source": "IMAGE", "checkState": "OCR_MISMATCH", "quote": "정확하게 같은 원문 문장"}
-    assert verify.display_regions([candidate], blocks) == [{"ordinal": 8, "regions": []}]
+    assert verify.display_regions([candidate], blocks) == [{"ordinal": 8, "regions": [[.1, .2, .4, .22]]}]
+    assert candidate["checkState"] == "OCR_MISMATCH"
 
 
 def test_historical_display_handles_missing_or_damaged_positions():
@@ -125,7 +128,7 @@ def test_display_route_does_not_run_analysis_or_rejudge_history(monkeypatch):
                "blocks": [block("기존 인용", 0.1, 0.2, 0.4, 0.22)]}
     response = TestClient(app).post("/renewal-doc/ocr-check", json=payload)
     assert response.status_code == 200
-    assert response.json() == {"results": [{"ordinal": 8, "regions": []}]}
+    assert response.json() == {"results": [{"ordinal": 8, "regions": [[.1, .2, .4, .22]]}]}
 
 
 def test_existing_check_route_still_uses_verification_by_default(monkeypatch):

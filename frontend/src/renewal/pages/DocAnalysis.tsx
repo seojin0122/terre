@@ -232,21 +232,28 @@ function Board({ d, reload, onLeave }: { d: Detail; reload: () => void; onLeave:
 const dotOf = (c: CandidateView) => (c.checkState === 'OCR_MISMATCH' || c.checkState === 'OCR_FAILED' ? 'warn' : c.checkState === 'IMAGE_ONLY' ? 'wait' : 'ok');
 
 function PageView({ runId, c }: { runId: number; c: CandidateView }) {
+  const regions = c.source === 'IMAGE' && !['OCR_MATCHED', 'OCR_NUMBERS', 'OCR_MISMATCH'].includes(c.checkState)
+    ? [] : previewBoxes(c.regions);
+  const approximate = c.source === 'IMAGE' && ['OCR_NUMBERS', 'OCR_MISMATCH'].includes(c.checkState) && regions.length > 0;
   return (
     <section className="da-page">
       <div className="da-page-h"><b>{c.page}쪽 원문</b><small>{CHECK_TEXT[c.checkState]}</small></div>
-      <SourcePreview src={docai.pageUrl(runId, c.page)} alt={`원문 ${c.page}쪽`} regions={c.regions} warn={c.checkState === 'OCR_MISMATCH'} />
+      {approximate && <p className="muted">비슷한 원문 위치를 표시했습니다. 다른 글자가 있는지 확인하세요.</p>}
+      <SourcePreview src={docai.pageUrl(runId, c.page)} alt={`원문 ${c.page}쪽`} regions={regions} warn={c.checkState === 'OCR_MISMATCH'} />
     </section>
   );
 }
 
+const previewBoxes = (regions: Box[]) => regions.filter(r => Array.isArray(r) && r.length === 4
+  && r[0] < r[2] && r[1] < r[3] && r.every(v => Number.isFinite(v) && v >= 0 && v <= 1));
+
 function SourcePreview({ src, alt, regions, warn }: { src: string; alt: string; regions: Box[]; warn?: boolean }) {
   const [broken, setBroken] = useState(false);
-  const boxes = regions.filter(r => Array.isArray(r) && r.length === 4 && r[0] < r[2] && r[1] < r[3] && r.every(v => v >= 0 && v <= 1));
+  const boxes = previewBoxes(regions);
   if (broken) return <div className="da-page-err">원본 미리보기를 불러오지 못했어요.</div>;
   return <div className="da-page-img">
     <img src={src} alt={alt} onError={() => setBroken(true)} />
-    {boxes.map((r, i) => <span key={i} className={`box ${warn ? 'warn' : ''}`}
+    {boxes.map((r, i) => <span key={i} aria-hidden="true" className={`box ${warn ? 'warn' : ''}`}
       style={{ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` }} />)}
   </div>;
 }

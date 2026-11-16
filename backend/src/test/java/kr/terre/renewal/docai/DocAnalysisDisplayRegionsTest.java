@@ -49,12 +49,13 @@ class DocAnalysisDisplayRegionsTest {
         }, body -> {
             requests.incrementAndGet();
             assertEquals(true, body.get("displayOnly"));
-            assertEquals(2, ((List<?>) body.get("candidates")).size());
+            assertEquals(3, ((List<?>) body.get("candidates")).size());
             assertFalse(body.containsKey("filePath"));
             return json.readTree("""
                     {"results":[
                       {"ordinal":0,"regions":[[0.2,0.2,0.23,0.22]],"quote":"바꾸면 안 됨","checkState":"OCR_MATCHED"},
                       {"ordinal":1,"regions":[[0.1,0.2,0.4,0.22]]},
+                      {"ordinal":3,"regions":[[0.1,0.2,0.39,0.22]],"quote":"변경 금지","checkState":"OCR_MATCHED"},
                       {"ordinal":999,"regions":[[0.1,0.2,0.9,0.8]]}
                     ]}
                     """);
@@ -67,7 +68,8 @@ class DocAnalysisDisplayRegionsTest {
         }
         assertEquals(json.readTree("[[0.2,0.2,0.23,0.22]]"), result.candidates().get(0).regions());
         assertSame(original.candidates().get(2), result.candidates().get(2));
-        assertTrue(result.candidates().get(3).regions().isEmpty());
+        assertEquals(json.readTree("[[0.1,0.2,0.39,0.22]]"), result.candidates().get(3).regions());
+        assertEquals("OCR_MISMATCH", result.candidates().get(3).checkState());
         assertSame(original.usage(), result.usage());
         assertEquals(original.analyzerVersion(), result.analyzerVersion());
     }
