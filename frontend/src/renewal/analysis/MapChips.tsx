@@ -27,6 +27,9 @@ export function MapChips() {
         <Icon name="layers" size={16} />레이어<small>{onCount}/{app.mapLayers.length}</small><Icon name="chevron" size={14} /></button>
       <MapLayersAll on={onCount} total={app.mapLayers.length} disabled={app.mapLayersLoading || app.mapLayersError !== null} onChange={app.setAllKinds} />
       {toggle('relief', '고도', { background: 'linear-gradient(135deg,#6f7f73,#e8ecf2)' })}
+      <button className={`chip-tg ${app.layers.satellite ? '' : 'off'}`} aria-pressed={app.layers.satellite} aria-busy={app.satelliteBusy}
+        disabled={app.satelliteBusy} onClick={() => app.setSatellite(!app.layers.satellite)}>
+        <i style={{ background: 'linear-gradient(135deg,#35523a,#8c7b55)' }} />{T.satellite}</button>
       {toggle('rings', `반경 ${RADII_KM.join(' · ')} km`, { border: '1.5px dashed #1a73e8', borderRadius: '50%' })}
       {open && <div className="layer-pop" role="dialog" aria-label="지도 레이어">
         <div className="lp-h"><b>지도 레이어</b><small>지도에 표시하는 색상</small></div>
@@ -43,6 +46,7 @@ export function MapChips() {
           : app.mapLayersError ? <p className="note" role="alert">{T.failed} <button type="button" className="linkbtn" onClick={() => app.retryMapLayers()}>{T.retry}</button></p>
           : !app.mapLayers.length && <p className="note">{T.empty}</p>}
         {app.layers.relief && <p className="note">지형의 높낮이를 음영으로 표시합니다. 출처: Copernicus DEM.</p>}
+        {app.layers.satellite && <p className="note">{T.satelliteNote}</p>}
       </div>}
     </div>
   );

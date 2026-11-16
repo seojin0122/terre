@@ -34,6 +34,13 @@ export const MAX_BOUNDS: [[number, number], [number, number]] = [[120.5, 31], [1
 export const mapTileUrl = (layer: 'protected' | 'sgg' | 'emd' | 'dem', origin = location.origin, revision?: string) =>
   `${origin}/api/v1/tiles/${layer}/{z}/{x}/{y}.${layer === 'dem' ? 'png' : 'mvt'}${revision ? `?v=${encodeURIComponent(revision)}` : ''}`;
 
+/** 위성지도 배경. 서버가 브이월드 영상을 그때그때 받아 넘긴다(로그인한 사용자만, 서버에 저장하지 않음) */
+export const basemapTileUrl = (layer: 'satellite' | 'hybrid', origin = location.origin) =>
+  `${origin}/api/v1/tiles/basemap/${layer}/{z}/{x}/{y}`;
+export const SATELLITE_ATTRIBUTION = '위성 영상: 국토교통부(브이월드 제공)';
+/** 브이월드 영상은 국내만 있다. 이 범위 밖과 6단계보다 먼 확대에서는 요청하지 않고 아래 일반지도가 보인다 */
+export const SATELLITE_BOUNDS: [number, number, number, number] = [124.0, 32.8, 132.0, 39.0];
+
 export function baseStyle(): StyleSpecification {
   const origin = location.origin;
   return {

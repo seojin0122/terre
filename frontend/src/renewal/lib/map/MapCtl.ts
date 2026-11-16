@@ -2,15 +2,17 @@
 // React 바깥(명령형)에서 다루는 편이 지도 라이브러리와 잘 맞아서 클래스로 감쌌다.
 // 레이어(기능명세 7행): 행정경계 · 고도(음영기복), 그리고 기본 데이터로 넣은 보호지역 · 사업장 반경.
 
-import { AttributionControl, Map as MlMap, Marker, Popup, type GeoJSONSource, type MapLayerMouseEvent, type PointLike, type VectorTileSource } from 'maplibre-gl';
+import { AttributionControl, Map as MlMap, Marker, Popup, type GeoJSONSource, type MapLayerMouseEvent, type PointLike, type RasterTileSource, type VectorTileSource } from 'maplibre-gl';
 import type { MapLayer, MapLayers, RegionDetail, Site } from '../api';
 import { GROUP_COLOR, siteTone, TONE_NAME } from '../format';
 import { circle, off } from './geo';
 import { regionLabelOffset } from './labelPlacement';
-import { addLayers, baseStyle, colorOf, demSource, EMPTY, KOREA_BOUNDS, mapTileUrl, MAX_BOUNDS } from './style';
+import { addLayers, baseStyle, basemapTileUrl, colorOf, demSource, EMPTY, KOREA_BOUNDS, mapTileUrl, MAX_BOUNDS, SATELLITE_ATTRIBUTION,
+  SATELLITE_BOUNDS } from './style';
 
 /** 켜고 끄는 레이어. kinds 는 레이어 설정의 보호지역 레이어(코드 → 켜짐), 없으면 그 레이어의 '처음에 켜기' */
-export interface Layers { admin: boolean; relief: boolean; rings: boolean; kinds: Record<string, boolean> }
+/** satellite: 일반지도 위에 위성 영상과 지명을 깐다(끄면 일반지도) */
+export interface Layers { admin: boolean; relief: boolean; rings: boolean; satellite: boolean; kinds: Record<string, boolean> }
 // 분석 반경(km). 서버 설정(/meta 의 analysis.radiiKm)을 받아 바꾼다
 export let RADII_KM: number[] = [1, 5, 10];
 export const setRadiiKm = (r: number[]) => { if (r.length) RADII_KM = r; };
@@ -19,6 +21,8 @@ export interface MapHandlers {
   /** 읍면동을 누름. additive 면 여러 곳 고르기(Shift 또는 여러 곳 고르기 켬) */
   onRegionClick?: (code: string, additive: boolean) => void;
   onSiteClick?: (id: number) => void;
+  /** 위성지도 타일이 로그인 만료(401)로 거절됨. 화면이 세션을 갱신한 뒤 reloadSatellite 를 부른다 */
+  onBasemapAuth?: () => void;
 }
 
 export class MapCtl {
@@ -46,7 +50,7 @@ export class MapCtl {
   private pendingCam: (() => void) | null = null;
   /** 그 명령 뒤에 받은 패널 접기 · 펼치기 이동의 합(준비되면 맞춤이 끝난 뒤에 더한다) */
   private pendingPan = 0;
-  private layers: Layers = { admin: true, relief: true, rings: true, kinds: {} };
+  private layers: Layers = { admin: true, relief: true, rings: true, satellite: false, kinds: {} };
   /** 반경 원을 퍼뜨린 사업장(같은 사업장을 다시 그릴 때는 퍼뜨리지 않는다) · 퍼지는 중인 애니메이션 */
   private ringFor: number | null = null;
   private ringAnim = 0;
@@ -70,6 +74,7 @@ export class MapCtl {
     // 요약 패널이 오른쪽(기능명세 8행)이라 지도 출처 표시는 왼쪽 아래에 둔다.
     // OSM 타일 정책상 출처를 접는 단추 뒤에 숨기지 않고 늘 펼쳐 둔다
     this.map.addControl(new AttributionControl({ compact: false }), 'bottom-left');
+    this.map.on('error', e => this.onMapError(e as unknown as { sourceId?: string; error?: { status?: number } }));
     // 출처 줄은 화면 폭에 따라 1~6줄이 된다. 높이를 CSS 변수로 알려 왼쪽 아래 범례가 그 위에 놓이게 한다
     const attrib = container.querySelector('.maplibregl-ctrl-attrib');
     if (attrib) this.attribObs.observe(attrib);
@@ -221,6 +226,9 @@ export class MapCtl {
     this.ringMks.forEach(mk => { mk.getElement().style.display = L.rings ? '' : 'none'; });
     if (L.relief) this.ensureRelief();
     this.setVis('hill', L.relief);
+    if (L.satellite) this.ensureSatellite();
+    this.setVis('sat', L.satellite);
+    this.setVis('sat-label', L.satellite);
     if (this.regionMk) { if (L.admin && this.regionMk.getElement().textContent) this.regionMk.addTo(this.map); else this.regionMk.remove(); }
     this.placeRegionLabel();
   }
@@ -237,8 +245,36 @@ export class MapCtl {
   private ensureRelief() {
     if (this.map.getSource('dem-hs')) return;
     this.map.addSource('dem-hs', demSource());
+    // 위성지도를 켜 두었으면 음영은 위성 영상 위, 지명 아래에 둔다
     this.map.addLayer({ id: 'hill', type: 'hillshade', source: 'dem-hs', paint: {
-      'hillshade-shadow-color': '#6f7f73', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#9aa89c', 'hillshade-exaggeration': 0.16 } }, 'pa-fill');
+      'hillshade-shadow-color': '#6f7f73', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#9aa89c', 'hillshade-exaggeration': 0.16 } },
+      this.map.getLayer('sat-label') ? 'sat-label' : 'pa-fill');
+  }
+
+  /** 위성 타일 한두 장이 실패해도 아래 일반지도가 그대로 보이므로 따로 알리지 않는다(로그인 만료만 화면에 넘긴다). 다른 오류는 그대로 남긴다 */
+  private onMapError(e: { sourceId?: string; error?: { status?: number } }) {
+    if (e.sourceId === 'sat' || e.sourceId === 'sat-label') {
+      if (e.error?.status === 401) this.handlers.onBasemapAuth?.();
+      return;
+    }
+    console.error(e.error ?? e);
+  }
+
+  /** 위성지도: 일반지도 위에 위성 영상과 지명 겹침을 깐다. 처음 켤 때만 소스를 더해, 켜기 전에는 요청하지 않는다 */
+  private ensureSatellite() {
+    if (this.map.getSource('sat')) return;
+    const raster = (layer: 'satellite' | 'hybrid') => ({ type: 'raster' as const, tiles: [basemapTileUrl(layer)], tileSize: 256,
+      minzoom: 6, maxzoom: 18, bounds: SATELLITE_BOUNDS });
+    this.map.addSource('sat', { ...raster('satellite'), attribution: SATELLITE_ATTRIBUTION });
+    this.map.addSource('sat-label', raster('hybrid'));
+    this.map.addLayer({ id: 'sat', type: 'raster', source: 'sat' }, this.map.getLayer('hill') ? 'hill' : 'pa-fill');
+    this.map.addLayer({ id: 'sat-label', type: 'raster', source: 'sat-label' }, 'pa-fill');
+  }
+
+  /** 세션을 갱신한 뒤 위성 타일을 다시 받는다(로그인 만료로 비었던 칸을 채운다) */
+  reloadSatellite() {
+    (this.map.getSource('sat') as RasterTileSource | undefined)?.setTiles([basemapTileUrl('satellite')]);
+    (this.map.getSource('sat-label') as RasterTileSource | undefined)?.setTiles([basemapTileUrl('hybrid')]);
   }
 
   /**
