@@ -57,7 +57,7 @@ public class RegionService {
         var elevation=ElevationSummary.combine(elevationRows,rows.size(),geometry.overlapping());
         var elevationStatus=ElevationSummary.status(elevationRows,rows.size(),geometry.overlapping());
 
-        // 4) 보호지역 목록과 합계를 구한다. 미리 계산(V35)이 최신이면 읍면동 값을 더하고, 아니면 공간 교차로 계산한다.
+        // 4) 보호지역 목록과 합계를 구한다. 미리 계산(V37)이 최신이면 읍면동 값을 더하고, 아니면 공간 교차로 계산한다.
         //    고른 지역끼리 겹치면 읍면동 값을 더할 때 겹친 곳을 두 번 세므로 공간 교차로 계산한다.
         var protectedAreas=repository.protectedAreas(codes,geometry.overlapping());
 

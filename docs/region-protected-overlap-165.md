@@ -201,8 +201,8 @@ flowchart LR
 > | 순서 | 부르는 것 | 하는 일 |
 > | --- | --- | --- |
 > | 1 | `scripts/load_data.py` 의 `main()` | 보호지역(`parks3km`, `vworld`)이나 행정경계(`regions`)를 넣은 뒤 아래 함수를 부른다 |
-> | 2 | `SELECT refresh_protected_area_display()` | 지도용 보호지역 자료를 준비하고, 이어서 3번을 부른다 (V35 에서 바꿈) |
-> | 3 | `rebuild_protected_area_region_overlap()` | 읍면동마다 공간 교차를 계산해 두 표를 새로 채운다 (V35 에서 새로 만듦) |
+> | 2 | `SELECT refresh_protected_area_display()` | 지도용 보호지역 자료를 준비하고, 이어서 3번을 부른다 (V37 에서 바꿈) |
+> | 3 | `rebuild_protected_area_region_overlap()` | 읍면동마다 공간 교차를 계산해 두 표를 새로 채운다 (V37 에서 새로 만듦) |
 > | → | 표 `protected_area_region_overlap` | 읍면동 × 보호지역 그룹 → 겹친 면적 |
 > | → | 표 `protected_area_region_total` | 지역 → 지역 면적, 보호지역 합친 면적 |
 >
@@ -307,7 +307,7 @@ flowchart TD
 > | 언제 | 무엇이 | 어느 번호를 올리나 |
 > | --- | --- | --- |
 > | 보호지역 자료가 바뀜 | 트리거 `invalidate_protected_area_display()` (V18) | `generation` |
-> | 행정경계 자료가 바뀜 | 트리거 `invalidate_protected_area_regions()` (V35 새로 만듦) | `region_generation` |
+> | 행정경계 자료가 바뀜 | 트리거 `invalidate_protected_area_regions()` (V37 새로 만듦) | `region_generation` |
 > | 표를 다 채움 | `refresh_protected_area_display()` | 그때의 두 번호를 `overlap_generation`, `overlap_region_generation` 에 적는다 |
 >
 > `IS_PREPARED` 는 `generation = overlap_generation` 이고 `region_generation = overlap_region_generation` 일 때만 참이다.
@@ -446,6 +446,6 @@ flowchart TD
 | --- | --- |
 | `RegionController`, `RegionService` | `backend/.../domain/region/presentation`, `application` |
 | `protectedAreas()`, `preparedSummary()`, SQL 상수들 | `backend/.../region/infrastructure/repository/JdbcRegionRepository.java` |
-| `refresh_protected_area_display()`, `rebuild_protected_area_region_overlap()`, `invalidate_protected_area_regions()` | `backend/src/main/resources/db/migration/V35__prepare_protected_area_region_overlap.sql` |
+| `refresh_protected_area_display()`, `rebuild_protected_area_region_overlap()`, `invalidate_protected_area_regions()` | `backend/src/main/resources/db/migration/V37__prepare_protected_area_region_overlap.sql` |
 | `invalidate_protected_area_display()` | `V18` 마이그레이션 |
 | `main()` (적재 후 준비 호출) | `scripts/load_data.py` |

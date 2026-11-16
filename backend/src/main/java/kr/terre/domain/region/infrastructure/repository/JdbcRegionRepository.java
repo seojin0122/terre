@@ -93,7 +93,7 @@ public class JdbcRegionRepository implements RegionRepository {
             FROM unnest(?::bytea[]) shape
             """;
 
-    // 미리 계산한 길(V35). 적재할 때 refresh_protected_area_display() 가 읍면동마다 그룹별 겹친 면적과 합계를 저장해 둔다.
+    // 미리 계산한 길(V37). 적재할 때 refresh_protected_area_display() 가 읍면동마다 그룹별 겹친 면적과 합계를 저장해 둔다.
     // 미리 계산이 최신이고 고른 지역을 읍면동 값으로 나눠 더할 수 있으면, 위의 2~5단계 대신 아래 행만 더해 답한다.
     //
     //   준비 1단계 IS_PREPARED           "미리 계산을 쓸 수 있나"   → 세대가 최신이고 고른 지역이 모두 합계 표에 있나
@@ -103,7 +103,7 @@ public class JdbcRegionRepository implements RegionRepository {
 
     /**
      * 준비 1단계. 보호지역 · 행정경계가 미리 계산한 뒤로 바뀌지 않았고, 고른 지역이 모두 합계 표에 있는가.
-     * 합계 표에는 읍면동과, 자식 경계가 빈틈 · 겹침 없이 나누는 상위 지역만 있다(V35).
+     * 합계 표에는 읍면동과, 자식 경계가 빈틈 · 겹침 없이 나누는 상위 지역만 있다(V37).
      */
     private static final String IS_PREPARED = """
             SELECT s.generation = s.built_generation
