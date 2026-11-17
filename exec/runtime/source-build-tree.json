@@ -1,6 +1,6 @@
 {
-  "sourceCommit": "89a6e35d52e649384da591b9723efb87d2620fd3",
-  "gitTree": "ff0efdb9dd405d89c53843c165ec58b3973896e2",
+  "sourceCommit": "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715",
+  "gitTree": "3a4d19a336daf3946af07cb51cf47b03afdfe0dc",
   "algorithm": "git-blob-sha1",
   "scope": [
     "backend",
@@ -475,7 +475,7 @@
     "backend/src/main/java/kr/terre/domain/region/README.md": "52f9fe9d1c72fbdb32541031f9f24efcbfd956b8",
     "backend/src/main/java/kr/terre/domain/region/application/RegionReference.java": "189ce35f9c00211ed0ff38c3f5fea78c7eb3c4cd",
     "backend/src/main/java/kr/terre/domain/region/application/RegionReferenceService.java": "45378f312ce5f075e0b3b359aba41b1df16f7725",
-    "backend/src/main/java/kr/terre/domain/region/application/RegionService.java": "bdb99ccab0c67bfb34a87416bfbe1735d425c9a0",
+    "backend/src/main/java/kr/terre/domain/region/application/RegionService.java": "4e9e0e7befc0cfebaca6eec275b1f1f1e55e704d",
     "backend/src/main/java/kr/terre/domain/region/application/RegionSummary.java": "2f6cdc8abab5e609f38354043c64aa82fe542608",
     "backend/src/main/java/kr/terre/domain/region/application/package-info.java": "17361037023e2f8f90b06a184e8b80449766533c",
     "backend/src/main/java/kr/terre/domain/region/diagrams/diagram-01-f974bd82.svg": "7491713a76029d42d75ea59f1a9d16d13aff67f0",
@@ -487,7 +487,7 @@
     "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/AdminRegionJpaRepository.java": "b74b99a633d3a157b07bd7be055d88f32dad9718",
     "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/CoastlineJpaRepository.java": "9bba4615d96693c2bc1c3e99f23185970474ca4f",
     "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/JdbcRegionReferenceRepository.java": "3e9b01e4ae05c3da3cc467be76ba3cb672b77b52",
-    "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/JdbcRegionRepository.java": "928820c2e05df3ff76c9e756f040716152ed2d53",
+    "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/JdbcRegionRepository.java": "7cc9b258f123597bd4a8ac00fbf07f586fc19eed",
     "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/JpaRegionElevationRepository.java": "88037bb4d15887e48dc88d455547f2f45c5ead0d",
     "backend/src/main/java/kr/terre/domain/region/infrastructure/repository/RegionElevationJpaRepository.java": "3a573fb38669e83eeb28455199d959eff3eaa1d0",
     "backend/src/main/java/kr/terre/domain/region/model/ElevationSummary.java": "d591695f18480020ddbaa18165f5a2a263a0b41d",

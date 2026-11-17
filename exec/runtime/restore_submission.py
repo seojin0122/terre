@@ -24,7 +24,7 @@ from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 EXEC_DIR = HERE.parent
-SOURCE_COMMIT = "89a6e35d52e649384da591b9723efb87d2620fd3"
+SOURCE_COMMIT = "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715"
 DATABASE = "terre_submission_20261117"
 DEMO_ROLES = {
     "admin@demo.terre.test": "ADMIN",

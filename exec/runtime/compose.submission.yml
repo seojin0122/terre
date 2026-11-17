@@ -73,7 +73,7 @@ services:
 
   backend:
     profiles: ["app"]
-    image: ${TERRE_IMAGE_PREFIX:-terre-submission89}/backend:${TERRE_SOURCE_TAG:-89a6e35d}
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/backend:${TERRE_SOURCE_TAG:-ed1a4d38}
     build:
       context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/backend
     environment:
@@ -131,7 +131,7 @@ services:
 
   screening:
     profiles: ["app"]
-    image: ${TERRE_IMAGE_PREFIX:-terre-submission89}/screening:${TERRE_SOURCE_TAG:-89a6e35d}
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/screening:${TERRE_SOURCE_TAG:-ed1a4d38}
     build:
       context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/screening
     environment:
@@ -150,7 +150,7 @@ services:
 
   web:
     profiles: ["app"]
-    image: ${TERRE_IMAGE_PREFIX:-terre-submission89}/web:${TERRE_SOURCE_TAG:-89a6e35d}
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/web:${TERRE_SOURCE_TAG:-ed1a4d38}
     build:
       context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/frontend
     ports:

@@ -1,0 +1,507 @@
+{
+  "passed": true,
+  "latestDevelop": "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715",
+  "previousAppReference": "89a6e35d52e649384da591b9723efb87d2620fd3",
+  "changeScope": "Region summary fixed constant inlining and comments; schema/API unchanged. New source images built and dump restored into new v3 resources.",
+  "restore": {
+    "atUtc": "2026-11-17T08:21:13.307478+00:00",
+    "project": "terre-restore-20261117-v3",
+    "sourceCommit": "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715",
+    "dumpSha256": "92e381a18794719cd1f0ba434b9c7cc39f7b348e65aea44dd0dee088f188b097",
+    "metadata": {
+      "database": "terre_submission_20261117",
+      "members": 3,
+      "organizations": 1,
+      "sites": 2,
+      "roles": {
+        "CORP": 1,
+        "CONSULTANT": 1,
+        "ADMIN": 1
+      },
+      "flywayVersion": 37
+    },
+    "http": {
+      "login": 200,
+      "anonymousMe": 401
+    },
+    "origin": "http://127.0.0.1:8491",
+    "demoPasswordHashesReset": 3,
+    "externalAiEnabled": false,
+    "satelliteEnabled": false,
+    "ocrEnabled": false,
+    "productionConnected": false
+  },
+  "httpChecks": [
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 401,
+      "expected": 401,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/users",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/orgs",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/customers",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/users",
+      "status": 403,
+      "expected": 403,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/layers",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions?q=%EB%B6%81%EB%B6%80",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions/9999900001",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions/9999900002",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/1/assessments/latest",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/assessments/3/actions",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/1/nearby",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/2/assessments/latest",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/assessments/4/actions",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/2/nearby",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/1/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/2/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&scopeSiteId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/3",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/3",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/3/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/4",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/4",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/4/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&scopeSiteId=2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/5",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/5",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/5/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/renewal/reports/exports",
+      "status": 202,
+      "expected": 202,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/6",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/6",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/exports/6/file",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites?orgId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&orgId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/reference-status",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/999999",
+      "status": 404,
+      "expected": 404,
+      "ok": true
+    }
+  ],
+  "exportFiles": [
+    {
+      "file": "restored-1.pdf",
+      "bytes": 109327,
+      "sha256": "f02fe9edf2d1d170bacc7cf1586b17eb88fb136f3af9cf5c26584d34e8f258ff",
+      "pages": 6,
+      "readable": true,
+      "company": true
+    },
+    {
+      "file": "restored-1.xlsx",
+      "bytes": 10110,
+      "sha256": "fa48a994514766ea7b840f33b5adfd4a155889166a49323ce532967ba1776407",
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    },
+    {
+      "file": "restored-2.pdf",
+      "bytes": 109000,
+      "sha256": "8cd9e3a10c1dbed7d8407d442a6748e41ef80691dbf3d974c921f0d0c8d9998e",
+      "pages": 6,
+      "readable": true,
+      "company": true
+    },
+    {
+      "file": "restored-2.xlsx",
+      "bytes": 10097,
+      "sha256": "a7cebca7b23f4906d63c2a7d00dd554614e61fbf5e956ef6f6bd617a18fddcc8",
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    },
+    {
+      "file": "restored-all.pdf",
+      "bytes": 116684,
+      "sha256": "7255f78b6217ecd021119769237f5b24b5a7aa29a8c8be5c86904e8dc03a4abd",
+      "pages": 10,
+      "readable": true,
+      "company": true
+    },
+    {
+      "file": "restored-all.xlsx",
+      "bytes": 11575,
+      "sha256": "f2d74ad7359e40212c8a544f2284602ea7828eb674b42e601ee5a3b5307cb28f",
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    }
+  ],
+  "comparison": {
+    "tables": 71,
+    "identicalExcludingMemberPasswordHash": 70,
+    "different": [
+      "report_snapshot"
+    ],
+    "differenceExplanation": "Only six report snapshots newly generated by export tests; source has zero.",
+    "applicationDataMutationsInExistingEnvironment": 0
+  },
+  "scope": "Latest develop local rebuild/isolated restore/API/export verification. Initial browser screenshots remain from 89a6e35d; frontend source is unchanged."
+}

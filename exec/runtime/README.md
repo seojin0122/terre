@@ -10,12 +10,12 @@
 | `Restore-Submission.ps1` | Windows PowerShell 5.1+/PowerShell 7 실행 진입점 |
 | `restore-submission.sh` | Linux Bash 실행 진입점 |
 | `restore_submission.py` | Python 3.12 표준 라이브러리 공통 검사·복원·기동 실행기 |
-| `source-build-tree.json` | 소스 `89a6e35d`의 앱 빌드 파일 1,512개 Git blob 지문. 저장소의 공개 예시만 포함하며 실제 환경파일은 허용하지 않음 |
+| `source-build-tree.json` | 소스 `ed1a4d38`의 앱 빌드 파일 1,512개 Git blob 지문. 저장소의 공개 예시만 포함하며 실제 환경파일은 허용하지 않음 |
 
 ## 준비물
 
 1. Python 3.12, 로컬 Docker Engine/Compose. 기본 이미지가 없으면 Docker Hub와 패키지 저장소에 연결할 수 있어야 한다.
-2. 이 `exec/`를 포함한 제출 버전의 깨끗한 clone. 앱 빌드 파일이 `89a6e35d52e649384da591b9723efb87d2620fd3`과 같아야 한다. 해당 앱 SHA의 archive를 쓰는 경우 이 `exec/`는 별도로 보관한다.
+2. 이 `exec/`를 포함한 제출 버전의 깨끗한 clone. 앱 빌드 파일이 `ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715`과 같아야 한다. 해당 앱 SHA의 archive를 쓰는 경우 이 `exec/`는 별도로 보관한다.
 3. `exec/db/terre_submission_20261117.dump`와 같은 디렉터리의 `SHA256SUMS`.
 4. **exec와 소스 디렉터리 밖**에 만든 새 환경파일. 운영 환경파일은 사용하지 않는다.
 5. 쓰지 않는 프로젝트명·네 포트. 프로젝트명은 `terre-submit-` 또는 `terre-restore-`로 시작한다.
@@ -26,8 +26,8 @@
 
 ```dotenv
 TERRE_SOURCE_DIR=C:/Terre/S15P31C107
-TERRE_IMAGE_PREFIX=terre-submission89
-TERRE_SOURCE_TAG=89a6e35d
+TERRE_IMAGE_PREFIX=terre-submission
+TERRE_SOURCE_TAG=ed1a4d38
 POSTGRES_DB=terre_submission_20261117
 POSTGRES_USER=<교육용 DB 사용자>
 POSTGRES_PASSWORD=<교육용 DB 비밀번호>
