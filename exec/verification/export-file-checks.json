@@ -1,0 +1,59 @@
+{
+  "passed": true,
+  "files": [
+    {
+      "file": "restored-1.xlsx",
+      "bytes": 10109,
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    },
+    {
+      "file": "restored-2.xlsx",
+      "bytes": 10096,
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    },
+    {
+      "file": "restored-all.xlsx",
+      "bytes": 11576,
+      "sheets": [
+        "요약",
+        "근거항목별 근거",
+        "사업장 진단",
+        "출처"
+      ],
+      "scope_content_checked": true
+    },
+    {
+      "file": "restored-1.pdf",
+      "bytes": 109330,
+      "pages": 6,
+      "company": true,
+      "readable": true
+    },
+    {
+      "file": "restored-2.pdf",
+      "bytes": 109000,
+      "pages": 6,
+      "company": true,
+      "readable": true
+    },
+    {
+      "file": "restored-all.pdf",
+      "bytes": 116686,
+      "pages": 10,
+      "company": true,
+      "readable": true
+    }
+  ]
+}

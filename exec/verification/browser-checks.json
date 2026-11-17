@@ -1,0 +1,19 @@
+{
+  "corpLogin": true,
+  "map": true,
+  "diagnosis": true,
+  "actionAndPreparation": true,
+  "reportOrganization": "5/6 (83%)",
+  "reportNorth": "6/6 (100%)",
+  "adminLogin": true,
+  "adminAccounts": 3,
+  "adminCustomerSelection": true,
+  "consultantLogin": true,
+  "consultantProjects": 2,
+  "northObservationRows": 2,
+  "applicationErrors": {
+    "corp": [],
+    "admin": [],
+    "consultant": []
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "codeSha": "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715",
+  "utf8AndJson": true,
+  "pythonSyntax": true,
+  "markdownLinksAndFences": true,
+  "privateValueScan": "No generated task credentials in submission files, including dump",
+  "envPrivateKeyAndCacheFileScan": "PASS",
+  "dumpSha256": "92e381a18794719cd1f0ba434b9c7cc39f7b348e65aea44dd0dee088f188b097",
+  "screenshots": 11,
+  "markdownFiles": 8,
+  "jsonFilesBeforeThisReport": 13,
+  "scope": "Final package validation; does not claim additional application tests or remote CI"
+}

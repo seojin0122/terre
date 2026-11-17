@@ -1,0 +1,28 @@
+{
+  "atUtc": "2026-11-17T07:43:54.212698+00:00",
+  "project": "terre-restore-20261117-v2",
+  "sourceCommit": "89a6e35d52e649384da591b9723efb87d2620fd3",
+  "dumpSha256": "92e381a18794719cd1f0ba434b9c7cc39f7b348e65aea44dd0dee088f188b097",
+  "metadata": {
+    "database": "terre_submission_20261117",
+    "members": 3,
+    "organizations": 1,
+    "sites": 2,
+    "roles": {
+      "CORP": 1,
+      "CONSULTANT": 1,
+      "ADMIN": 1
+    },
+    "flywayVersion": 37
+  },
+  "http": {
+    "login": 200,
+    "anonymousMe": 401
+  },
+  "origin": "http://127.0.0.1:8490",
+  "demoPasswordHashesReset": 3,
+  "externalAiEnabled": false,
+  "satelliteEnabled": false,
+  "ocrEnabled": false,
+  "productionConnected": false
+}

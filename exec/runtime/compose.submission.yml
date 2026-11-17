@@ -1,0 +1,172 @@
+# Independent submission runtime. Do not combine with the production Compose file.
+# Always supply --project-name, --env-file, and this file explicitly.
+# Build context points at the pinned source checkout/archive through TERRE_SOURCE_DIR.
+x-logging: &submission-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      # PostGIS initializes extensions in this bootstrap DB. Restore into a
+      # separately created TEMPLATE template0 target, never this initialized DB.
+      POSTGRES_DB: postgres
+      POSTGRES_USER: ${POSTGRES_USER:?Set a submission-only database user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a submission-only database password}
+      TZ: Asia/Seoul
+      PGTZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:${DB_PORT:?Set an unused loopback database port}:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 2g
+    logging: *submission-logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:?Set an unused loopback Redis port}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+    logging: *submission-logging
+    restart: unless-stopped
+
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?Set submission-only object storage credentials}
+      RUSTFS_SECRET_KEY: ${STORAGE_SECRET_KEY:?Set submission-only object storage credentials}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:${STORAGE_PORT:?Set an unused loopback storage port}:9000"
+    volumes:
+      - rustfsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:9000/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+      start_period: 20s
+    mem_limit: 1g
+    logging: *submission-logging
+    restart: unless-stopped
+
+  backend:
+    profiles: ["app"]
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/backend:${TERRE_SOURCE_TAG:-ed1a4d38}
+    build:
+      context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/backend
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?Set a new submission database name}
+      POSTGRES_USER: ${POSTGRES_USER:?Set a submission-only database user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a submission-only database password}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: ${JWT_SECRET:?Set a submission-only JWT secret of at least 32 UTF-8 bytes}
+      APP_ENV: production
+      COOKIE_SECURE: "false"
+      UPLOAD_DIR: /data/uploads
+      STORAGE_KIND: object
+      STORAGE_ENDPOINT: http://rustfs:9000
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-terre-submission-uploads}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?Set submission-only object storage credentials}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?Set submission-only object storage credentials}
+      STORAGE_CACHE_DIR: /data/uploads/.cache
+      SCREENING_URL: http://screening:8000
+      # Source-only/company import is intentionally disconnected in this package.
+      COMPANY_DIR: /data/company-not-provided
+      COMPANY_MAPPING_FILE: ""
+      DEM_DIR: /tiles/dem
+      LLM_PROVIDER: rules
+      LLM_MODEL: ""
+      DOC_ANALYSIS_ENABLED: "false"
+      OCR_WORKER_TOKEN: ""
+      VWORLD_API_KEY: ""
+      VWORLD_DOMAIN: ""
+      TZ: Asia/Seoul
+    volumes:
+      - files:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf ''GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && grep -q ''"UP"'' <&3'
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 90s
+    mem_limit: 2g
+    logging: *submission-logging
+    restart: unless-stopped
+
+  screening:
+    profiles: ["app"]
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/screening:${TERRE_SOURCE_TAG:-ed1a4d38}
+    build:
+      context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/screening
+    environment:
+      UPLOAD_DIR: /data/uploads
+      APP_ENV: production
+      LLM_PROVIDER: rules
+      LLM_API_BASE: ""
+      LLM_API_KEY: ""
+      LLM_MODEL: ""
+      DOC_ANALYSIS_ENABLED: "false"
+    volumes:
+      - files:/data
+    mem_limit: 1g
+    logging: *submission-logging
+    restart: unless-stopped
+
+  web:
+    profiles: ["app"]
+    image: ${TERRE_IMAGE_PREFIX:-terre-submission}/web:${TERRE_SOURCE_TAG:-ed1a4d38}
+    build:
+      context: ${TERRE_SOURCE_DIR:?Set the pinned source directory}/frontend
+    ports:
+      - "127.0.0.1:${WEB_PORT:?Set an unused loopback web port}:80"
+    volumes:
+      - tilecache:/var/cache/nginx/tiles
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 256m
+    logging: *submission-logging
+    restart: unless-stopped
+
+volumes:
+  dbdata:
+  redisdata:
+  rustfsdata:
+  files:
+  tilecache:

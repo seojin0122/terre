@@ -1,0 +1,7 @@
+{
+  "existingProjectRefused": true,
+  "corruptedDumpRefused": true,
+  "unexpectedBuildInputRefused": "independent source review and regression",
+  "remoteDockerConflictRefused": "independent source review and regression",
+  "productionAccess": false
+}

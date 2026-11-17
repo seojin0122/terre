@@ -1,0 +1,73 @@
+{
+  "productionConnections": 0,
+  "productionMutations": 0,
+  "previouslyRunningLocalContainers": 13,
+  "allPreviouslyRunningContainersPreserved": true,
+  "localContainers": [
+    {
+      "name": "uxsix-1116-storage-20261113",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "uxsix-1116-redis-20261113",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "uxsix-1116-db-20261113",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-web-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-backend-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-screening-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-redis-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-db-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "c107-visual-rustfs-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "terre-demo-redis-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "terre-demo-db-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "terre-remodel-redis-1",
+      "sameContainerId": true,
+      "running": true
+    },
+    {
+      "name": "terre-remodel-db-1",
+      "sameContainerId": true,
+      "running": true
+    }
+  ]
+}

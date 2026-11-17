@@ -1,0 +1,286 @@
+{
+  "passed": true,
+  "mechanism": "Docker daemon atomic container-name reservation; held across restore and released by exact own ID",
+  "checks": [
+    {
+      "case": "sameEnv",
+      "secondRestoreRefused": true,
+      "firstReservationPreserved": true,
+      "applicationContainersCreated": 0
+    },
+    {
+      "case": "differentEnvAndPorts",
+      "secondRestoreRefused": true,
+      "firstReservationPreserved": true,
+      "applicationContainersCreated": 0
+    },
+    {
+      "case": "postReservationFailure",
+      "ownReservationReleased": true,
+      "applicationContainersCreated": 0
+    },
+    {
+      "case": "reuseOptionRemoved",
+      "rejectedBeforeDocker": true
+    }
+  ],
+  "productionMutations": 0,
+  "applicationDataMutations": 0,
+  "fullRestore": {
+    "atUtc": "2026-11-17T08:28:42.628753+00:00",
+    "project": "terre-restore-20261117-v4",
+    "sourceCommit": "ed1a4d38e29736fcdf9a1bda4aaa61c397fc0715",
+    "dumpSha256": "92e381a18794719cd1f0ba434b9c7cc39f7b348e65aea44dd0dee088f188b097",
+    "metadata": {
+      "database": "terre_submission_20261117",
+      "members": 3,
+      "organizations": 1,
+      "sites": 2,
+      "roles": {
+        "CORP": 1,
+        "CONSULTANT": 1,
+        "ADMIN": 1
+      },
+      "flywayVersion": 37
+    },
+    "http": {
+      "login": 200,
+      "anonymousMe": 401
+    },
+    "origin": "http://127.0.0.1:8492",
+    "demoPasswordHashesReset": 3,
+    "externalAiEnabled": false,
+    "satelliteEnabled": false,
+    "ocrEnabled": false,
+    "productionConnected": false,
+    "projectReservation": "Docker daemon atomic container name; held until the final cleanup",
+    "imagesBuiltFromVerifiedSource": true
+  },
+  "postRestoreHttpChecks": [
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/me",
+      "status": 401,
+      "expected": 401,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/users",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/orgs",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/customers",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/users",
+      "status": 403,
+      "expected": 403,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/layers",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions?q=%EB%B6%81%EB%B6%80",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/projects/1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions/9999900001",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/regions/9999900002",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/1/assessments/latest",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/assessments/3/actions",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/1/nearby",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/2/assessments/latest",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/assessments/4/actions",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/2/nearby",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&scopeSiteId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&scopeSiteId=2",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites?orgId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/reports/summary?framework=TNFD&orgId=1",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/admin/reference-status",
+      "status": 200,
+      "expected": 200,
+      "ok": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/renewal/sites/999999",
+      "status": 404,
+      "expected": 404,
+      "ok": true
+    }
+  ],
+  "allTaskReservationsReleased": true
+}
