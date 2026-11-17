@@ -1,0 +1,12 @@
+{
+  "comparedTables": 71,
+  "identicalTables": 70,
+  "differencesAfterExportTests": {
+    "report_snapshot": {
+      "sourceRows": 0,
+      "restoredRows": 6
+    }
+  },
+  "excludedField": "member.password_hash is reset to the user-chosen teaching password by design",
+  "passed": true
+}
