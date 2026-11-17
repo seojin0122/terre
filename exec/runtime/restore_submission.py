@@ -210,12 +210,18 @@ def preflight(args: argparse.Namespace) -> tuple[list[str], dict, str]:
             raise SafeFailure("External volume reuse is not supported.")
         if not volume.get("name", "").startswith(args.project_name + "_"):
             raise SafeFailure("All volumes must be scoped to the new project.")
-    label = "label=com.docker.compose.project=" + args.project_name
+    fresh_resources(args.project_name, config)
+    return base, config, digest
+
+
+def fresh_resources(project_name: str, config: dict) -> None:
+    """Recheck under the daemon-wide project reservation immediately before writes."""
+    label = "label=com.docker.compose.project=" + project_name
     existing = command(["docker", "ps", "-aq", "--filter", label], stage="Existing container check")
     if existing:
         raise SafeFailure("This project already has containers; choose a fresh project name. Nothing was deleted.")
     volumes = set(command(["docker", "volume", "ls", "--format", "{{.Name}}"], stage="Existing volume check").splitlines())
-    if any(f"{args.project_name}_{name}" in volumes for name in VOLUMES):
+    if any(f"{project_name}_{name}" in volumes for name in VOLUMES):
         raise SafeFailure("This project's volumes already exist; refusing to reuse or overwrite them.")
     networks = command(["docker", "network", "ls", "-q", "--filter", label], stage="Existing network check")
     if networks:
@@ -241,8 +247,34 @@ def preflight(args: argparse.Namespace) -> tuple[list[str], dict, str]:
     finally:
         for sock in sockets:
             sock.close()
-    note(f"Fresh project/resources/ports verified: {args.project_name}.")
-    return base, config, digest
+    note(f"Fresh project/resources/ports verified: {project_name}.")
+
+
+def reserve_project(project_name: str) -> str:
+    """Docker enforces unique names atomically, also across shells/users/env-files."""
+    image = "alpine:3.22"
+    try:
+        command(["docker", "image", "inspect", image], stage="Reservation image check")
+    except SafeFailure:
+        command(["docker", "pull", image], stage="Official reservation image download")
+    ident = command([
+        "docker", "container", "create", "--name", "terre-submission-lock-" + project_name,
+        "--label", "terre.submission.purpose=project-reservation",
+        "--label", "terre.submission.project=" + project_name,
+        "--entrypoint", "/bin/true", image,
+    ], stage="Exclusive project reservation (another restore may already hold this project)")
+    if not re.fullmatch(r"[0-9a-f]{64}", ident):
+        raise SafeFailure("Reservation did not return an exact container ID; refusing to continue.")
+    note("Exclusive project reservation acquired; the reservation container is never started.")
+    return ident
+
+
+def release_project(ident: str) -> None:
+    # Full, daemon-issued ID cannot refer to a replacement with the same name.
+    if not re.fullmatch(r"[0-9a-f]{64}", ident):
+        raise SafeFailure("Refusing to release an invalid reservation ID.")
+    command(["docker", "container", "rm", ident], stage="Own project reservation release")
+    note("Own project reservation released. Application resources were preserved.")
 
 
 def healthy(base: list[str], services: tuple[str, ...], seconds: int = 300) -> None:
@@ -366,21 +398,19 @@ def main() -> int:
                         help="Existing submission-only environment file OUTSIDE exec/ and source")
     parser.add_argument("--project-name", required=True)
     parser.add_argument("--dump-file", type=Path, default=EXEC_DIR / "db" / "terre_submission_20261117.dump")
-    parser.add_argument("--reuse-images", action="store_true", help="Require all three images already built from the pinned source")
     parser.add_argument("--preflight-only", action="store_true", help="Read-only validation; create no Docker resources")
     parser.add_argument("--demo-access-file", type=Path,
                         help="Optional private JSON with password field, outside package; otherwise prompt without echo")
     args = parser.parse_args()
+    reservation_id = None
     try:
         base, config, digest = preflight(args)
         if args.preflight_only:
             note("Preflight passed. No containers, networks, volumes, or databases were created.")
             return 0
+        reservation_id = reserve_project(args.project_name)
+        fresh_resources(args.project_name, config)
         password = password_input(args)
-        if args.reuse_images:
-            for service in ("backend", "screening", "web"):
-                command(["docker", "image", "inspect", "--format", "{{.Id}}", config["services"][service]["image"]],
-                        stage="Reusable image check")
         note("Starting ONLY this new project's database/Redis/object storage.")
         command(base + ["up", "-d", "db", "redis", "rustfs"], stage="New infrastructure startup")
         healthy(base, ("db", "redis", "rustfs"))
@@ -399,9 +429,8 @@ def main() -> int:
         note("Custom dump restored into fresh resources; expected teaching row counts verified.")
         reset_passwords(base, password)
         password = ""
-        if not args.reuse_images:
-            note("Building the three app images from the verified source (may download public base images).")
-            command(base + ["--profile", "app", "build", "backend", "screening", "web"], stage="Pinned application image build")
+        note("Building the three app images from the verified source (may download public base images).")
+        command(base + ["--profile", "app", "build", "backend", "screening", "web"], stage="Pinned application image build")
         command(base + ["--profile", "app", "up", "-d", "--no-build"], stage="Restored application startup")
         healthy(base, ("db", "redis", "rustfs", "backend", "screening", "web"))
         port = config["services"]["web"]["ports"][0]["published"]
@@ -418,6 +447,8 @@ def main() -> int:
             "http": statuses, "origin": origin, "demoPasswordHashesReset": 3,
             "externalAiEnabled": False, "satelliteEnabled": False, "ocrEnabled": False,
             "productionConnected": False,
+            "projectReservation": "Docker daemon atomic container name; held until the final cleanup",
+            "imagesBuiltFromVerifiedSource": True,
         }
         report_path = args.env_file.parent / (args.project_name + "-restore-report.json")
         if report_path.exists():
@@ -432,6 +463,12 @@ def main() -> int:
     except KeyboardInterrupt:
         note("Stopped by user. Existing/new Docker resources were not automatically removed.")
         return 130
+    finally:
+        if reservation_id:
+            try:
+                release_project(reservation_id)
+            except SafeFailure:
+                note("WARNING: own reservation could not be released. Inspect it before choosing this project name again.")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ param(
     [Parameter(Mandatory = $true)][string]$ProjectName,
     [string]$DumpFile,
     [string]$DemoAccessFile,
-    [switch]$ReuseImages,
     [switch]$PreflightOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +22,6 @@ $runnerArguments = @(
 )
 if ($DumpFile) { $runnerArguments += @('--dump-file', $DumpFile) }
 if ($DemoAccessFile) { $runnerArguments += @('--demo-access-file', $DemoAccessFile) }
-if ($ReuseImages) { $runnerArguments += '--reuse-images' }
 if ($PreflightOnly) { $runnerArguments += '--preflight-only' }
 & $pythonCommand.Source @runnerArguments
 if ($LASTEXITCODE -ne 0) { throw 'Submission preflight/restore stopped. No existing project was removed.' }

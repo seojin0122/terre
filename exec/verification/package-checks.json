@@ -9,6 +9,6 @@
   "dumpSha256": "92e381a18794719cd1f0ba434b9c7cc39f7b348e65aea44dd0dee088f188b097",
   "screenshots": 11,
   "markdownFiles": 8,
-  "jsonFilesBeforeThisReport": 12,
+  "jsonFilesBeforeThisReport": 13,
   "scope": "Final package validation; does not claim additional application tests or remote CI"
 }
