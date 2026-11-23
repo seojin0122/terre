@@ -117,11 +117,11 @@ Terre는 이 자료를 미리 모아 두고, 담당자가 **사업장 위치와 
 
 ```mermaid
 flowchart LR
-    A[업종 KSIC] -->|KSIC → ISIC Rev.5 연계| B[업종별 잠재 압력 13개<br/>대조표]
-    C[사업장 위치] -->|반경 안 보호지역 거리 · 겹침| D[위치 민감도]
+    A[업종 KSIC] -->|ISIC Rev.5 연계| B[업종별<br/>잠재 압력 13개<br/>대조표]
+    C[사업장 위치] -->|반경 안 보호지역<br/>거리 · 겹침| D[위치 민감도]
     B --> E["압력 점수 × 위치 점수"]
     D --> E
-    E --> F[우선 확인 · 확인 · 참고]
+    E --> F[우선 확인<br/>확인<br/>참고]
 ```
 
 - 업종을 국제 분류(ISIC Rev.5)로 연결하고, 업종이 자연에 주는 잠재 압력(토지 이용 면적, 물 사용량, 소음 · 빛 교란, 오염물질 배출 등 13개)을 대조표에서 읽습니다
@@ -137,25 +137,25 @@ flowchart LR
 flowchart TB
     U([사용자 브라우저])
     OSM[(OpenStreetMap<br/>일반지도 타일)]
-    OCR["OCR 작업자<br/>PaddleOCR · CPU"]
+    OCR["OCR 작업자<br/>PaddleOCR<br/>CPU"]
     U -.-> OSM
-    U -->|HTTPS · 호스트 nginx| W["web · nginx<br/>React 화면 · /api 프록시 · 타일 캐시"]
-    OCR -->|HTTPS 임대 API로 파일만 받아 판독| W
-    W -->|/api| B["backend · Spring Boot 4<br/>도메인 15개 · JWT 쿠키 인증"]
+    U -->|HTTPS<br/>호스트 nginx| W["web · nginx<br/>React 화면<br/>/api 프록시<br/>타일 캐시"]
+    OCR -->|HTTPS 임대 API로<br/>파일만 받아 판독| W
+    W -->|/api| B["backend<br/>Spring Boot 4<br/>도메인 15개<br/>JWT 쿠키 인증"]
     subgraph compose [EC2 · Docker Compose]
         W
         B
         DB[("PostgreSQL 17<br/>PostGIS 3.5")]
         R[("Redis 7")]
         S3[("RustFS<br/>첨부 원본")]
-        SC["screening · FastAPI<br/>문서 분석"]
+        SC["screening<br/>FastAPI<br/>문서 분석"]
     end
     B --> DB
     B --> R
     B --> S3
     B --> SC
     SC -->|Responses API| GMS[(SSAFY GMS)]
-    B -.->|위성 타일 중계 · 저장 안 함| VW[(브이월드 WMTS)]
+    B -.->|위성 타일 중계<br/>저장 안 함| VW[(브이월드<br/>WMTS)]
 ```
 
 - **자체 지도 타일**: 보호지역 · 행정경계는 적재한 DB에서 PostGIS `ST_AsMVT`로 벡터 타일을 만들고, 고도는 미리 만든 Terrarium PNG를 제공합니다
